@@ -104,6 +104,44 @@ class WinConditionEvaluatorTest {
     }
 
     @Test
+    void detailedEvaluationKeepsBlockedClaimAndPreviewsDoNotRecordTrace() {
+        GameSession session = session(3);
+        var players = session.players();
+        players.get(0).setRole(new RoleInstance(badRole("instigator")));
+        players.get(1).setRole(new RoleInstance(mayorRole(false)));
+        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(), List.of())));
+        long before = session.ledger().latestFactId();
+        var evaluation = session.winConditions().evaluateDetailed(Set.of());
+        assertTrue(evaluation.decision().isEmpty());
+        assertEquals(StandardWinRules.BAD_FINAL_THREE_ID, evaluation.blockedClaims().getFirst().claim().ruleId());
+        assertEquals(1, evaluation.blockedClaims().getFirst().blockers().size());
+        session.winConditions().evaluateIgnoringSuppressions(Set.of());
+        assertEquals(before, session.ledger().latestFactId());
+        assertFalse(session.checkWinConditions());
+        long recorded = session.ledger().latestFactId();
+        assertTrue(recorded > before);
+        assertFalse(session.checkWinConditions());
+        assertEquals(recorded, session.ledger().latestFactId());
+    }
+
+    @Test
+    void detailedDecisionRetainsSamePriorityCoDeciders() {
+        GameSession session = session(4);
+        var players = session.players();
+        var claim = new RoleWinRule("shared_win", "test.win", net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE,
+            net.methanium.veiled.game.win.WinRecipient.BAD, context -> true,
+            net.methanium.veiled.game.role.RoleEffectDudPolicy.UNAFFECTED);
+        players.get(0).setRole(new RoleInstance(role("first", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
+        players.get(1).setRole(new RoleInstance(role("second", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
+        players.get(2).setRole(new RoleInstance(goodRole("third", List.of(), List.of())));
+        players.get(3).setRole(new RoleInstance(goodRole("fourth", List.of(), List.of())));
+        var decision = session.winConditions().evaluateDetailed(Set.of()).decision().orElseThrow();
+        assertEquals(2, decision.decisiveClaims().size());
+        assertEquals(decision.decisiveClaims().getFirst(), decision.compatibilityPrimary());
+        assertEquals(1, decision.lowerPriorityClaims().size());
+    }
+
+    @Test
     void mayorWinsWhenMeetingHadNoExecution() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.player.GamePlayer> players = session.players();

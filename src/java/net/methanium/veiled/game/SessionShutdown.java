@@ -35,6 +35,9 @@ final class SessionShutdown {
     ShutdownProgress attemptShutdown() {
         if (closed) return new ShutdownProgress(true, true, null, null);
         RuntimeException worldFailure = null;
+        if ((presentationStarted || session.outcome() != null) && session.sealedRecap() == null) {
+            session.beginGameEnd();
+        }
         if (!journalClosed) {
             try {
                 if (session.journal() != null) {
@@ -105,7 +108,7 @@ final class SessionShutdown {
         if (releaseCriticalComplete() && itemSystemsClosed && detachedCleanup == null) {
             try {
                 detachedCleanup = new DetachedMatchCleanup(session.matchId(), session.seed(), auditStore,
-                    auditLog, session.detachNarrativeWrite(), session.photography());
+                    auditLog, session.detachNarrativeWrite(), session.photography().detachCleanup());
             } catch (RuntimeException exception) {
                 worldFailure = appendFailure(worldFailure, exception);
             }
@@ -124,7 +127,7 @@ final class SessionShutdown {
     void shutdown() {
         ShutdownProgress progress = attemptShutdown();
         RuntimeException failure = appendFailure(progress.worldFailure(), progress.ancillaryFailure());
-        if (closed) failure = appendFailure(failure, detachedCleanup.attempt());
+        if (closed) detachedCleanup.start();
         if (failure != null) throw failure;
     }
 

@@ -22,7 +22,7 @@ import net.methanium.veiled.network.view.TableLayoutView;
 
 final class ClientTargetEligibilityTest {
     @Test
-    void publicLifeCanBeUsedButHiddenAuthoritativeLifeCannot() {
+    void livingOnlyTargetsUsePublicLifeAndPrivateSelfLife() {
         UUID self = UUID.randomUUID();
         UUID other = UUID.randomUUID();
         PlayerGameView view = view(self, List.of(player(self, true), player(other, false)));
@@ -37,10 +37,10 @@ final class ClientTargetEligibilityTest {
             1, 1, true, true, TargetLifeView.AUTHORITATIVE);
         var authoritativeResult = ClientTargetEligibility.evaluate(view,
             snapshot(authoritativeSpec), player(other, false));
-        assertTrue(authoritativeResult.selectable());
+        assertEquals(ClientTargetBlock.PUBLICLY_DEAD, authoritativeResult.block());
 
-        assertEquals(ClientTargetBlock.PUBLICLY_DEAD, ClientTargetEligibility.evaluate(view,
-            snapshot(authoritativeSpec), player(self, false)).block());
+        assertTrue(ClientTargetEligibility.evaluate(view,
+            snapshot(authoritativeSpec), player(self, false)).selectable());
     }
 
     private static DiagramInteractionSnapshot snapshot(TargetSpec spec) {

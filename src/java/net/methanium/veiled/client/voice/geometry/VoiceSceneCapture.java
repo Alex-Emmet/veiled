@@ -2,7 +2,7 @@ package net.methanium.veiled.client.voice.geometry;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import net.methanium.veiled.client.performance.WorkSlice;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -18,17 +18,18 @@ public final class VoiceSceneCapture {
     }
     private final BlockPos origin;
     private final int width, height, depth;
-    private final List<List<AABB>> cells = new ArrayList<>();
-    private final List<VoiceGeometrySnapshot.Opening> openings = new ArrayList<>();
-    private final Map<BlockPos, CachedCell> sharedCells;
-    private boolean dirty;
+    private List<List<AABB>> cells = new ArrayList<>();
+    private List<VoiceGeometrySnapshot.Opening> openings = new ArrayList<>();
+    private final VoiceGeometryCache sharedCells;
+    private boolean dirty, sealed;
+    private int completedCells;
 
     public VoiceSceneCapture(Vec3 speaker, Vec3 listener, int padding, int maximumSpan) {
-        this(speaker, listener, padding, maximumSpan, new java.util.HashMap<>());
+        this(speaker, listener, padding, maximumSpan, new VoiceGeometryCache(262144));
     }
 
     public VoiceSceneCapture(Vec3 speaker, Vec3 listener, int padding, int maximumSpan,
-                             Map<BlockPos, CachedCell> sharedCells) {
+                             VoiceGeometryCache sharedCells) {
         this.sharedCells = sharedCells;
         int[] xBounds = bounds(speaker.x, listener.x, padding, maximumSpan);
         int[] yBounds = bounds(speaker.y, listener.y, padding, maximumSpan);
@@ -60,9 +61,9 @@ public final class VoiceSceneCapture {
     public int height() { return height; }
     public int depth() { return depth; }
     /** Visited cells, including unloaded cells recorded as unknown. */
-    public int capturedCells() { return cells.size(); }
+    public int capturedCells() { return sealed ? completedCells : cells.size(); }
 
-    public void changed(BlockPos pos) { if (contains(pos)) dirty = true; }
+    public void changed(BlockPos pos) { ensureOpen(); if (contains(pos)) dirty = true; }
     public boolean dirty() { return dirty; }
 
     public boolean overlapsChunk(int x, int z) {
@@ -70,11 +71,12 @@ public final class VoiceSceneCapture {
             && (z << 4) <= origin.getZ() + depth && (z << 4) + 15 >= origin.getZ() - 1;
     }
 
-    public boolean capture(ClientLevel level, int budget) {
-        for (int count = 0; count < budget && cells.size() < width * height * depth; count++) {
+    public boolean capture(ClientLevel level, WorkSlice slice) {
+        ensureOpen();
+        while (cells.size() < width * height * depth && slice.tryAcquire()) {
             int index = cells.size();
             var pos = origin.offset(index % width, index / (width * depth), index / width % depth);
-            if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
+            if (level.isOutsideBuildHeight(pos) || !level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) {
                 cells.add(null);
                 continue;
             }
@@ -98,6 +100,16 @@ public final class VoiceSceneCapture {
     }
 
     public VoiceGeometrySnapshot finish(long revision) {
-        return new VoiceGeometrySnapshot(revision, origin, width, height, depth, cells, openings);
+        ensureOpen();
+        if (cells.size() != width * height * depth) throw new IllegalStateException("Incomplete geometry capture");
+        completedCells = cells.size();
+        var snapshot = VoiceGeometrySnapshot.takeCapturedCells(revision, origin, width, height, depth,
+            java.util.Collections.unmodifiableList(cells), java.util.Collections.unmodifiableList(openings));
+        sealed = true;
+        cells = null;
+        openings = null;
+        return snapshot;
     }
+
+    private void ensureOpen() { if (sealed) throw new IllegalStateException("Capture already transferred"); }
 }

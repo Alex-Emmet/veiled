@@ -12,6 +12,7 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.client.diagnostics.WorkOutcome;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
@@ -55,15 +56,18 @@ public final class ClientPhotographCapture {
             WAITING_FOR_FRAME.remove(first.getKey());
         }
         var client = Minecraft.getInstance();
-        var work=ClientDiagnostics.beginWork();
+        var work=ClientDiagnostics.beginOperation(request.requestId());
         try {
             net.minecraft.client.Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), image -> {
                 var processing=ClientDiagnostics.beginWork(work);
                 long copiedPixels = 0;
+                WorkOutcome outcome = WorkOutcome.COMPLETED;
+                Throwable processingFailure = null;
                 try (image) {
                     int width = image.getWidth();
                     int height = image.getHeight();
                     if (width <= 0 || height <= 0) {
+                        outcome = WorkOutcome.FAILED;
                         failShutter(request.requestId());
                         return;
                     }
@@ -91,7 +95,10 @@ public final class ClientPhotographCapture {
                     int[] pixels = resized.getRGB(0, 0, WIDTH, HEIGHT, null, 0, WIDTH);
                     if (request.flash()) net.methanium.veiled.client.item.CameraFlashEffect.illuminateInPlace(pixels);
                     synchronized (FRAMES) {
-                        if (FRAMES.size() >= 4) FRAMES.remove(FRAMES.keySet().iterator().next());
+                        if (FRAMES.size() >= 4) {
+                            var evicted = FRAMES.remove(FRAMES.keySet().iterator().next());
+                            completeCapture(evicted.work(), WorkOutcome.CANCELLED, null);
+                        }
                         FRAMES.put(request.requestId(), new CapturedFrame(WIDTH, HEIGHT, pixels,work));
                     }
                     Minecraft.getInstance().execute(() -> {
@@ -101,14 +108,19 @@ public final class ClientPhotographCapture {
                     });
                     encodeGranted(request.requestId());
                 } catch (Exception failure) {
-                    ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_PROCESS, failure,work);
+                    outcome = WorkOutcome.of(failure);
+                    processingFailure = failure;
+                    completeCapture(work,outcome,null);
                     failShutter(request.requestId());
                 } finally {
-                    ClientDiagnostics.finishWork(DiagnosticStage.PHOTO_PREPARE, processing, copiedPixels);
+                    ClientDiagnostics.completeWork(DiagnosticStage.PHOTO_PREPARE, processing, copiedPixels, outcome,
+                        DiagnosticFailurePoint.PHOTO_READBACK_PROCESS, processingFailure);
+                    if (outcome != WorkOutcome.COMPLETED) completeCapture(work, outcome, null);
                 }
             });
         } catch (RuntimeException failure) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_READBACK_SUBMIT, failure,work);
+            ClientDiagnostics.completeWork(DiagnosticStage.PHOTO_CAPTURE,work,0,WorkOutcome.of(failure),
+                DiagnosticFailurePoint.PHOTO_READBACK_SUBMIT,failure);
             failShutter(request.requestId());
         }
     }
@@ -123,13 +135,19 @@ public final class ClientPhotographCapture {
 
     public static void captureRejected(java.util.UUID requestId) {
         synchronized (WAITING_FOR_FRAME) { WAITING_FOR_FRAME.remove(requestId); }
-        synchronized (FRAMES) { FRAMES.remove(requestId); }
+        synchronized (FRAMES) {
+            var frame = FRAMES.remove(requestId);
+            if (frame != null) completeCapture(frame.work(), WorkOutcome.CANCELLED, null);
+        }
         synchronized (GRANTS) { GRANTS.remove(requestId); }
     }
 
     public static void clearPending() {
         synchronized (WAITING_FOR_FRAME) { WAITING_FOR_FRAME.clear(); }
-        synchronized (FRAMES) { FRAMES.clear(); }
+        synchronized (FRAMES) {
+            FRAMES.values().forEach(frame -> completeCapture(frame.work(), WorkOutcome.CANCELLED, null));
+            FRAMES.clear();
+        }
         synchronized (GRANTS) { GRANTS.clear(); }
     }
 
@@ -144,7 +162,7 @@ public final class ClientPhotographCapture {
         try {
             ENCODER.execute(() -> encodeAndUpload(grant, frame.pixels(),frame.work()));
         } catch (RuntimeException rejected) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, rejected,frame.work());
+            completeCapture(frame.work(), WorkOutcome.of(rejected), rejected);
             cancel(grant, "screen.veiled.camera.capture_failed");
         }
     }
@@ -160,6 +178,9 @@ public final class ClientPhotographCapture {
     private record CapturedFrame(int width, int height, int[] pixels,ClientDiagnostics.WorkToken work) {}
 
     private static void encodeAndUpload(CameraExposurePayload payload, int[] pixels,ClientDiagnostics.WorkToken work) {
+        var encoding = ClientDiagnostics.beginWork(work);
+        WorkOutcome outcome = WorkOutcome.COMPLETED;
+        Throwable encodingFailure = null;
         try {
             BufferedImage frame = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
             frame.setRGB(0, 0, WIDTH, HEIGHT, pixels, 0, WIDTH);
@@ -179,6 +200,8 @@ public final class ClientPhotographCapture {
                 writer.dispose();
             }
             if (bytes.size() > UploadPhotographPayload.MAX_BYTES) {
+                outcome = WorkOutcome.FAILED;
+                completeCapture(work, outcome, null);
                 cancel(payload, "screen.veiled.camera.image_too_large");
                 return;
             }
@@ -187,13 +210,21 @@ public final class ClientPhotographCapture {
                 var view = ClientGameState.view();
                 if (Minecraft.getInstance().getConnection() != null && view != null
                         && view.matchId().equals(payload.matchId())) {
-                    net.methanium.veiled.client.photography.ClientCaptureOperations.submitted(upload);
-                }
+                    net.methanium.veiled.client.photography.ClientCaptureOperations.submitted(upload,work);
+                } else completeCapture(work,WorkOutcome.CANCELLED,null);
             });
         } catch (IOException | RuntimeException failure) {
-            ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_ENCODE, failure,work);
+            outcome = WorkOutcome.of(failure);
+            encodingFailure = failure;
+            completeCapture(work,outcome,null);
             cancel(payload, "screen.veiled.camera.capture_failed");
+        } finally {
+            ClientDiagnostics.completeWork(DiagnosticStage.PHOTO_ENCODE,encoding,1,outcome,DiagnosticFailurePoint.PHOTO_ENCODE,encodingFailure);
         }
+    }
+
+    private static void completeCapture(ClientDiagnostics.WorkToken work, WorkOutcome outcome, Throwable failure) {
+        ClientDiagnostics.completeWork(DiagnosticStage.PHOTO_CAPTURE,work,1,outcome,DiagnosticFailurePoint.PHOTO_ENCODE,failure);
     }
 
     private static void cancel(CameraExposurePayload payload, String message) {

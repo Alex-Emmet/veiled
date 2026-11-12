@@ -53,7 +53,10 @@ public final class CommittedEffectService {
             }
             if (identity.team() == Team.GOOD) {
                 session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.death.ExecutionProtectionPrevented(
-                    request.victim(), pardon.source().actor(), pardon.source().abilityId()));
+                    request.victim(), pardon.source().actor(), pardon.source().abilityId(),
+                    new net.methanium.veiled.game.history.HistoricalIdentity(pardon.source().actor(), pardon.source().roleGeneration(),
+                        pardon.source().roleId(), pardon.source().roleId(), pardon.source().roleId(), pardon.source().team()),
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(session.player(request.victim()))));
                 return null;
             }
         }
@@ -102,7 +105,9 @@ public final class CommittedEffectService {
                 execution.died() && execution.player().equals(effect.executionTarget())
                     && (effect.nominationId() == null || java.util.Objects.equals(execution.nominationId(), effect.nominationId())));
             if (satisfied) claims.add(new WinClaim(effect.winningTeam(), effect.priority(), effect.ruleId(),
-                effect.descriptionTranslationKey(), effect.source().actor(), effect.source().roleId()));
+                effect.descriptionTranslationKey(), effect.source().actor(), effect.source().roleId(),
+                new net.methanium.veiled.game.history.HistoricalIdentity(effect.source().actor(), effect.source().roleGeneration(),
+                    effect.source().roleId(), effect.source().roleId(), effect.source().roleId(), effect.source().team())));
         }
         return List.copyOf(claims);
     }

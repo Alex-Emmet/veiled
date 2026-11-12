@@ -47,11 +47,18 @@ public final class VoiceOpenAlAdapter {
 
     public void render(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode) {
         long started = System.nanoTime();
+        try { renderSound(event, speaker, normalMode); }
+        finally {
+            callbackNanos = System.nanoTime() - started;
+            net.methanium.veiled.voice.VoiceTelemetry.record(net.methanium.veiled.voice.VoiceTelemetry.Interval.AUDIO_CALLBACK, callbackNanos);
+        }
+    }
+
+    private void renderSound(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode) {
         int source = event.getSource();
         var key = new Source(AL.getCapabilities(), source);
         if (speaker == null) {
             restoreSource(event, key);
-            callbackNanos = System.nanoTime() - started;
             return;
         }
         float baseGain = AL10.alGetSourcef(source, AL10.AL_GAIN);
@@ -65,7 +72,6 @@ public final class VoiceOpenAlAdapter {
             double gain = VoiceDistanceAttenuation.compose(baseGain, policy, 1, settings.maximumGain());
             AL10.alSourcef(source, AL10.AL_GAIN, (float) gain);
             record(event, speaker, 1, gain);
-            callbackNanos = System.nanoTime() - started;
             return;
         }
 
@@ -75,6 +81,10 @@ public final class VoiceOpenAlAdapter {
                 VoiceDistanceAttenuation.linearClamped(parameters.pathLength(), reference, maximum))
             * parameters.transmissionGain() * parameters.directionalGain();
         long now = System.nanoTime();
+        if (parameters.endpointsObservedNanos() != -1) net.methanium.veiled.voice.VoiceTelemetry.record(
+            net.methanium.veiled.voice.VoiceTelemetry.Interval.ENDPOINT_AGE, now - parameters.endpointsObservedNanos());
+        if (parameters.geometryCapturedNanos() != -1) net.methanium.veiled.voice.VoiceTelemetry.record(
+            net.methanium.veiled.voice.VoiceTelemetry.Interval.GEOMETRY_AGE, now - parameters.geometryCapturedNanos());
         Playback current = playback.get(channel);
         if (current == null || !current.speaker.equals(speaker) || !current.source.equals(key)) {
             current = new Playback(speaker, key, parameters, target, now);
@@ -107,7 +117,6 @@ public final class VoiceOpenAlAdapter {
         AL10.alSource3f(source, AL10.AL_POSITION, (float) current.position.x, (float) current.position.y, (float) current.position.z);
         AL10.alSourcef(source, AL10.AL_GAIN, (float) gain);
         record(event, speaker, current.gain * transition, gain);
-        callbackNanos = System.nanoTime() - started;
     }
 
     private void restoreSource(OpenALSoundEvent.Post event, Source key) {

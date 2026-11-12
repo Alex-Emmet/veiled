@@ -47,7 +47,7 @@ public final class StartupTrace {
         event.end();
         if (event.shouldCommit()) event.commit();
         registry.recordWall(stage, duration);
-        if (registry.detailed() && spans.size() < 256) spans.add(new Span(stage, start - started, duration, ok));
+        if (spans.size() < 256) spans.add(new Span(stage, start - started, duration, ok));
     }
     public synchronized void counter(String name, long value) {
         if (!complete && counters.size() < 32) counters.put(name, value);

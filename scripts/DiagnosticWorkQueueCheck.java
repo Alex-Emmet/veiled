@@ -179,25 +179,25 @@ public final class DiagnosticWorkQueueCheck {
         try {
             var active = blocked(queue, started, release);
             await(started);
-            var first = queue.submit(() -> { throw new AssertionError("pending work must be discarded"); });
-            var second = queue.submit(() -> { throw new AssertionError("pending work must be discarded"); });
+            var first = queue.submit(() -> "first retained");
+            var second = queue.submit(() -> "second retained");
             var fromCallback = new AtomicReference<CompletableFuture<String>>();
             var callback = first.whenComplete((value, failure) ->
                 fromCallback.set(queue.control(() -> "too late")));
             var cleanup = queue.shutdown(() -> { cleanups.incrementAndGet(); return "final cleanup"; });
-            equal(DiagnosticWorkQueue.DISCARDED, result(first), "first shutdown discard");
-            equal(DiagnosticWorkQueue.DISCARDED, result(second), "second shutdown discard");
-            result(callback);
-            equal(DiagnosticWorkQueue.REJECTED, result(fromCallback.get()), "shutdown published before callbacks");
             equal(DiagnosticWorkQueue.REJECTED, result(queue.submit(() -> "late submit")), "submit rejected after shutdown");
             equal(DiagnosticWorkQueue.REJECTED, result(queue.control(() -> "late control")), "control rejected after shutdown");
             equal(DiagnosticWorkQueue.REJECTED, result(queue.shutdown(() -> "late cleanup")), "duplicate shutdown rejected");
             require(!active.isDone() && !cleanup.isDone(), "shutdown does not interrupt active operation");
             release.countDown();
             equal("running", result(active), "active operation finishes normally");
+            equal("first retained", result(first), "first accepted observation drains");
+            equal("second retained", result(second), "second accepted observation drains");
+            result(callback);
+            equal(DiagnosticWorkQueue.REJECTED, result(fromCallback.get()), "shutdown published before callbacks");
             equal("final cleanup", result(cleanup), "shutdown cleanup runs");
             equal(1, cleanups.get(), "final cleanup runs once");
-            equal(6, dropped.get(), "discarded and rejected work counted");
+            equal(4, dropped.get(), "only rejected work counted");
         } finally { release.countDown(); }
     }
 

@@ -130,6 +130,7 @@ public final class VeiledScreen
             return;
         }
         var view = ClientGameState.view();
+        if (view != null) interaction.reconcile(view);
         actionBarSlots.clear();
 
         VeiledScreenLayout layout = screenLayout();
@@ -143,14 +144,6 @@ public final class VeiledScreen
         UiRect actionRail = layout.actionRail();
         List<ActionBarEntry> entries = actionBarEntries(view);
         buildActionRail(actionRail, entries);
-        if (view.nightResponse().required()) {
-            boolean complete = view.abilities().stream().noneMatch(ability -> ability.nightDecisionState() == NightDecisionState.UNRESOLVED);
-            var confirm = addRenderableWidget(Button.builder(Component.translatable(view.nightResponse().confirmed()
-                ? "gui.veiled.night_confirmed" : "gui.veiled.confirm_night_choices"), ignored ->
-                    net.methanium.veiled.client.VeiledClientActions.confirmNightResponse())
-                .bounds(width / 2, 12, Math.max(1, Math.min(180, width / 2 - 8)), 20).build());
-            confirm.active = complete && !view.nightResponse().confirmed();
-        }
 
         if (interaction.directionPickerOpen()) {
             UiRect picker = screenLayout().rolePicker();
@@ -169,8 +162,11 @@ public final class VeiledScreen
         if (interaction.rolePickerOpen()) {
             boolean hereticSelection = view.abilities().stream().anyMatch(ability ->
                 ability.instanceId().equals(interaction.activeAbilityId()) && ability.id().equals("heretic_name_role"));
+            var activeSpec = interaction.targetSpec();
+            var allowedRoles = activeSpec == null ? null : activeSpec.allowedRoleIds();
             var reference = net.methanium.veiled.client.ClientBookReferenceState.viewForMatch(view.matchId());
             var availableRoles = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
+                .filter(roleId -> allowedRoles == null || allowedRoles.contains(roleId))
                 .map(roleId -> net.methanium.veiled.client.ClientBookReferenceState.role(view.matchId(), roleId))
                 .flatMap(java.util.Optional::stream)
                 .filter(role -> !hereticSelection || !role.team().equals("BAD"))
@@ -795,28 +791,6 @@ public final class VeiledScreen
         var view = ClientGameState.view();
 
         if (view == null) {
-            return true;
-        }
-
-        var player = view.players()
-            .stream()
-            .filter(value ->
-                value.id().equals(
-                    target.player().id()
-                )
-            )
-            .findFirst()
-            .orElse(null);
-
-        if (player == null) {
-            return true;
-        }
-
-        if (!interaction.snapshot().selected(player.id()) && !ClientTargetEligibility.evaluate(
-                view,
-                interaction.snapshot(),
-                player
-            ).selectable()) {
             return true;
         }
 

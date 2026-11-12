@@ -8,7 +8,8 @@ import net.methanium.veiled.game.role.*;
 
 public final class CorePotentialManRules {
     private CorePotentialManRules() {}
-    public record RedirectedAttack(UUID originalVictim, UUID instigator, int round, SuccessionCause cause) {}
+    public record RedirectedAttack(UUID originalVictim, UUID instigator, int round, SuccessionCause cause,
+            net.methanium.veiled.game.history.HistoricalIdentity originalIdentity, DeathRequest request) {}
 
     public static DeathInterceptor redirect() {
         return (context, request) -> {
@@ -22,10 +23,12 @@ public final class CorePotentialManRules {
                 .filter(player -> archetype != RoleArchetype.INSTIGATOR || successionPossible(context.session(), player.id())).toList();
             if (candidates.isEmpty()) return new DeathInterception.Unchanged(request);
             var target = context.session().random().choose(candidates);
+            var redirected = new DeathRequest(target.id(), request.cause(), request.sources(), request.replaceable(), request.attempts(),
+                archetype == RoleArchetype.INSTIGATOR ? SuccessionCause.POTENTIAL_MAN_REDIRECTION : null, request.executionIds());
             if (archetype == RoleArchetype.INSTIGATOR) context.session().ledger().causalFact(context.session().factContext(),
-                new RedirectedAttack(context.owner().id(), target.id(), context.session().round(), SuccessionCause.POTENTIAL_MAN_REDIRECTION));
-            return new DeathInterception.Redirected(new DeathRequest(target.id(), request.cause(), request.sources(), request.replaceable(), request.attempts(),
-                archetype == RoleArchetype.INSTIGATOR ? SuccessionCause.POTENTIAL_MAN_REDIRECTION : null));
+                new RedirectedAttack(context.owner().id(), target.id(), context.session().round(), SuccessionCause.POTENTIAL_MAN_REDIRECTION,
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.owner()), redirected));
+            return new DeathInterception.Redirected(redirected);
         };
     }
 

@@ -17,6 +17,7 @@ public final class ClientCartographyState {
     private static CartographyDefinition book;
     private static CartographyState state = CartographyState.UNAVAILABLE;
     private static CartographyFragmentAssembler transfer;
+    private static CartographyFragmentAssembler decoding;
     private static final Map<String, String> lastPages = new HashMap<>();
     private static int retries;
     private static long retryAt;
@@ -56,7 +57,7 @@ public final class ClientCartographyState {
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new CartographyRequestPayload(manifest.matchId(), manifest.hash()));
     }
     static void tick() {
-        if (state == CartographyState.LOADING && System.nanoTime() >= retryAt) {
+        if (state == CartographyState.LOADING && decoding == null && System.nanoTime() >= retryAt) {
             if (retries < 3) request(); else { state = CartographyState.FAILED; transfer = null; }
         }
     }
@@ -65,10 +66,11 @@ public final class ClientCartographyState {
                 || !manifest.matchId().equals(payload.matchId()) || !manifest.hash().equals(payload.hash())) return;
         try {
             if (!transfer.accept(payload.index(), payload.bytes())) return;
-            byte[] bytes = transfer.finish(); transfer = null;
+            var completed = transfer; transfer = null; decoding = completed;
             var current = manifest;
-            ClientCartographyNetworking.decode(bytes, (decoded, failure) -> {
-                if (manifest != current) return;
+            ClientCartographyNetworking.decodeCompleted(completed, (decoded, failure) -> {
+                if (manifest != current || decoding != completed) return;
+                decoding = null;
                 if (failure != null) { retryAt = 0; return; }
                 book = decoded; state = CartographyState.READY;
             });
@@ -87,7 +89,7 @@ public final class ClientCartographyState {
     }
     public static void clearActive() {
         if (ClientSpatialState.context() == null) ClientMapAnnotations.clear();
-        manifest = null; book = null; transfer = null; state = CartographyState.UNAVAILABLE;
+        manifest = null; book = null; transfer = null; decoding = null; state = CartographyState.UNAVAILABLE;
         var client = net.minecraft.client.Minecraft.getInstance();
         if (ClientSpatialState.context() == null && client != null && client.gui.screen() instanceof net.methanium.veiled.client.screen.MapViewerScreen) client.gui.setScreen(null);
     }

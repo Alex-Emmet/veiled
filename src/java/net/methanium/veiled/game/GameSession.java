@@ -73,6 +73,7 @@ public final class GameSession {
     private final MeetingController meeting;
     private final PositionController positions;
     private final SessionOutcome outcome;
+    private net.methanium.veiled.recap.model.MatchRecap sealedRecap;
     private final AbilityExecutor abilityExecutor;
     private final EffectResolver effectResolver;
     private final InformationService information;
@@ -112,6 +113,9 @@ public final class GameSession {
     private final GrimoireService grimoireService;
     private final RegistrationService registrationService;
     private final PromptService promptService;
+    private final net.methanium.veiled.game.choice.DeferredChoiceService choices =
+        new net.methanium.veiled.game.choice.DeferredChoiceService(this);
+    public net.methanium.veiled.game.choice.DeferredChoiceService choices() { return choices; }
     private final RuleResolutionCoordinator resolutionCoordinator;
     private final ViewInvalidation views;
     private final MatchHost host;
@@ -313,6 +317,7 @@ public final class GameSession {
     }
 
     public long nightMinimumTicksRemaining() { return lifecycle.nightMinimumTicksRemaining(); }
+    public net.methanium.veiled.game.action.NightPreparation nightPreparation() { return lifecycle.nightPreparation(); }
 
     public int round() { return lifecycle.round(); }
 
@@ -521,7 +526,10 @@ public final class GameSession {
     public void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {
         requireParticipant(playerId);
         views.mutate(() -> {
-            promptService.answer(playerId, promptId, target);
+            if (choices.contains(promptId)) {
+                choices.confirm(playerId, promptId, target);
+                resolutionCoordinator.pump();
+            } else promptService.answer(playerId, promptId, target);
             views.publishAll();
         });
     }
@@ -619,9 +627,27 @@ public final class GameSession {
     public net.methanium.veiled.game.win.WinConditionEvaluator winConditions() { return outcome.winConditions(); }
 
     public GameOutcome outcome() { return outcome.outcome(); }
+    public net.methanium.veiled.game.win.WinDecision committedWinDecision() { return outcome.committedDecision(); }
+    public net.methanium.veiled.recap.model.MatchRecap sealedRecap() { return sealedRecap; }
+    private boolean recapHistoryFailed;
+    public boolean recapHistoryFailed() { return recapHistoryFailed; }
+    public void sealRecapHistory() {
+        if (sealedRecap != null) { outcome.prepareNarrative(sealedRecap); return; }
+        if (phase() != MatchPhase.GAME_END) throw new IllegalStateException("Cannot seal recap before match end");
+        if (outcome() != null && !resolution().stable())
+            throw new IllegalStateException("Recap requested before stable finalisation");
+        try {
+            sealedRecap = new net.methanium.veiled.recap.MatchRecapProjector().project(this);
+        } catch (RuntimeException exception) {
+            recapHistoryFailed = true;
+            sealedRecap = new net.methanium.veiled.recap.MatchRecapProjector().summary(this);
+            net.methanium.veiled.Veiled.LOGGER.error("Could not project recap history for match {}. The committed result remains available.",
+                matchId(), exception);
+        }
+        outcome.prepareNarrative(sealedRecap);
+    }
     boolean narrativePending() { return outcome.narrativePending(); }
     net.methanium.veiled.journal.PendingNarrativeWrite detachNarrativeWrite() { return outcome.detachNarrativeWrite(); }
-    void saveNarrative() throws java.io.IOException { outcome.saveNarrative(); }
 
     public void onResolutionStable() {
         outcome.announcePublicDeaths();

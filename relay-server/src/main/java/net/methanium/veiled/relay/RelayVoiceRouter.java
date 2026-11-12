@@ -32,6 +32,21 @@ final class RelayVoiceRouter implements ManagedService {
     private final java.util.concurrent.atomic.LongAdder received=new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder authenticated=new java.util.concurrent.atomic.LongAdder();
     private final java.util.concurrent.atomic.LongAdder forwarded=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder globalLimited=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder legLimited=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder oversized=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder unknownAssociation=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder stale=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder invalid=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder replay=new java.util.concurrent.atomic.LongAdder();
+    private final java.util.concurrent.atomic.LongAdder missingEndpoint=new java.util.concurrent.atomic.LongAdder();
+    record Statistics(long receivedBytes, long authenticatedBytes, long forwardedBytes, long globalLimited,
+                      long legLimited, long oversized, long unknownAssociation, long stale,
+                      long invalid, long replay, long missingEndpoint) {}
+    Statistics statistics() {
+        return new Statistics(received.sum(), authenticated.sum(), forwarded.sum(), globalLimited.sum(),
+            legLimited.sum(), oversized.sum(), unknownAssociation.sum(), stale.sum(), invalid.sum(), replay.sum(), missingEndpoint.sum());
+    }
     RelayVoiceRouter(RelayConfiguration config) throws SocketException {
         policy=config.transportPolicy();
         socket = new DatagramSocket(new InetSocketAddress(config.bindAddress(),config.voicePort()));
@@ -53,14 +68,22 @@ final class RelayVoiceRouter implements ManagedService {
             try {
                 long now = System.nanoTime();
                 if (now-globalAt >= Duration.ofSeconds(1).toNanos()) { globalAt=now; globalPackets=0; }
-                if (++globalPackets > policy.globalVoicePacketsPerSecond() || packet.getLength() > VoiceCipher.MAX_DATAGRAM) continue;
+                if (++globalPackets > policy.globalVoicePacketsPerSecond()) { globalLimited.increment(); continue; }
+                if (packet.getLength() > VoiceCipher.MAX_DATAGRAM) { oversized.increment(); continue; }
                 byte[] bytes = Arrays.copyOfRange(packet.getData(),packet.getOffset(),packet.getOffset()+packet.getLength());
-                Leg leg = legs.get(VoiceCipher.association(bytes));
-                if (leg == null || !leg.live.getAsBoolean()) continue;
-                byte[] data = leg.cipher.open(bytes);
+                UUID association;
+                try { association = VoiceCipher.association(bytes); }
+                catch (IOException rejected) { invalid.increment(); continue; }
+                Leg leg = legs.get(association);
+                if (leg == null) { unknownAssociation.increment(); continue; }
+                if (!leg.live.getAsBoolean()) { stale.increment(); continue; }
+                byte[] data;
+                try { data = leg.cipher.open(bytes); }
+                catch (VoiceCipher.ReplayException rejected) { replay.increment(); continue; }
+                catch (IOException rejected) { invalid.increment(); continue; }
                 authenticated.add(bytes.length);
                 if (now-leg.window >= Duration.ofSeconds(1).toNanos()) { leg.window=now; leg.packets=0; }
-                if (++leg.packets > policy.voicePacketsPerSecond()) continue;
+                if (++leg.packets > policy.voicePacketsPerSecond()) { legLimited.increment(); continue; }
                 SocketAddress sender = packet.getSocketAddress();
                 if (data.length == 33 && data[0] == 0 && now-leg.challengeAt >= Duration.ofSeconds(1).toNanos()) {
                     byte[] challenge = new byte[33]; random.nextBytes(challenge); challenge[0]=1;
@@ -73,9 +96,15 @@ final class RelayVoiceRouter implements ManagedService {
                     if (java.security.MessageDigest.isEqual(data,leg.challenge)) {
                         leg.endpoint=sender; leg.challenge=null; leg.candidate=null; send(leg,new byte[]{3},sender);
                     }
-                } else if (data.length > 1 && data[0] == 4 && sender.equals(leg.endpoint) && leg.entitled.getAsBoolean()
-                         && leg.other.endpoint != null) { send(leg.other,data,leg.other.endpoint); forwarded.add(data.length); }
-            } catch (IOException | IllegalArgumentException invalid) { /* Unauthenticated and stale datagrams are dropped without replies. */ }
+                } else if (data.length > 1 && data[0] == 4) {
+                    if (!sender.equals(leg.endpoint) || leg.other.endpoint == null) { missingEndpoint.increment(); continue; }
+                    if (!leg.entitled.getAsBoolean()) { stale.increment(); continue; }
+                    send(leg.other,data,leg.other.endpoint); forwarded.add(data.length);
+                }
+            } catch (IOException failure) {
+                if (!closed) termination.completeExceptionally(failure);
+                return;
+            } catch (IllegalArgumentException rejected) { invalid.increment(); }
         }
     }
     private void send(Leg leg, byte[] payload, SocketAddress target) throws IOException {

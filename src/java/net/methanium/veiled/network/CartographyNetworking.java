@@ -93,20 +93,25 @@ public final class CartographyNetworking {
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            int budget = 16;
             var iterator = deliveries.entrySet().iterator();
             while (iterator.hasNext()) {
                 var entry = iterator.next(); var delivery = entry.getValue();
                 var status = ServerRuntime.get(server).mapAdmin().status(entry.getKey());
                 if (server.getPlayerList().getPlayer(entry.getKey()) != delivery.player || status == null
                         || !status.sessionId().equals(delivery.session) || status.cartographyRevision() != delivery.revision) { iterator.remove(); continue; }
-                for (int sent = 0; sent < 4 && budget > 0 && delivery.next * CartographyLimits.FRAGMENT_BYTES < delivery.bytes.length; sent++, budget--) {
+                ServerRuntime.get(server).assetSendScheduler().offer(delivery, delivery.player,
+                    () -> Math.min(CartographyLimits.FRAGMENT_BYTES, delivery.bytes.length - delivery.next * CartographyLimits.FRAGMENT_BYTES) + 512, () -> {
+                    var current = ServerRuntime.get(server).mapAdmin().status(delivery.player.getUUID());
+                    if (deliveries.get(delivery.player.getUUID()) != delivery || current == null
+                            || !current.sessionId().equals(delivery.session) || current.cartographyRevision() != delivery.revision) return false;
                     int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
                     ServerPlayNetworking.send(delivery.player, new CartographyEditorFragmentPayload(delivery.session, delivery.revision,
-                        delivery.hash, delivery.next++, Arrays.copyOfRange(delivery.bytes, offset,
+                        delivery.hash, delivery.next, Arrays.copyOfRange(delivery.bytes, offset,
                             Math.min(delivery.bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
-                }
-                if (delivery.next * CartographyLimits.FRAGMENT_BYTES >= delivery.bytes.length) iterator.remove();
+                    if (++delivery.next * CartographyLimits.FRAGMENT_BYTES < delivery.bytes.length) return true;
+                    deliveries.remove(delivery.player.getUUID(), delivery);
+                    return false;
+                });
             }
             requestedAt.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
             operations.keySet().removeIf(id -> !ServerRuntime.get(server).mapAdmin().hasActiveSession(id));

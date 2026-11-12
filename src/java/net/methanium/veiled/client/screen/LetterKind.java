@@ -14,6 +14,7 @@ public enum LetterKind {
     PROSECUTOR_CONTRACT(EnvelopeSeal.PROSECUTOR_TARGET),
     HYDRA(EnvelopeSeal.HYDRA),
     SUMMARY(EnvelopeSeal.SUMMARY),
+    LAST_MATCH(EnvelopeSeal.SUMMARY),
     AUXILIARY(EnvelopeSeal.AUXILIARY);
 
     private final EnvelopeSeal seal;

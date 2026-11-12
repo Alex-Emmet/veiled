@@ -31,6 +31,131 @@ import net.methanium.veiled.map.PositionRegion;
 
 class NightResolverTest {
     @Test
+    void invalidatedLockedChoiceIsNotRecordedAsNoEffect() {
+        var session = ExpandedRoleTestSupport.session("imp", "monk", "chef", "washerwoman");
+        var actor = session.players().getFirst();
+        var ability = ExpandedRoleTestSupport.ability(actor, "imp_kill");
+        var intent = new net.methanium.veiled.game.ability.AbilityIntent(actor.id(), ability.instanceId(),
+            new net.methanium.veiled.game.ability.AbilityTarget.NoTarget());
+        var action = new net.methanium.veiled.game.action.LockedNightAction(actor.id(), ability, intent, null,
+            session.round(), session.round(), actor.roleGeneration() + 1, 0, null);
+        var result = new AbilityExecutor(session).executeLocked(action);
+        session.effects().apply(List.of(result), DeathCause.ABILITY);
+        var record = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ActionResolutionRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ActionResolutionRecord.class::cast)
+            .filter(value -> value.executionId().equals(action.executionId())).findFirst().orElseThrow();
+        assertEquals(net.methanium.veiled.game.history.ActionResolutionStatus.INVALIDATED, record.status());
+    }
+
+    @Test
+    void terminalAbandonmentRecordsQueuedResolution() {
+        var session = ExpandedRoleTestSupport.session("imp", "monk", "chef", "washerwoman");
+        var actor = session.players().getFirst();
+        var ability = ExpandedRoleTestSupport.ability(actor, "imp_kill");
+        var result = new net.methanium.veiled.game.action.AbilityResolution(ability,
+            new net.methanium.veiled.game.ability.AbilityIntent(actor.id(), ability.instanceId(),
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()),
+            new net.methanium.veiled.game.action.ResolutionAccumulator(), true);
+        session.resolution().enqueueResolutions(List.of(result), DeathCause.ABILITY);
+        session.resolution().abandonForGameEnd();
+        var record = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ActionResolutionRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ActionResolutionRecord.class::cast)
+            .filter(value -> value.executionId().equals(result.executionId())).findFirst().orElseThrow();
+        assertEquals(net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END, record.status());
+    }
+
+    @Test
+    void protectedAttackDoesNotClaimADeath() {
+        var session = ExpandedRoleTestSupport.session("imp", "monk", "chef", "washerwoman");
+        var attacker = session.players().get(0);
+        var protector = session.players().get(1);
+        var victim = session.players().get(2);
+        var attackAbility = ExpandedRoleTestSupport.ability(attacker, "imp_kill");
+        var protectAbility = ExpandedRoleTestSupport.ability(protector, "monk_protect");
+        var attack = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        attack.lethal(new net.methanium.veiled.game.action.LethalAttempt(attacker.id(), victim.id(), "imp_kill"));
+        var protection = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        protection.protect(new net.methanium.veiled.game.action.ProtectionEffect(protector.id(), victim.id(), "monk_protect"));
+        var result = new net.methanium.veiled.game.action.AbilityResolution(attackAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(attacker.id(), attackAbility.instanceId(),
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), attack, true);
+        var defense = new net.methanium.veiled.game.action.AbilityResolution(protectAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(protector.id(), protectAbility.instanceId(),
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), protection, true);
+        session.effects().apply(List.of(result, defense), DeathCause.ABILITY);
+        assertTrue(victim.alive());
+        var record = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ActionResolutionRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ActionResolutionRecord.class::cast)
+            .filter(value -> value.executionId().equals(result.executionId())).findFirst().orElseThrow();
+        assertEquals(net.methanium.veiled.game.history.ActionResolutionStatus.NO_EFFECT, record.status());
+        assertTrue(record.committedEffectFactIds().stream().noneMatch(id -> session.ledger().timeline().stream()
+            .anyMatch(fact -> fact.id() == id && fact.value() instanceof net.methanium.veiled.game.death.DeathRecord)));
+    }
+
+    @Test
+    void simultaneousAttacksLinkOnlyTheirOwnDeath() {
+        var session = ExpandedRoleTestSupport.session("imp", "poisoner", "chef", "washerwoman");
+        var first = session.players().get(0);
+        var second = session.players().get(1);
+        var firstAbility = ExpandedRoleTestSupport.ability(first, "imp_kill");
+        var secondAbility = ExpandedRoleTestSupport.ability(second, "poisoner_poison");
+        var firstEffects = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        var secondEffects = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        firstEffects.lethal(new net.methanium.veiled.game.action.LethalAttempt(first.id(), session.players().get(2).id(), "imp_kill"));
+        secondEffects.lethal(new net.methanium.veiled.game.action.LethalAttempt(second.id(), session.players().get(3).id(), "poisoner_poison"));
+        var firstResult = new net.methanium.veiled.game.action.AbilityResolution(firstAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(first.id(), firstAbility.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), firstEffects, true);
+        var secondResult = new net.methanium.veiled.game.action.AbilityResolution(secondAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(second.id(), secondAbility.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), secondEffects, true);
+        session.effects().apply(List.of(firstResult, secondResult), DeathCause.ABILITY);
+        for (var pair : List.of(java.util.Map.entry(firstResult, session.players().get(2)), java.util.Map.entry(secondResult, session.players().get(3)))) {
+            var record = session.ledger().timeline().stream().map(fact -> fact.value())
+                .filter(net.methanium.veiled.game.history.ActionResolutionRecord.class::isInstance)
+                .map(net.methanium.veiled.game.history.ActionResolutionRecord.class::cast)
+                .filter(value -> value.executionId().equals(pair.getKey().executionId())).findFirst().orElseThrow();
+            var deaths = session.ledger().timeline().stream().filter(fact -> record.committedEffectFactIds().contains(fact.id()))
+                .map(fact -> fact.value()).filter(net.methanium.veiled.game.death.DeathRecord.class::isInstance)
+                .map(net.methanium.veiled.game.death.DeathRecord.class::cast).toList();
+            assertEquals(1, deaths.size());
+            assertEquals(pair.getValue().id(), deaths.getFirst().victim());
+        }
+    }
+
+    @Test
+    void committedFactsBelongToTheirOwnActionInABatch() {
+        var session = ExpandedRoleTestSupport.session("monk", "poisoner", "imp", "chef");
+        var first = session.players().get(0);
+        var second = session.players().get(1);
+        var firstAbility = ExpandedRoleTestSupport.ability(first, "monk_protect");
+        var secondAbility = ExpandedRoleTestSupport.ability(second, "poisoner_poison");
+        var firstEffects = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        var secondEffects = new net.methanium.veiled.game.action.ResolutionAccumulator();
+        firstEffects.causalFact("first effect");
+        secondEffects.causalFact("second effect");
+        var firstResult = new net.methanium.veiled.game.action.AbilityResolution(firstAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(first.id(), firstAbility.instanceId(),
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), firstEffects, true);
+        var secondResult = new net.methanium.veiled.game.action.AbilityResolution(secondAbility,
+            new net.methanium.veiled.game.ability.AbilityIntent(second.id(), secondAbility.instanceId(),
+                new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()), secondEffects, true);
+        new EffectResolver(session).apply(List.of(firstResult, secondResult), DeathCause.ABILITY);
+        var records = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ActionResolutionRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ActionResolutionRecord.class::cast).toList();
+        assertEquals(2, records.size());
+        for (int i = 0; i < 2; i++) {
+            var record = records.get(i);
+            assertEquals(1, record.committedEffectFactIds().size());
+            long id = record.committedEffectFactIds().getFirst();
+            var fact = session.ledger().timeline().stream().filter(value -> value.id() == id).findFirst().orElseThrow();
+            assertEquals(i == 0 ? "first effect" : "second effect", fact.value());
+        }
+    }
+
+    @Test
     void lethalResolutionUsesImmediateDeathEffectsBarrier() {
         GameSession session = sessionWithoutWinCondition();
         NightResolver resolver = new NightResolver(
@@ -59,7 +184,7 @@ class NightResolverTest {
                 .findFirst().orElseThrow();
             var devourer = session.players().stream().filter(player -> player.role().definition().id().equals("devourer"))
                 .findFirst().orElseThrow();
-            session.advanceRound();
+            session.beginLaterNightForTesting(0);
             var poison = ExpandedRoleTestSupport.ability(poisoner, "poisoner_poison");
             var devour = ExpandedRoleTestSupport.ability(devourer, "devourer_devour");
             var intents = Map.of(
@@ -68,7 +193,9 @@ class NightResolverTest {
                 devour.instanceId(), new net.methanium.veiled.game.ability.AbilityIntent(devourer.id(),
                     devour.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.PlayerTarget(poisoner.id())));
 
-            new NightResolver(session, new AbilityExecutor(session), session.effects()).resolve(intents);
+            intents.values().forEach(intent -> session.actions().select(intent.actorId(), intent.abilityInstanceId(), intent.target()));
+            session.actions().forceResolveNightDecisions();
+            new NightResolver(session, new AbilityExecutor(session), session.effects()).resolve(session.actions().lockAllAndSnapshot());
 
             assertTrue(session.statuses().find(devourer, net.methanium.veiled.game.core.CoreStatuses.POISONED,
                 poisoner.id()).isPresent());

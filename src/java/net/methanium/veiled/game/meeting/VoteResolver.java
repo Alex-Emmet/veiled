@@ -1,49 +1,65 @@
 package net.methanium.veiled.game.meeting;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
 
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.core.CoreStatuses;
 
 public final class VoteResolver {
     public VoteProgress resolveProgress(GameSession session, VoteSession vote) {
+        return evaluate(session, vote).progress();
+    }
+
+    public VoteEvaluation evaluate(GameSession session, VoteSession vote) {
         Map<UUID, LockedVote> locked = vote.lockedVotes();
         VoteEvaluationContext context = new VoteEvaluationContext(session, vote.nominee(), locked);
         Map<UUID, EffectiveVoteState> effective = new LinkedHashMap<>();
-        for (LockedVote lockedVote : locked.values()) {
+        var counted = new ArrayList<CountedVote>();
+        for (LockedVote lockedVote : locked.values().stream().sorted(Comparator.comparingLong(LockedVote::sequence)).toList()) {
             EffectiveVoteState state = lockedVote.baseYes()
                 ? EffectiveVoteState.YES : EffectiveVoteState.NO;
+            var changes = new ArrayList<VoteStateChange>();
+            var consumptions = new ArrayList<FirstYesVoteRule>();
             for (VoteModifierSnapshot modifier : lockedVote.modifierSnapshots()) {
                 if (modifier instanceof FirstYesVoteRule) continue;
-                state = modifier.modify(state, context);
+                EffectiveVoteState next = modifier.modify(state, context);
+                if (next != state) changes.add(new VoteStateChange(state, next, modifier.explainChange(state, next, context)));
+                state = next;
             }
-            if (session.participation().devoured(session.player(lockedVote.voter()))) state = EffectiveVoteState.NO;
+            var devoured = session.statuses().find(session.player(lockedVote.voter()), CoreStatuses.DEVOURED);
+            if (devoured.isPresent() && state != EffectiveVoteState.NO) {
+                var source = devoured.orElseThrow().source();
+                changes.add(new VoteStateChange(state, EffectiveVoteState.NO,
+                    new VoteChangeCause("devoured", source.actor(), null, source.abilityId())));
+                state = EffectiveVoteState.NO;
+            }
             if (state == EffectiveVoteState.YES) {
                 for (FirstYesVoteRule rule : firstYesRules(lockedVote)) {
                     if (session.voteEffects().consumed(rule)) continue;
+                    changes.add(new VoteStateChange(state, EffectiveVoteState.NO,
+                        new VoteChangeCause("first_yes_cancelled", rule.source(), null, rule.abilityId())));
                     state = EffectiveVoteState.NO;
+                    consumptions.add(rule);
                     break;
                 }
             }
             effective.put(lockedVote.voter(), state);
+            counted.add(new CountedVote(lockedVote.voter(), lockedVote.intent(), state, lockedVote.baseCause(), changes, consumptions));
         }
         int yesCount = (int) effective.values().stream()
             .filter(value -> value == EffectiveVoteState.YES).count();
         int livingCount = VoteThresholds.livingPlayers(session);
         int requiredCount = VoteThresholds.requiredYes(livingCount);
-        return new VoteProgress(effective, yesCount, livingCount, requiredCount, yesCount >= requiredCount);
+        return new VoteEvaluation(new VoteProgress(effective, yesCount, livingCount, requiredCount, yesCount >= requiredCount), counted);
     }
 
     public java.util.List<FirstYesVoteRule> consumedBy(GameSession session, VoteSession vote, LockedVote locked) {
-        var context = new VoteEvaluationContext(session, vote.nominee(), vote.lockedVotes());
-        var state = locked.baseYes() ? EffectiveVoteState.YES : EffectiveVoteState.NO;
-        for (var modifier : locked.modifierSnapshots()) {
-            if (!(modifier instanceof FirstYesVoteRule)) state = modifier.modify(state, context);
-        }
-        if (session.participation().devoured(session.player(locked.voter())) || state != EffectiveVoteState.YES)
-            return java.util.List.of();
-        return firstYesRules(locked).stream().filter(rule -> !session.voteEffects().consumed(rule)).limit(1).toList();
+        return evaluate(session, vote).votes().stream().filter(row -> row.voter().equals(locked.voter()))
+            .findFirst().map(CountedVote::pendingConsumptions).orElse(java.util.List.of());
     }
 
     private java.util.List<FirstYesVoteRule> firstYesRules(LockedVote vote) {

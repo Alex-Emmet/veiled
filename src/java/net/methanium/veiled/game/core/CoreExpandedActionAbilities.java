@@ -78,7 +78,7 @@ final class CoreExpandedActionAbilities {
             });
         AbilityBuilders.eventTrigger("farmer_succession", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
-                && death.player().equals(owner.id()) && death.phase() == MatchPhase.NIGHT_RESOLUTION,
+                && death.player().equals(owner.id()) && death.death().logicalPhase() == MatchPhase.NIGHT_RESOLUTION,
             OwnerLifePolicy.ON_DEATH_ONLY, 1, UseResetPolicy.NEVER, (context, intent, out) -> {
                 var candidates = context.session().playersBySeat().stream().filter(GamePlayer::alive)
                     .filter(player -> !player.id().equals(intent.actorId()) && player.effectiveTeam() == Team.GOOD).toList();
@@ -90,12 +90,15 @@ final class CoreExpandedActionAbilities {
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(TargetLifeRequirement.LIVING, false),
             ActionPolicy.triggered(ResolutionStep.DEATH_EFFECTS, OwnerLifePolicy.ON_DEATH_ONLY)
                 .withTargetValidation(TargetValidationPolicy.SELECTION_ONLY),
-            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE, DysfunctionPolicy.NO_EFFECT,
+            TriggerInteraction.DEFERRED, PromptVisibility.PRIVATE, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+            PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP, DysfunctionPolicy.NO_EFFECT,
             (context, intent, out) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 boolean evil = context.registration().resolve(target).team() == Team.BAD;
-                out.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.KLUTZ_CHOSE_EVIL, evil));
+                if (evil) out.causalFact(new net.methanium.veiled.game.win.WinClaim(Team.BAD,
+                    net.methanium.veiled.game.win.WinPriority.ROLE_OVERRIDE, "klutz_chose_evil",
+                    "win.veiled.klutz.chose_evil", intent.actorId(), "klutz",
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(intent.actorId()))));
                 return true;
             });
         mastermind();

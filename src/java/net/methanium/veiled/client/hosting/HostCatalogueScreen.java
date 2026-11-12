@@ -15,7 +15,7 @@ import net.minecraft.network.chat.Component;
 
 public final class HostCatalogueScreen extends Screen {
     private enum Installation { REMOTE, INSTALLED_UNVERIFIED, INSTALLED_VALID, INSTALLED_DAMAGED }
-    private record Catalogue(List<MapFamily> families,List<MapRelease> local,Map<String,Installation> installed,String warning) {}
+    private record Catalogue(List<MapFamily> families,List<MapRelease> local,Map<String,Installation> installed,String warning,Throwable remoteFailure) {}
     private final MapCatalogueModel catalogueModel=new MapCatalogueModel();
     private final Screen parent;
     private final boolean roomSelection;
@@ -168,6 +168,7 @@ public final class HostCatalogueScreen extends Screen {
             }
             List<MapFamily> families=List.of();
             String warning="hosting.veiled.choose_map";
+            Throwable remoteFailure=null;
             if (PrivateHosting.configuration().catalogueBaseUri()!=null) {
                 try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
                     resources.own(catalogue);
@@ -181,13 +182,17 @@ public final class HostCatalogueScreen extends Screen {
                         if(!conflict)accepted.add(family);
                     }
                     families=List.copyOf(accepted);
-                } catch (Exception failure) { warning="hosting.veiled.catalogue_offline"; }
+                } catch (Exception failure) { warning="hosting.veiled.catalogue_offline"; remoteFailure=failure; }
             }
-            return new Catalogue(families,local,Map.copyOf(pinned),warning);
-        }).whenComplete((catalogue,failure) -> minecraft.execute(() -> {
+            return new Catalogue(families,local,Map.copyOf(pinned),warning,remoteFailure);
+        }).whenComplete((catalogue,failure) -> {
+            var cause=net.methanium.veiled.client.diagnostics.WorkOutcome.unwrap(failure);
+            if(cause==null && catalogue!=null)cause=catalogue.remoteFailure();
+            net.methanium.veiled.client.diagnostics.ClientDiagnostics.completeWork(net.methanium.veiled.debug.client.DiagnosticStage.MAP_CATALOGUE_LOOKUP,work,
+                catalogue==null?0:catalogue.families().size(),net.methanium.veiled.client.diagnostics.WorkOutcome.of(cause),
+                net.methanium.veiled.debug.client.DiagnosticFailurePoint.MAP_CATALOGUE_LOOKUP,cause);
+            minecraft.execute(() -> {
             if (request!=generation || cancelled.get()) return;
-            net.methanium.veiled.client.diagnostics.ClientDiagnostics.finishWork(net.methanium.veiled.debug.client.DiagnosticStage.MAP_CATALOGUE_LOOKUP,work,
-                catalogue==null?0:catalogue.families().size());
             if (failure!=null) status="hosting.veiled.install_failed";
             else {
                 catalogueModel.update(catalogue.families(),catalogue.local());
@@ -204,7 +209,8 @@ public final class HostCatalogueScreen extends Screen {
                 releases=catalogueModel.rows(); installed=catalogue.installed(); status=releases.isEmpty()?"hosting.veiled.no_maps":catalogue.warning();
             }
             if(minecraft.gui.screen()==this)rebuildWidgets();
-        }));
+            });
+        });
     }
     private void start() {
         if (roomSelection) { selectInRoom(); return; }

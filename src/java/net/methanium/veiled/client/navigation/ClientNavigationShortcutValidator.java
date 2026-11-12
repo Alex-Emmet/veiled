@@ -29,8 +29,9 @@ final class ClientNavigationShortcutValidator {
         int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / .25));
         for (int i = 0; i <= steps; i++) {
             Vec3 feet = from.lerp(to, i / (double) steps);
-            if (!level.isOutsideBuildHeight(BlockPos.containing(feet.x, feet.y, feet.z))
-                    && !level.getWorldBorder().isWithinBounds(BlockPos.containing(feet.x, feet.y, feet.z))
+            var position = BlockPos.containing(feet.x, feet.y, feet.z);
+            if (!level.isOutsideBuildHeight(position)
+                    && level.getWorldBorder().isWithinBounds(position)
                     && bodyClear(feet) && supported(feet)) continue;
             return false;
         }

@@ -18,6 +18,9 @@ final class CoreProposedRegistrationAbilities {
                     && context.session().possibleRoleIds().contains(selected.roleId())
                     && context.session().content().role(selected.roleId()).team() == Team.GOOD,
             new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
+            context -> new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false).withAllowedRoles(
+                context.session().possibleRoleIds().stream().filter(id -> context.session().content().role(id).team() == Team.GOOD)
+                    .collect(java.util.stream.Collectors.toSet())),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, out) -> {
                 var choice = (AbilityTarget.PlayerRoleGuessTarget) intent.target();

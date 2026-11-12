@@ -1,0 +1,24 @@
+package net.methanium.veiled.network.recap;
+
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.server.ServerRuntime;
+
+public final class RecapNetworking {
+    private RecapNetworking() {}
+    public static void registerTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(RecapAvailablePayload.TYPE, RecapAvailablePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RecapManifestPayload.TYPE, RecapManifestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RecapFragmentPayload.TYPE, RecapFragmentPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RecapUnavailablePayload.TYPE, RecapUnavailablePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RequestRecapPayload.TYPE, RequestRecapPayload.CODEC);
+    }
+    public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(RequestRecapPayload.TYPE, (payload, context) ->
+            context.server().execute(() -> {
+                var manager = ServerRuntime.find(context.server());
+                if (manager != null && context.server().getPlayerList().getPlayer(context.player().getUUID()) == context.player())
+                    manager.recaps().request(context.player(), payload);
+            }));
+    }
+}

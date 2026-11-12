@@ -13,6 +13,13 @@ public final class ServerRuntime {
     private static final Map<MinecraftServer, GameManager> MANAGERS =
         java.util.Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, Long> tickStarted = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, ServerDiagnostics> DIAGNOSTICS = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+    static ServerDiagnostics diagnostics(MinecraftServer server) { return DIAGNOSTICS.get(server); }
+    public static void recordFailure(MinecraftServer server, net.methanium.veiled.debug.performance.PerformanceStage stage,
+            Throwable failure, java.util.UUID match) {
+        var diagnostics = DIAGNOSTICS.get(server);
+        if (diagnostics != null) diagnostics.failure(stage, failure, match);
+    }
 
     private ServerRuntime() {}
 
@@ -29,9 +36,11 @@ public final class ServerRuntime {
         });
         ServerTickEvents.START_SERVER_TICK.register(server -> {
             tickStarted.put(server, System.nanoTime());
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.started();
             GameManager manager = MANAGERS.get(server);
             if (manager != null) {
-                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                try (var ignored = diagnostics == null ? null : diagnostics.enter(
                         net.methanium.veiled.debug.performance.PerformanceStage.SERVER_QUEUED_TASKS)) {
                     manager.runNextTickTasks();
                 }
@@ -53,6 +62,10 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            var diagnostics = new ServerDiagnostics(server);
+            DIAGNOSTICS.put(server, diagnostics);
+            net.methanium.veiled.telemetry.TelemetryHub.registerThread(Thread.currentThread(), "server");
+            telemetryEvent("server.started");
             try {
                 var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
                 if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
@@ -61,7 +74,9 @@ public final class ServerRuntime {
                 manager.startPublicLobby();
                 manager.waitingVoice.refresh();
                 manager.bindWaitingVoice(net.methanium.veiled.voice.WaitingVoiceBindings.take(server));
+                diagnostics.running();
             } catch (RuntimeException failure) {
+                diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MATCH_STARTUP, failure);
                 if (net.methanium.veiled.server.hosting.HostedServerContexts.get(server)==null) throw failure;
                 net.methanium.veiled.server.hosting.HostedServerContexts.failed(server,failure);
                 net.methanium.veiled.server.hosting.HostedAdmissions.locked(server,true);
@@ -69,18 +84,29 @@ public final class ServerRuntime {
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
-            var manager = MANAGERS.get(server);
+            try {
+                net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
+                var manager = MANAGERS.get(server);
 
-            if (manager != null) {
-                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                        net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
-                    manager.tick();
+                if (manager != null) {
+                    try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                            net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
+                        manager.tick();
+                    }
                 }
+            } finally {
+                var started = tickStarted.remove(server);
+                if (started != null) {
+                    try {
+                        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+                            net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TICK, System.nanoTime() - started);
+                    } catch (RuntimeException | LinkageError ignored) {
+                        // Timing must not replace an application failure.
+                    }
+                }
+                var diagnostics = DIAGNOSTICS.get(server);
+                if (diagnostics != null) diagnostics.completed();
             }
-            var started = tickStarted.remove(server);
-            if (started != null) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
-                net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TICK, System.nanoTime() - started);
         });
 
         ServerPlayConnectionEvents.JOIN.register(
@@ -104,6 +130,9 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            var diagnostics = DIAGNOSTICS.remove(server);
+            if (diagnostics != null) diagnostics.close();
+            try {
             net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
             net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
             net.methanium.veiled.voice.WaitingVoiceBindings.stopped(server);
@@ -119,9 +148,15 @@ public final class ServerRuntime {
                     "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());
                 net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
             }
+            } finally {
+                telemetryEvent("server.stopped");
+                net.methanium.veiled.telemetry.TelemetryHub.unregisterThread(Thread.currentThread());
+            }
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.stopping();
             var hosted=net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
             if (hosted!=null) net.methanium.veiled.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
             net.methanium.veiled.server.hosting.HostedAdmissions.stop(server);
@@ -130,10 +165,18 @@ public final class ServerRuntime {
             try {
                 manager.shutdown();
             } catch (RuntimeException failure) {
+                if (diagnostics != null) diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.STORAGE_CLOSE, failure);
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Veiled cleanup failed while the server was stopping", failure);
             }
         });
+    }
+
+    private static void telemetryEvent(String category) {
+        try {
+            var runtime = net.methanium.veiled.telemetry.TelemetryHub.runtime();
+            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryIncident.info(category, Map.of("runtime", "server")));
+        } catch (RuntimeException | LinkageError ignored) { }
     }
 
     public static GameManager get(MinecraftServer server) {

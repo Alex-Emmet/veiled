@@ -8,7 +8,8 @@ import net.methanium.veiled.voice.hosting.*;
 
 public final class RelayClientVoiceSocket implements ClientVoicechatSocket,AutoCloseable {
     private final VoiceDatagrams transport;
-    private final VoicePacketInbox inbox=new VoicePacketInbox();
+    private final VoicePacketInbox inbox=new VoicePacketInbox(
+        net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.VOICE_INBOX).observer());
     private final AtomicReference<SocketAddress> source=new AtomicReference<>();
     private final AtomicBoolean opened=new AtomicBoolean(),closed=new AtomicBoolean();
     public RelayClientVoiceSocket(VoiceDatagrams transport) { this.transport=transport; }

@@ -21,7 +21,6 @@ final class UpcomingMatchCartography {
     private MapDefinition selected;
     private byte[] bytes;
     private String hash = "";
-    private int rotation;
     private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
     private static final class Delivery {
         final ServerPlayer player;
@@ -55,16 +54,16 @@ final class UpcomingMatchCartography {
             }
         }
         deliveries.keySet().retainAll(online);
-        var active = List.copyOf(deliveries.values());
-        if (bytes == null || active.isEmpty()) return;
-        int budget = 16, first = Math.floorMod(rotation++, active.size());
-        for (int round = 0; round < 4 && budget > 0; round++) for (int i = 0; i < active.size() && budget > 0; i++) {
-            var delivery = active.get((first + i) % active.size());
+        if (bytes == null) return;
+        for (var delivery : deliveries.values()) {
             if (delivery.next < 0 || delivery.next * CartographyLimits.FRAGMENT_BYTES >= bytes.length) continue;
-            int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
-            ServerPlayNetworking.send(delivery.player, new CartographyFragmentPayload(PREVIEW, hash, delivery.next++,
-                Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
-            budget--;
+            manager.assetSendScheduler().offer(delivery, delivery.player, () -> CartographyLimits.FRAGMENT_BYTES + 512, () -> {
+                if (deliveries.get(delivery.player.getUUID()) != delivery || bytes == null) return false;
+                int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
+                ServerPlayNetworking.send(delivery.player, new CartographyFragmentPayload(PREVIEW, hash, delivery.next,
+                    Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
+                return ++delivery.next * CartographyLimits.FRAGMENT_BYTES < bytes.length;
+            });
         }
     }
 

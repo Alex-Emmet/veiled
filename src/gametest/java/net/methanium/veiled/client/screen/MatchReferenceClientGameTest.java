@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.ClientBookReferenceState;
 import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.ClientVictoryOpening;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.payload.documents.BookReferencePayload;
 import net.methanium.veiled.network.view.*;
@@ -38,8 +37,9 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 var book = new BookAndLetterScreen(client.player);
                 client.gui.setScreen(book);
                 var roster = models(book).stream().filter(model -> model.kind() == LetterKind.RULES).findFirst().orElseThrow();
-                if (roster.paragraphs().stream().flatMap(paragraph -> paragraph.spans().stream())
-                        .noneMatch(span -> span.text().getString().contains(effectiveTiming)))
+                var rulesText = roster.paragraphs().stream().flatMap(paragraph -> paragraph.spans().stream())
+                    .map(span -> span.text().getString()).collect(java.util.stream.Collectors.joining("\n"));
+                if (!rulesText.contains("120s") || rulesText.contains("2400 ticks"))
                     throw new AssertionError("Rules letter omitted the effective match settings");
                 if (ClientBookReferenceState.viewForMatch(UUID.randomUUID()) != null)
                     throw new AssertionError("Reference accepted an unrelated match ID");
@@ -50,12 +50,159 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 ReferenceProtocolFixture.receive(BookReferencePayload.WAITING, returned, null, matchId);
                 if (ClientBookReferenceState.viewForMatch(matchId) != active)
                     throw new AssertionError("Returning to waiting discarded the historical reference");
-                ClientVictoryOpening.request(matchId, client);
-                if (!(client.gui.screen() instanceof BookAndLetterScreen victory)) throw new AssertionError("Victory book did not open");
-                if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES, LetterKind.SUMMARY)))
-                    throw new AssertionError("Victory book lost the summary or retained private live-match letters");
+                net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(matchId);
+                var victory = new BookAndLetterScreen(client.player);
+                client.gui.setScreen(victory);
+                if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES)))
+                    throw new AssertionError("Victory book retained a duplicate summary or private live-match letters");
+                var key = new net.methanium.veiled.recap.model.RecapKey(net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), matchId);
+                net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
+                    key, 999, 1, 1, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,
+                    net.methanium.veiled.recap.model.PersonalResult.WIN, net.methanium.veiled.game.role.Team.GOOD, false, true));
+                if (client.gui.screen() instanceof MatchRecapScreen)
+                    throw new AssertionError("A header opened the recap before return");
+                victory = new BookAndLetterScreen(client.player);
+                client.gui.setScreen(victory);
+                var envelope = models(victory).stream().filter(model -> model.kind() == LetterKind.LAST_MATCH).findFirst().orElseThrow();
+                if (!key.equals(envelope.recapKey())) throw new AssertionError("Last match envelope lost its recap identity");
                 client.gui.setScreen(null);
+                net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
             });
+            verifyTransferredRecap(context, world);
+        }
+    }
+
+    private static void verifyTransferredRecap(ClientGameTestContext context,
+            net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext world) {
+        var settings = context.computeOnClient(current -> net.methanium.veiled.client.recap.ClientMatchRecapStore.settings());
+        String inventoryBinding = context.computeOnClient(current -> current.options.keyInventory.saveString());
+        UUID match = UUID.randomUUID();
+        var key = new net.methanium.veiled.recap.model.RecapKey(context.computeOnClient(current -> net.methanium.veiled.client.ClientRoomState.view().roomEpoch()), match);
+        try {
+          var data = context.computeOnClient(client -> {
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.settings(new net.methanium.veiled.client.recap.RecapPresentationSettings(
+                 java.time.Duration.ofSeconds(30), java.time.Duration.ofSeconds(30), true));
+            var player = new net.methanium.veiled.recap.model.RecapPlayer(client.player.getUUID(), "[[role:saint|Saint]]", 0,
+                "chef", "chef", net.methanium.veiled.game.role.Team.GOOD, true, net.methanium.veiled.recap.model.PersonalResult.WIN);
+            return new net.methanium.veiled.recap.model.MatchRecap(match, 1,
+                new net.methanium.veiled.recap.model.RecapBounds(1, 1), net.methanium.veiled.game.role.Team.GOOD, false, List.of(player),
+                new net.methanium.veiled.recap.model.VictoryStory(net.methanium.veiled.recap.model.RecapMessage.of(
+                    "result.veiled.ending.standard_good_no_instigator.title"), List.of(), List.of("standard_good_no_instigator")), List.of(
+                    new net.methanium.veiled.recap.model.RecapRow(1, new net.methanium.veiled.recap.model.RecapSectionId(0,
+                        net.methanium.veiled.recap.model.RecapSectionKind.STARTING, 1),
+                        net.methanium.veiled.recap.model.RecapMessage.of("result.veiled.history.start.actual",
+                            new net.methanium.veiled.recap.model.RecapMessage.Player(player.id()), new net.methanium.veiled.recap.model.RecapMessage.Role("chef")),
+                         List.of(), java.util.Optional.empty(), List.of(1L))),
+                  List.of(new net.methanium.veiled.recap.model.RecapRole("chef", "role.veiled.chef.name", "timing.veiled.starting",
+                     "role.veiled.chef.ability", "", net.methanium.veiled.game.role.Team.GOOD,
+                      net.methanium.veiled.game.role.RoleArchetype.VILLAGER, "VILLAGER")), java.util.Map.of("chance.mayor_redirect", "1/7"));
+          });
+          world.getServer().runOnServer(server -> {
+              try {
+                  var delivery = net.methanium.veiled.server.ServerRuntime.get(server).recaps();
+                  var field = delivery.getClass().getDeclaredField("archive");
+                  field.setAccessible(true);
+                  ((net.methanium.veiled.server.recap.MatchRecapArchive) field.get(delivery))
+                      .capture(key, data, java.util.Set.of(data.players().getFirst().id()));
+              } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+          });
+          context.runOnClient(client -> {
+            byte[] bytes = net.methanium.veiled.network.recap.RecapCodec.encode(data);
+            String hash;
+            try { hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
+            catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(match);
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
+                key, net.methanium.veiled.network.recap.RecapProtocol.SCHEMA_VERSION, 1, 2, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,
+                data.players().getFirst().result(), data.winningTeam(), false, true));
+            var request = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key).requestId();
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.manifest(new net.methanium.veiled.network.recap.RecapManifestPayload(key, 1, request, hash, 1, bytes.length));
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.fragment(new net.methanium.veiled.network.recap.RecapFragmentPayload(key, 1, request, hash, 0, bytes));
+          });
+          context.waitFor(current -> {
+              var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+              if (entry.failed()) throw new AssertionError("Recap transfer failed: " + entry.failureReason);
+              return entry.recap != null;
+          });
+          context.runOnClient(client -> {
+            if (client.gui.screen() instanceof MatchRecapScreen) throw new AssertionError("Decoded recap opened before WAITING");
+            client.gui.setScreen(new BookAndLetterScreen(client.player));
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.lifecycleAccepted(new net.methanium.veiled.network.payload.match.MatchLifecyclePayload(
+                match, 100, net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING));
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            if (!(client.gui.screen() instanceof MatchRecapScreen screen))
+                throw new AssertionError("Transferred recap did not become the active automatic result");
+            var renderer = new RecapTextRenderer(entry.recap);
+            var literalName = renderer.message(net.methanium.veiled.recap.model.RecapMessage.of("result.veiled.value.player",
+                new net.methanium.veiled.recap.model.RecapMessage.Player(client.player.getUUID())));
+            if (!literalName.getString().equals("[[role:saint|Saint]]")) throw new AssertionError("Player name was parsed as markup");
+            literalName.getVisualOrderText().accept((index, style, codePoint) -> {
+                if (style.getInsertion() != null) throw new AssertionError("Player name acquired a reference link");
+                return true;
+            });
+            var wrappedReference = renderer.reference(new RecapLink.Role("chef"), "Historical role reference across wrapped lines");
+            var wrapped = client.font.split(wrappedReference, 45);
+            if (wrapped.size() < 2) throw new AssertionError("Reference fixture did not wrap");
+            var hitLayout = new RecapLinkLayout();
+            var clip = new net.methanium.veiled.client.recap.RecapTooltipViewport.Rect(10, 20, 45, client.font.lineHeight);
+            hitLayout.line(client.font, wrapped.get(1), 10, 20, clip, renderer);
+            if (!(hitLayout.at(10, 20) instanceof RecapLink.Role) || hitLayout.at(9, 20) != null
+                    || hitLayout.at(10, 20 + client.font.lineHeight) != null)
+                throw new AssertionError("Scrolled wrapped reference hit regions escaped the visible glyph clip");
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.unavailable(new net.methanium.veiled.network.recap.RecapUnavailablePayload(
+                key, 1, UUID.randomUUID(), net.methanium.veiled.network.recap.RecapUnavailableReason.EXPIRED));
+            if (entry.recap == null || entry.failed()) throw new AssertionError("Stale failure replaced verified content");
+            if (renderer.references().role("saint").isPresent()) throw new AssertionError("Historical reference read a live role catalog");
+            if (!renderer.markup("[[chance:mayor_redirect|May]]").getString().contains("1/7")) throw new AssertionError("Historical chance used build constants");
+            var evil = renderer.reference(new RecapLink.Team(net.methanium.veiled.game.role.Team.BAD), null);
+            if (!(renderer.resolve(evil.getStyle().getInsertion()) instanceof RecapLink.Team)) throw new AssertionError("Evil team reference lost its typed link");
+            var child = new RecapReferenceScreen(screen, new RecapLink.Role("chef"));
+            RoomNavigation.openChild(child);
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
+            if (client.gui.screen() != child || entry.automaticPresentation.state() != net.methanium.veiled.client.recap.RecapPresentationLease.State.SUSPENDED)
+                throw new AssertionError("Reference child did not suspend its recap lease");
+            var escape = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0);
+            if (!RoomInputRouter.consume(child, escape) || !RoomInputRouter.consume(screen, escape))
+                throw new AssertionError("Held reference Back input was not consumed");
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
+            if (client.gui.screen() != screen || !net.methanium.veiled.client.recap.ClientMatchRecapStore.locked(key))
+                throw new AssertionError("Returning from reference released the first display gate");
+            client.options.keyInventory.setKey(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.p"));
+            var close = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_P, 0, 0);
+            screen.handleCloseKey(close);
+            if (client.gui.screen() != screen) throw new AssertionError("Automatic Summary ignored its display gate");
+            var gate = entry.gate();
+            screen.resize(screen.width, screen.height);
+            if (entry.gate() != gate) throw new AssertionError("Resize replaced the recap visit gate");
+            entry.page = net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY;
+            entry.historyScroll = 12;
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.open(key);
+            if (!entry.gate().locked(entry.page) || entry.page != net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY || entry.historyScroll != 12)
+                throw new AssertionError("Last match bypassed the unacknowledged History gate");
+            ((MatchRecapScreen) client.gui.screen()).handleCloseKey(close);
+            if (client.gui.screen() != screen) throw new AssertionError("Envelope released a mandatory gate");
+            long now = System.nanoTime();
+            entry.automaticPresentation.observe(now, entry.page, true);
+            entry.automaticPresentation.observe(now + 31_000_000_000L, entry.page, true);
+            screen.handleCloseKey(close);
+            if (client.gui.screen() instanceof MatchRecapScreen) throw new AssertionError("Remapped inventory binding did not return to letters");
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.open(key);
+            if (net.methanium.veiled.client.recap.ClientMatchRecapStore.locked(key)) throw new AssertionError("Acknowledged archive visit replayed its gate");
+            var lease = entry.automaticPresentation;
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
+                key, 999, 2, 2, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,
+                data.players().getFirst().result(), data.winningTeam(), false, false));
+            if (entry.automaticPresentation != lease || lease.pending() || entry.page != net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY)
+                throw new AssertionError("Higher revision reset acknowledgement or the selected page");
+          });
+        } finally {
+          context.runOnClient(client -> {
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.settings(settings);
+            client.options.keyInventory.setKey(com.mojang.blaze3d.platform.InputConstants.getKey(inventoryBinding));
+            net.minecraft.client.KeyMapping.resetMapping();
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.clear(); client.gui.setScreen(null);
+          });
         }
     }
 

@@ -27,7 +27,9 @@ public final class MatchNavigation {
     public void tick() {
         var players = session.players().stream().map(participant -> host.player(participant.id()))
             .filter(Objects::nonNull).filter(player -> player.level() == host.runtimeLevel()).toList();
-        delivery.tick(players, player -> projector.forPlayer(session, player.getUUID(), data.graph(), 0));
+        var access = data == null || players.isEmpty() ? new NavigationAccessSnapshot(0, false, Set.of())
+            : projector.forMembers(session, data.graph());
+        delivery.tick(players, ignored -> access);
         var contexts = ServerRuntime.get(host.runtimeLevel().getServer()).spatialContexts();
         for (var player : players) {
             var assignment = session.positionFor(player.getUUID());

@@ -27,6 +27,8 @@ public final class Veiled implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        net.methanium.veiled.telemetry.TelemetryHub.initialize();
+        try {
         net.methanium.veiled.block.VeiledBlocks.initialize();
         net.methanium.veiled.item.VeiledItems.initialize();
         net.methanium.veiled.item.VeiledMenuTypes.initialize();
@@ -46,5 +48,10 @@ public final class Veiled implements ModInitializer {
         ServerRuntime.register();
 
         LOGGER.info("Veiled initialized");
+        } catch (RuntimeException | LinkageError failure) {
+            var runtime = net.methanium.veiled.telemetry.TelemetryHub.runtime();
+            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("process.initialization_failed", java.util.Map.of("failure_type", failure.getClass().getName())));
+            throw failure;
+        }
     }
 }

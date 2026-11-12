@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const directory = process.argv[2];
+const correlation = JSON.parse(fs.readFileSync(path.join(directory, 'correlation.json'), 'utf8'));
+assert.equal(correlation.context.operation_id, '00000000-0000-0000-0000-000000000064');
+assert.equal(correlation.context.parent_operation_id, '00000000-0000-0000-0000-0000000000c8');
+assert.equal(correlation.context.connection_generation, '42');
+assert.equal(correlation.context.configuration_revision, '7');
 const escaped = JSON.parse(fs.readFileSync(path.join(directory, 'escaped.json'), 'utf8'));
 assert.equal(escaped.schema_version, 2);
 assert.equal(escaped.kind, 'MANUAL');

@@ -29,9 +29,9 @@ final class FakeMatchHost implements MatchHost {
         public boolean inside(UUID player, net.methanium.veiled.position.PositionConstraint constraint) { return false; }
         public void rememberValidPosition(UUID player) {}
         public void clearValidPosition(UUID player) {}
-        public void restoreLastValidPosition(UUID player, PositionRegion fallback) {}
-        public void pullTowardPosition(UUID player, PositionRegion fallback) {}
-        public void teleport(UUID player, PositionRegion region) {}
+        public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+        public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+        public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) {}
     };
 
     public PlayerMovementPort movement() { return movement; }

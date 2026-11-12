@@ -36,8 +36,6 @@ import net.methanium.veiled.game.role.RoleArchetype;
 import net.methanium.veiled.game.role.Team;
 
 final class CoreActionAbilities {
-    private static final AbilityAvailabilityRule MOONCHILD_PENDING = context ->
-        context.actor().role().memory().get(CoreMemoryKeys.MOONCHILD_PENDING_TARGET).isPresent();
 
     private CoreActionAbilities() {}
 
@@ -59,21 +57,6 @@ final class CoreActionAbilities {
                     } else {
                         effects.status(new StatusApplication(intent.actorId(), target, CoreStatuses.POISONED, 1));
                     }
-                }
-                return true;
-            });
-        AbilityBuilders.nightlyEvent("moonchild_resolve", EventRules.ANY,
-            ResolutionStep.PROTECTION_AND_LETHAL, OwnerLifePolicy.DEAD_ONLY, MOONCHILD_PENDING,
-            (context, intent, effects) -> {
-                var owner = context.player(intent.actorId());
-                UUID target = owner.role().memory()
-                    .get(CoreMemoryKeys.MOONCHILD_PENDING_TARGET).orElse(null);
-                if (target == null) return false;
-                effects.roleMemory(new RoleMemoryEffect.Remove(owner.id(), CoreMemoryKeys.MOONCHILD_PENDING_TARGET));
-                var victim = context.session().findPlayer(target);
-                if (victim != null && victim.alive()) {
-                    effects.lethal(new LethalAttempt(owner.id(), target, "moonchild_resolve",
-                        AttackKind.SPECIAL, LethalPolicy.NORMAL));
                 }
                 return true;
             });
@@ -177,6 +160,7 @@ final class CoreActionAbilities {
         AbilityBuilders.requiredNightAction("butler_pick_master", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL,
             (context, intent, effects) -> {
+                effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER_DAY, context.session().round() + 1));
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.BUTLER_MASTER,
                     ((AbilityTarget.PlayerTarget) intent.target()).playerId()));
                 return true;
@@ -301,20 +285,10 @@ final class CoreActionAbilities {
             ActionPolicy.information().withTargetValidation(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
             DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                String actual = context.registration().resolve(target).roleId();
-                List<String> good = context.session().possibleRoleIds().stream().sorted()
-                    .map(context.session().content()::role)
-                    .filter(role -> role.team() == Team.GOOD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
-                List<String> bad = context.session().possibleRoleIds().stream().sorted()
-                    .map(context.session().content()::role)
-                    .filter(role -> role.team() == Team.BAD).map(role -> role.id()).filter(role -> !role.equals(actual)).toList();
-                List<String> pair = new ArrayList<>();
-                if (context.registration().resolve(target).team() == Team.GOOD) {
-                    pair.add(actual); pair.add(bad.isEmpty() ? actual : context.session().random().choose(bad));
-                } else {
-                    pair.add(good.isEmpty() ? actual : context.session().random().choose(good)); pair.add(actual);
-                }
-                observe(effects, intent.actorId(), target, ObservationType.CUSTOM, InformationValue.roles(pair),
+                var registration = context.registration().resolve(target);
+                var pairs = net.methanium.veiled.game.information.CandidateRoles.dreamerPairs(
+                    context.session(), registration.roleId(), registration.team());
+                observe(effects, intent.actorId(), target, ObservationType.CUSTOM, context.session().random().choose(pairs),
                     InformationRecipientPolicy.ALIVE_ONLY,
                     net.methanium.veiled.game.information.PublicInformationDomains.dreamerPair(intent.actorId(), target));
                 return true;

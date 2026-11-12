@@ -50,7 +50,9 @@ final class ObserverCoordinator {
                 MinecraftPlayerAdapter.teleport(player, destination, spawn);
                 if (player.level() != destination) throw new IllegalStateException("Observer teleport failed");
             }
-            manager.observers().register(new ObserverEntry(id, active.session().matchId(), mode));
+            manager.observers().register(new ObserverEntry(id, active.session().matchId(), mode),
+                active.session().outcome() == null && active.session().sealedRecap() == null
+                    && active.session().phase() != net.methanium.veiled.game.MatchPhase.GAME_END);
             manager.roomPresence.observerActivated(player);
             endedViews.remove(id);
             if (active.session().host() instanceof MinecraftMatchHost host)

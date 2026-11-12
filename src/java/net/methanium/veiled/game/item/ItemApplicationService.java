@@ -424,6 +424,16 @@ public final class ItemApplicationService {
         return photography.finishExposure(actor, exposureId, image, tick);
     }
 
+    public net.methanium.veiled.game.photography.UploadPreparation prepareUpload(UUID actor, UUID exposureId, long tick) {
+        if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
+        return photography.prepareUpload(actor, exposureId, tick);
+    }
+
+    public UUID commitStoredExposure(UUID actor, UUID exposureId, long tick) {
+        if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
+        return photography.commitStoredExposure(actor, exposureId, tick);
+    }
+
     public void cancelExposure(UUID actor, UUID exposureId) {
         if (photography != null) photography.cancelExposure(actor, exposureId);
     }

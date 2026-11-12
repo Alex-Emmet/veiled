@@ -73,7 +73,7 @@ public final class CoreProposedRoleAbilities {
             ResolutionStep.CONTROL, (context, intent, out) -> {
                 var target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 out.causalFact(new net.methanium.veiled.game.meeting.FirstYesVoteRule(intent.actorId(), target,
-                    "ballot_thief:" + intent.actorId() + ":" + context.session().round(), "ballot_thief_choose",
+                    "ballot_thief:" + context.executionId(), "ballot_thief_choose",
                     context.session().round() + 1, 20));
                 return true;
             });

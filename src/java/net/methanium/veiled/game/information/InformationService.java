@@ -12,7 +12,6 @@ public final class InformationService {
             java.util.List<java.util.Set<String>> candidates) {}
     private final java.util.Map<PublicWorldKey, Boolean> publicWorlds = new java.util.HashMap<>();
     private final java.util.Set<java.util.UUID> deliveredCommitments = new java.util.HashSet<>();
-    private final java.util.Map<Observation, Integer> generatedRounds = new java.util.IdentityHashMap<>();
     public InformationService(GameSession session) {
         this.session = session;
         this.planner = new net.methanium.veiled.game.role.RosterPlanner(session.content());
@@ -37,6 +36,12 @@ public final class InformationService {
 
     public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
             InformationProvenance provenance, int sourceRound) {
+        resolve(request, delivery, sourceAbilityId, provenance, sourceRound, null);
+    }
+
+    public void resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
+            InformationProvenance provenance, int sourceRound,
+            net.methanium.veiled.game.history.ActionExecutionId executionId) {
         if (sourceAbilityId == null || sourceAbilityId.isBlank()) throw new IllegalArgumentException("Observation requires a source ability");
         if (request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()) {
             provenance = new InformationProvenance(provenance.registrations(),
@@ -54,7 +59,10 @@ public final class InformationService {
         Observation observation = new Observation(
             request.type(), request.observer(), request.subject(), truth, delivered,
             request.recipientPolicy(), sourceRound, session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
-        generatedRounds.put(observation, session.round());
+        observation = observation.withCorrelation(executionId, 0);
+        long generationId = session.ledger().recordFact(session.factContext(),
+            new net.methanium.veiled.game.history.ObservationGeneratedRecord(executionId, observation)).id();
+        observation = observation.withCorrelation(executionId, generationId);
         session.audit("observation", "observer=" + request.observer()
             + ",mechanical=" + truth
             + ",delivered=" + observation.deliveredValue()
@@ -70,9 +78,8 @@ public final class InformationService {
 
     public void deliverStored(Observation observation) {
         deliverCopy(observation);
-        Integer generated = generatedRounds.remove(observation);
         if (canReceive(session.player(observation.observer()), observation.recipientPolicy()))
-            session.selectedRoles().copyObservation(observation, generated == null ? observation.sourceRound() : generated);
+            session.selectedRoles().copyObservation(observation);
     }
 
     public void deliverCopy(Observation observation) {
@@ -84,13 +91,13 @@ public final class InformationService {
                 observation.type(), observation.subject(), observation.deliveredValue(), source,
                 observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues()));
             session.ledger().observation(session.factContext(), observation);
+            recordDelivery(observation);
             if (session.journal() != null) session.journal().informationDelivered(observation);
         }
     }
 
     public void deliverStoredOnce(java.util.UUID commitmentId, Observation observation) {
         if (deliveredCommitments.contains(commitmentId)) return;
-        Integer generated = generatedRounds.remove(observation);
         GamePlayer recipient = session.player(observation.observer());
         if (canReceive(recipient, observation.recipientPolicy())) {
             String source = observation.sourceAbilityId();
@@ -99,10 +106,16 @@ public final class InformationService {
                 observation.type(), observation.subject(), observation.deliveredValue(), source,
                 observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues()));
             session.ledger().observationOnce(commitmentId, session.factContext(), observation);
+            recordDelivery(observation);
             if (session.journal() != null) session.journal().informationDeliveredOnce(commitmentId, observation);
-            session.selectedRoles().copyObservation(observation, generated == null ? observation.sourceRound() : generated);
+            session.selectedRoles().copyObservation(observation);
         }
         deliveredCommitments.add(commitmentId);
+    }
+
+    private void recordDelivery(Observation observation) {
+        session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.ObservationDeliveryRecord(
+            observation.executionId(), observation.generationFactId(), observation, session.outcome() != null));
     }
 
     public boolean canReceive(GamePlayer player, InformationRecipientPolicy policy) {

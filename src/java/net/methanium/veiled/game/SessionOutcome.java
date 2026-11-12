@@ -14,8 +14,11 @@ final class SessionOutcome {
     private final WinConditionEvaluator winConditions;
     WinConditionEvaluator winConditions() { return winConditions; }
     private GameOutcome outcome;
-    private boolean narrativeSaved;
+    private net.methanium.veiled.game.win.WinDecision committedDecision;
+    private final net.methanium.veiled.game.win.WinTraceRecorder winTrace = new net.methanium.veiled.game.win.WinTraceRecorder();
+    private final net.methanium.veiled.game.win.ResultContextRecorder resultContext = new net.methanium.veiled.game.win.ResultContextRecorder();
     private boolean narrativeDetached;
+    private PendingNarrativeWrite preparedNarrative;
     // Keep chained deaths together, and conceal night deaths until the public reveal.
     private final java.util.Set<UUID> pendingDeathAnnouncements = new java.util.HashSet<>();
     // Private night death screens must also wait for required death choices to resolve.
@@ -52,12 +55,18 @@ final class SessionOutcome {
 
     boolean checkWinConditions() {
         if (outcome != null) return true;
+        if (session.phase() == MatchPhase.GAME_END) return false;
         if (!session.resolution().stable()) return false;
-        if (session.selectedRoles().hasPendingRetaliation()) return false;
-        var result = winConditions.evaluate();
+        if (session.choices().holdsOutcome()) return false;
+        var evaluation = winConditions.evaluateDetailed(java.util.Set.of());
+        resultContext.record(session, evaluation);
+        winTrace.recordChangedEvaluation(session, evaluation);
+        var result = evaluation.decision();
 
         if (result.isPresent()) {
-            outcome = result.get();
+            committedDecision = result.get();
+            outcome = committedDecision.outcome();
+            net.methanium.veiled.game.win.VictoryEvidenceRecorder.record(session, committedDecision);
             long evaluatedAfter = session.ledger().latestFactId();
             List<net.methanium.veiled.game.history.PlayerFinalState> finalPlayers = session.playersBySeat().stream()
                 .map(player -> {
@@ -69,12 +78,6 @@ final class SessionOutcome {
                 outcome, evaluatedAfter, finalPlayers));
             if (session.journal() != null) session.journal().gameEnded(outcome);
             session.audit("game_outcome", outcome.winningTeam() + ":" + outcome.ruleId());
-            try {
-                saveNarrative();
-            } catch (java.io.IOException | RuntimeException exception) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not write narrative dossier for match {}. Shutdown will retry.",
-                    session.matchId(), exception);
-            }
             return true;
         }
 
@@ -85,24 +88,30 @@ final class SessionOutcome {
         return outcome;
     }
 
+    net.methanium.veiled.game.win.WinDecision committedDecision() { return committedDecision; }
+
     boolean narrativePending() {
-        return outcome != null && !narrativeSaved && !narrativeDetached
+        return (outcome != null || session.sealedRecap() != null) && !narrativeDetached
             && session.journal() != null && session.journal().path() != null;
     }
 
     PendingNarrativeWrite detachNarrativeWrite() {
         if (!narrativePending()) return null;
-        var target = net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path());
-        String rendered = new net.methanium.veiled.journal.NarrativeDossierRenderer().render(session);
+        if (preparedNarrative == null) session.sealRecapHistory();
+        if (preparedNarrative == null) return null;
         narrativeDetached = true;
-        return new PendingNarrativeWrite(target, rendered);
+        return preparedNarrative;
     }
 
-    void saveNarrative() throws java.io.IOException {
-        if (!narrativePending()) return;
-        new PendingNarrativeWrite(net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path()),
-            new net.methanium.veiled.journal.NarrativeDossierRenderer().render(session)).save();
-        narrativeSaved = true;
+    void prepareNarrative(net.methanium.veiled.recap.model.MatchRecap recap) {
+        if (!narrativePending() || preparedNarrative != null) return;
+        try {
+            preparedNarrative = PendingNarrativeWrite.capture(session, recap);
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Could not capture final journal for match {}", session.matchId(), failure);
+            preparedNarrative = new PendingNarrativeWrite(net.methanium.veiled.journal.JournalPaths.narrativeBeside(session.journal().path()),
+                "The selective narrative could not be prepared. See the separate recap history.\n", null, java.util.Map.of(), recap);
+        }
     }
 
     void onDeathsFinalized(List<DeathRecord> deaths) {

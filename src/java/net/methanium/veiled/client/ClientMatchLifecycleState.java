@@ -14,6 +14,8 @@ public final class ClientMatchLifecycleState {
         return true;
     }
 
+    public static MatchLifecyclePayload current() { return current; }
+
     public static boolean returningToLobby() {
         return current != null && current.lifecycle() == MatchClientLifecycle.RETURNING_TO_LOBBY;
     }

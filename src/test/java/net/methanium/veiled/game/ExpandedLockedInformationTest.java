@@ -94,6 +94,10 @@ class ExpandedLockedInformationTest {
         assertEquals(1, resolve(session, 0, "chambermaid_info", pair(session, 1, 2)).effects().observations().getFirst().mechanicalValue().integerValue());
         assertEquals(0, resolve(session, 0, "chambermaid_info", pair(session, 3, 4)).effects().observations().getFirst().mechanicalValue().integerValue());
         decision(session, 2, "imp_kill", AbilityDecisionRecord.DecisionKind.SELECTED);
+        session.beginInitialNightForTesting(0);
+        session.actions().select(session.players().getFirst().id(), ability(session.players().getFirst(), "chambermaid_info").instanceId(), pair(session, 1, 2));
+        session.actions().forceResolveNightDecisions();
+        session.actions().lockAllAndSnapshot();
         session.players().getFirst().markDead();
         session.players().get(1).markDead();
         session.players().get(2).markDead();
@@ -107,6 +111,10 @@ class ExpandedLockedInformationTest {
     void nightwatchmanDeliversToRecipientAfterEitherOrBothDie() {
         for (int deaths = 0; deaths < 4; deaths++) {
             var session = session("nightwatchman", "monk", "chef", "imp", "poisoner");
+            session.beginInitialNightForTesting(0);
+            session.actions().select(session.players().getFirst().id(), ability(session.players().getFirst(), "nightwatchman_info").instanceId(), target(session, 1));
+            session.actions().forceResolveNightDecisions();
+            session.actions().lockAllAndSnapshot();
             if ((deaths & 1) != 0) session.players().getFirst().markDead();
             if ((deaths & 2) != 0) session.players().get(1).markDead();
             var result = resolve(session, 0, "nightwatchman_info", target(session, 1));

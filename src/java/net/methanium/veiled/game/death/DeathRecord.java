@@ -10,7 +10,11 @@ import net.methanium.veiled.game.history.RoleSnapshot;
 
 public record DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase phase,
         List<DeathSource> sources, RoleSnapshot victimRole, long batchId,
-        int livingBeforeBatch, int livingAfterBatch, DeathEventId eventId) {
+        int livingBeforeBatch, int livingAfterBatch, DeathEventId eventId, MatchPhase logicalPhase) {
+    public DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase phase, List<DeathSource> sources,
+            RoleSnapshot victimRole, long batchId, int livingBeforeBatch, int livingAfterBatch, DeathEventId eventId) {
+        this(victim, cause, round, phase, sources, victimRole, batchId, livingBeforeBatch, livingAfterBatch, eventId, phase);
+    }
     public DeathRecord(UUID victim, DeathCause cause, int round, MatchPhase phase, List<DeathSource> sources) {
         this(victim, cause, round, phase, sources, null, -1L, -1, -1, null);
     }

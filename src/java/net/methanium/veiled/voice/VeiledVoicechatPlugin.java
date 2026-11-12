@@ -66,10 +66,24 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             for (var snapshot : snapshots.values()) {
                 var member = snapshot.endpoint(player);
                 if (member == null) continue;
-                if (snapshot.muted().contains(member.playerId()) || member.managed() && !member.mayTransmit()) event.cancel();
+                VoiceTelemetry.Decision decision;
+                if (snapshot.muted().contains(member.playerId())) {
+                    event.cancel(); decision = VoiceTelemetry.Decision.MICROPHONE_MUTED;
+                } else if (member.managed() && !member.mayTransmit()) {
+                    event.cancel(); decision = VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING;
+                } else {
+                    var contribution = snapshot.contributions().get(member.contextId());
+                    decision = !member.managed() ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED
+                        : contribution == null ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_MISSING_CONTRIBUTION
+                        : !contribution.current(member) ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_STALE_CONTRIBUTION
+                        : contribution.acoustics().pendingSources().contains(member.playerId())
+                            ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS : VoiceTelemetry.Decision.MICROPHONE_ALLOWED;
+                }
+                VoiceTelemetry.count(decision, true);
                 return;
             }
             event.cancel();
+            VoiceTelemetry.count(VoiceTelemetry.Decision.MICROPHONE_MISSING_ENDPOINT_DENY, true);
             return;
         }
         if (sender != null) {
@@ -82,9 +96,13 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                     net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_PENDING_MICROPHONE_PACKETS, 1);
             }
         }
-        if (sender != null && (VeiledVoiceRouting.snapshot().ordinaryObservers().contains(sender.getPlayer().getUuid())
-                || VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid()))) {
+        boolean observer = sender != null && VeiledVoiceRouting.snapshot().ordinaryObservers().contains(sender.getPlayer().getUuid());
+        boolean muted = !observer && sender != null && VoiceModerationBridge.snapshot().muted(sender.getPlayer().getUuid());
+        if (observer || muted) {
             event.cancel();
+            VoiceTelemetry.count(observer ? VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING : VoiceTelemetry.Decision.MICROPHONE_MUTED, false);
+        } else {
+            VoiceTelemetry.count(VoiceTelemetry.Decision.MICROPHONE_ALLOWED, false);
         }
     }
 
@@ -128,6 +146,8 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                 if (snapshot.muted().contains(from.playerId()) || from.managed() && !from.mayTransmit()
                         || to.managed() && to.status() != SpatialVoiceSnapshot.Status.ACTIVE) {
                     event.cancel();
+                    VoiceTelemetry.count(snapshot.muted().contains(from.playerId())
+                        ? VoiceTelemetry.Decision.MUTED : VoiceTelemetry.Decision.NON_TRANSMITTING, true);
                     return;
                 }
                 if (snapshot.room().epoch() != null) {
@@ -139,24 +159,31 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                         receiverConnection.getGroup() == null ? null : receiverConnection.getGroup().getId());
                     if (decision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
                         if (decision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
+                        VoiceTelemetry.count(decision == RoomVoiceRoutingSnapshot.Decision.DENY
+                            ? VoiceTelemetry.Decision.ROOM_DENY : VoiceTelemetry.Decision.ROOM_ALLOW, true);
                         return;
                     }
                 }
                 if (!SoundPacketEvent.SOURCE_PROXIMITY.equals(event.getSource())) {
+                    boolean denied = from.managed() || to.managed() || snapshot.muted().contains(from.playerId());
                     if (from.managed() || to.managed() || snapshot.muted().contains(from.playerId())) {
                         if (SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) || SoundPacketEvent.SOURCE_SPECTATOR.equals(event.getSource()))
                             VeiledVoiceRouting.recordBypassCancellation();
                         else VeiledVoiceRouting.recordUnhandledMatchSource(event.getSource());
                         event.cancel();
                     }
+                    VoiceTelemetry.count(denied ? VoiceTelemetry.Decision.NON_PROXIMITY_DENY : VoiceTelemetry.Decision.NON_PROXIMITY_ALLOW, true);
                     return;
                 }
                 var decision = snapshot.proximity(speaker, listener);
                 VeiledVoiceRouting.recordProximity(packetKind, decision != SpatialVoiceSnapshot.Decision.DENY);
+                VoiceTelemetry.count(decision == SpatialVoiceSnapshot.Decision.DENY
+                    ? VoiceTelemetry.Decision.PROXIMITY_DENY : VoiceTelemetry.Decision.PROXIMITY_ALLOW, true);
                 if (decision == SpatialVoiceSnapshot.Decision.DENY) event.cancel();
                 return;
             }
             event.cancel();
+            VoiceTelemetry.count(VoiceTelemetry.Decision.MISSING_ENDPOINT_DENY, true);
             return;
         }
         var combined = VeiledVoiceRouting.routingSnapshot();
@@ -166,11 +193,14 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         UUID speaker = sender == null ? null : sender.getPlayer().getUuid();
         UUID listener = receiver == null ? null : receiver.getPlayer().getUuid();
 
-        if (speaker != null && VoiceModerationBridge.snapshot().muted(speaker)) { event.cancel(); return; }
+        if (speaker != null && VoiceModerationBridge.snapshot().muted(speaker)) {
+            event.cancel(); VoiceTelemetry.count(VoiceTelemetry.Decision.MUTED, false); return;
+        }
 
         // Ordinary observers never transmit, regardless of packet source.
         if (speaker != null && snapshot.ordinaryObservers().contains(speaker)) {
             event.cancel();
+            VoiceTelemetry.count(VoiceTelemetry.Decision.NON_TRANSMITTING, false);
             return;
         }
 
@@ -180,6 +210,8 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             receiver == null || receiver.getGroup() == null ? null : receiver.getGroup().getId());
         if (roomDecision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
             if (roomDecision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
+            VoiceTelemetry.count(roomDecision == RoomVoiceRoutingSnapshot.Decision.DENY
+                ? VoiceTelemetry.Decision.ROOM_DENY : VoiceTelemetry.Decision.ROOM_ALLOW, false);
             return;
         }
 
@@ -188,18 +220,25 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         // Missing attribution must not bypass match protection.
         if (speaker == null || listener == null) {
             if (speakerInMatch || listenerInMatch) event.cancel();
+            VoiceTelemetry.count(speakerInMatch || listenerInMatch ? VoiceTelemetry.Decision.MISSING_ENDPOINT_DENY
+                : VoiceTelemetry.Decision.MISSING_ENDPOINT_ALLOW, false);
             return;
         }
 
         String source = event.getSource();
         if (SoundPacketEvent.SOURCE_PROXIMITY.equals(source)) {
-            if (!speakerInMatch && !listenerInMatch) return;
+            if (!speakerInMatch && !listenerInMatch) {
+                VoiceTelemetry.count(VoiceTelemetry.Decision.PROXIMITY_ALLOW, false); return;
+            }
             boolean allowed = snapshot.canTransmit(speaker, listener);
             VeiledVoiceRouting.recordProximity(packetKind, allowed);
+            VoiceTelemetry.count(allowed ? VoiceTelemetry.Decision.PROXIMITY_ALLOW : VoiceTelemetry.Decision.PROXIMITY_DENY, false);
             if (!allowed) event.cancel();
             return;
         }
         if (SoundPacketEvent.SOURCE_GROUP.equals(source) || SoundPacketEvent.SOURCE_SPECTATOR.equals(source)) {
+            VoiceTelemetry.count(speakerInMatch || listenerInMatch ? VoiceTelemetry.Decision.NON_PROXIMITY_DENY
+                : VoiceTelemetry.Decision.NON_PROXIMITY_ALLOW, false);
             if (speakerInMatch || listenerInMatch) {
                 VeiledVoiceRouting.recordBypassCancellation();
                 event.cancel();
@@ -207,6 +246,8 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             return;
         }
         // Unknown sources, including plugin audio, must not bypass match acoustics.
+        VoiceTelemetry.count(speakerInMatch || listenerInMatch ? VoiceTelemetry.Decision.NON_PROXIMITY_DENY
+            : VoiceTelemetry.Decision.NON_PROXIMITY_ALLOW, false);
         if (speakerInMatch || listenerInMatch) {
             VeiledVoiceRouting.recordUnhandledMatchSource(source);
             event.cancel();

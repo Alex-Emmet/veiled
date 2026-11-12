@@ -12,20 +12,27 @@ public record LethalAttempt(
     String abilityId,
     AttackKind attackKind,
     LethalPolicy policy,
-    SourceRole sourceRole
+    SourceRole sourceRole,
+    net.methanium.veiled.game.history.ActionExecutionId executionId
 ) {
     public record SourceRole(String roleId, Team team, RoleArchetype archetype) {}
 
     public LethalAttempt(UUID source, UUID target, String abilityId, AttackKind attackKind, LethalPolicy policy) {
         this(source, target, abilityId, attackKind, policy, null);
     }
+    public LethalAttempt(UUID source, UUID target, String abilityId, AttackKind attackKind, LethalPolicy policy, SourceRole role) {
+        this(source, target, abilityId, attackKind, policy, role, null);
+    }
 
     public LethalAttempt withSourceRole(SourceRole role) {
-        return new LethalAttempt(source, target, abilityId, attackKind, policy, role);
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, role, executionId);
     }
 
     public LethalAttempt targeting(UUID newTarget) {
-        return new LethalAttempt(source, newTarget, abilityId, attackKind, policy, sourceRole);
+        return new LethalAttempt(source, newTarget, abilityId, attackKind, policy, sourceRole, executionId);
+    }
+    public LethalAttempt withExecutionId(net.methanium.veiled.game.history.ActionExecutionId id) {
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, sourceRole, id);
     }
 
     public LethalAttempt(UUID source, UUID target, String abilityId) {

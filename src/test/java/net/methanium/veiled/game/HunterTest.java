@@ -82,7 +82,7 @@ class HunterTest {
             session.actions().nightDecisionState(hunter, ability));
         assertTrue(session.actions().allNightDecisionsResolved());
         session.tick(6L);
-        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertEquals(MatchPhase.GAME_END, session.phase());
     }
 
     @Test

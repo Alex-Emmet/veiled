@@ -26,9 +26,6 @@ import net.methanium.veiled.game.win.WinSuppressionRule;
 final class CoreExpandedRoleRules {
     private CoreExpandedRoleRules() {}
 
-    static final RoleWinRule KLUTZ_WIN = new RoleWinRule("klutz_chose_evil", "win.veiled.klutz.chose_evil",
-        WinPriority.ROLE_OVERRIDE, WinRecipient.BAD,
-        context -> context.owner().role().memory().getOrDefault(CoreMemoryKeys.KLUTZ_CHOSE_EVIL, false));
     static final RoleWinRule MASTERMIND_WIN = new RoleWinRule("mastermind_execution", "win.veiled.mastermind.execution",
         WinPriority.ROLE_OVERRIDE, WinRecipient.BAD,
         context -> context.owner().role().memory().getOrDefault(CoreMemoryKeys.MASTERMIND_EXECUTION_OCCURRED, false));
@@ -39,7 +36,16 @@ final class CoreExpandedRoleRules {
 
     static VoteModifier zealotVote() {
         return lock -> lock.session().players().stream().filter(GamePlayer::alive).count() < 5
-            ? VoteModifierSnapshot.identity() : (base, context) -> EffectiveVoteState.YES;
+            ? VoteModifierSnapshot.identity() : new ZealotVoteSnapshot(lock.voter().id(), lock.voter().role().functionalDefinition().id());
+    }
+    private record ZealotVoteSnapshot(java.util.UUID owner, String role) implements VoteModifierSnapshot {
+        @Override public EffectiveVoteState modify(EffectiveVoteState input, net.methanium.veiled.game.meeting.VoteEvaluationContext context) {
+            return EffectiveVoteState.YES;
+        }
+        @Override public net.methanium.veiled.game.meeting.VoteChangeCause explainChange(EffectiveVoteState before,
+                EffectiveVoteState after, net.methanium.veiled.game.meeting.VoteEvaluationContext context) {
+            return new net.methanium.veiled.game.meeting.VoteChangeCause("forced_yes", owner, role, null);
+        }
     }
 
     static LethalReplacementRule fangGuJump() {

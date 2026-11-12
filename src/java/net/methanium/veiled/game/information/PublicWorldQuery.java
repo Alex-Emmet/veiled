@@ -15,7 +15,7 @@ public final class PublicWorldQuery {
     private final GameSession session;
     private final UUID observer;
     private final Map<UUID, Predicate<RoleDefinition>> roles = new LinkedHashMap<>();
-    private record RegistrationSubject(UUID player, boolean alive) {}
+    private record RegistrationSubject(UUID player, boolean alive, long factId) {}
     private final Map<RegistrationSubject, Predicate<RegistrationIdentity>> registrations = new LinkedHashMap<>();
     private record RoleWitness(List<UUID> players, java.util.function.BiPredicate<UUID, RoleDefinition> predicate) {}
     private final List<RoleWitness> witnesses = new java.util.ArrayList<>();
@@ -54,13 +54,13 @@ public final class PublicWorldQuery {
 
     /** Replay role changes over a candidate starting identity, rather than consuming another starting slot. */
     private RoleDefinition currentRole(UUID player, RoleDefinition starting) {
-        return roleAt(player, starting, false);
+        return roleAt(player, starting, Integer.MAX_VALUE);
     }
 
-    private RoleDefinition roleAt(UUID player, RoleDefinition starting, boolean beforeNight) {
+    private RoleDefinition roleAt(UUID player, RoleDefinition starting, int selectedRound) {
         var role = starting;
         for (var fact : session.ledger().timeline()) {
-            if (beforeNight && fact.context().round() == session.round()
+            if (fact.context().round() > selectedRound || fact.context().round() == selectedRound
                     && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
             if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
                     && change.player().equals(player) && change.previousRole().equals(role.id())) {
@@ -71,7 +71,11 @@ public final class PublicWorldQuery {
     }
 
     public PublicWorldQuery roleBeforeNight(UUID player, Predicate<RoleDefinition> predicate) {
-        roles.merge(player, starting -> predicate.test(roleAt(player, starting, true)), Predicate::and);
+        return roleBeforeNight(player, session.round(), predicate);
+    }
+
+    public PublicWorldQuery roleBeforeNight(UUID player, int selectedRound, Predicate<RoleDefinition> predicate) {
+        roles.merge(player, starting -> predicate.test(roleAt(player, starting, selectedRound)), Predicate::and);
         return this;
     }
 
@@ -81,7 +85,11 @@ public final class PublicWorldQuery {
     }
 
     public PublicWorldQuery somePlayerBeforeNight(List<UUID> players, Predicate<RoleDefinition> predicate) {
-        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(roleAt(player, role, true))));
+        return somePlayerBeforeNight(players, session.round(), predicate);
+    }
+
+    public PublicWorldQuery somePlayerBeforeNight(List<UUID> players, int selectedRound, Predicate<RoleDefinition> predicate) {
+        witnesses.add(new RoleWitness(List.copyOf(players), (player, role) -> predicate.test(roleAt(player, role, selectedRound))));
         return this;
     }
 
@@ -96,7 +104,11 @@ public final class PublicWorldQuery {
     }
 
     public PublicWorldQuery registration(UUID player, boolean alive, Predicate<RegistrationIdentity> predicate) {
-        registrations.merge(new RegistrationSubject(player, alive), predicate, Predicate::and);
+        return registrationAt(player, alive, Long.MAX_VALUE, predicate);
+    }
+
+    public PublicWorldQuery registrationAt(UUID player, boolean alive, long factId, Predicate<RegistrationIdentity> predicate) {
+        registrations.merge(new RegistrationSubject(player, alive, factId), predicate, Predicate::and);
         return this;
     }
 
@@ -112,7 +124,8 @@ public final class PublicWorldQuery {
             Predicate<RoleDefinition> predicate = roles.getOrDefault(player.id(), role -> true);
             for (var entry : registrations.entrySet()) {
                 if (entry.getKey().player().equals(player.id())) predicate = predicate.and(role ->
-                    identities(currentRole(player.id(), role), entry.getKey().alive()).stream().anyMatch(entry.getValue()));
+                    identities(roleAtFact(player.id(), role, entry.getKey().factId()), entry.getKey().alive(),
+                        entry.getKey().factId()).stream().anyMatch(entry.getValue()));
             }
             return pool.stream().filter(role -> !absent.contains(role.id())).filter(predicate)
                 .map(RoleDefinition::id).collect(java.util.stream.Collectors.toSet());
@@ -156,7 +169,11 @@ public final class PublicWorldQuery {
     }
 
     private List<RegistrationIdentity> identities(RoleDefinition role, boolean alive) {
-        var pool = session.possibleRoleIds().stream().map(session.content()::role).toList();
+        return identities(role, alive, Long.MAX_VALUE);
+    }
+
+    private List<RegistrationIdentity> identities(RoleDefinition role, boolean alive, long factId) {
+        var pool = CandidateRoles.ids(session).stream().map(session.content()::role).toList();
         List<RegistrationIdentity> values = List.of(new RegistrationIdentity(role.id(), role.team(), role.archetype()));
         for (var binding : role.registrationModifiers()) {
             if (!alive && binding.lifePolicy() != RoleModifierLifePolicy.ALIVE_OR_DEAD) continue;
@@ -164,6 +181,10 @@ public final class PublicWorldQuery {
                 .distinct().toList();
         }
         var expanded = new java.util.LinkedHashSet<>(values);
+        if (role.id().equals("apprentice") || role.id().equals("heir")) {
+            for (var team : net.methanium.veiled.game.role.Team.values())
+                expanded.add(new RegistrationIdentity(role.id(), team, role.archetype()));
+        }
         if (net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id())) {
             for (var team : net.methanium.veiled.game.role.Team.values())
                 expanded.add(new RegistrationIdentity("goon", team, net.methanium.veiled.game.role.RoleArchetype.NEUTRAL));
@@ -175,11 +196,25 @@ public final class PublicWorldQuery {
                 && candidate.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER)
                 .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
         }
-        if (session.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION && session.possibleRoleIds().contains("forger"))
+        var phase = factId == Long.MAX_VALUE ? session.phase() : session.ledger().timeline().stream()
+            .filter(fact -> fact.id() == factId).findFirst().orElseThrow().context().phase();
+        if (phase == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION && session.possibleRoleIds().contains("forger"))
             pool.stream().filter(candidate -> candidate.team() == net.methanium.veiled.game.role.Team.GOOD)
                 .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
-        if (role.id().equals("mimic") && !session.ledger().deaths().isEmpty())
+        if (role.id().equals("mimic") && session.ledger().timeline().stream().anyMatch(fact -> fact.id() < factId
+                && fact.value() instanceof net.methanium.veiled.game.death.DeathRecord))
             pool.forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
         return List.copyOf(expanded);
+    }
+
+    private RoleDefinition roleAtFact(UUID player, RoleDefinition starting, long factId) {
+        var role = starting;
+        for (var fact : session.ledger().timeline()) {
+            if (fact.id() >= factId) break;
+            if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
+                    && change.player().equals(player) && change.previousRole().equals(role.id()))
+                role = session.content().role(change.newRole());
+        }
+        return role;
     }
 }

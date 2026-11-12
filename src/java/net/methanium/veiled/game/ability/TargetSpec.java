@@ -4,15 +4,24 @@ import java.util.Set;
 import java.util.UUID;
 
 public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
-        TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, java.util.List<TargetExclusion> exclusions) {
+        TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, java.util.List<TargetExclusion> exclusions,
+        Set<String> allowedRoleIds) {
     public TargetSpec {
         java.util.Objects.requireNonNull(kind);
         java.util.Objects.requireNonNull(life);
         java.util.Objects.requireNonNull(lifeView);
         exclusions = java.util.List.copyOf(exclusions);
+        if (allowedRoleIds != null) allowedRoleIds = Set.copyOf(allowedRoleIds);
         if (minimumPlayers < 0 || maximumPlayers < minimumPlayers) {
             throw new IllegalArgumentException("Invalid target player limits");
         }
+    }
+    public TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
+            TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, java.util.List<TargetExclusion> exclusions) {
+        this(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, exclusions, null);
+    }
+    public TargetSpec withAllowedRoles(Set<String> roles) {
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, exclusions, roles);
     }
     public TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
             TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, Set<UUID> excludedPlayers) {
@@ -23,7 +32,7 @@ public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPl
         return exclusions.stream().map(TargetExclusion::player).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
     public TargetSpec withExclusions(java.util.List<TargetExclusion> exclusions) {
-        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, exclusions);
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, exclusions, allowedRoleIds);
     }
     public TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
             boolean livingOnly, boolean allowSelf, TargetLifeView lifeView) {
@@ -46,10 +55,11 @@ public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPl
             TargetLifeView.AUTHORITATIVE, Set.of());
     }
     public TargetSpec withExcludedPlayers(Set<UUID> players) {
-        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, players);
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView,
+            players.stream().sorted().map(id -> new TargetExclusion(id, "tooltip.veiled.target.excluded")).toList(), allowedRoleIds);
     }
     public TargetSpec withLifeView(TargetLifeView view) {
-        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, view, exclusions);
+        return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, view, exclusions, allowedRoleIds);
     }
     public static TargetSpec publicPlayer(boolean livingOnly, boolean allowSelf) {
         return new TargetSpec(TargetInputKind.PLAYER, 1, 1, livingOnly, allowSelf, TargetLifeView.PUBLIC);

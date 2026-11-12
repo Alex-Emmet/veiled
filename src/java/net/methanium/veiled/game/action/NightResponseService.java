@@ -22,7 +22,8 @@ public final class NightResponseService {
                 || !session.collectiveNightActions().viewsFor(viewer).isEmpty()
                 || !session.lunaticObservations().deliveredDecisionsFor(viewer, session.round()).isEmpty());
         long revision = revisions.getOrDefault(viewer, 1L);
-        return new Confirmation(required, revision, !required || acknowledged.getOrDefault(viewer, 0L) == revision);
+        return new Confirmation(required, revision, !required || session.actions().nightComplete(player)
+            || acknowledged.getOrDefault(viewer, 0L) == revision);
     }
 
     public void contentChanged(UUID viewer) {

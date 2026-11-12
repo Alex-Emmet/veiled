@@ -90,11 +90,11 @@ public final class PromptService {
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (!current(prompt)) { answers.put(prompt.promptId(), new PromptAnswer.Skipped()); changed = true; continue; }
-            if (prompt.timeoutTick() > tick || answers.containsKey(prompt.promptId())) continue;
+            if (answers.containsKey(prompt.promptId()) || prompt.timeoutTick() > tick && !session.choices().boundaryClosed()) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
             var timeoutAnswer = timeoutPolicy(prompt, ability).resolve(
-                new PromptTimeoutContext(session, prompt, actor, ability));
+                new PromptTimeoutContext(session, prompt, actor, ability, session.choices().boundaryClosed()));
             if (timeoutAnswer.isEmpty()) continue;
             answers.put(prompt.promptId(), timeoutAnswer.get());
             session.audit("prompt_timeout", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());

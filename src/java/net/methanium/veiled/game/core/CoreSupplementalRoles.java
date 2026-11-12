@@ -55,9 +55,9 @@ final class CoreSupplementalRoles {
             });
         AbilityBuilders.nightlyEvent("trap_maker_check", EventRules.ANY, ResolutionStep.POST_LETHAL,
             OwnerLifePolicy.ALIVE_OR_DEAD, (context, intent, out) -> {
-                boolean attacked = context.session().ledger().lethalAttemptsTonight(context.session().round()).stream()
-                    .anyMatch(attempt -> attempt.target().equals(intent.actorId())
-                        && attempt.attackKind() == AttackKind.DEMON_NIGHT_KILL);
+                boolean attacked = context.session().selectedRoles().facts(net.methanium.veiled.game.history.AttackReception.class).stream()
+                    .anyMatch(attempt -> attempt.round() == context.session().round() && attempt.recipient().equals(intent.actorId())
+                        && attempt.kind() == AttackKind.DEMON_NIGHT_KILL);
                 if (attacked) out.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), TRAP_TRIGGERED, true));
                 return true;
             });

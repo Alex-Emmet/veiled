@@ -11,6 +11,14 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 
 public final class RoomNavigation {
+    /** Classifies package-owned child screens without routing or constructing a screen. */
+    public static net.methanium.veiled.debug.client.DiagnosticWorkload childWorkload(Screen screen) {
+        if (screen instanceof LetterReaderScreen || screen instanceof ClosedLetterSelectorScreen)
+            return net.methanium.veiled.debug.client.DiagnosticWorkload.LETTERS;
+        if (screen instanceof VeiledActionSelectorScreen)
+            return net.methanium.veiled.debug.client.DiagnosticWorkload.ACTION;
+        return net.methanium.veiled.debug.client.DiagnosticWorkload.OTHER;
+    }
     private static boolean locked;
     private static UUID epoch;
     private static PrivateRoomScreen root;
@@ -49,11 +57,16 @@ public final class RoomNavigation {
     public static Screen route(Screen requested) {
         requested = net.methanium.veiled.client.voice.SvcClientUiAdapter.returning(Minecraft.getInstance().gui.screen(), requested);
         if (!required()) return requested;
+        if (requested instanceof net.minecraft.client.gui.screens.DisconnectedScreen
+                || requested instanceof net.minecraft.client.gui.screens.ErrorScreen
+                || requested instanceof net.minecraft.client.gui.screens.ConnectScreen) return requested;
+        if (requested instanceof RecapOwnedSurface recap && recap.allowedInCurrentRoom()) return requested;
+        var current = Minecraft.getInstance().gui.screen();
+        if (current instanceof RecapOwnedSurface recap && recap.allowedInCurrentRoom() && isSetupScreen(requested)) return current;
         if (ClientRoomState.view() == null) return joining;
         if (isSetupScreen(requested)
                 && !ClientRoomState.view().capabilities().editSetup()) return root();
-        var current=Minecraft.getInstance().gui.screen();
-        if ((permitted(current) || current==root) && requested!=null && !children.containsKey(requested)
+        if ((permitted(current) || current==root || current instanceof RecapOwnedSurface) && requested!=null && !children.containsKey(requested)
                 && (requested instanceof net.minecraft.client.gui.screens.options.controls.KeyBindsScreen
                     || requested instanceof net.minecraft.client.gui.screens.options.MouseSettingsScreen
                     || net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(requested))) child(requested);
@@ -115,7 +128,17 @@ public final class RoomNavigation {
         }
         return false;
     }
-    public static void openResult() { root().showResult(); openRoot(); }
+    public static void openResult() { net.methanium.veiled.client.recap.ClientMatchRecapStore.openLast(); }
+    public static boolean belongsToRecap(Screen screen, net.methanium.veiled.recap.model.RecapKey key) {
+        var visited = Collections.newSetFromMap(new IdentityHashMap<Screen, Boolean>());
+        while (screen != null && visited.add(screen)) {
+            if (screen instanceof RecapOwnedSurface recap) return recap.recapKey().equals(key) && recap.allowedInCurrentRoom();
+            var entry = children.get(screen);
+            if (entry == null || !permitted(screen)) return false;
+            screen = entry.parent();
+        }
+        return false;
+    }
     static boolean editingText(net.minecraft.client.gui.components.events.ContainerEventHandler container) {
         var focused = container.getFocused();
         return focused instanceof net.minecraft.client.gui.components.EditBox

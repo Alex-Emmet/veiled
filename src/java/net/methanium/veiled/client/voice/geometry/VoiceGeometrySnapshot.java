@@ -15,6 +15,16 @@ public final class VoiceGeometrySnapshot {
 
     public VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
                                  List<List<AABB>> cells, List<Opening> openings) {
+        this(revision, origin, width, height, depth, cells, openings, false);
+    }
+
+    static VoiceGeometrySnapshot takeCapturedCells(long revision, BlockPos origin, int width, int height, int depth,
+                                                    List<List<AABB>> cells, List<Opening> openings) {
+        return new VoiceGeometrySnapshot(revision, origin, width, height, depth, cells, openings, true);
+    }
+
+    private VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
+                                  List<List<AABB>> cells, List<Opening> openings, boolean transferred) {
         if (width <= 0 || height <= 0 || depth <= 0 || cells.size() != width * height * depth)
             throw new IllegalArgumentException("Invalid geometry dimensions");
         this.revision = revision;
@@ -22,10 +32,15 @@ public final class VoiceGeometrySnapshot {
         this.width = width;
         this.height = height;
         this.depth = depth;
-        var copy = new java.util.ArrayList<List<AABB>>(cells.size());
-        for (var cell : cells) copy.add(cell == null ? null : List.copyOf(cell));
-        this.cells = java.util.Collections.unmodifiableList(copy);
-        this.openings = List.copyOf(openings);
+        if (transferred) {
+            this.cells = cells;
+            this.openings = openings;
+        } else {
+            var copy = new java.util.ArrayList<List<AABB>>(cells.size());
+            for (var cell : cells) copy.add(cell == null ? null : List.copyOf(cell));
+            this.cells = java.util.Collections.unmodifiableList(copy);
+            this.openings = List.copyOf(openings);
+        }
     }
 
     public long revision() { return revision; }

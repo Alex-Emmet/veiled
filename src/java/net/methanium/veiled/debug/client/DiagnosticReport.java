@@ -14,8 +14,9 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
     public static final int SCHEMA_VERSION = 2;
     public static final Set<String> CONTEXT_KEYS = Set.of(
         "release", "build", "minecraft", "loader", "java", "java_vendor", "os", "arch",
+        "operation_id", "parent_operation_id", "connection_generation", "configuration_revision",
         "gpu_vendor", "gpu_name", "gpu_driver", "graphics_backend",
-        "window_width", "window_height", "vsync", "render_distance", "frame_limit",
+        "window_width", "window_height", "vsync", "render_distance", "frame_limit", "fullscreen", "frame_budget_source", "work_origin",
         "transparency", "phase", "screen", "sprinting", "moving", "focused",
         "heap_used_bytes", "heap_max_bytes", "gc_collections", "gc_collection_millis",
         "diagnostics_dropped", "frames_observed", "eligible_frames_observed", "workload", "navigation_reason",
@@ -52,9 +53,18 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
         Map<String, String> safe = new LinkedHashMap<>();
         context.forEach((key, value) -> {
             if (CONTEXT_KEYS.contains(key) && value != null) {
+                if ((key.equals("operation_id") || key.equals("parent_operation_id"))
+                        && !value.matches("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) return;
+                if (key.equals("connection_generation") || key.equals("configuration_revision")) {
+                    if (!value.matches("[0-9]{1,19}")) return;
+                    try { if (Long.parseLong(value) < 0) return; }
+                    catch (NumberFormatException invalid) { return; }
+                }
                 if (key.equals("workload") && !enumValue(DiagnosticWorkload.class, value)
                         || key.equals("navigation_reason") && !enumValue(NavigationReason.class, value)) return;
                 if(PRESENTATION_VALUES.containsKey(key) && !PRESENTATION_VALUES.get(key).contains(value))return;
+                if (key.equals("frame_budget_source") && !Set.of("unknown", "configured_cap").contains(value)) return;
+                if (key.equals("work_origin") && !Set.of("current", "stale_connection").contains(value)) return;
                 String text = value.replaceAll("[\\p{Cntrl}]", " ");
                 safe.put(key, text.substring(0, Math.min(180, text.length())));
             }

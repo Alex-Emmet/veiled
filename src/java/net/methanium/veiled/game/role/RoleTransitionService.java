@@ -34,11 +34,15 @@ public final class RoleTransitionService {
         var former = session.player(effect.second());
         if (committed.contains(effect) || charmer.id().equals(former.id()) || !charmer.alive() || !former.alive()
                 || charmer.roleGeneration() != effect.firstGeneration() || former.roleGeneration() != effect.secondGeneration()
-                || !charmer.role().definition().id().equals("snake_charmer")
-                || !effect.expectedFirstRole().equals("snake_charmer") || !effect.secondRoleId().equals("lunatic")
+                || !charmer.role().definition().id().equals(effect.expectedFirstRole())
+                || charmer.abilities().stream().noneMatch(ability -> ability.definition().id().equals("snake_charmer_choose")
+                    && ability.nature() == AbilityNature.MECHANICAL && ability.roleGeneration() == charmer.roleGeneration())
+                || !effect.secondRoleId().equals("lunatic")
                 || !effect.firstRoleId().equals(effect.expectedSecondRole())
                 || !former.role().definition().id().equals(effect.expectedSecondRole())
                 || former.role().definition().archetype() != RoleArchetype.INSTIGATOR) return;
+        var charmerBefore = HistoricalIdentity.from(charmer);
+        var formerBefore = HistoricalIdentity.from(former);
         var appearance = former.role().definition();
         var preservedState = session.apparentRoles().capture(former);
         var hydra = appearance.id().equals("hydra") ? session.collectiveNightActions().lockedHydra().orElse(null) : null;
@@ -87,13 +91,17 @@ public final class RoleTransitionService {
             if (hydra != null) session.nightContinuations().requestHydra(charmer.id(), charmer.roleGeneration(), hydra);
             else session.nightContinuations().request(charmer.id(), charmer.roleGeneration());
             committed.add(effect);
+            var changeFactIds = new ArrayList<Long>();
             for (var plan : List.of(acquired, concealed)) {
-                String previous = plan == acquired ? "snake_charmer" : appearance.id();
+                String previous = plan == acquired ? charmerBefore.actualRoleId() : appearance.id();
                 session.ledger().roleChanged(session.factContext(), new RoleChangeRecord(session.round(), plan.player(), previous, plan.role().definition().id()));
-                session.ledger().causalFact(session.factContext(), new RoleChangeCauseRecord(session.round(), session.currentTick(), plan.player(),
-                    charmer.id(), charmAbility, "snake_charmer_choose", previous, plan.role().definition().id()));
+                changeFactIds.add(session.ledger().recordFact(session.factContext(), new RoleChangeCauseRecord(session.round(), session.currentTick(), plan.player(),
+                    charmer.id(), charmAbility, "snake_charmer_choose", previous, plan.role().definition().id())).id());
                 events.add(new GameEvent.RoleChanged(plan.player(), previous, plan.role().definition().id()));
             }
+            session.ledger().causalFact(session.factContext(), new PairedRoleTransitionRecord(UUID.randomUUID(),
+                "snake_charmer_choose", charmerBefore, HistoricalIdentity.from(charmer), formerBefore,
+                HistoricalIdentity.from(former), changeFactIds));
             session.views().publishAll();
             session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.core.SelectedRoleState.PairedTransformation(effect));
         });

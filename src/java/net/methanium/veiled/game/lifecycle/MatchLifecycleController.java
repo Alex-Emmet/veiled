@@ -42,11 +42,17 @@ public final class MatchLifecycleController {
     private MorningStep morningStep;
     private net.methanium.veiled.game.item.MorningItemResult morningItems;
     private boolean morningEventSubmitted;
+    private net.methanium.veiled.game.action.NightPreparation nightPreparation;
+    public net.methanium.veiled.game.action.NightPreparation nightPreparation() { return nightPreparation; }
 
     public MatchLifecycleController(GameSession session, NightResolver nightResolver) {
         this.session = session;
         this.nightResolver = nightResolver;
-        this.phases = new PhaseController((previous, next, tick) -> session.audit("phase", previous + "->" + next));
+        this.phases = new PhaseController((previous, next, tick) -> {
+            session.ledger().causalFact(new net.methanium.veiled.game.history.FactContext(round, next, tick),
+                new net.methanium.veiled.game.history.PhaseTransitionRecord(previous, next));
+            session.audit("phase", previous + "->" + next);
+        });
     }
 
     public MatchPhase phase() { return phases.phase(); }
@@ -153,6 +159,8 @@ public final class MatchLifecycleController {
         session.journal().beginNight();
         session.resetAbilityUses(UseResetPolicy.EACH_NIGHT);
         session.actions().beginNight();
+        nightResolver.reset();
+        nightPreparation = null;
         session.collectiveNightActions().beginNight();
         session.host().freezeAtMidnight();
         session.grimoire().captureNightOpportunities();
@@ -172,8 +180,9 @@ public final class MatchLifecycleController {
         if (!session.actions().allNightPlayersReady()) {
             throw new IllegalStateException("Night closed with unresolved decisions");
         }
-        session.collectiveNightActions().lock();
         phases.begin(MatchPhase.NIGHT_RESOLUTION, currentTick, 0);
+        nightPreparation = new net.methanium.veiled.game.action.NightPreparation(session, nightResolver);
+        nightPreparation.advance();
         session.views().publishAll();
     }
 
@@ -227,7 +236,9 @@ public final class MatchLifecycleController {
     }
 
     private void resolveNight() {
-        if (!nightResolver.started()) nightResolver.begin(session.actions().lockAllAndSnapshot());
+        if (nightPreparation == null) throw new IllegalStateException("Missing night preparation");
+        nightPreparation.advance();
+        if (phase() == MatchPhase.GAME_END || !nightPreparation.resolverStarted()) return;
         nightResolver.tick(currentTick);
         if (!nightResolver.complete() || !session.resolution().stable()) return;
         if (session.outcome() != null) {
@@ -249,6 +260,7 @@ public final class MatchLifecycleController {
     }
 
     private void startMorning() {
+        session.choices().openBoundary();
         if (morningStep != null) {
             continueMorning();
             return;
@@ -423,6 +435,8 @@ public final class MatchLifecycleController {
     }
 
     private boolean settleLeavingPhase() {
+        session.choices().requestSettlement();
+        session.resolution().pump();
         boolean matured = session.schedule().endPhase();
         if (!session.resolution().stable()) return false;
         if (matured && (session.outcome() != null || session.checkWinConditions())) {
@@ -479,6 +493,18 @@ public final class MatchLifecycleController {
         if (phase() == MatchPhase.GAME_END) return;
         if (session.resolution().failure() != null)
             session.audit("terminal_resolution_discarded", session.resolution().failure());
+        nightResolver.recordTerminalCancellations();
+        session.meeting().closeInterruptedBallot();
+        if (nightPreparation != null && !nightPreparation.resolverStarted()) {
+            for (int i = 0; i < nightPreparation.commitmentCursor(); i++)
+                nightResolver.recordUnexecuted(nightPreparation.admitted().get(i),
+                    net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
+        }
+        for (var item : session.schedule().pending()) {
+            session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.TerminalCancellationRecord(
+                item instanceof net.methanium.veiled.game.schedule.ScheduledDeath ? "scheduled_death" : "scheduled_observation",
+                item.commitmentId(), null, null, null, -1, item.due().round()));
+        }
         session.prompts().discardForGameEnd();
         session.execution().discardForGameEnd();
         session.resolution().abandonForGameEnd();
@@ -495,6 +521,7 @@ public final class MatchLifecycleController {
         session.announceDeaths();
         session.presentation().revealAllLifeStates();
         session.positionController().clearLocks();
+        session.sealRecapHistory();
         session.views().publishAll();
     }
 

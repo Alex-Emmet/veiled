@@ -7,5 +7,7 @@ pluginManagement {
 
 rootProject.name = 'veiled-services'
 include 'shared-hosting', 'relay-server'
+include 'telemetry'
+project(':telemetry').projectDir = file('../telemetry')
 project(':shared-hosting').projectDir = file('../shared-hosting')
 project(':relay-server').projectDir = file('../relay-server')

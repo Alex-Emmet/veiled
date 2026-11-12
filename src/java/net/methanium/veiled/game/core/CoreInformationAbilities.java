@@ -186,9 +186,11 @@ final class CoreInformationAbilities {
                 .anyMatch(record -> record.nominatorRegistration() != null
                     && record.nominatorRegistration().archetype() == RoleArchetype.ACCOMPLICE);
             var subjects = context.session().ledger().nominationsToday(context.selectedRound()).stream()
-                .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
-                    record.nominator(), net.methanium.veiled.game.information.PublicBooleanDomains.aliveAt(
-                        context.session(), record.nominator(), record.round(), record.tick()))).distinct().toList();
+                .map(record -> {
+                    long eventId = net.methanium.veiled.game.information.PublicBooleanDomains.eventId(context.session(), record);
+                    return new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(record.nominator(),
+                        net.methanium.veiled.game.information.PublicBooleanDomains.aliveBeforeEvent(context.session(), record.nominator(), eventId), eventId);
+                }).distinct().toList();
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), subjects,
@@ -204,7 +206,8 @@ final class CoreInformationAbilities {
             var subjects = context.session().ledger().votesToday(context.selectedRound()).stream()
                 .filter(record -> record.lockedIntent() == VoteIntent.YES)
                 .map(record -> new net.methanium.veiled.game.information.PublicBooleanDomains.HistoricalSubject(
-                    record.voter(), record.aliveAtLock())).distinct().toList();
+                     record.voter(), record.aliveAtLock(),
+                     net.methanium.veiled.game.information.PublicBooleanDomains.eventId(context.session(), record))).distinct().toList();
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
                 InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.anyRegistration(intent.actorId(), subjects,

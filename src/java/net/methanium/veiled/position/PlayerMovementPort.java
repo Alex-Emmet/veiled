@@ -8,7 +8,7 @@ public interface PlayerMovementPort {
     boolean inside(UUID player, PositionConstraint constraint);
     void rememberValidPosition(UUID player);
     void clearValidPosition(UUID player);
-    void restoreLastValidPosition(UUID player, PositionRegion fallback);
-    void pullTowardPosition(UUID player, PositionRegion fallback);
-    void teleport(UUID player, PositionRegion region);
+    void restoreLastValidPosition(UUID player, PositionRegion fallback, CorrectionReason reason);
+    void pullTowardPosition(UUID player, PositionRegion fallback, CorrectionReason reason);
+    void teleport(UUID player, PositionRegion region, CorrectionReason reason);
 }

@@ -88,6 +88,20 @@ public final class GameEventBus {
                 GamePlayer player = players.get(playerIndex);
                 AbilityInstance ability = abilities.get(abilityIndex++);
                 position = event + ":" + player.id() + ":" + ability.definition().id() + ":" + ability.instanceId();
+                if (ability.definition().triggerInteraction() == TriggerInteraction.DEFERRED
+                        && matches(player, ability, event) && executor.canTrigger(player, ability, event)) {
+                    var checkpoint = ability.definition().id().equals("moonchild_choice")
+                        && session.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
+                        ? net.methanium.veiled.game.choice.DeferredChoiceService.Checkpoint.NIGHT_PREPARATION
+                        : net.methanium.veiled.game.choice.DeferredChoiceService.Checkpoint.CASCADE;
+                    session.choices().acquire(player.id(), ability, event,
+                        ability.definition().effectiveTargetSpec(new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
+                        net.methanium.veiled.game.choice.DeferredChoiceService.RolePolicy.RETAIN_ACQUIRED, checkpoint,
+                        ability.definition().promptTimeoutPolicy(),
+                        java.util.Set.of(), null, ability.definition().dysfunctionPolicy() == net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION
+                            ? net.methanium.veiled.game.choice.DeferredChoiceService.OutcomeRelevance.INFORMATION_ONLY
+                            : net.methanium.veiled.game.choice.DeferredChoiceService.OutcomeRelevance.CAN_CHANGE_OUTCOME);
+                }
                 if (matches(player, ability, event)
                         && ability.definition().triggerInteraction() == TriggerInteraction.AUTOMATIC
                         && executor.canTrigger(player, ability, event)) {

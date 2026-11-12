@@ -1,6 +1,5 @@
 package net.methanium.veiled.network;
 
-import java.io.IOException;
 import java.util.List;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -112,52 +111,61 @@ public final class PhotographyNetworking {
         ServerPlayNetworking.registerGlobalReceiver(UploadPhotographPayload.TYPE, (payload, context) -> {
             var player = context.player();
             GameSession session = null;
-            PhotographOutcome outcome;
-            String message;
             try {
                 session = requireSession(context.server(), payload.matchId(), player.getUUID());
-                session.itemOperations().finishExposure(player.getUUID(), payload.exposureId(), payload.jpeg(),
+                var preparation = session.itemOperations().prepareUpload(player.getUUID(), payload.exposureId(),
                     context.server().getTickCount());
-                outcome = PhotographOutcome.SAVED;
-                message = "message.veiled.photograph.saved";
-            } catch (IOException | RuntimeException failure) {
-                net.methanium.veiled.game.photography.ExposureStatus status = null;
-                if (session != null) {
+                if (preparation instanceof net.methanium.veiled.game.photography.UploadPreparation.Start start) {
+                    var prepared = start.reservation();
+                    var lease = (net.methanium.veiled.server.photography.PhotoStorageLease) session.photography().repository();
+                    GameSession expected = session;
                     try {
-                        status = session.photography().exposure(payload.exposureId()).status();
-                    } catch (RuntimeException unknownExposure) {
-                        // The upload may refer to an expired or unknown reservation.
+                        lease.write(prepared.photoId(), payload.jpeg(), prepared.filmType()).whenComplete((stored, failure) ->
+                            lease.deliver(() -> {
+                                if (ServerRuntime.get(context.server()).session() != expected
+                                        || context.server().getPlayerList().getPlayer(prepared.photographer()) != player
+                                        || expected.findPlayer(prepared.photographer()) == null) {
+                                    expected.photography().releaseUploadReservation(prepared);
+                                    expected.photography().cancelPlayerExposures(prepared.photographer());
+                                    if (stored != null) lease.discard(prepared.photoId());
+                                    return;
+                                }
+                                if (failure != null) {
+                                    expected.photography().releaseUploadReservation(prepared);
+                                    Throwable cause = failure instanceof java.util.concurrent.CompletionException
+                                        ? failure.getCause() : failure;
+                                    if (cause instanceof IllegalArgumentException) {
+                                        expected.itemOperations().cancelExposure(prepared.photographer(), prepared.exposureId());
+                                    }
+                                } else if (expected.photography().acceptStoredImage(prepared, stored,
+                                        context.server().getTickCount())) {
+                                    try {
+                                        expected.itemOperations().commitStoredExposure(prepared.photographer(),
+                                            prepared.exposureId(), context.server().getTickCount());
+                                    } catch (RuntimeException commitFailure) {
+                                        net.methanium.veiled.Veiled.LOGGER.error("Photograph commit failed", commitFailure);
+                                    }
+                                } else {
+                                    lease.discard(prepared.photoId());
+                                }
+                                reconcileExposure(player, expected, prepared.exposureId(), false);
+                            }));
+                    } catch (RuntimeException rejected) {
+                        session.photography().releaseUploadReservation(prepared);
                     }
+                } else if (preparation instanceof net.methanium.veiled.game.photography.UploadPreparation.Stored) {
+                    session.itemOperations().commitStoredExposure(player.getUUID(), payload.exposureId(),
+                        context.server().getTickCount());
                 }
-                if (session == null) {
-                    outcome = PhotographOutcome.REJECTED;
-                    message = "message.veiled.photograph.failed";
-                } else if (status == net.methanium.veiled.game.photography.ExposureStatus.COMMITTED) {
-                    outcome = PhotographOutcome.SAVED;
-                    message = "message.veiled.photograph.saved";
-                } else if (status == net.methanium.veiled.game.photography.ExposureStatus.IMAGE_STORED) {
-                    outcome = PhotographOutcome.PROCESSING;
-                    message = "message.veiled.photograph.processing";
-                } else if (status == net.methanium.veiled.game.photography.ExposureStatus.RESERVED
-                        && failure instanceof IOException) {
-                    outcome = PhotographOutcome.UPLOAD_REQUIRED;
-                    message = "message.veiled.photograph.upload_required";
-                } else {
-                    outcome = PhotographOutcome.REJECTED;
-                    message = "message.veiled.photograph.failed";
-                    if (session != null && status == net.methanium.veiled.game.photography.ExposureStatus.RESERVED) {
-                        try {
-                            session.itemOperations().cancelExposure(player.getUUID(), payload.exposureId());
-                        } catch (RuntimeException ignored) {
-                            // Cancellation is limited to the owner's active reservation.
-                        }
-                    }
+                reconcileExposure(player, session, payload.exposureId(), false);
+            } catch (RuntimeException failure) {
+                if (session != null) {
+                    try { reconcileExposure(player, session, payload.exposureId(), false); return; }
+                    catch (RuntimeException ignored) { }
                 }
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Photograph upload failed: match={}, player={}, exposure={}, status={}",
-                    payload.matchId(), player.getUUID(), payload.exposureId(), status, failure);
+                ServerPlayNetworking.send(player, new PhotographResultPayload(payload.matchId(), payload.exposureId(),
+                    PhotographOutcome.REJECTED, "message.veiled.photograph.failed"));
             }
-            ServerPlayNetworking.send(player, new PhotographResultPayload(payload.matchId(), payload.exposureId(), outcome, message));
         });
     }
 
@@ -180,7 +188,8 @@ public final class PhotographyNetworking {
         }
         PhotographOutcome outcome = switch (exposure.status()) {
             case COMMITTED -> PhotographOutcome.SAVED;
-            case RESERVED -> PhotographOutcome.UPLOAD_REQUIRED;
+            case RESERVED -> session.photography().uploadProcessing(exposureId)
+                ? PhotographOutcome.PROCESSING : PhotographOutcome.UPLOAD_REQUIRED;
             case IMAGE_STORED -> PhotographOutcome.PROCESSING;
             case CANCELLED -> PhotographOutcome.REJECTED;
         };
@@ -292,16 +301,9 @@ public final class PhotographyNetworking {
             }
             var item = requireEquippedPhotograph(player, session, hand);
             var photo = session.photography().developedPhoto(player.getUUID(), item.id());
-            byte[] image = session.photography().readDevelopedPhoto(player.getUUID(), item.id());
-            ServerPlayNetworking.send(player, new PhotographViewPayload(session.matchId().value(), item.id(), image,
-                photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(), photo.phase(),
-                photo.targetEntityId()));
+            readPhotograph(player, session, item.id(), photo, hand);
         } catch (PhotographOpenException rejected) {
             rejectPhotograph(player, session, rejected.failure());
-        } catch (IOException unavailable) {
-            net.methanium.veiled.Veiled.LOGGER.error("Photograph image read failed: player={}, match={}, item={}, hand={}",
-                player.getUUID(), session.matchId().value(), itemId, hand, unavailable);
-            rejectPhotograph(player, session, PhotographOpenFailure.IMAGE_UNAVAILABLE);
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error("Photograph interaction failed: player={}, match={}, item={}, hand={}",
                 player.getUUID(), session.matchId().value(), itemId, hand, failure);
@@ -350,12 +352,34 @@ public final class PhotographyNetworking {
         if (item.kind() != ItemKind.PHOTOGRAPH || !session.items().controls(player.getUUID(), itemId)) {
             throw new IllegalArgumentException("Photograph is not controlled by this player");
         }
-        try {
-            byte[] image = session.photography().readDevelopedPhoto(player.getUUID(), itemId);
-            ServerPlayNetworking.send(player, new PhotographViewPayload(session.matchId().value(), itemId, image));
-        } catch (IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
-        }
+        var photo = session.photography().developedPhoto(player.getUUID(), itemId);
+        readPhotograph(player, session, itemId, photo, null);
+    }
+
+    private static void readPhotograph(net.minecraft.server.level.ServerPlayer player, GameSession session,
+            java.util.UUID itemId, net.methanium.veiled.game.photography.PhotoRecord photo,
+            net.minecraft.world.InteractionHand hand) {
+        var server = player.level().getServer();
+        var lease = (net.methanium.veiled.server.photography.PhotoStorageLease) session.photography().repository();
+        lease.readAsync(photo.photoId()).whenComplete((image, failure) -> lease.deliver(() -> {
+            if (ServerRuntime.get(server).session() != session
+                    || server.getPlayerList().getPlayer(player.getUUID()) != player
+                    || session.findPlayer(player.getUUID()) == null) return;
+            try {
+                if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(ServerRuntime.get(server), session, player)) return;
+                if (hand != null && !requireEquippedPhotograph(player, session, hand).id().equals(itemId)) return;
+                if (!session.photography().developedPhoto(player.getUUID(), itemId).equals(photo)) return;
+                if (failure != null) {
+                    rejectPhotograph(player, session, PhotographOpenFailure.IMAGE_UNAVAILABLE);
+                    return;
+                }
+                ServerPlayNetworking.send(player, new PhotographViewPayload(session.matchId().value(), itemId, image,
+                    photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(), photo.phase(),
+                    photo.targetEntityId()));
+            } catch (RuntimeException stale) {
+                // Access changed while the read was in progress.
+            }
+        }));
     }
 
     private static GameSession requireSession(net.minecraft.server.MinecraftServer server,

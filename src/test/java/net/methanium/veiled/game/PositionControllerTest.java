@@ -31,9 +31,9 @@ class PositionControllerTest {
             public boolean inside(UUID player, PositionConstraint constraint) { return inside[0]; }
             public void rememberValidPosition(UUID player) {}
             public void clearValidPosition(UUID player) {}
-            public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
-            public void pullTowardPosition(UUID player, PositionRegion fallback) {}
-            public void teleport(UUID player, PositionRegion region) { inside[0] = true; }
+            public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError(); }
+            public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+            public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) { inside[0] = true; }
         };
         var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement,
             player -> publications[0]++);
@@ -74,9 +74,9 @@ class PositionControllerTest {
             public boolean inside(UUID player, PositionConstraint constraint) { return arrived[0]; }
             public void rememberValidPosition(UUID player) {}
             public void clearValidPosition(UUID player) {}
-            public void restoreLastValidPosition(UUID player, PositionRegion fallback) { throw new AssertionError(); }
-            public void pullTowardPosition(UUID player, PositionRegion fallback) {}
-            public void teleport(UUID player, PositionRegion region) { teleports[0]++; }
+            public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError(); }
+            public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+            public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) { teleports[0]++; }
         };
         var positions = new PositionController(net.methanium.veiled.config.GameConfigs.standard(), movement, player -> publications[0]++);
         var target = new PositionRegion(1, 0, 1, 0, 0, 1);
@@ -102,9 +102,9 @@ class PositionControllerTest {
             public boolean inside(UUID id, PositionConstraint constraint) { return false; }
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
-            public void teleport(UUID id, PositionRegion target) { teleports[0]++; }
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { teleports[0]++; }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> {});
         positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, house));
@@ -135,9 +135,9 @@ class PositionControllerTest {
             public boolean inside(UUID id, PositionConstraint constraint) { return inside.contains(id); }
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
-            public void teleport(UUID id, PositionRegion target) { inside.add(id); }
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { inside.add(id); }
         };
         PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
         positions.assignAndTransition(player.id(), PositionAssignments.free(PositionKind.HOUSE, region),
@@ -171,9 +171,9 @@ class PositionControllerTest {
             public boolean inside(UUID id, PositionConstraint constraint) { return teleported[0]; }
             public void rememberValidPosition(UUID id) {}
             public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback) {}
-            public void teleport(UUID id, PositionRegion target) { teleported[0] = true; }
+            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
+            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
+            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { teleported[0] = true; }
         };
         PositionController positions = new PositionController(config, movement, ignored -> {});
         positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, region));

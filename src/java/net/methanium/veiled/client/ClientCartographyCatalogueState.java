@@ -67,9 +67,9 @@ public final class ClientCartographyCatalogueState {
         if (!matches(incoming.epoch(), incoming.requestId(), incoming.key()) || transfer == null) return;
         try {
             if (!transfer.accept(incoming.index(), incoming.bytes())) return;
-            byte[] bytes = transfer.finish(); transfer = null;
+            var completed = transfer; transfer = null;
             var captured = request; long generation = ClientRoomState.generation();
-            ClientCartographyNetworking.decode(bytes, (document, error) -> {
+            ClientCartographyNetworking.decodeCompleted(completed, (document, error) -> {
                 if (request != captured || generation != ClientRoomState.generation()) return;
                 if (error != null || estimatedBytes(document) > DECODED_BYTES) { failure = "screen.veiled.catalogue.unavailable"; return; }
                 documents.put(captured.key(), document);

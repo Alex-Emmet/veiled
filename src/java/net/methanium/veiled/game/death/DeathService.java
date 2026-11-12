@@ -13,6 +13,9 @@ import net.methanium.veiled.game.DeathCause;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.player.GamePlayer;
 import net.methanium.veiled.game.history.RoleSnapshot;
+import net.methanium.veiled.game.history.HistoricalIdentity;
+import net.methanium.veiled.game.history.ResultContextRecord;
+import net.methanium.veiled.game.history.SuccessionRecord;
 import net.methanium.veiled.game.role.RoleModifierBinding;
 import net.methanium.veiled.game.action.RoleMemoryEffect;
 import net.methanium.veiled.game.event.GameEvent;
@@ -21,6 +24,9 @@ public final class DeathService {
     private final GameSession session;
     private long nextBatchId;
     private long nextDeathSequence;
+    private record PendingFangGu(HistoricalIdentity predecessor, HistoricalIdentity before,
+            HistoricalIdentity after, long attackFactId, long replacementFactId) {}
+    private final Map<UUID, PendingFangGu> pendingFangGu = new LinkedHashMap<>();
 
     public DeathService(GameSession session) { this.session = session; }
 
@@ -71,13 +77,32 @@ public final class DeathService {
             DeathRequest request = merged.get(victim.id());
             DeathRecord record = new DeathRecord(victim.id(), request.cause(), session.round(),
                 session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter,
-                new DeathEventId(session.matchId().value(), nextDeathSequence++));
-            session.ledger().death(session.factContext(), record);
+                new DeathEventId(session.matchId().value(), nextDeathSequence++), session.resolution().logicalPhase());
+            long deathFactId = session.ledger().death(session.factContext(), record).id();
+            if (request.successionCause() == SuccessionCause.POTENTIAL_MAN_REDIRECTION) {
+                var redirected = session.ledger().timeline().stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.core.CorePotentialManRules.RedirectedAttack attack
+                    && attack.instigator().equals(victim.id()) && (attack.request().equals(request)
+                        || !request.executionIds().isEmpty() && attack.request().executionIds().stream().anyMatch(request.executionIds()::contains))).toList();
+                if (redirected.size() == 1) {
+                    var source = redirected.getFirst();
+                    var attack = (net.methanium.veiled.game.core.CorePotentialManRules.RedirectedAttack) source.value();
+                    session.ledger().causalFact(session.factContext(), new ResultContextRecord(ResultContextRecord.Kind.REDIRECTED_SUCCESSION,
+                        attack.originalIdentity(), List.of(HistoricalIdentity.from(victim)), List.of(source.id(), deathFactId), ""));
+                }
+            }
+            PendingFangGu jump = pendingFangGu.remove(victim.id());
+            if (jump != null && request.sources().stream().anyMatch(source ->
+                    source.actor().equals(victim.id()) && source.abilityId().equals("fang_gu_succession"))) {
+                session.ledger().causalFact(session.factContext(), new SuccessionRecord("fang_gu_kill",
+                    jump.predecessor(), jump.before(), jump.after(), record, null,
+                    List.of(jump.attackFactId(), jump.replacementFactId(), deathFactId)));
+            }
             if (session.journal() != null) session.journal().death(record);
             session.audit("death", record.toString());
             records.add(record);
         }
         List<DeathRecord> finalized = List.copyOf(records);
+        pendingFangGu.clear();
         net.methanium.veiled.game.core.CorePotentialManRules.finalized(session, finalized, merged);
         session.onDeathsFinalized(finalized);
         return finalized;
@@ -108,7 +133,8 @@ public final class DeathService {
             DeathInterception result = binding.modifier().intercept(
                 new DeathInterceptionContext(session, player, player.role()), current);
             if (current.cause() == DeathCause.EXECUTION && result instanceof DeathInterception.Protected)
-                session.ledger().causalFact(session.factContext(), new ExecutionProtectionPrevented(current.victim(), player.id(), binding.id()));
+                session.ledger().causalFact(session.factContext(), new ExecutionProtectionPrevented(current.victim(), player.id(), binding.id(),
+                    HistoricalIdentity.from(player), HistoricalIdentity.from(session.player(current.victim()))));
             if (current.cause() == DeathCause.EXECUTION && result instanceof DeathInterception.Redirected) {
                 throw new IllegalStateException("Execution death may be cancelled but not redirected");
             }
@@ -131,6 +157,7 @@ public final class DeathService {
 
     public List<DeathRequest> replaceFinalLethal(List<DeathRequest> requests,
             List<GameEvent> events) {
+        pendingFangGu.clear();
         record BoundRule(GamePlayer owner, int roleGeneration, RoleModifierBinding<LethalReplacementRule> binding) {}
         List<DeathRequest> finalRequests = new ArrayList<>();
         Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
@@ -154,10 +181,26 @@ public final class DeathService {
                 if (owner.roleGeneration() != entry.roleGeneration() || !binding.active(session, owner)) continue;
                 LethalReplacement replacement = binding.modifier().resolve(
                     new LethalReplacementContext(session, owner, owner.role()), current);
-                replacement.causalFacts().forEach(fact -> session.ledger().causalFact(session.factContext(), fact));
+                var fangGu = binding.id().equals("fang_gu_jump") && !replacement.transformations().isEmpty();
+                HistoricalIdentity predecessor = fangGu ? HistoricalIdentity.from(owner) : null;
+                HistoricalIdentity before = fangGu ? HistoricalIdentity.from(session.player(current.victim())) : null;
+                long attackFactId = 0;
+                if (fangGu) {
+                    var attack = current.attempts().stream().filter(attempt -> attempt.source().equals(owner.id())
+                        && attempt.abilityId().equals("fang_gu_kill") && attempt.sourceRole() != null
+                        && attempt.sourceRole().roleId().equals("fang_gu")).findFirst().orElseThrow();
+                    attackFactId = session.ledger().recordFact(session.factContext(), attack).id();
+                }
+                long replacementFactId = 0;
+                for (var fact : replacement.causalFacts()) {
+                    long id = session.ledger().recordFact(session.factContext(), fact).id();
+                    if (fact instanceof net.methanium.veiled.game.history.LethalReplacementRecord) replacementFactId = id;
+                }
                 for (var transform : replacement.transformations()) {
                     events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
                 }
+                if (fangGu) pendingFangGu.put(owner.id(), new PendingFangGu(predecessor, before,
+                    HistoricalIdentity.from(session.player(current.victim())), attackFactId, replacementFactId));
                 for (var effect : replacement.roleMemory()) {
                     switch (effect) {
                         case RoleMemoryEffect.Set<?> set -> setReplacementMemory(set);
@@ -166,8 +209,10 @@ public final class DeathService {
                     }
                 }
                 replacement.matchMemory().forEach(effect -> effect.apply(session.memory()));
-                finalRequests.addAll(replacement.additionalDeaths());
+                var executions = current.executionIds();
+                replacement.additionalDeaths().stream().map(request -> request.withExecutionIds(executions)).forEach(finalRequests::add);
                 current = replacement.request();
+                if (current != null) current = current.withExecutionIds(executions);
                 if (current == null) break;
             }
             if (current != null) finalRequests.add(current);

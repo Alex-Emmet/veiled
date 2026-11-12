@@ -27,6 +27,7 @@ public final class NavigationGraphReceiver {
     private static long generation;
     private static int ticks, retryAt, retries;
     private static boolean ready;
+    private static boolean decoding;
     private static PreparedNavigationGraph decoded;
     private static NavigationAccessPayload pendingAccess;
     private static long connectionEpoch;
@@ -70,7 +71,7 @@ public final class NavigationGraphReceiver {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             ticks++;
             if (decoded != null && manifest != null) install(manifest, decoded);
-            if (manifest != null && !ready && ticks >= retryAt && retries < 3) request();
+            if (manifest != null && !ready && !decoding && ticks >= retryAt && retries < 3) request();
         });
     }
     private static void receive(NavigationManifestPayload next) {
@@ -101,11 +102,12 @@ public final class NavigationGraphReceiver {
         try {
             retryAt = ticks + 400;
             if (!transfer.accept(payload.index(), payload.bytes())) return;
-            byte[] bytes = transfer.finish(); transfer = null;
+            var completed = transfer; transfer = null; decoding = true;
             var current = manifest; long requestGeneration = generation;
-            worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> cache.store(current.hash(), bytes))
+            worker.supplyTimed(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> cache.store(current.hash(), completed.finish()))
                 .whenComplete((graph, failure) -> Minecraft.getInstance().execute(() -> {
                     if (requestGeneration != generation || !current(current)) return;
+                    decoding = false;
                     if (failure == null) install(current, graph);
                     else {
                         net.methanium.veiled.Veiled.LOGGER.warn("Navigation artifact rejected", failure);
@@ -144,7 +146,7 @@ public final class NavigationGraphReceiver {
             && connectionEpoch == net.methanium.veiled.client.ClientSpatialState.connectionEpoch();
     }
     public static void clear() {
-        generation++; manifest = null; transfer = null; ready = false; decoded = null; pendingAccess = null;
+        generation++; manifest = null; transfer = null; ready = false; decoding = false; decoded = null; pendingAccess = null;
         ClientNavigationService.clear();
     }
 }

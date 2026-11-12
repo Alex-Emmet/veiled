@@ -9,6 +9,7 @@ import net.methanium.veiled.client.ClientCartographyState.CartographyState;
 public final class ClientLiveCartographyState {
     private static LiveCartographyManifestPayload manifest;
     private static CartographyFragmentAssembler transfer;
+    private static CartographyFragmentAssembler decoding;
     private static CartographyDefinition book;
     private static CartographyState state = CartographyState.UNAVAILABLE;
     private static int retries;
@@ -43,7 +44,7 @@ public final class ClientLiveCartographyState {
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new LiveCartographyRequestPayload(manifest.contextId(), manifest.sequence(), manifest.hash()));
     }
     static void tick() {
-        if (state == CartographyState.LOADING && System.nanoTime() >= retryAt) {
+        if (state == CartographyState.LOADING && decoding == null && System.nanoTime() >= retryAt) {
             if (retries < 3) request(); else { state = CartographyState.FAILED; transfer = null; }
         }
     }
@@ -52,17 +53,18 @@ public final class ClientLiveCartographyState {
                 || !manifest.contextId().equals(payload.contextId()) || manifest.sequence() != payload.sequence() || !manifest.hash().equals(payload.hash())) return;
         try {
             if (!transfer.accept(payload.index(), payload.bytes())) return;
-            var bytes = transfer.finish(); transfer = null;
+            var completed = transfer; transfer = null; decoding = completed;
             var captured = manifest; long epoch = ClientSpatialState.connectionEpoch();
-            ClientCartographyNetworking.decode(bytes, (decoded, failure) -> {
-                if (manifest != captured || !current(captured) || epoch != ClientSpatialState.connectionEpoch()) return;
+            ClientCartographyNetworking.decodeCompleted(completed, (decoded, failure) -> {
+                if (manifest != captured || decoding != completed || !current(captured) || epoch != ClientSpatialState.connectionEpoch()) return;
+                decoding = null;
                 if (failure != null) { retryAt = 0; return; }
                 book = decoded; state = CartographyState.READY;
             });
         } catch (RuntimeException failure) { transfer = null; retryAt = 0; }
     }
     public static void clear() {
-        ClientMapAnnotations.clear(); manifest = null; book = null; transfer = null; state = CartographyState.UNAVAILABLE;
+        ClientMapAnnotations.clear(); manifest = null; book = null; transfer = null; decoding = null; state = CartographyState.UNAVAILABLE;
     }
     public static void disconnected() { clear(); lastPages.clear(); }
 }

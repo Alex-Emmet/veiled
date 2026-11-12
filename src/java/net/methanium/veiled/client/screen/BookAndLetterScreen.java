@@ -53,7 +53,10 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
     @Override public void refreshFromView() { panel.refreshFromView(); }
     LetterModel letter(String id) { return panel.letter(id); }
     void openTerm(String id) { panel.openTerm(id); }
-    @Override public void onClose() { minecraft.gui.setScreen(back); }
+    @Override public void onClose() {
+        if (back == null) super.onClose();
+        else minecraft.gui.setScreen(back);
+    }
     @Override public boolean allowMovement() { return true; }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void removed() { panel.removed(); super.removed(); }

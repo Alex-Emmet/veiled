@@ -65,15 +65,21 @@ public final class ExecutionService {
         return new ExecutionResolution(execution, deaths);
     }
 
-    public boolean hasPending() { return !pending.isEmpty(); }
+    private boolean ready(ExecutionRecord execution) {
+        return session.choices().pending().stream().noneMatch(choice ->
+            choice.input().trigger() instanceof GameEvent.PlayerDied death && death.death().batchId() == execution.deathBatchId());
+    }
+
+    public boolean hasPending() { return pending.stream().anyMatch(this::ready); }
 
     public List<GameEvent> drainResolved() {
         List<GameEvent> events = new java.util.ArrayList<>();
         for (ExecutionRecord execution : pending) {
+            if (!ready(execution)) continue;
             session.audit("execution_resolved", execution.toString());
             if (execution.died()) events.add(new GameEvent.PlayerExecuted(execution));
         }
-        pending.clear();
+        pending.removeIf(this::ready);
         return List.copyOf(events);
     }
 }

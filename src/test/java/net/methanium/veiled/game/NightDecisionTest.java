@@ -1,6 +1,7 @@
 package net.methanium.veiled.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,9 +68,8 @@ class NightDecisionTest {
         assertTrue(session.actions().nightComplete(actor));
         assertTrue(session.actions().nightComplete(target));
         assertTrue(session.actions().allNightDecisionsResolved());
-        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         session.tick(6);
-        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertEquals(MatchPhase.GAME_END, session.phase());
     }
 
     @Test
@@ -174,8 +174,6 @@ class NightDecisionTest {
         assertFalse(session.actions().nightReady(actor.id()));
         session.actions().passNightAbility(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
-        assertFalse(session.actions().nightReady(actor.id()));
-        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         assertTrue(session.actions().nightReady(actor.id()));
         session.actions().clearNightDecision(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
@@ -187,8 +185,6 @@ class NightDecisionTest {
         var ability = addAbility("advocate_choose");
         assertFalse(session.actions().nightReady(actor.id()));
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertFalse(session.actions().nightReady(actor.id()));
-        session.nightResponses().confirm(actor.id(), session.round(), session.nightResponses().confirmation(actor.id()).revision());
         assertTrue(session.actions().nightReady(actor.id()));
     }
 
@@ -203,20 +199,20 @@ class NightDecisionTest {
     }
 
     @Test
-    void immediateNightActionCannotBeCleared() {
+    void immediateNightActionCanBeClearedBeforeAdmission() {
         AbilityInstance ability = addImmediateNightAbility();
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertThrows(GameRuleException.class, () -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
+        assertDoesNotThrow(() -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
     }
 
     @Test
-    void immediateNightActionCannotBeUsedTwiceInSameNight() {
+    void immediateNightSelectionCanBeEditedWithoutSpendingUses() {
         AbilityInstance ability = addImmediateNightAbility();
         AbilityTarget.PlayerTarget selection = new AbilityTarget.PlayerTarget(target.id());
         session.actions().select(actor.id(), ability.instanceId(), selection);
-        assertEquals(1, ability.usesRemaining());
-        assertThrows(GameRuleException.class, () -> session.actions().select(actor.id(), ability.instanceId(), selection));
-        assertEquals(1, ability.usesRemaining());
+        assertEquals(2, ability.usesRemaining());
+        assertDoesNotThrow(() -> session.actions().select(actor.id(), ability.instanceId(), selection));
+        assertEquals(2, ability.usesRemaining());
     }
 
     @Test
@@ -244,18 +240,18 @@ class NightDecisionTest {
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
         session.forceCloseNightSelection();
         assertEquals(NightDecisionState.PASSED, session.actions().nightDecisionState(actor, ability));
-        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertEquals(MatchPhase.GAME_END, session.phase());
     }
 
     @Test
     void paidSelectionCanBeEditedClearedAndPassedWithBoundedRefund() {
         var ability = addPaidAbility(ConsumptionTiming.ON_SELECTION);
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertEquals(0, ability.usesRemaining());
+        assertEquals(1, ability.usesRemaining());
         assertTrue(new net.methanium.veiled.network.PlayerViewService().build(session, actor.id())
             .abilities().stream().filter(view -> view.id().equals(ability.definition().id())).findFirst().orElseThrow().availableNow());
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertEquals(0, ability.usesRemaining());
+        assertEquals(1, ability.usesRemaining());
         session.actions().clearNightDecision(actor.id(), ability.instanceId());
         assertEquals(NightDecisionState.UNRESOLVED, session.actions().nightDecisionState(actor, ability));
         assertEquals(1, ability.usesRemaining());

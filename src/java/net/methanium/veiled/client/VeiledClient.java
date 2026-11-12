@@ -26,6 +26,7 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.settings();
         net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE, (payload, context) -> {});
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
@@ -73,6 +74,13 @@ public final class VeiledClient
                 @Override public net.minecraft.resources.Identifier getFabricId(){return net.methanium.veiled.Veiled.id("panorama_cache");}
                 @Override public void onResourceManagerReload(net.minecraft.server.packs.resources.ResourceManager resources){net.minecraft.client.Minecraft.getInstance().execute(net.methanium.veiled.client.panorama.ClientPanoramas::reload);}
             });
+        net.fabricmc.fabric.api.resource.ResourceManagerHelper.get(net.minecraft.server.packs.PackType.CLIENT_RESOURCES).registerReloadListener(
+            new net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener() {
+                @Override public net.minecraft.resources.Identifier getFabricId() { return net.methanium.veiled.Veiled.id("recap_layout"); }
+                @Override public void onResourceManagerReload(net.minecraft.server.packs.resources.ResourceManager resources) {
+                    net.minecraft.client.Minecraft.getInstance().execute(net.methanium.veiled.client.recap.ClientMatchRecapStore::resourcesChanged);
+                }
+            });
         ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
@@ -101,7 +109,7 @@ public final class VeiledClient
             ClientMatchLifecycleState.clear();
             ClientShopState.clear();
             ClientAudienceState.clear();
-            ClientVictoryOpening.clear();
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
             SpyglassZoomState.reset();
             CameraViewfinderState.clear();
             net.methanium.veiled.client.item.GroundItemTargeting.clear();

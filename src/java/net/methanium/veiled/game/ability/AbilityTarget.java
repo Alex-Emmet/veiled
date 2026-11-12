@@ -20,6 +20,19 @@ public sealed interface AbilityTarget permits AbilityTarget.PlayerTarget, Abilit
         };
     }
 
+    default AbilityTarget replaceSinglePlayer(UUID replacement) {
+        if (explicitPlayers().size() != 1) throw new IllegalArgumentException("Target must name exactly one player");
+        return switch (this) {
+            case PlayerTarget ignored -> new PlayerTarget(replacement);
+            case PlayerListTarget target -> new PlayerListTarget(target.players().stream().map(ignored -> replacement).toList());
+            case PlayerRoleGuessTarget target -> new PlayerRoleGuessTarget(replacement, target.roleId());
+            case PlayerDirectionTarget target -> new PlayerDirectionTarget(replacement, target.direction());
+            case GuessListTarget target -> new GuessListTarget(target.guesses().stream()
+                .map(guess -> new PlayerRoleGuess(replacement, guess.roleId())).toList());
+            default -> throw new IllegalArgumentException("Target has no explicit player");
+        };
+    }
+
     record PlayerTarget(UUID playerId)
         implements AbilityTarget {}
 

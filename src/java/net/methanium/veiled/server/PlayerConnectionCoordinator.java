@@ -205,6 +205,7 @@ final class PlayerConnectionCoordinator {
         manager.voice.synchronize(player);
         manager.tabs.send(player);
         manager.sendLifecycle(player);
+        manager.recaps().connected(player);
         manager.configuration.publishBookReference(player);
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount()));
         GameSession active = manager.session();

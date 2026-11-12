@@ -135,6 +135,7 @@ final class MatchShutdownCoordinator {
                 faultInjector.before(pending.stage);
                 switch (pending.stage) {
                     case SESSION_RELEASE -> {
+                        manager.recaps().capture(finished, true);
                         ShutdownProgress progress = finished.attemptShutdown();
                         if (!progress.worldReleaseReady()) {
                             RuntimeException failure = progress.worldFailure();
@@ -210,17 +211,10 @@ final class MatchShutdownCoordinator {
     }
 
     private void queueOrCompleteDetachedCleanup(DetachedMatchCleanup cleanup, long tick) {
-        RuntimeException failure = cleanup.attempt();
         if (cleanup.complete()) return;
         PendingDetachedCleanup pending = new PendingDetachedCleanup(cleanup, tick);
-        pending.failures = 1;
-        pending.lastFailure = summarizeFailure(failure);
-        pending.nextAttemptTick = tick + RetryPolicy.ancillaryDelay(pending.failures);
-        pending.lastLogTick = tick;
         pendingDetachedCleanups.put(cleanup.matchId(), pending);
-        net.methanium.veiled.Veiled.LOGGER.error(
-            "Match {} runtime was released, but detached artifact cleanup remains pending: {}",
-            cleanup.matchId(), cleanup.pendingSteps(), failure);
+        cleanup.start();
     }
 
     FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending) {
@@ -289,8 +283,12 @@ final class MatchShutdownCoordinator {
         while (iterator.hasNext()) {
             var entry = iterator.next();
             PendingDetachedCleanup retry = entry.getValue();
-            if (tick < retry.nextAttemptTick) continue;
-            RuntimeException failure = retry.cleanup.attempt();
+            if (!retry.cleanup.inFlight()) {
+                if (tick >= retry.nextAttemptTick) retry.cleanup.start();
+                continue;
+            }
+            if (!retry.cleanup.ready()) continue;
+            RuntimeException failure = retry.cleanup.poll();
             if (retry.cleanup.complete()) {
                 iterator.remove();
                 net.methanium.veiled.Veiled.LOGGER.info(
@@ -436,6 +434,18 @@ final class MatchShutdownCoordinator {
             manager.previews.cleanupDeferredPreviewsOnShutdown();
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
+        }
+        for (var pending : List.copyOf(pendingDetachedCleanups.values())) {
+            var completion = pending.cleanup.start();
+            manager.server.managedBlock(completion::isDone);
+            var artifactFailure = pending.cleanup.poll();
+            if (pending.cleanup.complete()) pendingDetachedCleanups.remove(pending.cleanup.matchId());
+            else {
+                net.methanium.veiled.Veiled.LOGGER.error("Shutdown retained incomplete artifacts for match {}: {}",
+                    pending.cleanup.matchId(), pending.cleanup.pendingSteps(), artifactFailure);
+                failure = appendFailure(failure, artifactFailure == null
+                    ? new IllegalStateException("Detached artifacts remain pending") : artifactFailure);
+            }
         }
         if (failure != null) throw failure;
     }

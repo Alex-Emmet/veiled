@@ -14,7 +14,7 @@ class AcousticFieldSchedulerTest {
         var topology = AcousticTestGrid.topology(grid);
         var portals = new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid());
         var traversal = new IndexedAcousticTraversal(topology, portals);
-        var key = new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0);
+        var key = new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0, 0);
         var request = new AcousticFieldRequest(key, grid, traversal);
         scheduler.request(request); scheduler.request(request);
         assertEquals(1, worker.size()); assertEquals(1, scheduler.pendingCount());
@@ -32,7 +32,7 @@ class AcousticFieldSchedulerTest {
         var failures = new ArrayList<Exception>();
         var scheduler = new AcousticFieldScheduler(task -> { throw new java.util.concurrent.RejectedExecutionException(); },
             Runnable::run, ignored -> fail("Rejected task completed"), failures::add);
-        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0), null, null));
+        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null, null));
         assertEquals(0, scheduler.pendingCount()); assertEquals(1, failures.size());
     }
 }

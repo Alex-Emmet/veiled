@@ -25,6 +25,7 @@ class MatchLifecycleOwnershipTest {
         assertTrue(session.executePlayerRecord(victim.id()).died());
         assertTrue(session.publicDeathAnnouncements().isEmpty());
 
+        assertTrue(session.checkWinConditions());
         session.beginGameEnd();
         var announcements = session.publicDeathAnnouncements();
         assertEquals(1, announcements.size());
@@ -63,6 +64,7 @@ class MatchLifecycleOwnershipTest {
 
         session.shutdown();
         session.shutdown();
+        session.detachedShutdownCleanup().start().join();
 
         assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
         assertTrue(session.readyForWorldRelease());
@@ -104,6 +106,7 @@ class MatchLifecycleOwnershipTest {
         assertTrue(session.readyForWorldRelease());
         assertEquals(2, attempts.get(base.players().getFirst().id()));
         assertEquals(1, attempts.get(base.players().get(1).id()));
+        session.detachedShutdownCleanup().start().join();
     }
 
     @Test
@@ -167,10 +170,12 @@ class MatchLifecycleOwnershipTest {
 
         assertTrue(session.attemptShutdown().worldReleaseReady());
         DetachedMatchCleanup detached = session.detachedShutdownCleanup();
-        assertTrue(detached.attempt() != null);
+        detached.start().join();
+        assertTrue(detached.poll() != null);
         assertFalse(detached.complete());
         assertEquals(java.util.List.of("audit"), detached.pendingSteps());
-        assertEquals(null, detached.attempt());
+        detached.start().join();
+        assertEquals(null, detached.poll());
         assertTrue(detached.complete());
         assertEquals(2, store.attempts);
         assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
@@ -182,10 +187,12 @@ class MatchLifecycleOwnershipTest {
         FailOnceAuditStore(Path directory) { super(directory); }
 
         @Override
-        public void save(MatchId matchId, long seed, net.methanium.veiled.debug.MatchAuditLog log)
-                throws java.io.IOException {
-            if (++attempts == 1) throw new java.io.IOException("synthetic audit failure");
-            super.save(matchId, seed, log);
+        public PreparedWrite prepare(MatchId matchId, long seed, net.methanium.veiled.debug.MatchAuditLog log) {
+            var write = super.prepare(matchId, seed, log);
+            return () -> {
+                if (++attempts == 1) throw new java.io.IOException("synthetic audit failure");
+                write.save();
+            };
         }
     }
 

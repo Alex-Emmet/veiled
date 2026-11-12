@@ -2,6 +2,7 @@ package net.methanium.veiled.server;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.network.payload.setup.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.HostedMapProgressPayload;
 import net.methanium.veiled.config.*;
@@ -24,6 +25,21 @@ final class HostedMapService implements AutoCloseable {
     private HostedRoomStateStore.Snapshot uncertain;
     private InstalledPackageRegistry.Lease uncertainSource;
     private boolean busy;
+    private static final class PendingPersist {
+        final HostedRoomStateStore.Snapshot next;
+        final InstalledPackageRegistry.Lease candidate;
+        final CompletableFuture<Void> completion = new CompletableFuture<>();
+        CompletableFuture<HostedRoomStateStore.WriteResult> io;
+        long retryAt;
+        Throwable failure;
+        PendingPersist(HostedRoomStateStore.Snapshot next, InstalledPackageRegistry.Lease candidate,
+                CompletableFuture<HostedRoomStateStore.WriteResult> io) {
+            this.next = next; this.candidate = candidate; this.io = io;
+        }
+    }
+    private PendingPersist pendingPersist;
+    private CompletableFuture<HostedRoomStateStore.Snapshot> verification;
+    private CompletableFuture<Void> verificationCompletion;
     private Job candidate;
     private Job displayed;
     private final java.nio.file.Path packageRoot;
@@ -32,7 +48,7 @@ final class HostedMapService implements AutoCloseable {
             var thread=new Thread(task,"Veiled-Room-Content");thread.setDaemon(true);return thread;
         },new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     private static final class Job {
-        final net.minecraft.server.level.ServerPlayer actor;
+        net.minecraft.server.level.ServerPlayer actor;
         final SelectHostedMapPayload command;
         volatile PackageWorkPhase phase=PackageWorkPhase.QUEUED;
         volatile boolean cancelled;
@@ -54,9 +70,10 @@ final class HostedMapService implements AutoCloseable {
             var active=transport;if(active!=null)try{active.close();}catch(Exception closing){net.methanium.veiled.Veiled.LOGGER.debug("Cancelled package transport close failed",closing);}
         }
     }
+    private record Operation(UUID actor, UUID id) {}
     private record Outcome(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload command,
             net.methanium.veiled.network.payload.setup.SetupApplyResultPayload result) {}
-    private final java.util.Map<UUID, Outcome> outcomes = new java.util.LinkedHashMap<>();
+    private final java.util.Map<Operation, Outcome> outcomes = new java.util.LinkedHashMap<>();
     private static final int MAX_OUTCOMES = 256;
     private boolean closing;
     private final java.util.Set<Job> jobs = new java.util.HashSet<>();
@@ -96,14 +113,16 @@ final class HostedMapService implements AutoCloseable {
         if (!manager.roomEpoch().equals(command.roomEpoch()) || !SetupAuthority.mayEdit(manager.server, actor, true)) {
             sendUntracked(actor, command, "error.veiled.setup.unavailable"); return;
         }
-        var previous = outcomes.get(command.operationId());
+        var previous = outcomes.get(new Operation(actor.getUUID(), command.operationId()));
         if (previous != null) {
             if (previous.command().equals(command)) sendResult(actor, previous.result());
             else sendUntracked(actor, command, "error.veiled.setup.operation_reused");
             return;
         }
         if (candidate != null && candidate.command.operationId().equals(command.operationId())) {
-            if (!candidate.command.equals(command)) reply(actor, command, "error.veiled.setup.operation_reused");
+            if (!candidate.actor.getUUID().equals(actor.getUUID()) || !candidate.command.equals(command))
+                sendUntracked(actor, command, "error.veiled.setup.operation_reused");
+            else candidate.actor = actor;
             return;
         }
         if (outcomes.size() >= MAX_OUTCOMES) {
@@ -183,11 +202,12 @@ final class HostedMapService implements AutoCloseable {
                     command.operationId(), digest);
                 job.phase=PackageWorkPhase.COMMITTING;
                 publishProgress();
-                persist(next, prepared);
-                manager.configuration.adoptHostedSnapshot(snapshot);
-                candidate = null;
-                job.phase=PackageWorkPhase.COMPLETED;
-                reply(actor, command, "");
+                persist(next, prepared).whenComplete((ignored, storageFailure) -> {
+                    candidate = null;
+                    job.phase=storageFailure==null?PackageWorkPhase.COMPLETED:PackageWorkPhase.FAILED;
+                    job.error=storageFailure==null?"":"error.veiled.setup.storage_failed";
+                    reply(job.actor, command, job.error);
+                });
             } catch (IOException | RuntimeException rejected) {
                 // Persist owns a candidate once its write begins, including an uncertain write.
                 if (source != prepared && uncertainSource != prepared) prepared.close();
@@ -216,6 +236,7 @@ final class HostedMapService implements AutoCloseable {
     }
     private void cancelJob(Job job,String error){job.cancel();job.phase=PackageWorkPhase.CANCELLED;job.error=error;if(candidate==job)candidate=null;reply(job.actor,job.command,error);}
     void publishProgress(){
+        publishCommittedSelection();
         var job=displayed;
         var next=new HostedMapProgressPayload(manager.roomEpoch(),0,job==null?null:job.command.operationId(),job==null?"":job.command.releaseId(),job==null?"":job.name,
             job==null?PackageWorkPhase.IDLE:job.phase,job==null?0:job.received,job==null?-1:job.expected,job!=null && candidate==job && !busy && job.phase!=PackageWorkPhase.COMMITTING,job==null?"":job.error);
@@ -254,9 +275,10 @@ final class HostedMapService implements AutoCloseable {
         var result = new net.methanium.veiled.network.payload.setup.SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), status,
             snapshot.configRevision(), error);
         // Do not replace a successful recorded result on inconsistent operation-ID reuse.
+        var operation = new Operation(actor.getUUID(), command.operationId());
         if (record && !error.equals("error.veiled.setup.operation_reused") && !error.equals("error.veiled.setup.storage_uncertain")
-                && !error.equals("error.veiled.setup.saving") && !outcomes.containsKey(command.operationId()) && outcomes.size() < MAX_OUTCOMES)
-            outcomes.put(command.operationId(), new Outcome(command, result));
+                && !error.equals("error.veiled.setup.saving") && !outcomes.containsKey(operation) && outcomes.size() < MAX_OUTCOMES)
+            outcomes.put(operation, new Outcome(command, result));
         sendResult(actor, result);
     }
 
@@ -268,52 +290,96 @@ final class HostedMapService implements AutoCloseable {
         }
     }
 
-    void commit(WaitingConfig config) {
+    CompletableFuture<Void> commit(WaitingConfig config, UUID operation, String digest) {
         if (blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         var next = new HostedRoomStateStore.Snapshot(1, UUID.randomUUID(), snapshot.releaseId(), snapshot.selection(), config,
-            snapshot.configRevision() + 1, snapshot.selectionRevision(), snapshot.operationId(), snapshot.operationDigest());
-        persist(next, null);
+            snapshot.configRevision() + 1, snapshot.selectionRevision(), operation, digest);
+        return persist(next, null);
     }
 
-    void verifySnapshot() {
+    CompletableFuture<Void> verifySnapshot() {
         if (blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         busy = true;
-        var read = storage.supply(store::load);
-        manager.server.managedBlock(read::isDone);
-        try {
-            if (!read.join().equals(snapshot)) throw new IllegalStateException("Room snapshot changed outside its authoritative writer");
-        } finally { busy = false; }
+        verification = storage.supply(store::load);
+        verificationCompletion = new CompletableFuture<>();
+        return verificationCompletion;
     }
 
-    private void persist(HostedRoomStateStore.Snapshot next, InstalledPackageRegistry.Lease candidate) {
+    private CompletableFuture<Void> persist(HostedRoomStateStore.Snapshot next, InstalledPackageRegistry.Lease candidate) {
         busy = true;
-        var write = storage.supply(() -> {
-            var result = store.write(next);
-            return result instanceof HostedRoomStateStore.WriteResult.Uncertain ? store.reconcile(next) : result;
+        var target = store;
+        var write = storage.submit(() -> {
+            var result = target.write(next);
+            return result instanceof HostedRoomStateStore.WriteResult.Uncertain ? target.reconcile(next) : result;
         });
-        manager.server.managedBlock(write::isDone);
-        try {
-            var result = write.join();
-            if (result instanceof HostedRoomStateStore.WriteResult.NotCommitted failed) {
-                if (candidate != null) candidate.close();
-                var error = VeiledOperationException.translated("error.veiled.setup.storage_failed");
-                error.initCause(failed.cause()); throw error;
+        if (!write.admitted()) {
+            busy = false;
+            if (candidate != null) candidate.close();
+            return CompletableFuture.failedFuture(VeiledOperationException.translated("error.veiled.setup.saving"));
+        }
+        pendingPersist = new PendingPersist(next, candidate, write.completion());
+        return pendingPersist.completion;
+    }
+
+    void tickPersistence() {
+        if (verification != null && verification.isDone()) {
+            var read = verification; var completion = verificationCompletion;
+            verification = null; verificationCompletion = null;
+            try {
+                if (!read.join().equals(snapshot)) throw new IllegalStateException("Room snapshot changed outside its authoritative writer");
+                busy = false; completion.complete(null);
+            } catch (RuntimeException failure) {
+                uncertain = snapshot;
+                pendingPersist = new PendingPersist(snapshot, null, null);
+                pendingPersist.failure = failure;
+                completion.completeExceptionally(failure);
             }
-            if (result instanceof HostedRoomStateStore.WriteResult.Uncertain failed) {
-                uncertain = next; uncertainSource = candidate;
-                var error = VeiledOperationException.translated("error.veiled.setup.storage_uncertain");
-                error.initCause(failed.cause()); throw error;
+        }
+        var pending = pendingPersist;
+        if (pending == null) return;
+        if (pending.io == null) {
+            if (closing || System.nanoTime() < pending.retryAt) return;
+            var target = store;
+            var next = pending.next;
+            var retry = storage.submit(() -> target.reconcile(next));
+            if (!retry.admitted()) { pending.retryAt = System.nanoTime() + 1_000_000_000L; return; }
+            pending.io = retry.completion();
+        }
+        if (!pending.io.isDone()) return;
+        HostedRoomStateStore.WriteResult result;
+        try { result = pending.io.join(); }
+        catch (RuntimeException failure) { retainUncertain(pending, failure); return; }
+        pending.io = null;
+        if (result instanceof HostedRoomStateStore.WriteResult.Committed committed
+                && committed.commitId().equals(pending.next.commitId())) {
+            var previous = source;
+            snapshot = pending.next;
+            if (pending.candidate != null) source = pending.candidate;
+            uncertain = null; uncertainSource = null; pendingPersist = null; busy = false;
+            manager.configuration.adoptHostedSnapshot(snapshot);
+            // Complete the operation before fallible publication or old-lease cleanup.
+            pending.completion.complete(null);
+            try { publishCommittedSelection(); }
+            catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.error("Committed selection advertisement will retry", failure); }
+            if (pending.candidate != null && previous != null) {
+                try { previous.close(); }
+                catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.error("Previous selection lease release failed after commit", failure); }
             }
-            snapshot = next;
-            if (candidate != null) {
-                var previous = source; source = candidate;
-                if (previous != null) {
-                    try { previous.close(); }
-                    catch (RuntimeException cleanup) { net.methanium.veiled.Veiled.LOGGER.error("Previous selection lease release failed after commit", cleanup); }
-                }
-            }
-            publishCommittedSelection();
-        } finally { busy = false; }
+        } else if (result instanceof HostedRoomStateStore.WriteResult.NotCommitted failed && uncertain == null) {
+            pendingPersist = null; busy = false;
+            if (pending.candidate != null) pending.candidate.close();
+            pending.completion.completeExceptionally(failed.cause());
+        } else {
+            retainUncertain(pending, result instanceof HostedRoomStateStore.WriteResult.Uncertain failed
+                ? failed.cause() : new IllegalStateException("Commit identity mismatch"));
+        }
+    }
+
+    private void retainUncertain(PendingPersist pending, Throwable failure) {
+        uncertain = pending.next; uncertainSource = pending.candidate;
+        pending.io = null; pending.failure = failure; pending.retryAt = System.nanoTime() + 1_000_000_000L;
+        if (displayed != null && displayed.phase == PackageWorkPhase.COMMITTING) displayed.error = "error.veiled.setup.storage_uncertain";
+        net.methanium.veiled.Veiled.LOGGER.warn("Room commit {} awaits reconciliation", pending.next.commitId(), failure);
     }
 
     private void publishCommittedSelection() {
@@ -328,6 +394,7 @@ final class HostedMapService implements AutoCloseable {
         var stopped=storage.supply(() -> {content.awaitTermination(Long.MAX_VALUE,java.util.concurrent.TimeUnit.NANOSECONDS);return null;});
         manager.server.managedBlock(stopped::isDone);stopped.join();
         var drained = storage.drain(); manager.server.managedBlock(drained::isDone); drained.join();
+        tickPersistence();
         for(var job:jobs)if(job.prepared!=null && job.prepared!=source && job.prepared!=uncertainSource)job.prepared.close();
         jobs.clear();
         if (uncertain != null) {

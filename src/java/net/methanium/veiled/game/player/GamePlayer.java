@@ -31,6 +31,8 @@ public final class GamePlayer {
 
     private int seatIndex = -1;
     private int roleGeneration;
+    private long lifeRevision;
+    public long lifeRevision() { return lifeRevision; }
 
     public GamePlayer(
         UUID id,
@@ -59,9 +61,11 @@ public final class GamePlayer {
         }
 
         lifeState = LifeState.DEAD;
+        lifeRevision++;
     }
 
     public void revive() {
+        if (lifeState == LifeState.DEAD) lifeRevision++;
         lifeState = LifeState.ALIVE;
     }
 

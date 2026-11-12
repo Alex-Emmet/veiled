@@ -39,7 +39,7 @@ public final class MinecraftMatchHost implements MatchHost {
     private final java.util.function.Consumer<ServerPlayer> lobbyEntry;
     private final Map<UUID, String> participantNames;
     private final VoicePolicyService voice;
-    private final MinecraftMovementPort movement = new MinecraftMovementPort(this);
+    private final MinecraftMovementPort movement;
     private MatchNavigation navigation;
     private MatchCartography cartography;
     private final HouseOccupancyTracker houseOccupancy = new HouseOccupancyTracker();
@@ -304,9 +304,30 @@ public final class MinecraftMatchHost implements MatchHost {
             Map<UUID, String> participantNames, VoicePolicyService voice) {
         this.server = server;
         this.runtime = runtime;
+        movement = new MinecraftMovementPort(this, correction -> MovementCorrectionWindows.record(runtime.acoustics().contextId().value(), correction));
         this.lobbyEntry = lobbyEntry;
         this.participantNames = Map.copyOf(participantNames);
         this.voice = voice;
+    }
+
+    @Override public net.methanium.veiled.game.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
+        return new net.methanium.veiled.game.resolution.ResolutionObserver() {
+            @Override public void observed(Observation observation) {
+                var metrics = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+                metrics.record(net.methanium.veiled.debug.performance.PerformanceStage.RULE_RESOLUTION, observation.executionNanos());
+                metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_CANDIDATES_PROCESSED, observation.candidatesProcessed());
+                switch (observation.status()) {
+                    case DEFERRED -> metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_DEFERRED, 1);
+                    case WAITING_FOR_PROMPT -> metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_PROMPT_WAIT, 1);
+                    case FAILED -> metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_FAILED, 1);
+                    default -> { }
+                }
+            }
+            @Override public void failed(String reason, Throwable cause) {
+                if (cause != null) net.methanium.veiled.server.ServerRuntime.recordFailure(server,
+                    net.methanium.veiled.debug.performance.PerformanceStage.RULE_RESOLUTION, cause, matchId);
+            }
+        };
     }
 
     public long currentTick() { return server.getTickCount(); }
@@ -459,6 +480,7 @@ public final class MinecraftMatchHost implements MatchHost {
     @Override public net.methanium.veiled.game.photography.PhotographRepository photographRepository(UUID matchId) {
         var directory = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
             .resolve("veiled/runtime").resolve(matchId.toString()).resolve("photographs");
-        return new net.methanium.veiled.server.photography.PhotographStore(directory);
+        return new net.methanium.veiled.server.photography.PhotoStorageLease(
+            new net.methanium.veiled.server.photography.PhotographStore(directory));
     }
 }

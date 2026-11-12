@@ -12,6 +12,7 @@ public final class VoteSession {
     private final Map<UUID, LockedVote> lockedVotes =
         new LinkedHashMap<>();
     private VoteProgress progress = VoteProgress.empty();
+    private VoteEvaluation evaluation = new VoteEvaluation(progress, List.of());
     private long nextLockSequence;
     private boolean settling;
     private boolean winCheckPending;
@@ -36,6 +37,7 @@ public final class VoteSession {
     }
 
     public NominationSession nomination() { return nomination; }
+    public List<UUID> order() { return order; }
 
     public UUID currentVoter() {
         if (complete()) {
@@ -67,6 +69,11 @@ public final class VoteSession {
 
     public VoteProgress progress() { return progress; }
     public void setProgress(VoteProgress progress) { this.progress = progress; }
+    public VoteEvaluation evaluation() { return evaluation; }
+    public void setEvaluation(VoteEvaluation evaluation) {
+        this.evaluation = evaluation;
+        this.progress = evaluation.progress();
+    }
     public boolean settling() { return settling; }
     public void beginSettlement() { settling = true; }
     public void finishSettlement() { settling = false; }

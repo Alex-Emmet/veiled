@@ -23,7 +23,6 @@ public final class SpatialNavigationDelivery {
     private final SpatialContextView context;
     private final NavigationTransferData data;
     private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
-    private int rotation;
     private long accessRevision;
     public SpatialNavigationDelivery(MinecraftServer server, PlayerSpatialContexts contexts, SpatialContextView context, NavigationTransferData data) {
         this.server = server; this.contexts = contexts; this.context = context; this.data = data;
@@ -49,15 +48,16 @@ public final class SpatialNavigationDelivery {
             }
         }
         deliveries.keySet().retainAll(online);
-        if (data == null || deliveries.isEmpty()) return;
-        var active = List.copyOf(deliveries.values());
-        int budget = 16, first = Math.floorMod(rotation++, active.size());
-        for (int round = 0; round < 4 && budget > 0; round++) for (int i = 0; i < active.size() && budget > 0; i++) {
-            var delivery = active.get((first + i) % active.size());
+        if (data == null) return;
+        var scheduler = net.methanium.veiled.server.ServerRuntime.get(server).assetSendScheduler();
+        for (var delivery : deliveries.values()) {
             if (delivery.next < 0 || delivery.next == data.fragments()) continue;
-            ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(), delivery.sequence,
-                data.hash(), delivery.next, data.fragment(delivery.next)));
-            delivery.next++; budget--;
+            scheduler.offer(delivery, delivery.player, () -> data.fragmentLength(delivery.next) + 512, () -> {
+                if (deliveries.get(delivery.player.getUUID()) != delivery || !contexts.matches(delivery.player, context.id(), delivery.sequence)) return false;
+                ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(), delivery.sequence,
+                    data.hash(), delivery.next, data.fragment(delivery.next)));
+                return ++delivery.next < data.fragments();
+            });
         }
     }
     public void request(ServerPlayer player, UUID id, long sequence, String hash) {

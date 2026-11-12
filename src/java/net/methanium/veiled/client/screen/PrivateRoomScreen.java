@@ -25,7 +25,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     void showBook() { if (maps) catalogue.leave(); maps = false; if (width > 0) rebuildWidgets(); }
     public void showMaps() { maps = true; if (width > 0) rebuildWidgets(); }
     void openTerm(String id) { showBook(); book.openTerm(id); }
-    void showResult() { maps = false; book.showLetter(LetterKind.SUMMARY); }
+    void showResult() { net.methanium.veiled.client.recap.ClientMatchRecapStore.openLast(); }
     @Override protected void init() {
         var room = ClientRoomState.view();
         capabilities = room == null ? null : room.capabilities();

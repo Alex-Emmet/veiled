@@ -34,6 +34,7 @@ public final class VeiledNetworking {
     private VeiledNetworking() {}
 
     public static void registerPayloadTypes() {
+        net.methanium.veiled.network.recap.RecapNetworking.registerTypes();
         PayloadTypeRegistry.clientboundConfiguration().register(net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE,
             net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.TutorialNoticePayload.TYPE,
@@ -245,6 +246,7 @@ public final class VeiledNetworking {
     }
 
     public static void registerServerReceivers() {
+        net.methanium.veiled.network.recap.RecapNetworking.registerServer();
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.TutorialScreenObservedPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).tutorials().observedScreen(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
@@ -266,10 +268,17 @@ public final class VeiledNetworking {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.ApplySetupPayload.TYPE,
             (payload, context) -> {
                 var manager = ServerRuntime.get(context.server());
-                var result = manager.applySetup(context.player(), payload);
-                // Publication is outside the commit exception boundary.
-                ServerPlayNetworking.send(context.player(), result);
-                if (manager.canOpenLobbySetup(context.player())) manager.sendSetupSnapshot(context.player(), SetupSnapshotPayload.PUSH);
+                manager.applySetup(context.player(), payload).thenAccept(result -> {
+                    // Admission owns authority. Delivery still requires this exact live connection and epoch.
+                    if (context.server().getPlayerList().getPlayer(context.player().getUUID()) != context.player()
+                            || !manager.roomEpoch().equals(payload.roomEpoch())) return;
+                    try {
+                        ServerPlayNetworking.send(context.player(), result);
+                        if (manager.canOpenLobbySetup(context.player())) manager.sendSetupSnapshot(context.player(), SetupSnapshotPayload.PUSH);
+                    } catch (RuntimeException failure) {
+                        net.methanium.veiled.Veiled.LOGGER.warn("Setup result delivery failed; the recorded result remains available", failure);
+                    }
+                });
             });
         CartographyNetworking.registerServer();
         ShopNetworking.registerServer();

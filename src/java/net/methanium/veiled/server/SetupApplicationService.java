@@ -11,6 +11,8 @@ final class SetupApplicationService {
     private record Outcome(String digest, SetupApplyResultPayload result) {}
     private final GameManager manager;
     private final Map<Operation, Outcome> outcomes = new LinkedHashMap<>();
+    private record Pending(String digest, java.util.concurrent.CompletableFuture<SetupApplyResultPayload> completion) {}
+    private final Map<Operation, Pending> inFlight = new HashMap<>();
     private record StartOutcome(net.methanium.veiled.network.payload.match.StartMatchPayload command, SetupApplyResultPayload result) {}
     private final Map<Operation, StartOutcome> starts = new LinkedHashMap<>();
     private final Map<UUID, Long> windows = new HashMap<>();
@@ -133,28 +135,41 @@ final class SetupApplicationService {
             manager.roomPresence.rosterRevision(), settings, rosterView, book, publicSettings, differences, error,arguments);
     }
 
-    SetupApplyResultPayload apply(ServerPlayer actor, ApplySetupPayload command) {
+    java.util.concurrent.CompletableFuture<SetupApplyResultPayload> apply(ServerPlayer actor, ApplySetupPayload command) {
         if (!manager.roomEpoch().equals(command.roomEpoch())
                 || !SetupAuthority.mayEdit(manager.server, actor, true))
-            return result(command, Status.FORBIDDEN, "error.veiled.setup.unavailable");
+            return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.FORBIDDEN, "error.veiled.setup.unavailable"));
         var operation = new Operation(actor.getUUID(), command.operationId());
         String digest = digest(command);
         var previous = outcomes.get(operation);
-        if (previous != null) return previous.digest().equals(digest) ? previous.result()
-            : result(command, Status.INVALID, "error.veiled.setup.operation_reused");
-        if (!manager.isWaitingOperational()) return result(command, Status.NOT_WAITING, "error.veiled.setup.unavailable");
+        if (previous != null) return java.util.concurrent.CompletableFuture.completedFuture(previous.digest().equals(digest) ? previous.result()
+            : result(command, Status.INVALID, "error.veiled.setup.operation_reused"));
+        var pending = inFlight.get(operation);
+        if (pending != null) return pending.digest().equals(digest) ? pending.completion()
+            : java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.INVALID, "error.veiled.setup.operation_reused"));
+        if (!manager.isWaitingOperational()) return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.NOT_WAITING, "error.veiled.setup.unavailable"));
         if (!allowRequest(actor.getUUID()))
-            return result(command, Status.INVALID, "error.veiled.setup.rate_limited");
+            return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.INVALID, "error.veiled.setup.rate_limited"));
         if (command.expectedConfigRevision() != manager.configuration.waitingConfigRevision()
                 || command.expectedEditorContextRevision() != manager.roomPresence.editorRevision()
                 || command.patch().usesRosterContext() && command.expectedRosterRevision() != manager.roomPresence.rosterRevision())
-            return result(command, Status.CONFLICT, "error.veiled.setup.conflict");
+            return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.CONFLICT, "error.veiled.setup.conflict"));
         SetupApplyResultPayload result;
         try {
             WaitingConfig candidate = candidate(command.patch());
-            manager.configuration.commitWaitingConfig(candidate);
-            result = result(command, Status.APPLIED, "");
+            var completion = new java.util.concurrent.CompletableFuture<SetupApplyResultPayload>();
+            inFlight.put(operation, new Pending(digest, completion));
+            manager.configuration.commitWaitingConfig(candidate, command.operationId(), digest).whenComplete((ignored, failure) -> {
+                var terminal = failure == null ? result(command, Status.APPLIED, "")
+                    : result(command, Status.INVALID, "error.veiled.setup.storage_failed");
+                outcomes.put(operation, new Outcome(digest, terminal));
+                while (outcomes.size() > 256) outcomes.remove(outcomes.keySet().iterator().next());
+                inFlight.remove(operation);
+                completion.complete(terminal);
+            });
+            return completion;
         } catch (RuntimeException failure) {
+            inFlight.remove(operation);
             net.methanium.veiled.Veiled.LOGGER.warn("Setup candidate rejected for {}", actor.getUUID(), failure);
             String key = failure instanceof VeiledOperationException translated ? translated.translationKey().orElse("error.veiled.setup.invalid_patch")
                 : "error.veiled.setup.invalid_patch";
@@ -164,7 +179,7 @@ final class SetupApplicationService {
         // Transport/publication happens after this ledger entry. An acknowledgment failure cannot undo a commit.
         outcomes.put(operation, new Outcome(digest, result));
         while (outcomes.size() > 256) outcomes.remove(outcomes.keySet().iterator().next());
-        return result;
+        return java.util.concurrent.CompletableFuture.completedFuture(result);
     }
 
     private boolean allowRequest(UUID actor) {

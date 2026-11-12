@@ -43,6 +43,7 @@
     "client.panorama.PanoramaCaptureFrameMixin",
     "client.panorama.PanoramaGuiMixin",
     "client.panorama.PanoramaGuiStateMixin",
+    "client.panorama.GuiRendererCloseMixin",
     "client.panorama.PanoramaScreenMixin",
     "client.panorama.PanoramaFrameClockMixin",
     "client.panorama.PanoramaMarkerIndexMixin",

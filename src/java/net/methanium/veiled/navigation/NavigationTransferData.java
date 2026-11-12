@@ -13,6 +13,10 @@ public final class NavigationTransferData {
     public int length() { return encoded.length; }
     public String hash() { return hash; }
     public int fragments() { return (encoded.length + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES; }
+    public int fragmentLength(int index) {
+        if (index < 0 || index >= fragments()) throw new IllegalArgumentException("Invalid fragment index");
+        return Math.min(FRAGMENT_BYTES, encoded.length - index * FRAGMENT_BYTES);
+    }
     public byte[] fragment(int index) {
         if (index < 0 || index >= fragments()) throw new IllegalArgumentException("Invalid fragment index");
         return java.util.Arrays.copyOfRange(encoded, index * FRAGMENT_BYTES, Math.min(encoded.length, (index + 1) * FRAGMENT_BYTES));

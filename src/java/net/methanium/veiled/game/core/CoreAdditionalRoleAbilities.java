@@ -135,11 +135,7 @@ final class CoreAdditionalRoleAbilities {
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerNominated nomination
                 && nomination.nominator().equals(owner.id())
                 && session.statuses().find(session.player(nomination.nominee()), CoreStatuses.FEARMONGER_MARK, owner.id()).isPresent(),
-            TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
-            net.methanium.veiled.game.ability.ActionVisibility.PRIVATE,
-            net.methanium.veiled.game.ability.ChoiceRequirement.OPTIONAL,
+            OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
             net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, out) -> {
                 var nomination = (GameEvent.PlayerNominated) context.event();
                 out.executionWin(new ExecutionWinCommitment(nomination.nominee(), nomination.nominationId(),
@@ -167,11 +163,12 @@ final class CoreAdditionalRoleAbilities {
             TargetSpec.player(true, false), AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
             ResolutionStep.INFORMATION_MODIFIERS, (context, intent, out) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                out.status(new StatusApplication(intent.actorId(), target, CoreStatuses.POISONED, 1,
-                    new StatusLifetime.AfterNightStep(context.session().round() + 1, ResolutionStep.PROTECTION_AND_LETHAL)));
+                var poison = new StatusApplication(intent.actorId(), target, CoreStatuses.POISONED, 1,
+                    new StatusLifetime.AfterNightStep(context.session().round() + 1, ResolutionStep.PROTECTION_AND_LETHAL));
+                out.status(poison);
                 out.scheduleLethal(new ScheduledLethalCommitment(target, context.session().round() + 1,
                     ResolutionStep.PROTECTION_AND_LETHAL, net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL,
-                    net.methanium.veiled.game.action.LethalPolicy.NORMAL));
+                    net.methanium.veiled.game.action.LethalPolicy.NORMAL, poison));
                 return true;
             });
 
@@ -197,9 +194,7 @@ final class CoreAdditionalRoleAbilities {
 
     private static List<List<String>> truthfulLookoutTriples(net.methanium.veiled.game.GameSession session,
             String trueRole) {
-        var ids = new java.util.TreeSet<>(session.possibleRoleIds());
-        ids.add(trueRole);
-        List<String> roles = List.copyOf(ids);
+        List<String> roles = net.methanium.veiled.game.information.CandidateRoles.ids(session);
         List<List<String>> result = new java.util.ArrayList<>();
         for (int first = 0; first < roles.size(); first++) {
             for (int second = first + 1; second < roles.size(); second++) {

@@ -51,8 +51,8 @@ public final class ActionMutationCatalogue {
             var ability = new AbilityInstance(original.instanceId(), definition, original.roleGeneration());
             ability.setExecutionMode(original.executionMode());
             ability.memory().copyFrom(original.memory());
-            if (id.equals("ice_witch_defer") && (!session.nightDeferrals().permitsSelection(ability)
-                    || session.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION)) continue;
+            if (definition.resolutionTiming() == ResolutionTiming.NIGHT_LOCK
+                    && original.definition().resolutionTiming() != ResolutionTiming.NIGHT_LOCK) continue;
             GameEvent event = definition.trigger() == AbilityTrigger.EACH_NIGHT
                 ? new GameEvent.NightStep(selectedRound, definition.resolutionStep()) : null;
             if (!new AbilityExecutor(session).canTrigger(actor, ability, event)) continue;

@@ -28,7 +28,9 @@ class ProposedRoleEngineTest {
             player.abilities().add(instance);
             return instance;
         });
-        return new AbilityExecutor(session).executePending(new AbilityIntent(player.id(), ability.instanceId(), target));
+        var intent = new AbilityIntent(player.id(), ability.instanceId(), target);
+        return session.actions().admitted(intent) ? new AbilityExecutor(session).executePending(intent)
+            : new AbilityExecutor(session).execute(intent, null);
     }
 
     private void attack(GameSession session, int victim, int count, LethalPolicy policy) {
@@ -55,7 +57,7 @@ class ProposedRoleEngineTest {
     }
 
     @Test void forgetfulDoesNotDieUntilMaturityAndSecondAttemptRetiresCommitment() {
-        var session = session("forgetful", "monk", "headsman");
+        var session = session("forgetful", "monk", "chef", "soldier", "headsman");
         session.beginLaterNightForTesting(0);
         // Settle through the normal night-resolution phase, rather than a client death message.
         session.forceCloseNightSelection();
@@ -107,23 +109,31 @@ class ProposedRoleEngineTest {
         assertEquals(0, target.knowledge().entries().getFirst().round());
     }
 
-    @Test void iceWitchRequiresPreselectionAndDoesNotExecuteDeferredLethalActions() {
+    @Test void iceWitchSelectsInParallelAndCommitsOnlyAtNightClose() {
         var session = session("ice_witch", "monk", "headsman", "apothecary");
         session.beginLaterNightForTesting(0);
         var killer = session.players().get(2);
         var kill = killer.abilities().stream().filter(ability -> ability.definition().id().equals("headsman_kill")).findFirst().orElseThrow();
         var victim = session.players().get(3);
-        assertThrows(net.methanium.veiled.server.GameRuleException.class, () -> session.actions().select(killer.id(), kill.instanceId(), new AbilityTarget.PlayerTarget(victim.id())));
+        session.actions().select(killer.id(), kill.instanceId(), new AbilityTarget.PlayerTarget(victim.id()));
         var witch = session.players().getFirst();
         var defer = witch.abilities().getFirst();
+        session.actions().passNightAbility(witch.id(), defer.instanceId());
+        session.actions().clearNightDecision(witch.id(), defer.instanceId());
         session.actions().select(witch.id(), defer.instanceId(), new AbilityTarget.NoTarget());
-        session.actions().select(killer.id(), kill.instanceId(), new AbilityTarget.PlayerTarget(victim.id()));
+        assertTrue(defer.hasUses());
+        assertFalse(session.nightDeferrals().active());
+        assertTrue(session.publicDeclarations().isEmpty());
         session.actions().forceResolveNightDecisions();
         var resolver = new NightResolver(session, new AbilityExecutor(session), new EffectResolver(session));
-        resolver.begin(session.actions().lockAllAndSnapshot());
+        var preparation = new net.methanium.veiled.game.action.NightPreparation(session, resolver);
+        preparation.advance();
+        preparation.advance();
         assertTrue(resolver.complete());
+        assertFalse(defer.hasUses());
         assertTrue(victim.alive());
         assertFalse(session.nightDeferrals().pending().isEmpty());
+        assertTrue(session.nightDeferrals().pending().stream().noneMatch(action -> action.ability().definition().id().equals("ice_witch_defer")));
         assertFalse(session.publicDeclarations().isEmpty());
         session.roles().transform(killer.id(), session.content().role("imp"));
         assertFalse(session.nightDeferrals().pending().stream().filter(action -> action.actor().equals(killer.id()))
@@ -191,6 +201,9 @@ class ProposedRoleEngineTest {
         var session = session("cartographer", "monk", "poisoner", "headsman", "empath");
         session.beginLaterNightForTesting(0);
         var endpoints = new AbilityTarget.PlayerListTarget(List.of(session.players().get(1).id(), session.players().get(4).id()));
+        session.actions().select(session.players().getFirst().id(), ExpandedRoleTestSupport.ability(session.players().getFirst(), "cartographer_info").instanceId(), endpoints);
+        session.actions().forceResolveNightDecisions();
+        session.actions().lockAllAndSnapshot();
         var first = resolve(session, 0, "cartographer_info", endpoints);
         assertEquals(2, first.effects().observations().getFirst().mechanicalValue().integerValue());
         session.players().get(1).markDead();
@@ -216,13 +229,17 @@ class ProposedRoleEngineTest {
     }
 
     @Test void harbingerMarkSurvivesSuccessionAndExpiresAfterItsAttackNight() {
-        var session = session("harbinger", "poisoner", "monk", "soldier", "empath");
+        var session = session("harbinger", "scarlet_woman", "monk", "soldier", "empath");
         CoreProposedCommitments.refreshPermissions(session);
         var mark = resolve(session, 0, "harbinger_mark", new AbilityTarget.PlayerTarget(session.players().get(3).id()));
         new EffectResolver(session).apply(List.of(mark), DeathCause.ABILITY);
-        session.players().getFirst().markDead();
-        session.roles().transform(session.players().get(1).id(), session.content().role("imp"));
-        session.advanceRound();
+        session.executePlayer(session.players().getFirst().id());
+        session.beginLaterNightForTesting(0);
+        var successor = session.players().get(1);
+        var kill = successor.abilities().stream().filter(ability -> ability.definition().id().equals("harbinger_kill")).findFirst().orElseThrow();
+        session.actions().select(successor.id(), kill.instanceId(), new AbilityTarget.PlayerTarget(session.players().get(3).id()));
+        session.actions().forceResolveNightDecisions();
+        session.actions().lockAllAndSnapshot();
         var result = resolve(session, 1, "harbinger_kill", new AbilityTarget.PlayerTarget(session.players().get(3).id()));
         assertTrue(result.successful());
         assertEquals(LethalPolicy.UNSTOPPABLE, result.effects().lethalAttempts().getFirst().policy());

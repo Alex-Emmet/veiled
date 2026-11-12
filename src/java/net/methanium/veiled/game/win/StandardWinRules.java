@@ -28,7 +28,7 @@ public final class StandardWinRules {
 
     public static final RoleWinRule SAINT_EXECUTED = new RoleWinRule(
         "saint_executed", "win.veiled.saint.executed", WinPriority.ROLE_OVERRIDE,
-        WinRecipient.OPPOSING_TEAM, context -> context.owner().role().memory()
+        WinRecipient.BAD, context -> context.owner().role().memory()
             .getOrDefault(CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, false), RoleEffectDudPolicy.UNAFFECTED);
 
     private StandardWinRules() {}

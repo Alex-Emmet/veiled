@@ -68,8 +68,16 @@ final class PublishedCartographyService {
         }
         deliveries.keySet().retainAll(online); requestedAt.keySet().retainAll(online);
         for (var id : List.copyOf(transfers.keySet())) if (!online.contains(id)) cancel(id, null);
-        // One fragment per requester per round. Catalogue traffic cannot consume match preparation's budget.
-        for (int round = 0; round < 4; round++) for (var transfer : List.copyOf(transfers.values())) send(transfer, tick);
+        for (var transfer : List.copyOf(transfers.values())) {
+            if (transfer.bytes == null || tick < transfer.retryAfter) continue;
+            if (transfer.next < 0) { send(transfer, tick); continue; }
+            manager.assetSendScheduler().offer(transfer, transfer.player,
+                () -> Math.min(CartographyLimits.FRAGMENT_BYTES, transfer.bytes.length - transfer.next * CartographyLimits.FRAGMENT_BYTES) + 4096, () -> {
+                if (transfers.get(transfer.player.getUUID()) != transfer || !manager.roomEpoch().equals(transfer.request.epoch())) return false;
+                send(transfer, manager.server.getTickCount());
+                return transfers.get(transfer.player.getUUID()) == transfer && manager.server.getTickCount() >= transfer.retryAfter;
+            });
+        }
     }
 
     private void rebuild(List<MapDefinition> maps) {

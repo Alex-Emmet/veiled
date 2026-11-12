@@ -83,6 +83,18 @@ class FangGuTest {
         assertTrue(victim.role().memory().getOrDefault(CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, false));
         assertEquals("fang_gu_succession", session.ledger().deaths().getLast().sources().getFirst().abilityId());
         assertTrue(session.ledger().timeline().stream().anyMatch(fact -> fact.value() instanceof net.methanium.veiled.game.history.LethalReplacementRecord));
+        var succession = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.SuccessionRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.SuccessionRecord.class::cast).findFirst().orElseThrow();
+        assertEquals(old.id(), succession.predecessor().player());
+        assertEquals("butler", succession.successorBefore().actualRoleId());
+        assertEquals("fang_gu", succession.successorAfter().actualRoleId());
+        assertEquals(old.id(), succession.triggeringDeath().victim());
+        var evidence = session.ledger().timeline().stream().filter(fact -> succession.evidenceFactIds().contains(fact.id()))
+            .map(fact -> fact.value()).toList();
+        assertTrue(evidence.stream().anyMatch(LethalAttempt.class::isInstance));
+        assertTrue(evidence.stream().anyMatch(net.methanium.veiled.game.history.LethalReplacementRecord.class::isInstance));
+        assertTrue(evidence.contains(succession.triggeringDeath()));
         session.life().revive(old.id());
         session.advanceRound();
         assertTrue(old.alive());
@@ -115,6 +127,8 @@ class FangGuTest {
             assertTrue(old.alive());
             assertTrue(victim.alive());
             assertFalse(old.role().memory().getOrDefault(CoreMemoryKeys.FANG_GU_LINEAGE_SPENT, false));
+            assertTrue(session.ledger().timeline().stream().noneMatch(fact -> fact.value() instanceof
+                net.methanium.veiled.game.history.SuccessionRecord));
         }
     }
 

@@ -83,30 +83,31 @@ public final class ContentValidator {
                 if (ability.actionWindow() != ActionWindow.NIGHT) {
                     throw invalid(ability, "ON_LOCK requires a NIGHT action window");
                 }
-                if (ability.resolutionTiming() != ResolutionTiming.NIGHT_END) {
-                    throw invalid(ability, "ON_LOCK requires NIGHT_END resolution");
+                if (ability.resolutionTiming() != ResolutionTiming.NIGHT_END
+                        && ability.resolutionTiming() != ResolutionTiming.NIGHT_LOCK) {
+                    throw invalid(ability, "ON_LOCK requires night resolution");
                 }
             }
             if (ActionWindowRules.isDaytime(ability.actionWindow())
-                    && ability.resolutionTiming() == ResolutionTiming.NIGHT_END) {
+                    && ability.resolutionTiming() != ResolutionTiming.IMMEDIATE) {
                 throw invalid(ability, "daytime ability cannot resolve at NIGHT_END");
             }
             if (ability.targetSpec().minimumPlayers() < 0
                     || ability.targetSpec().maximumPlayers() < ability.targetSpec().minimumPlayers()) {
                 throw invalid(ability, "invalid target player count");
             }
-            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+            if (ability.triggerInteraction() != TriggerInteraction.AUTOMATIC
                     && ability.promptTimeoutPolicy() == null) {
                 throw invalid(ability, ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
                     ? "required prompted ability must define timeout behavior"
                     : "prompted ability has no timeout policy");
             }
-            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+            if (ability.triggerInteraction() != TriggerInteraction.AUTOMATIC
                     && ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
                     && !ability.promptTimeoutPolicy().guaranteesDisconnectedRecovery()) {
                 throw invalid(ability, "required prompted ability must define disconnect recovery");
             }
-            if (ability.triggerInteraction() == TriggerInteraction.PROMPTED
+            if (ability.triggerInteraction() != TriggerInteraction.AUTOMATIC
                     && ability.choiceRequirement() == net.methanium.veiled.game.ability.ChoiceRequirement.REQUIRED
                     && ability.targetSpecResolver() == null
                     && !ability.promptTimeoutPolicy().supportsDisconnectedRecovery(ability.targetSpec().kind())) {

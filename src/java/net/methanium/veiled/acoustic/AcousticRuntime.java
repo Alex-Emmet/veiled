@@ -33,6 +33,8 @@ public final class AcousticRuntime {
     private final AcousticSearchMode searchMode;
     private final AcousticFieldScheduler scheduler;
     private boolean released;
+    private long geometryGeneration;
+    private Set<AcousticFieldKey> wantedKeys = Set.of();
     private final Set<BlockPos> geometryChanges = new HashSet<>();
     private AcousticMode mode = AcousticMode.DAY;
     private final Map<AcousticFieldKey, IndexedAcousticDistanceField> fields = new java.util.LinkedHashMap<>(16, .75f, true);
@@ -77,11 +79,8 @@ public final class AcousticRuntime {
         locator = new AcousticPlayerLocator(topology, traversal);
         pathfinder = new AcousticPathfinder(traversal);
         scheduler = searchMode == AcousticSearchMode.ASYNCHRONOUS_INDEXED ? new AcousticFieldScheduler(worker,
-            task -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(), task)), result -> {
-                var key = result.key();
-                if (released || key.portalRevision() != portals.revision() || key.mode() != mode) return;
-                retainField(key, result.field());
-            }, failure -> net.methanium.veiled.Veiled.LOGGER.debug("Acoustic field search unavailable", failure)) : null;
+            task -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(), task)),
+            this::fieldReady, failure -> net.methanium.veiled.Veiled.LOGGER.debug("Acoustic field search unavailable", failure)) : null;
         runtimes.put(level, new java.lang.ref.WeakReference<>(this));
     }
 
@@ -101,6 +100,8 @@ public final class AcousticRuntime {
         var reference = runtimes.get(level);
         var runtime = reference == null ? null : reference.get();
         if (runtime == null || runtime.released || runtime.topology.grid().index(pos) < 0) return;
+        runtime.geometryGeneration++;
+        runtime.wantedKeys = Set.of();
         runtime.geometryChanges.add(pos.immutable());
         runtime.routingDirty = true;
         runtime.fields.clear();
@@ -139,6 +140,7 @@ public final class AcousticRuntime {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic release requires the server thread");
         if (released) return;
         released = true;
+        wantedKeys = Set.of();
         var reference = runtimes.get(level);
         if (reference != null && reference.get() == this) runtimes.remove(level);
         if (scheduler != null) scheduler.release();
@@ -186,6 +188,7 @@ public final class AcousticRuntime {
         if (released) return;
         rebuildRuntimeGeometry();
         if (mode != nextMode) {
+            wantedKeys = Set.of();
             routingDirty = true;
             mode = nextMode;
             refreshResolvers();
@@ -200,6 +203,7 @@ public final class AcousticRuntime {
         }
         portals.tick();
         if (traversalRevision != portals.revision()) {
+            wantedKeys = Set.of();
             routingDirty = true;
             if (scheduler != null) scheduler.cancelPending();
             fields.clear(); fieldBytes = 0;
@@ -235,9 +239,12 @@ public final class AcousticRuntime {
         locations.forEach((id, location) -> {
             if (participants.contains(id) || adminObservers.contains(id)) current.add(fieldKey(location));
         });
+        wantedKeys = Set.copyOf(current);
+        if (scheduler != null) scheduler.retainOnly(wantedKeys);
         // Keep active fields in this tick even when the retained LRU budget cannot hold all sources.
         Map<AcousticFieldKey, IndexedAcousticDistanceField> activeFields = new HashMap<>();
-        for (var key : current) {
+        for (var key : current.stream().sorted(java.util.Comparator.comparingInt(AcousticFieldKey::sourceIndex)
+                .thenComparing(AcousticFieldKey::medium)).toList()) {
             requests++;
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_SEARCH_REQUESTS, 1);
@@ -318,6 +325,8 @@ public final class AcousticRuntime {
     public AcousticTopology topology() { return topology; }
     public void blockChanging(BlockPos position) {
         if (!portals.markDirty(position)) return;
+        wantedKeys = Set.of();
+        if (scheduler != null) scheduler.cancelPending();
         routingDirty = true;
         if (audioPendingSince == 0) audioPendingSince = System.nanoTime();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
@@ -351,7 +360,14 @@ public final class AcousticRuntime {
         return room != null && room.equals(topology.nightRooms().roomAt(target.pos()));
     }
     private AcousticFieldKey fieldKey(AcousticLocation location) {
-        return new AcousticFieldKey(topology.grid().index(location.pos()), location.medium(), mode, portals.revision());
+        return new AcousticFieldKey(topology.grid().index(location.pos()), location.medium(), mode, geometryGeneration, portals.revision());
+    }
+    private void fieldReady(AcousticFieldResult result) {
+        if (!level.getServer().isSameThread()) throw new IllegalStateException("Field completion requires server thread");
+        var key = result.key();
+        if (released || key.geometryGeneration() != geometryGeneration || key.portalRevision() != portals.revision()
+                || key.mode() != mode || !wantedKeys.contains(key)) return;
+        retainField(key, result.field());
     }
     private void retainField(AcousticFieldKey key, IndexedAcousticDistanceField field) {
         routingDirty = true;

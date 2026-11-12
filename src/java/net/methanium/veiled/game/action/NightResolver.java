@@ -21,11 +21,9 @@ public final class NightResolver {
             int selectedRound, int resolveRound) {}
     private final GameSession session;
     private final AbilityExecutor executor;
-    private Map<UUID, AbilityInstance> lockedAbilities = Map.of();
     private List<LockedNightAction> lockedActions = List.of();
     private boolean mergedNight;
     private List<Integer> resolutionRounds = List.of();
-    private int roundGroupIndex;
     private int stepIndex;
     private boolean started;
     private boolean complete;
@@ -50,24 +48,19 @@ public final class NightResolver {
         begin(intents);
         while (!complete && !session.prompts().hasPending()) {
             int previousStep = stepIndex;
-            int previousGroup = roundGroupIndex;
             NightResolutionState previousState = state;
             tick(session.currentTick());
             if (!complete && !session.prompts().hasPending()
-                    && previousStep == stepIndex && previousGroup == roundGroupIndex && previousState == state) break;
+                    && previousStep == stepIndex && previousState == state) break;
         }
     }
 
     public void begin(Map<UUID, AbilityIntent> intents) {
-        this.lockedAbilities = intents.values().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
-            AbilityIntent::abilityInstanceId,
-            intent -> session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId())));
-        var selected = orderedIntents(intents).stream().map(intent -> new LockedNightAction(intent.actorId(),
-            lockedAbilities.get(intent.abilityInstanceId()), intent, null, session.round(), session.round(),
-            session.player(intent.actorId()).roleGeneration(), session.ledger().latestFactId(),
-            lockedAbilities.get(intent.abilityInstanceId()).definition().effectiveTargetSpec(
-                new net.methanium.veiled.game.ability.TargetSpecContext(session, session.player(intent.actorId()),
-                    lockedAbilities.get(intent.abilityInstanceId()))))).toList();
+        begin(intents.values().stream().map(session.actions()::captured).toList());
+    }
+
+    public void begin(List<LockedNightAction> selected) {
+        if (started) throw new IllegalStateException("Night resolver already started");
         if (session.nightDeferrals().active()) {
             session.nightDeferrals().hold(selected, executor);
             started = true;
@@ -77,14 +70,14 @@ public final class NightResolver {
         }
         mergedNight = session.nightDeferrals().receivingDeferredNight();
         var combined = new ArrayList<>(session.nightDeferrals().takeDue());
-        combined.addAll(selected);
+        combined.addAll(selected.stream().filter(action -> action.ability().definition().resolutionTiming()
+            == net.methanium.veiled.game.ability.ResolutionTiming.NIGHT_END).toList());
         if (mergedNight) combined.addAll(session.nightDeferrals().automaticActions(executor));
         lockedActions = combined.stream().sorted(Comparator.comparingInt(LockedNightAction::selectedRound)
             .thenComparingInt(action -> session.player(action.actor()).seatIndex())
             .thenComparing(action -> action.ability().definition().id()).thenComparingLong(LockedNightAction::selectionSequence)).toList();
         resolutionRounds = java.util.stream.Stream.concat(lockedActions.stream().map(LockedNightAction::selectedRound),
             java.util.stream.Stream.of(session.round())).distinct().sorted().toList();
-        roundGroupIndex = 0;
         stepIndex = 0;
         started = true;
         complete = false;
@@ -110,15 +103,17 @@ public final class NightResolver {
         }
         ResolutionStep step = STEPS.get(stepIndex);
         state = stateFor(step);
-        List<AbilityResolution> results = resolveStepSnapshot(step, resolutionRounds.get(roundGroupIndex++));
-        boolean stageComplete = roundGroupIndex == resolutionRounds.size();
-        if (stageComplete) {
-            roundGroupIndex = 0;
-            stepIndex++;
+        List<AbilityResolution> results = new ArrayList<>();
+        executor.beginStage();
+        try {
+            for (int selectedRound : resolutionRounds) results.addAll(resolveStepSnapshot(step, selectedRound));
+        } finally {
+            executor.endStage();
         }
+        stepIndex++;
         session.applyAbilityResolutions(results,
             step == ResolutionStep.PROTECTION_AND_LETHAL ? DeathCause.NIGHT_KILL : DeathCause.ABILITY);
-        if (stageComplete && step == ResolutionStep.INFORMATION) {
+        if (step == ResolutionStep.INFORMATION) {
             var hostageOrders = net.methanium.veiled.game.core.CoreProposedCommitments.endNightHostageOrders(session);
             if (!hostageOrders.isEmpty()) {
                 session.applyAbilityResolutions(hostageOrders, DeathCause.ABILITY);
@@ -126,7 +121,7 @@ public final class NightResolver {
                 return;
             }
         }
-        if (stageComplete && step == ResolutionStep.PROTECTION_AND_LETHAL) {
+        if (step == ResolutionStep.PROTECTION_AND_LETHAL) {
             session.schedule().settleDeaths(net.methanium.veiled.game.schedule.PhaseOccurrence.lethal(session.round()));
             state = NightResolutionState.DEATH_EFFECTS;
             return;
@@ -137,7 +132,7 @@ public final class NightResolver {
     }
 
     private boolean beforeInformationBoundary() {
-        return roundGroupIndex == 0 && stepIndex < STEPS.size()
+        return stepIndex < STEPS.size()
             && STEPS.get(stepIndex) == ResolutionStep.INFORMATION;
     }
 
@@ -163,6 +158,16 @@ public final class NightResolver {
         }
         var safe = results.stream().filter(result -> result.successful()
             && result.effects().hasOnlyObservations()).toList();
+        for (var result : results) {
+            if (safe.contains(result)) continue;
+            session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.ActionResolutionRecord(
+                result.executionId(), result.intent().actorId(), result.selectedAbilityInstanceId(), result.selectedAbilityId(),
+                result.selectedRound() == null ? session.round() : result.selectedRound(),
+                result.selectedPhase() == null ? session.phase() : result.selectedPhase(),
+                result.effects().invalidated() ? net.methanium.veiled.game.history.ActionResolutionStatus.INVALIDATED
+                    : result.successful() ? net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END
+                    : net.methanium.veiled.game.history.ActionResolutionStatus.NO_EFFECT, List.of()));
+        }
         if (!safe.isEmpty()) {
             session.applyAbilityResolutions(safe, DeathCause.ABILITY);
         }
@@ -183,8 +188,7 @@ public final class NightResolver {
 
     public boolean started() { return started; }
     public boolean future(ResolutionStep step) {
-        return started && !complete && STEPS.indexOf(step) >= stepIndex
-            && !(roundGroupIndex > 0 && STEPS.indexOf(step) == stepIndex);
+        return started && !complete && STEPS.indexOf(step) >= stepIndex;
     }
 
     public void enqueueContinuation(LockedNightAction action) {
@@ -213,10 +217,8 @@ public final class NightResolver {
         started = false;
         complete = false;
         state = NightResolutionState.IDLE;
-        lockedAbilities = Map.of();
         lockedActions = List.of();
         resolutionRounds = List.of();
-        roundGroupIndex = 0;
         mergedNight = false;
         terminalInformationResolved = false;
         stepIndex = 0;
@@ -228,16 +230,19 @@ public final class NightResolver {
             if (action.selectedRound() != selectedRound) continue;
             GamePlayer actor = session.player(action.actor());
             AbilityInstance ability = action.ability();
-            if (!session.nightDeferrals().valid(action)) continue;
             AbilityDefinition definition = ability.definition();
             if (definition.resolutionStep() != step) continue;
-            if (!actor.alive() && definition.pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) continue;
-            if (!mergedNight && action.selectedRound() == session.round()) results.add(executor.executePending(action.intent()));
+            if (!session.nightDeferrals().valid(action)
+                    || !actor.alive() && definition.pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) {
+                recordUnexecuted(action, net.methanium.veiled.game.history.ActionResolutionStatus.INVALIDATED);
+                continue;
+            }
+            if (!mergedNight && action.selectedRound() == session.round()) results.add(executor.executeLocked(action));
             else {
                 var resolved = executor.executeLocked(action);
                 resolved.effects().causalFact(new DeferredActionResolved(action.actor(), action.ability().definition().id(),
                     action.intent().target(), action.selectedRound(), session.round()));
-                results.add(new AbilityResolution(resolved.ability(), resolved.intent(), resolved.effects(), resolved.successful(), action.selectedRound()));
+                results.add(resolved);
             }
         }
         if (!mergedNight && selectedRound == session.round())
@@ -246,12 +251,15 @@ public final class NightResolver {
         return results;
     }
 
-    private List<AbilityIntent> orderedIntents(Map<UUID, AbilityIntent> intents) {
-        return intents.values().stream()
-            .sorted(Comparator.comparingInt((AbilityIntent intent) -> session.player(intent.actorId()).seatIndex())
-                .thenComparing(intent -> lockedAbilities.get(intent.abilityInstanceId())
-                    .definition().id())
-                .thenComparing(AbilityIntent::abilityInstanceId))
-            .toList();
+    public void recordUnexecuted(LockedNightAction action, net.methanium.veiled.game.history.ActionResolutionStatus status) {
+        session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.ActionResolutionRecord(
+            action.executionId(), action.actor(), action.ability().instanceId(), action.ability().definition().id(),
+            action.selectedRound(), net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION, status, List.of()));
     }
+
+    public void recordTerminalCancellations() {
+        for (var action : lockedActions) recordUnexecuted(action, net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
+        for (var action : session.nightDeferrals().pending()) recordUnexecuted(action, net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
+    }
+
 }

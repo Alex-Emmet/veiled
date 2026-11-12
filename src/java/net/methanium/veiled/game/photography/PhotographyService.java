@@ -38,6 +38,9 @@ public final class PhotographyService {
     private final Map<UUID, Long> developmentRetryAttemptedAt = new HashMap<>();
     private final Map<UUID, String> developmentFailureReasons = new HashMap<>();
     private final Map<UUID, ExposureCompletion> exposureCompletions = new HashMap<>();
+    private final Map<UUID, PreparedExposure> uploads = new HashMap<>();
+    private final Map<UUID, PreparedExposure> storedReservations = new HashMap<>();
+    private final Set<UUID> discardedPhotos = new HashSet<>();
 
     public PhotographyService(UUID matchId, ItemService items, PhotographRepository store) {
         this.matchId = matchId;
@@ -215,12 +218,15 @@ public final class PhotographyService {
     }
 
     public UUID finishExposure(UUID playerId, UUID exposureId, byte[] image, long tick) throws IOException {
+        ExposureRecord record = exposureRecords.get(exposureId);
+        if (record != null && !record.photographer().equals(playerId)) {
+            throw new IllegalArgumentException("Exposure belongs to another player");
+        }
         UUID alreadyCompleted = completed.get(exposureId);
         if (alreadyCompleted != null) return alreadyCompleted;
         PendingExposure exposure = exposures.get(exposureId);
         if (exposure == null) throw new IllegalArgumentException("Unknown or expired exposure");
         if (!exposure.playerId().equals(playerId)) throw new IllegalArgumentException("Exposure belongs to another player");
-        ExposureRecord record = exposureRecords.get(exposureId);
         if (record == null || record.status() == ExposureStatus.CANCELLED) {
             throw new IllegalStateException("Exposure is no longer active");
         }
@@ -239,6 +245,113 @@ public final class PhotographyService {
         record = new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(), record.filmId(),
             record.photoId(), record.cassetteId(), ExposureStatus.IMAGE_STORED, imageHash);
         exposureRecords.put(exposureId, record);
+        return commitStoredExposure(playerId, exposureId, tick, recoveringStoredImage);
+    }
+
+    public UploadPreparation prepareUpload(UUID actor, UUID exposureId, long tick) {
+        ExposureRecord record = exposure(exposureId);
+        if (!record.photographer().equals(actor)) throw new IllegalArgumentException("Exposure belongs to another player");
+        if (record.status() == ExposureStatus.COMMITTED) return new UploadPreparation.Completed(record.cassetteId());
+        if (record.status() == ExposureStatus.IMAGE_STORED) return new UploadPreparation.Stored(exposureId);
+        PendingExposure pending = exposures.get(exposureId);
+        if (record.status() != ExposureStatus.RESERVED || pending == null)
+            throw new IllegalStateException("Exposure is no longer active");
+        if (tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) {
+            removeExposure(exposureId);
+            throw new IllegalStateException("Exposure expired");
+        }
+        PreparedExposure existing = uploads.get(exposureId);
+        if (existing != null) return new UploadPreparation.Processing(existing.token());
+        requireHeld(pending.cameraId(), actor, ItemKind.CAMERA);
+        FilmState film = requireFilm(pending.filmId());
+        requireContained(pending.cameraId(), pending.filmId(), 1,
+            film.type() == FilmState.Type.BLACK_AND_WHITE ? ItemKind.FILM_BW : ItemKind.FILM_COLOR);
+        PreparedExposure prepared = new PreparedExposure(matchId, actor, exposureId, record.photoId(),
+            UUID.randomUUID(), film.type(), items.require(pending.cameraId()).revision(), items.require(pending.filmId()).revision());
+        uploads.put(exposureId, prepared);
+        return new UploadPreparation.Start(prepared);
+    }
+
+    public boolean uploadProcessing(UUID exposureId) { return uploads.containsKey(exposureId); }
+
+    public void releaseUploadReservation(PreparedExposure prepared) {
+        uploads.remove(prepared.exposureId(), prepared);
+    }
+
+    public boolean acceptStoredImage(PreparedExposure prepared, PhotographRepository.StoredPhoto stored, long tick) {
+        PendingExposure pending = exposures.get(prepared.exposureId());
+        ExposureRecord record = exposureRecords.get(prepared.exposureId());
+        if (!prepared.matchId().equals(matchId) || !prepared.equals(uploads.get(prepared.exposureId()))
+                || pending == null || record == null || record.status() != ExposureStatus.RESERVED
+                || !record.photographer().equals(prepared.photographer()) || !record.photoId().equals(prepared.photoId())
+                || tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) {
+            releaseUploadReservation(prepared);
+            if (pending != null && tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) removeExposure(prepared.exposureId());
+            return false;
+        }
+        try {
+            requireHeld(pending.cameraId(), prepared.photographer(), ItemKind.CAMERA);
+            requireContained(pending.cameraId(), pending.filmId(), 1,
+                prepared.filmType() == FilmState.Type.BLACK_AND_WHITE ? ItemKind.FILM_BW : ItemKind.FILM_COLOR);
+            if (items.require(pending.cameraId()).revision() != prepared.cameraRevision()
+                    || items.require(pending.filmId()).revision() != prepared.filmRevision()
+                    || requireFilm(pending.filmId()).type() != prepared.filmType()) throw new IllegalStateException("Item changed");
+        } catch (RuntimeException changed) {
+            removeExposure(prepared.exposureId());
+            return false;
+        }
+        releaseUploadReservation(prepared);
+        storedReservations.put(prepared.exposureId(), prepared);
+        exposureRecords.put(prepared.exposureId(), new ExposureRecord(record.exposureId(), record.photographer(),
+            record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.IMAGE_STORED,
+            stored.contentHash()));
+        return true;
+    }
+
+    public UUID commitStoredExposure(UUID actor, UUID exposureId, long tick) {
+        ExposureRecord record = exposure(exposureId);
+        if (!record.photographer().equals(actor)) throw new IllegalArgumentException("Exposure belongs to another player");
+        if (record.status() == ExposureStatus.COMMITTED) return record.cassetteId();
+        return commitStoredExposure(actor, exposureId, tick, true);
+    }
+
+    public PhotographRepository repository() { return store; }
+
+    public Set<UUID> takeDiscardedPhotos() {
+        Set<UUID> result = Set.copyOf(discardedPhotos);
+        discardedPhotos.clear();
+        return result;
+    }
+
+    private UUID commitStoredExposure(UUID playerId, UUID exposureId, long tick, boolean recoveringStoredImage) {
+        ExposureRecord record = exposureRecords.get(exposureId);
+        PendingExposure exposure = exposures.get(exposureId);
+        if (record == null || exposure == null || record.status() != ExposureStatus.IMAGE_STORED
+                || !record.photographer().equals(playerId)) {
+            throw new IllegalStateException("Stored exposure is no longer active");
+        }
+        FilmState film = requireFilm(exposure.filmId());
+        PreparedExposure prepared = storedReservations.get(exposureId);
+        if (prepared != null) {
+            try {
+                requireHeld(exposure.cameraId(), playerId, ItemKind.CAMERA);
+                requireContained(exposure.cameraId(), exposure.filmId(), 1,
+                    prepared.filmType() == FilmState.Type.BLACK_AND_WHITE ? ItemKind.FILM_BW : ItemKind.FILM_COLOR);
+                if (items.require(exposure.cameraId()).revision() != prepared.cameraRevision()
+                        || items.require(exposure.filmId()).revision() != prepared.filmRevision()
+                        || film.type() != prepared.filmType()) throw new IllegalStateException("Exposure items changed");
+            } catch (RuntimeException changed) {
+                storedReservations.remove(exposureId);
+                discardedPhotos.add(record.photoId());
+                removeExposure(exposureId);
+                exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(),
+                    record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
+                throw changed;
+            }
+        }
+        UUID photoId = record.photoId();
+        String imageHash = record.storedImageHash();
+        if (imageHash == null) throw new IllegalStateException("Stored exposure has no image hash");
         CaptureMetadata metadata = captureMetadata.getOrDefault(exposureId, CaptureMetadata.EMPTY);
         PhotoRecord photo = new PhotoRecord(photoId, matchId, exposure.playerId(), exposure.requestTick(),
             film.type(), exposure.cameraId(), exposure.lensId(), exposure.focalLengthMm(), imageHash, false,
@@ -272,6 +385,7 @@ public final class PhotographyService {
                      exposures.remove(exposureId);
                      captureMetadata.remove(exposureId);
                      recoveryAttemptedAt.remove(exposureId);
+                     storedReservations.remove(exposureId);
                      pendingByCamera.remove(exposure.cameraId());
                  });
         if (recoveringStoredImage) {
@@ -296,6 +410,7 @@ public final class PhotographyService {
         }
         if (record != null) exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(),
             record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
+        uploads.remove(exposureId);
         captureMetadata.remove(exposureId);
         pendingByCamera.remove(pending.cameraId());
     }
@@ -315,8 +430,8 @@ public final class PhotographyService {
             .toList().forEach(exposure -> {
                 recoveryAttemptedAt.put(exposure.exposureId(), tick);
                 try {
-                    finishExposure(exposure.playerId(), exposure.exposureId(), new byte[0], tick);
-                } catch (IOException | RuntimeException failedRecovery) {
+                    commitStoredExposure(exposure.playerId(), exposure.exposureId(), tick, true);
+                } catch (RuntimeException failedRecovery) {
                     System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
                         "Photograph recovery failed for match " + matchId + ", camera " + exposure.cameraId()
                             + ", exposure " + exposure.exposureId(), failedRecovery);
@@ -328,6 +443,7 @@ public final class PhotographyService {
     }
 
     private void removeExposure(UUID exposureId) {
+        uploads.remove(exposureId);
         PendingExposure pending = exposures.remove(exposureId);
         if (pending != null) pendingByCamera.remove(pending.cameraId(), exposureId);
         captureMetadata.remove(exposureId);
@@ -483,7 +599,19 @@ public final class PhotographyService {
         store.deleteAll();
     }
 
+    public PhotographRepository detachCleanup() {
+        cancelAllExposures();
+        store.detach();
+        exposureRecords.clear();
+        photoByExposure.clear();
+        cassetteByExposure.clear();
+        completed.clear();
+        return store;
+    }
+
     public void cancelAllExposures() {
+        uploads.clear();
+        storedReservations.clear();
         exposures.clear();
         captureMetadata.clear();
         pendingByCamera.clear();

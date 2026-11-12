@@ -30,6 +30,8 @@ public final class RelayTransportServer implements ManagedService {
     private final int maximumPeers;
     private final RelayTransportPolicy policy;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final net.methanium.veiled.hosting.transport.TransportMetrics transportMetrics =
+        new net.methanium.veiled.hosting.transport.TransportMetrics();
     private static final JoinReadiness READY = new JoinReadiness(true,true,true,true,true,true,true);
 
     public RelayTransportServer(RelayConfiguration config) throws Exception {
@@ -51,6 +53,25 @@ public final class RelayTransportServer implements ManagedService {
         voice.termination().whenComplete((unused,cause) -> { if (!closed.get()) fail(cause==null?new IOException("Voice receiver stopped"):cause); });
         workers.execute(() -> accept(controlListener,false)); workers.execute(() -> accept(dataListener,true));
         expiry=timer.scheduleAtFixedRate(() -> { try { expire(); } catch (RuntimeException failure) { fail(failure); } },1,1,TimeUnit.SECONDS);
+    }
+
+    public java.util.List<net.methanium.veiled.telemetry.TelemetryIncident> telemetryWindows() {
+        var stats = voice.statistics();
+        var values = new java.util.HashMap<String, String>();
+        values.put("received_bytes_total", Long.toString(stats.receivedBytes()));
+        values.put("authenticated_bytes_total", Long.toString(stats.authenticatedBytes()));
+        values.put("forwarded_bytes_total", Long.toString(stats.forwardedBytes()));
+        values.put("global_limited_total", Long.toString(stats.globalLimited()));
+        values.put("leg_limited_total", Long.toString(stats.legLimited()));
+        values.put("oversized_total", Long.toString(stats.oversized()));
+        values.put("unknown_association_total", Long.toString(stats.unknownAssociation()));
+        values.put("stale_total", Long.toString(stats.stale()));
+        values.put("invalid_total", Long.toString(stats.invalid()));
+        values.put("replay_total", Long.toString(stats.replay()));
+        values.put("missing_endpoint_total", Long.toString(stats.missingEndpoint()));
+        return java.util.List.of(
+            net.methanium.veiled.telemetry.TelemetryIncident.info("relay.voice.totals", values),
+            net.methanium.veiled.telemetry.TelemetryIncident.info("relay.pipe.window", transportMetrics.drain()));
     }
 
     private final class OwnedSocket implements AutoCloseable {
@@ -360,7 +381,7 @@ public final class RelayTransportServer implements ManagedService {
             if (!peer.open.get() || !rooms.live(peer.session) || peer.owner.ended.get()) throw new IOException("Revoked pair");
             var guest=peer.guestLeg.socket; var host=peer.hostLeg.socket;
             if (guest.getInputStream().available()!=0 || host.getInputStream().available()!=0) throw new IOException("Premature raw bytes");
-            SocketPipe pipe=new SocketPipe(guest,host,() -> closePeer(peer),timer,workers);
+            SocketPipe pipe=new SocketPipe(guest,host,() -> closePeer(peer),timer,workers,transportMetrics);
             synchronized (this) {
                 if (!peer.open.get() || !rooms.live(peer.session) || peer.pipe!=null) { pipe.close(); return; }
                 peer.pipe=pipe;

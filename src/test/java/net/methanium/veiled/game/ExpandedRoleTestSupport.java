@@ -36,7 +36,9 @@ final class ExpandedRoleTestSupport {
     static AbilityResolution resolve(GameSession session, int actor, String id, AbilityTarget target) {
         var player = session.players().get(actor);
         var ability = ability(player, id);
-        return new AbilityExecutor(session).executePending(new AbilityIntent(player.id(), ability.instanceId(), target));
+        var intent = new AbilityIntent(player.id(), ability.instanceId(), target);
+        return session.actions().admitted(intent) ? new AbilityExecutor(session).executePending(intent)
+            : new AbilityExecutor(session).execute(intent, null);
     }
 
     static AbilityResolution trigger(GameSession session, int actor, String id, GameEvent event) {

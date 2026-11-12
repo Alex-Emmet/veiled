@@ -81,7 +81,7 @@ class MoonchildTest {
     }
 
     @Test
-    void disconnectedMoonchildRecoversAtTimeout() {
+    void disconnectedMoonchildRecoversAtFinalCheckpoint() {
         GameSession session = session();
         GamePlayer moonchild = session.players().getFirst();
         GamePlayer target = session.players().get(1);
@@ -93,9 +93,9 @@ class MoonchildTest {
         var death = new GameEvent.PlayerDied(new DeathRecord(
             moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of()));
         session.resolveEvent(death);
-        long deadline = session.prompts().pending().iterator().next().timeoutTick();
-
-        session.prompts().tick(deadline);
+        assertEquals(1, session.choices().pending().size());
+        session.choices().closeBoundary();
+        session.resolution().pump();
 
         assertFalse(session.prompts().hasPending());
         assertEquals(1, session.ledger().publicActions().size());
@@ -113,10 +113,11 @@ class MoonchildTest {
         moonchild.setConnected(false);
         session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
             moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of())));
-        var prompt = session.prompts().pending().iterator().next();
-        session.prompts().tick(prompt.timeoutTick());
+        session.choices().closeBoundary();
+        session.resolution().pump();
         moonchild.setConnected(true);
         assertFalse(session.prompts().hasPending());
+        assertTrue(session.choices().pending().isEmpty());
     }
 
     private static RoleDefinition goodRole() {

@@ -13,7 +13,7 @@ public final class PublicInformationDomains {
     private PublicInformationDomains() {}
 
     public static InformationDomain possibleRegisteredRole(UUID observer, UUID subject, boolean alive) {
-        return (session, request) -> session.possibleRoleIds().stream().sorted()
+        return (session, request) -> CandidateRoles.ids(session).stream()
             .filter(id -> new PublicWorldQuery(session, observer)
                 .registration(subject, alive, identity -> identity.roleId().equals(id)).possible())
             .map(InformationValue::role).toList();
@@ -42,15 +42,20 @@ public final class PublicInformationDomains {
                 var killers = value.players().stream()
                     .filter(player -> aliveBeforeNight(session, player)).toList();
                 return killers.stream().anyMatch(player -> new PublicWorldQuery(session, observer)
-                    .roleBeforeNight(player, role -> role.archetype() == RoleArchetype.INSTIGATOR).possible());
+                    .roleBeforeNight(player, role -> net.methanium.veiled.game.role.synergy.RoleCapabilities.has(
+                        role, session.content(), net.methanium.veiled.game.role.synergy.RoleCapability.INSTIGATOR_NIGHT_KILL)).possible());
             }).toList();
     }
 
     public static boolean aliveBeforeNight(net.methanium.veiled.game.GameSession session, UUID player) {
+        return aliveBeforeNight(session, player, session.round());
+    }
+
+    public static boolean aliveBeforeNight(net.methanium.veiled.game.GameSession session, UUID player, int selectedRound) {
         boolean alive = session.player(player).alive();
         for (var fact : session.ledger().timeline().reversed()) {
-            if (fact.context().round() != session.round()
-                    || fact.context().phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
+            if (fact.context().round() < selectedRound || fact.context().round() == selectedRound
+                    && fact.context().phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
             if (fact.value() instanceof net.methanium.veiled.game.death.DeathRecord death && death.victim().equals(player)) alive = true;
             if (fact.value() instanceof net.methanium.veiled.game.history.RevivalRecord revival && revival.target().equals(player)) alive = false;
         }
@@ -139,7 +144,7 @@ public final class PublicInformationDomains {
 
     public static InformationDomain lookoutTriples(UUID observer, UUID target) {
         return (session, request) -> {
-            var possibleRoles = session.possibleRoleIds().stream().filter(id -> new PublicWorldQuery(session, observer)
+            var possibleRoles = CandidateRoles.ids(session).stream().filter(id -> new PublicWorldQuery(session, observer)
                 .role(target, role -> role.id().equals(id)).possible()).collect(java.util.stream.Collectors.toSet());
             return InformationDomains.lookoutTriples().candidates(session, request).stream()
                 .filter(value -> value.roleIds().stream().anyMatch(possibleRoles::contains)).toList();

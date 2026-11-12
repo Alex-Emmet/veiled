@@ -67,7 +67,7 @@ public final class GameManager {
             net.methanium.veiled.network.payload.match.StartMatchPayload request) { return setupApplications.start(actor, request); }
     public net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result previewSetup(ServerPlayer actor,
             net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request request) { return setupApplications.preview(actor, request); }
-    public net.methanium.veiled.network.payload.setup.SetupApplyResultPayload applySetup(ServerPlayer actor,
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.network.payload.setup.SetupApplyResultPayload> applySetup(ServerPlayer actor,
             net.methanium.veiled.network.payload.setup.ApplySetupPayload command) {
         return setupApplications.apply(actor, command);
     }
@@ -75,6 +75,9 @@ public final class GameManager {
     final MapPreviewCoordinator previews = new MapPreviewCoordinator(this);
     final MapOperationsCoordinator mapOperations = new MapOperationsCoordinator(this);
     final MinecraftServer server;
+    private final net.methanium.veiled.server.recap.ServerRecapDelivery recaps;
+    public net.methanium.veiled.server.recap.ServerRecapDelivery recaps() { return recaps; }
+    private final ServerDiagnostics diagnostics;
     final MatchLocatorPolicy locatorPolicy = new MatchLocatorPolicy();
     private final net.methanium.veiled.server.audience.MatchAudienceService observers = new net.methanium.veiled.server.audience.MatchAudienceService();
     private final PlayerVisibilityService visibility = new PlayerVisibilityService(observers);
@@ -91,6 +94,8 @@ public final class GameManager {
     final HostedMapService hostedMaps;
     private final net.methanium.veiled.map.PanoramaStore panoramas;
     private final PanoramaService panoramaService;
+    private final AssetSendScheduler assetSendScheduler;
+    public AssetSendScheduler assetSendScheduler() { return assetSendScheduler; }
     public PanoramaService panoramaService() { return panoramaService; }
     private final java.nio.file.Path sourceMaps;
     private final java.nio.file.Path sourceWorlds;
@@ -270,6 +275,8 @@ public final class GameManager {
 
     public GameManager(MinecraftServer server, net.methanium.veiled.server.hosting.HostedServerContext context) {
         this.server = server;
+        recaps = new net.methanium.veiled.server.recap.ServerRecapDelivery(this, server);
+        diagnostics = ServerRuntime.diagnostics(server);
         hostedContext = context;
         configStore = context == null ? ConfigStore.defaultStore() : new ConfigStore(context.storage().profileRoot().resolve("waiting.json"));
         waitingRosterStore = context == null ? WaitingRosterStore.defaultStore()
@@ -374,6 +381,7 @@ public final class GameManager {
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, server,
                 recovery::recover,
                 definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes, panoramas);
+        assetSendScheduler = new AssetSendScheduler(server);
         panoramaService = new PanoramaService(this,mapEditor,panoramas,
             (context == null ? (storageRoot == null ? gameDir : storageRoot) : context.storage().profileRoot())
                 .resolve("media/panorama-uploads"));
@@ -483,19 +491,33 @@ public final class GameManager {
             net.methanium.veiled.Veiled.LOGGER.error("Veiled operational tick failed in {} at tick {}",
                 operationalSubsystem, tick, failure);
         } finally {
+            runRecoveryStep("waiting-persistence", configuration::tickPersistence);
+            if (hostedMaps != null) runRecoveryStep("hosted-persistence", hostedMaps::tickPersistence);
+            runRecoveryStep("photograph-completions", () -> {
+                var active = session();
+                if (active != null && active.photography().repository()
+                        instanceof net.methanium.veiled.server.photography.PhotoStorageLease lease) {
+                    active.photography().takeDiscardedPhotos().forEach(lease::discard);
+                    lease.drain();
+                }
+            });
+            runRecoveryStep("match-recap", recaps::tick);
             runRecoveryStep("match-termination", () -> shutdown.tickTermination(tick));
             runRecoveryStep("failed-start-cleanup", () -> shutdown.retryFailedStartCleanup(tick));
             runRecoveryStep("detached-cleanup", () -> shutdown.retryDetachedCleanups(tick));
             runRecoveryStep("client-state-reconciliation", () -> reconcileClientState(tick));
             runRecoveryStep("optional-panorama", panoramaService::tick);
+            runRecoveryStep("optional-asset-delivery", assetSendScheduler::tick);
             if(hostedMaps!=null)runRecoveryStep("map-selection-progress",hostedMaps::publishProgress);
         }
     }
 
     private void runRecoveryStep(String operation, Runnable action) {
-        try {
+        var stage = ServerDiagnostics.stage(operation);
+        try (var scope = diagnostics == null ? null : diagnostics.enter(stage)) {
             action.run();
         } catch (RuntimeException failure) {
+            if (diagnostics != null) diagnostics.failure(stage, failure);
             net.methanium.veiled.Veiled.LOGGER.error("Veiled recovery step '{}' failed", operation, failure);
         }
     }
@@ -554,10 +576,12 @@ public final class GameManager {
     }
 
     private boolean tickSubsystem(String subsystem, Runnable operation) {
-        try {
+        var stage = ServerDiagnostics.stage(subsystem);
+        try (var scope = diagnostics == null ? null : diagnostics.enter(stage)) {
             operation.run();
             return true;
         } catch (RuntimeException failure) {
+            if (diagnostics != null) diagnostics.failure(stage, failure);
             int failures = operationalFailures.merge(subsystem, 1, Integer::sum);
             lastOperationalFailure = MatchShutdownCoordinator.summarizeFailure(failure);
             if (failures == 1 || failures % 100 == 0) {
@@ -576,9 +600,10 @@ public final class GameManager {
             net.methanium.veiled.Veiled.LOGGER.error("Refusing to tick match without its runtime: {}", active.matchId());
             return;
         }
-        try {
+        try (var scope = diagnostics == null ? null : diagnostics.enter(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_ACTIVE_MATCH)) {
             active.tick(tick);
         } catch (RuntimeException failure) {
+            if (diagnostics != null) diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_ACTIVE_MATCH, failure);
             faultedMatchId = active.matchId().value();
             faultedMatchReason = MatchShutdownCoordinator.summarizeFailure(failure);
             net.methanium.veiled.Veiled.LOGGER.error("Match {} entered a faulted state during authoritative rule progression",
@@ -1301,7 +1326,11 @@ public final class GameManager {
     public List<String> startErrors() { return startup.startErrors(); }
 
     void requireWaiting() {
-        if (hostedMaps != null && hostedMaps.blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
+        if (configuration.saving() || hostedMaps != null && hostedMaps.blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
+        requireWaitingState();
+    }
+
+    void requireWaitingState() {
         if (isWaitingOperational()) return;
         if (session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
         if (startup.pendingMatchStart != null) throw VeiledOperationException.translated("error.veiled.map.match_map_still_loading");
@@ -1339,15 +1368,18 @@ public final class GameManager {
             publicLobby::beginShutdown,
             publishedCartography::close,
             panoramaService::close,
+            assetSendScheduler::close,
             waitingVoice::close,
             packageExports::terminate,
             shutdown::shutdown,
+            recaps::close,
             this::evacuateSpatialRuntimes,
             publicLobby::finishShutdown,
             locatorPolicy::restore,
             voice::shutdown,
             worldHost::shutdown,
             () -> { if (hostedMaps != null) hostedMaps.close(); },
+            configuration::closeStorage,
             () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server),
             () -> {
                 int discarded = nextTick.clear(server);
@@ -1388,6 +1420,7 @@ public final class GameManager {
     public void queuePlayerInitialization(ServerPlayer player) { connections.queuePlayerInitialization(player); }
 
     public void onDisconnectEvent(ServerPlayer player) {
+        recaps.disconnected(player.getUUID());
         scenes.disconnect(player);
         tutorials.suspend(player.getUUID());
         net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).disconnect(player);

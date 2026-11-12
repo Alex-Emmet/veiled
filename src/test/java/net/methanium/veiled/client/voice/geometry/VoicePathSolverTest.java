@@ -187,7 +187,7 @@ class VoicePathSolverTest {
     @Test void movementAndWorldGenerationInvalidateCacheButRotationIsNotAKey() {
         Vec3 a = new Vec3(2.5, 2.5, 3.5), b = new Vec3(8.5, 2.5, 3.5);
         var scene = scene(1);
-        var entry = new VoicePathCache.Entry(1, 1, a, b, scene, solve(scene, a, b));
+        var entry = new VoicePathCache.Entry(1, 1, a, b, scene, solve(scene, a, b), 1, 1);
         assertTrue(entry.matches(1, a, b, 0.5));
         assertFalse(entry.matches(2, a, b, 0.5));
         assertFalse(entry.matches(1, a.add(1, 0, 0), b, 0.5));

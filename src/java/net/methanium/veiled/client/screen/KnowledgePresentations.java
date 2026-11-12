@@ -8,7 +8,7 @@ import net.methanium.veiled.network.view.PlayerGameView;
 import net.minecraft.network.chat.Component;
 
 public final class KnowledgePresentations {
-    private static final Map<String, KnowledgePresentation> PRESENTATIONS = new HashMap<>();
+    private static final Map<String, java.util.function.BiFunction<KnowledgeTextContext, KnowledgeView, Component>> PRESENTATIONS = new HashMap<>();
     static {
         register("auditor_info", (game, entry) -> Component.translatable("knowledge.veiled.auditor."
             + net.methanium.veiled.game.history.VoteAuditResult.valueOf(entry.value().textValue()
@@ -22,7 +22,7 @@ public final class KnowledgePresentations {
         register("infiltrator_info", (game, entry) -> Component.translatable("knowledge.veiled.infiltrator"
             + (entry.value().players().isEmpty() ? ".none" : ""), entry.round() + 1,
             KnowledgeTextFormatter.player(game, entry.subject().players().getFirst()),
-            KnowledgeSentenceFormatter.playerListSpan(game, entry.value().players()).text()));
+            playerList(game, entry.value().players())));
         register("steward_info", (game, entry) -> Component.translatable("knowledge.veiled.steward", KnowledgeTextFormatter.player(game, entry.value().player())));
         register("nightwatchman_info", (game, entry) -> Component.translatable("knowledge.veiled.nightwatchman", KnowledgeTextFormatter.player(game, entry.value().player())));
         register("knight_info", (game, entry) -> players(game, "knowledge.veiled.knight", entry.value().players()));
@@ -45,20 +45,36 @@ public final class KnowledgePresentations {
 
     private KnowledgePresentations() {}
 
-    public static void register(String source, KnowledgePresentation presentation) {
+    public static void register(String source, java.util.function.BiFunction<KnowledgeTextContext, KnowledgeView, Component> presentation) {
         PRESENTATIONS.put(source, presentation);
     }
 
     public static Component render(PlayerGameView game, KnowledgeView knowledge) {
-        var presentation = PRESENTATIONS.get(knowledge.source());
-        return presentation == null ? KnowledgeTextFormatter.formatValue(game, knowledge) : presentation.render(game, knowledge);
+        return render(KnowledgeTextContext.live(game), knowledge);
     }
 
-    private static Component players(PlayerGameView game, String key, List<java.util.UUID> players) {
+    public static Component render(KnowledgeTextContext game, KnowledgeView knowledge) {
+        var presentation = PRESENTATIONS.get(knowledge.source());
+        return presentation == null ? KnowledgeTextFormatter.formatValue(game, knowledge) : presentation.apply(game, knowledge);
+    }
+
+    private static Component players(KnowledgeTextContext game, String key, List<java.util.UUID> players) {
         return Component.translatable(key, players.stream().map(id -> KnowledgeTextFormatter.player(game, id)).toArray());
     }
 
-    private static Component safeClaims(PlayerGameView game, KnowledgeView entry) {
+    private static Component playerList(KnowledgeTextContext game, List<java.util.UUID> players) {
+        var result = Component.empty();
+        for (int index = 0; index < players.size(); index++) {
+            if (index > 0) {
+                String suffix = players.size() == 2 ? "pair" : index + 1 == players.size() ? "last" : "middle";
+                result.append(Component.translatable("letter.veiled.list.join." + suffix));
+            }
+            result.append(KnowledgeTextFormatter.player(game, players.get(index)));
+        }
+        return result;
+    }
+
+    private static Component safeClaims(KnowledgeTextContext game, KnowledgeView entry) {
         boolean snitch = entry.source().equals("snitch_safe_claims");
         var roles = entry.value().roleIds();
         var list = Component.empty();

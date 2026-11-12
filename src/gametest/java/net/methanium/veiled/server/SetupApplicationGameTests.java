@@ -26,27 +26,30 @@ public final class SetupApplicationGameTests {
             var patch = new SetupPatch(null, null, null, null, RolePoolOperation.ENABLE_ALL, List.of(), false,
                 List.of(new ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "7m")));
             var command = command(manager, UUID.randomUUID(), patch);
-            var denied = manager.applySetup(guest, command);
+            var denied = await(manager, manager.applySetup(guest, command));
             helper.assertTrue(denied.status() == Status.FORBIDDEN, "Ordinary players must not commit setup");
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before, "Denied setup changed the revision");
-            var result = manager.applySetup(actor, command);
+            var pending = manager.applySetup(actor, command);
+            helper.assertTrue(manager.configuration.waitingConfigRevision() == before, "Admission advanced the revision before storage completion");
+            helper.assertTrue(pending == manager.applySetup(actor, command), "Duplicate admission did not share the original operation");
+            var result = await(manager, pending);
             helper.assertTrue(result.status() == Status.APPLIED, "Candidate was not applied");
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "Batch must commit exactly once");
             var committed = manager.waitingConfig();
             helper.assertTrue(committed.equals(manager.configStore.loadWaiting()), "Committed state was not persisted");
-            helper.assertTrue(result.equals(manager.applySetup(actor, command)), "Retry must return its original acknowledgment before checking revisions");
+            helper.assertTrue(result.equals(await(manager, manager.applySetup(actor, command))), "Retry must return its original acknowledgment before checking revisions");
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "Retry committed twice");
             var reused = new ApplySetupPayload(command.roomEpoch(), command.operationId(), command.expectedConfigRevision(),
                 command.expectedEditorContextRevision(), command.expectedRosterRevision(), SetupPatch.settings(List.of()));
-            helper.assertTrue(manager.applySetup(actor, reused).status() == Status.INVALID, "Reused operation ID accepted a different body");
+            helper.assertTrue(await(manager, manager.applySetup(actor, reused)).status() == Status.INVALID, "Reused operation ID accepted a different body");
             var stale = new ApplySetupPayload(command.roomEpoch(), UUID.randomUUID(), command.expectedConfigRevision(),
                 command.expectedEditorContextRevision(), command.expectedRosterRevision(), SetupPatch.settings(List.of(
                     new ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "9m"))));
-            helper.assertTrue(manager.applySetup(actor, stale).status() == Status.CONFLICT, "Stale patch must conflict");
+            helper.assertTrue(await(manager, manager.applySetup(actor, stale)).status() == Status.CONFLICT, "Stale patch must conflict");
             helper.assertTrue(committed.equals(manager.waitingConfig()), "Rejected patch changed committed state");
             var invalid = command(manager, UUID.randomUUID(), SetupPatch.settings(List.of(
                 new ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "bad duration"))));
-            helper.assertTrue(manager.applySetup(actor, invalid).status() == Status.INVALID, "Malformed value accepted");
+            helper.assertTrue(await(manager, manager.applySetup(actor, invalid)).status() == Status.INVALID, "Malformed value accepted");
             helper.assertTrue(committed.equals(manager.waitingConfig()), "Invalid patch changed committed state");
             var service = new SetupApplicationService(manager);
             var candidate = service.candidate(SetupPatch.settings(List.of(
@@ -84,8 +87,8 @@ public final class SetupApplicationGameTests {
             helper.assertTrue(oldCycle.status()==RoomReadyResultPayload.Status.CONTEXT_CHANGED,"Old-cycle readiness was not explicitly rejected");
             token=nextCycle.readyToken();
             manager.setRoomReady(actor,new SetRoomReadyPayload(token,true));
-            var changedRules = manager.applySetup(actor, command(manager, UUID.randomUUID(), new SetupPatch(null, null, null, null,
-                RolePoolOperation.DISABLE_ALL, List.of(), false, List.of())));
+            var changedRules = await(manager, manager.applySetup(actor, command(manager, UUID.randomUUID(), new SetupPatch(null, null, null, null,
+                RolePoolOperation.DISABLE_ALL, List.of(), false, List.of()))));
             helper.assertTrue(changedRules.status() == Status.APPLIED, "Changed rules were not committed");
             manager.setRoomReady(actor, new SetRoomReadyPayload(token, true));
             helper.assertFalse(manager.roomPresence.view(actor).players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.ready()),
@@ -109,5 +112,15 @@ public final class SetupApplicationGameTests {
     private static ApplySetupPayload command(GameManager manager, UUID operation, SetupPatch patch) {
         return new ApplySetupPayload(manager.roomEpoch(), operation, manager.configuration.waitingConfigRevision(),
             manager.roomPresence.editorRevision(), manager.roomPresence.rosterRevision(), patch);
+    }
+
+    private static SetupApplyResultPayload await(GameManager manager, java.util.concurrent.CompletableFuture<SetupApplyResultPayload> result) {
+        // Only the test drives completion synchronously. Production consumes storage from recovery ticks.
+        manager.server.managedBlock(() -> {
+            manager.configuration.tickPersistence();
+            if (manager.hostedMaps != null) manager.hostedMaps.tickPersistence();
+            return result.isDone();
+        });
+        return result.join();
     }
 }

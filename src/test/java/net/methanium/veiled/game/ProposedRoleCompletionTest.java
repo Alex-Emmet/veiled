@@ -28,8 +28,8 @@ class ProposedRoleCompletionTest {
         var triggers = new java.util.HashSet<AbilityTrigger>();
         var stages = new java.util.HashSet<ResolutionStep>();
         for (int attempt = 0; attempt < 80; attempt++) {
-            var result = assertDoesNotThrow(() -> new AbilityExecutor(session).executePending(
-                new AbilityIntent(actor.id(), original.instanceId(), target(session, 1))));
+            var result = assertDoesNotThrow(() -> new AbilityExecutor(session).execute(
+                new AbilityIntent(actor.id(), original.instanceId(), target(session, 1)), null));
             assertNotEquals("monk_protect", result.ability().definition().id());
             triggers.add(result.ability().definition().trigger());
             stages.add(result.ability().definition().resolutionStep());
@@ -128,6 +128,7 @@ class ProposedRoleCompletionTest {
         session.advanceRound();
         var result = new AbilityExecutor(session).executeLocked(held);
         assertTrue(result.successful());
+        assertEquals(held.executionId(), result.executionId());
         assertEquals(1, result.effects().observations().size());
         assertFalse(original.hasUses());
     }
@@ -139,9 +140,6 @@ class ProposedRoleCompletionTest {
         session.beginLaterNightForTesting(0);
         for (var player : List.of(hydra, session.players().getFirst(), session.players().get(2))) {
             var decision = session.collectiveNightActions().viewsFor(player.id()).getFirst();
-            // The preselection declaration is resolved before collective choices.
-            if (player == hydra) session.actions().passNightAbility(session.players().getFirst().id(),
-                ability(session.players().getFirst(), "ice_witch_defer").instanceId());
             session.collectiveNightActions().select(player.id(), decision.instanceId(), pair(session, 3, 4));
         }
         session.actions().forceResolveNightDecisions();
@@ -167,13 +165,16 @@ class ProposedRoleCompletionTest {
             ability(session.players().getFirst(), "ice_witch_defer").instanceId(), new AbilityTarget.NoTarget());
         var targets = List.of(session.players().get(2).id(), session.players().get(4).id(), session.players().get(5).id());
         session.actions().select(po.id(), ability(po, "po_kill").instanceId(), new AbilityTarget.PlayerListTarget(targets));
-        session.forceCloseNightSelection();
+        session.actions().forceResolveNightDecisions();
         var resolver = new NightResolver(session, new AbilityExecutor(session), new EffectResolver(session));
-        resolver.resolve(session.actions().lockAllAndSnapshot());
+        var preparation = new net.methanium.veiled.game.action.NightPreparation(session, resolver);
+        preparation.advance();
+        preparation.advance();
         assertTrue(resolver.complete());
         assertTrue(session.ledger().deaths().isEmpty());
         session.beginLaterNightForTesting(1);
-        session.forceCloseNightSelection();
+        session.actions().forceResolveNightDecisions();
+        resolver.reset();
         resolver.resolve(session.actions().lockAllAndSnapshot());
         assertTrue(resolver.complete());
         assertTrue(targets.stream().allMatch(id -> !session.player(id).alive()));
@@ -188,11 +189,15 @@ class ProposedRoleCompletionTest {
         session.beginLaterNightForTesting(0);
         session.actions().select(session.players().getFirst().id(),
             ability(session.players().getFirst(), "ice_witch_defer").instanceId(), new AbilityTarget.NoTarget());
-        session.forceCloseNightSelection();
+        session.actions().forceResolveNightDecisions();
         var resolver = new NightResolver(session, new AbilityExecutor(session), new EffectResolver(session));
-        resolver.resolve(session.actions().lockAllAndSnapshot());
+        var preparation = new net.methanium.veiled.game.action.NightPreparation(session, resolver);
+        preparation.advance();
+        preparation.advance();
+        assertTrue(session.ledger().deaths().isEmpty());
         session.beginLaterNightForTesting(1);
-        session.forceCloseNightSelection();
+        session.actions().forceResolveNightDecisions();
+        resolver.reset();
         resolver.resolve(session.actions().lockAllAndSnapshot());
         assertTrue(resolver.complete());
         assertFalse(session.players().get(3).alive());

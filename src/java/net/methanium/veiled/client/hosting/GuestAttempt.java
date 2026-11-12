@@ -45,7 +45,7 @@ public final class GuestAttempt implements AutoCloseable {
         if (!key.equals(expected.key()) || !grant.session().equals(key) || !grant.peer().equals(peer)) throw new IOException("Relay grant changed target");
         voice=resources.own(new VoiceDatagrams(grant,new InetSocketAddress(config.relayHost(),config.relayVoicePort()),bytes -> {
             var active=voiceSocket.get(); if (active!=null) active.received(bytes);
-        }));
+        }, net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.GUEST_VOICE).observer()));
         var data=TcpClient.connect(config.relayHost(),config.relayDataPort(),config.relayTls(),resources);
         HostingProtocol.writeFrame(data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
             out.writeByte(TicketPurpose.GUEST_GAME_ATTACH.ordinal()); HostingProtocol.text(out,ticket.wireValue(),43);
@@ -56,7 +56,8 @@ public final class GuestAttempt implements AutoCloseable {
         acceptor.execute(() -> {
             try {
                 var minecraft=resources.own(listener.accept()); listener.close();
-                var pipe=resources.own(new SocketPipe(minecraft,data,this::close,deadlines,acceptor)); pipe.start();
+                var pipe=resources.own(new SocketPipe(minecraft,data,this::close,deadlines,acceptor,
+                    net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.GUEST_PIPE))); pipe.start();
             } catch (IOException | RuntimeException failure) { close(); }
         });
     }

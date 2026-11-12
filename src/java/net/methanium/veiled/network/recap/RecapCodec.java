@@ -1,0 +1,281 @@
+package net.methanium.veiled.network.recap;
+
+import java.io.*;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.util.*;
+import net.methanium.veiled.game.meeting.EffectiveVoteState;
+import net.methanium.veiled.game.meeting.VoteIntent;
+import net.methanium.veiled.game.role.Team;
+import net.methanium.veiled.game.history.HistoricalIdentity;
+import net.methanium.veiled.recap.model.*;
+
+/** Versioned value encoding. No class names, callbacks, or ledger objects cross the wire. */
+public final class RecapCodec {
+    private static final int MAGIC = 0x56524350;
+    private RecapCodec() {}
+
+    public static byte[] encode(MatchRecap recap) {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(new OutputStream() {
+            private int written;
+            @Override public void write(int value) throws IOException {
+                if (++written > RecapProtocol.LIMITS.maxTotalBytes()) throw new IOException("Recap exceeds byte limit");
+                bytes.write(value);
+            }
+            @Override public void write(byte[] value, int offset, int length) throws IOException {
+                if (length > RecapProtocol.LIMITS.maxTotalBytes() - written) throw new IOException("Recap exceeds byte limit");
+                written += length; bytes.write(value, offset, length);
+            }
+        })) {
+            out.writeInt(MAGIC); out.writeInt(RecapProtocol.SCHEMA_VERSION);
+            uuid(out, recap.matchId()); out.writeLong(recap.revision());
+            out.writeLong(recap.bounds().outcomeEvaluatedAfterFactId()); out.writeLong(recap.bounds().historyThroughFactId());
+            enumeration(out, recap.winningTeam()); out.writeBoolean(recap.aborted());
+            count(out, recap.players().size(), RecapProtocol.MAX_PLAYERS);
+            for (var player : recap.players()) {
+                uuid(out, player.id()); text(out, player.name()); out.writeInt(player.seat());
+                text(out, player.startingRoleId()); text(out, player.finalRoleId()); enumeration(out, player.finalTeam());
+                out.writeBoolean(player.alive()); enumeration(out, player.result());
+            }
+            count(out, recap.roles().size(), 512);
+            for (var role : recap.roles()) {
+                text(out, role.id()); text(out, role.nameKey()); text(out, role.timingKey());
+                text(out, role.descriptionKey()); text(out, role.afterDeathKey());
+                enumeration(out, role.defaultTeam()); enumeration(out, role.archetype()); text(out, role.displayArchetype());
+            }
+            count(out, recap.settings().size(), 512);
+            for (var setting : new TreeMap<>(recap.settings()).entrySet()) { text(out, setting.getKey()); text(out, setting.getValue()); }
+            message(out, recap.story().title(), 0);
+            count(out, recap.story().subtitles().size(), RecapProtocol.LIMITS.maxRows());
+            for (var subtitle : recap.story().subtitles()) { message(out, subtitle.message(), 0); ids(out, subtitle.supportingFactIds()); }
+            count(out, recap.story().endingRuleIds().size(), 256);
+            for (var id : recap.story().endingRuleIds()) text(out, id);
+            count(out, recap.story().contributions().size(), RecapProtocol.LIMITS.maxRows());
+            for (var contribution : recap.story().contributions()) {
+                out.writeLong(contribution.eventId()); text(out, contribution.presentationId()); enumeration(out, contribution.kind());
+                out.writeBoolean(contribution.actor() != null);
+                if (contribution.actor() != null) identity(out, contribution.actor());
+                count(out, contribution.subjects().size(), RecapProtocol.MAX_PLAYERS);
+                for (var subject : contribution.subjects()) identity(out, subject);
+                ids(out, contribution.evidenceFactIds());
+            }
+            count(out, recap.story().edges().size(), RecapProtocol.LIMITS.maxListEntries());
+            for (var edge : recap.story().edges()) {
+                out.writeLong(edge.fromEvent()); out.writeLong(edge.toEvent()); enumeration(out, edge.relationship());
+            }
+            var plan = recap.story().titlePlan(); out.writeBoolean(plan != null);
+            if (plan != null) {
+                text(out, plan.templateId()); ids(out, plan.orderedContributionIds());
+                count(out, plan.selectedEndingRuleIds().size(), 256);
+                for (var ending : plan.selectedEndingRuleIds()) text(out, ending);
+                ids(out, plan.supportingFactIds());
+            }
+            count(out, recap.rows().size(), RecapProtocol.LIMITS.maxRows());
+            for (var row : recap.rows()) {
+                out.writeLong(row.rowId()); out.writeInt(row.section().round()); enumeration(out, row.section().kind());
+                out.writeLong(row.section().occurrence()); message(out, row.sentence(), 0);
+                messages(out, row.details(), 0); out.writeBoolean(row.ballot().isPresent());
+                if (row.ballot().isPresent()) {
+                    var ballot = row.ballot().orElseThrow(); out.writeLong(ballot.nominationId());
+                    count(out, ballot.voters().size(), RecapProtocol.MAX_PLAYERS);
+                    for (var voter : ballot.voters()) {
+                        uuid(out, voter.player()); enumeration(out, voter.status());
+                        out.writeBoolean(voter.shown() != null);
+                        if (voter.shown() != null) { enumeration(out, voter.shown()); enumeration(out, voter.counted()); }
+                        messages(out, voter.reasons(), 0);
+                    }
+                }
+                ids(out, row.supportingFactIds());
+            }
+        } catch (IOException failure) { throw new IllegalArgumentException("Cannot encode recap", failure); }
+        return bytes.toByteArray();
+    }
+
+    public static MatchRecap decode(byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > RecapProtocol.LIMITS.maxTotalBytes())
+            throw new IllegalArgumentException("Invalid recap length");
+        try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            if (in.readInt() != MAGIC || in.readInt() != RecapProtocol.SCHEMA_VERSION)
+                throw new IllegalArgumentException("Unsupported recap schema");
+            UUID matchId = uuid(in); long revision = in.readLong(); RecapProtocol.revision(revision);
+            var bounds = new RecapBounds(in.readLong(), in.readLong());
+            Team team = enumeration(in, Team.values()); boolean aborted = in.readBoolean();
+            List<RecapPlayer> players = new ArrayList<>(); Set<UUID> playerIds = new HashSet<>();
+            for (int n = count(in, RecapProtocol.MAX_PLAYERS); n > 0; n--) {
+                var player = new RecapPlayer(uuid(in), text(in), in.readInt(), text(in), text(in),
+                    enumeration(in, Team.values()), in.readBoolean(), enumeration(in, PersonalResult.values()));
+                if (!playerIds.add(player.id())) throw new IllegalArgumentException("Duplicate recap player");
+                players.add(player);
+            }
+            List<RecapRole> roles = new ArrayList<>(); Set<String> roleIds = new HashSet<>();
+            for (int n = count(in, 512); n > 0; n--) {
+                var role = new RecapRole(text(in), text(in), text(in), text(in), text(in), enumeration(in, Team.values()),
+                    enumeration(in, net.methanium.veiled.game.role.RoleArchetype.values()), text(in));
+                if (!roleIds.add(role.id())) throw new IllegalArgumentException("Duplicate recap role");
+                roles.add(role);
+            }
+            Map<String, String> settings = new LinkedHashMap<>();
+            for (int n = count(in, 512); n > 0; n--) {
+                if (settings.put(text(in), text(in)) != null) throw new IllegalArgumentException("Duplicate recap setting");
+            }
+            var title = message(in, 0); List<RecapSubtitle> subtitles = new ArrayList<>();
+            for (int n = count(in, RecapProtocol.LIMITS.maxRows()); n > 0; n--)
+                subtitles.add(new RecapSubtitle(message(in, 0), ids(in, bounds.historyThroughFactId())));
+            List<String> endings = new ArrayList<>();
+            for (int n = count(in, 256); n > 0; n--) endings.add(text(in));
+            List<ResultContribution> contributions = new ArrayList<>(); Set<Long> events = new HashSet<>();
+            for (int n = count(in, RecapProtocol.LIMITS.maxRows()); n > 0; n--) {
+                long id = in.readLong();
+                if (id == 0 || !events.add(id)) throw new IllegalArgumentException("Invalid result contribution ID");
+                String presentation = text(in); var kind = enumeration(in, ResultContribution.Kind.values());
+                var actor = in.readBoolean() ? identity(in) : null;
+                List<HistoricalIdentity> subjects = new ArrayList<>();
+                for (int s = count(in, RecapProtocol.MAX_PLAYERS); s > 0; s--) subjects.add(identity(in));
+                contributions.add(new ResultContribution(id, presentation, kind, actor, subjects, ids(in, bounds.historyThroughFactId())));
+            }
+            List<ResultEdge> edges = new ArrayList<>();
+            for (int n = count(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) {
+                var edge = new ResultEdge(in.readLong(), in.readLong(), enumeration(in, ResultEdge.Relationship.values()));
+                if (!events.contains(edge.fromEvent()) || !events.contains(edge.toEvent()) || edge.fromEvent() == edge.toEvent())
+                    throw new IllegalArgumentException("Invalid result relationship");
+                edges.add(edge);
+            }
+            VictoryTitlePlan plan = null;
+            if (in.readBoolean()) {
+                String template = text(in); List<Long> order = new ArrayList<>();
+                for (int n = count(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) {
+                    long id = in.readLong(); if (!events.contains(id)) throw new IllegalArgumentException("Invalid title contribution");
+                    order.add(id);
+                }
+                List<String> selected = new ArrayList<>();
+                for (int n = count(in, 256); n > 0; n--) selected.add(text(in));
+                if (!selected.equals(endings)) throw new IllegalArgumentException("Inconsistent selected endings");
+                plan = new VictoryTitlePlan(template, order, selected, ids(in, bounds.historyThroughFactId()));
+            }
+            List<RecapRow> rows = new ArrayList<>(); Set<Long> rowIds = new HashSet<>();
+            for (int n = count(in, RecapProtocol.LIMITS.maxRows()); n > 0; n--) {
+                long rowId = in.readLong();
+                if (rowId <= 0 || !rowIds.add(rowId)) throw new IllegalArgumentException("Invalid recap row ID");
+                var section = new RecapSectionId(in.readInt(), enumeration(in, RecapSectionKind.values()), in.readLong());
+                if (section.round() < 0 || section.occurrence() < 0) throw new IllegalArgumentException("Invalid recap section");
+                var sentence = message(in, 0); var details = messages(in, 0);
+                Optional<BallotTooltipView> ballot = Optional.empty();
+                if (in.readBoolean()) {
+                    long nominationId = in.readLong(); List<BallotVoterView> voters = new ArrayList<>();
+                    Set<UUID> voterIds = new HashSet<>();
+                    for (int v = count(in, RecapProtocol.MAX_PLAYERS); v > 0; v--) {
+                        UUID id = uuid(in); var status = enumeration(in, BallotEntryStatus.values());
+                        boolean locked = in.readBoolean();
+                        var voter = new BallotVoterView(id, status, locked ? enumeration(in, VoteIntent.values()) : null,
+                            locked ? enumeration(in, EffectiveVoteState.values()) : null, messages(in, 0));
+                        if (!voterIds.add(id)) throw new IllegalArgumentException("Duplicate ballot voter");
+                        voters.add(voter);
+                    }
+                    ballot = Optional.of(new BallotTooltipView(nominationId, voters));
+                }
+                rows.add(new RecapRow(rowId, section, sentence, details, ballot, ids(in, bounds.historyThroughFactId())));
+            }
+            if (in.available() != 0) throw new IllegalArgumentException("Trailing recap bytes");
+            return new MatchRecap(matchId, revision, bounds, team, aborted, players,
+                new VictoryStory(title, subtitles, endings, contributions, edges, plan), rows, roles, settings);
+        } catch (IOException failure) { throw new IllegalArgumentException("Malformed recap", failure); }
+    }
+
+    private static void message(DataOutputStream out, RecapMessage value, int depth) throws IOException {
+        depth(depth);
+        if (depth == 0) net.methanium.veiled.recap.RecapPresentationRegistry.validate(value);
+        text(out, value.key()); count(out, value.arguments().size(), 32);
+        for (var arg : value.arguments()) {
+            switch (arg) {
+                case RecapMessage.Player player -> { out.writeByte(0); uuid(out, player.id()); }
+                case RecapMessage.Role role -> { out.writeByte(1); text(out, role.id()); }
+                case RecapMessage.Text literal -> { out.writeByte(2); text(out, literal.value()); }
+                case RecapMessage.Number number -> { out.writeByte(3); out.writeLong(number.value()); }
+                case RecapMessage.Nested nested -> { out.writeByte(4); message(out, nested.value(), depth + 1); }
+                case RecapMessage.Sequence sequence -> { out.writeByte(5); messages(out, sequence.values(), depth + 1); }
+                case RecapMessage.TeamRef team -> { out.writeByte(6); enumeration(out, team.value()); }
+                case RecapMessage.ArchetypeRef archetype -> { out.writeByte(7); enumeration(out, archetype.value()); }
+                case RecapMessage.TermRef term -> { out.writeByte(8); text(out, term.id()); }
+            }
+        }
+    }
+
+    private static RecapMessage message(DataInputStream in, int depth) throws IOException {
+        depth(depth); String key = text(in);
+        List<RecapMessage.Argument> args = new ArrayList<>();
+        for (int n = count(in, 32); n > 0; n--) {
+            args.add(switch (in.readUnsignedByte()) {
+                case 0 -> new RecapMessage.Player(uuid(in));
+                case 1 -> new RecapMessage.Role(text(in));
+                case 2 -> new RecapMessage.Text(text(in));
+                case 3 -> new RecapMessage.Number(in.readLong());
+                case 4 -> new RecapMessage.Nested(message(in, depth + 1));
+                case 5 -> new RecapMessage.Sequence(messages(in, depth + 1));
+                case 6 -> new RecapMessage.TeamRef(enumeration(in, Team.values()));
+                case 7 -> new RecapMessage.ArchetypeRef(enumeration(in, net.methanium.veiled.game.role.RoleArchetype.values()));
+                case 8 -> new RecapMessage.TermRef(text(in));
+                default -> throw new IllegalArgumentException("Unknown recap argument");
+            });
+        }
+        var message = new RecapMessage(key, args);
+        if (depth == 0) net.methanium.veiled.recap.RecapPresentationRegistry.validate(message);
+        return message;
+    }
+
+    private static void messages(DataOutputStream out, List<RecapMessage> values, int depth) throws IOException {
+        count(out, values.size(), RecapProtocol.LIMITS.maxListEntries());
+        for (var value : values) message(out, value, depth);
+    }
+    private static List<RecapMessage> messages(DataInputStream in, int depth) throws IOException {
+        List<RecapMessage> result = new ArrayList<>();
+        for (int n = count(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) result.add(message(in, depth));
+        return List.copyOf(result);
+    }
+    private static void ids(DataOutputStream out, List<Long> values) throws IOException {
+        count(out, values.size(), RecapProtocol.LIMITS.maxListEntries());
+        for (long id : values) out.writeLong(id);
+    }
+    private static List<Long> ids(DataInputStream in, long maximum) throws IOException {
+        List<Long> result = new ArrayList<>();
+        for (int n = count(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) {
+            long id = in.readLong(); if (id <= 0 || id > maximum) throw new IllegalArgumentException("Invalid evidence ID");
+            result.add(id);
+        }
+        return List.copyOf(result);
+    }
+    private static void text(DataOutputStream out, String value) throws IOException {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        count(out, bytes.length, RecapProtocol.MAX_STRING_BYTES); out.write(bytes);
+    }
+    private static String text(DataInputStream in) throws IOException {
+        int length = count(in, RecapProtocol.MAX_STRING_BYTES);
+        if (length > in.available()) throw new EOFException();
+        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(in.readNBytes(length))).toString();
+    }
+    private static void uuid(DataOutputStream out, UUID value) throws IOException { out.writeLong(value.getMostSignificantBits()); out.writeLong(value.getLeastSignificantBits()); }
+    private static UUID uuid(DataInputStream in) throws IOException { return new UUID(in.readLong(), in.readLong()); }
+    private static void identity(DataOutputStream out, HistoricalIdentity identity) throws IOException {
+        uuid(out, identity.player()); out.writeInt(identity.roleGeneration()); text(out, identity.actualRoleId());
+        text(out, identity.functionalRoleId()); text(out, identity.apparentRoleId()); enumeration(out, identity.effectiveTeam());
+    }
+    private static HistoricalIdentity identity(DataInputStream in) throws IOException {
+        var identity = new HistoricalIdentity(uuid(in), in.readInt(), text(in), text(in), text(in), enumeration(in, Team.values()));
+        if (identity.roleGeneration() < 0) throw new IllegalArgumentException("Invalid historical generation");
+        return identity;
+    }
+    private static void enumeration(DataOutputStream out, Enum<?> value) throws IOException { out.writeByte(value.ordinal()); }
+    private static <T> T enumeration(DataInputStream in, T[] values) throws IOException {
+        int index = in.readUnsignedByte(); if (index >= values.length) throw new IllegalArgumentException("Invalid recap enum"); return values[index];
+    }
+    private static void count(DataOutputStream out, int value, int maximum) throws IOException { checkedCount(value, maximum); out.writeInt(value); }
+    private static int count(DataInputStream in, int maximum) throws IOException { int value = in.readInt(); checkedCount(value, maximum); return value; }
+    private static void checkedCount(int value, int maximum) {
+        if (value < 0 || value > maximum) throw new IllegalArgumentException("Invalid recap count");
+    }
+    private static void depth(int depth) {
+        if (depth > RecapProtocol.LIMITS.maxTextDepth()) throw new IllegalArgumentException("Recap text nesting exceeds limit");
+    }
+}

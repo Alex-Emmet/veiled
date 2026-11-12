@@ -23,4 +23,18 @@ public class MatchAuditStore {
     }
 
     public void save(Path path, MatchAuditLog log) throws IOException { log.save(path); }
+
+    @FunctionalInterface public interface PreparedWrite { void save() throws IOException; }
+
+    public PreparedWrite prepare(MatchId matchId, long seed, MatchAuditLog log) {
+        var path = directory.resolve(matchId + "-" + Long.toUnsignedString(seed) + ".jsonl");
+        var entries = log.entries();
+        return () -> {
+            if (path.getParent() != null) java.nio.file.Files.createDirectories(path.getParent());
+            var gson = new com.google.gson.Gson();
+            try (var writer = java.nio.file.Files.newBufferedWriter(path, java.nio.charset.StandardCharsets.UTF_8)) {
+                for (var entry : entries) { writer.write(gson.toJson(entry)); writer.newLine(); }
+            }
+        };
+    }
 }

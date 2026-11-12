@@ -56,8 +56,6 @@ class HydraDecisionTest {
         assertFalse(session.actions().nightReady(hydra.id()));
         assertTrue(session.actions().nightBlockers().getFirst().unresolvedRequired().contains(instance.toString()));
         choose(session, 0, 2);
-        assertFalse(session.actions().nightReady(hydra.id()));
-        session.nightResponses().confirm(hydra.id(), session.round(), session.nightResponses().confirmation(hydra.id()).revision());
         assertTrue(session.actions().nightReady(hydra.id()));
         session.clearNightDecision(hydra.id(), instance);
         assertFalse(session.actions().nightReady(hydra.id()));

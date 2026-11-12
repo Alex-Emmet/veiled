@@ -277,7 +277,7 @@ public final class MapEditorWorldController {
         work.ready = created.thenCompose(runtime -> {
             work.runtime = runtime;
             CompletableFuture<Void> ready = new CompletableFuture<>();
-            nextTick.schedule(server, () -> {
+            nextTick.schedule(server, ServerNextTickQueue.Kind.EDITOR_PREPARATION, () -> {
                 if (work.cancelled) {
                     ready.complete(null);
                     return;

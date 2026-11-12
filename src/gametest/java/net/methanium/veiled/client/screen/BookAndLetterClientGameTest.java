@@ -110,7 +110,9 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     var letters = (LetterStack) field(screen, "letters");
                     @SuppressWarnings("unchecked")
                     var placements = (List<LetterStackLayout.Placement>) field(letters, "placements");
-                    if (placements.size() != 2 || !placements.stream().map(p -> p.model().kind()).collect(java.util.stream.Collectors.toSet())
+                    @SuppressWarnings("unchecked")
+                    var waitingLetters = (List<LetterModel>) field(screen, "letterModels");
+                    if (waitingLetters.size() != 2 || !waitingLetters.stream().map(LetterModel::kind).collect(java.util.stream.Collectors.toSet())
                             .equals(java.util.Set.of(LetterKind.ROSTER, LetterKind.RULES))) {
                         throw new AssertionError("Waiting screen did not show the roster and current rules letters");
                     }
@@ -234,20 +236,35 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         ReferenceProtocolFixture.receive(net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null, view.matchId());
         if (ClientBookReferenceState.viewForMatch(view.matchId()) != reference)
             throw new AssertionError("Waiting publication discarded the historical match reference");
-        var screen = new BookAndLetterScreen(client.player, null, LetterKind.SUMMARY);
+        var key = new net.methanium.veiled.recap.model.RecapKey(net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), view.matchId());
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(view.matchId());
+        client.gui.setScreen(null);
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
+            key, 999, 1, 1, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,
+            net.methanium.veiled.recap.model.PersonalResult.WIN, net.methanium.veiled.game.role.Team.GOOD, false, true));
+        if (client.gui.screen() instanceof MatchRecapScreen) throw new AssertionError("Header opened the recap before return");
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.lifecycleAccepted(new net.methanium.veiled.network.payload.match.MatchLifecyclePayload(
+            view.matchId(), 100, net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING));
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
+        if (!(client.gui.screen() instanceof MatchRecapScreen recap) || !recap.key().equals(key))
+            throw new AssertionError("Post-match recap did not open");
+        var screen = new BookAndLetterScreen(client.player);
         client.gui.setScreen(screen);
         if (client.gui.screen() != screen) throw new AssertionError("Victory did not open the book");
         var book = screen;
         @SuppressWarnings("unchecked")
         var models = (List<LetterModel>) field(book, "letterModels");
-        if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES, LetterKind.SUMMARY))) {
-            throw new AssertionError("Post-match book retained private letters or omitted the summary");
+        if (!models.stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES, LetterKind.LAST_MATCH))) {
+            throw new AssertionError("Post-match book retained private letters or omitted the recap envelope");
         }
-        if (ClientLetterPresentationStore.get().state("match_summary").closed) throw new AssertionError("Summary was not opened");
-        var letters = (LetterStack) field(book, "letters");
-        if (!letters.isFront("match_summary")) throw new AssertionError("Victory summary is not in the foreground");
-        book.onClose();
-        if (client.gui.screen() != null) throw new AssertionError("Closing the victory book did not return to game");
+        var envelope = models.stream().filter(model -> model.kind() == LetterKind.LAST_MATCH).findFirst().orElseThrow();
+        if (!key.equals(envelope.recapKey()) || !ClientLetterPresentationStore.get().state(envelope.id()).closed)
+            throw new AssertionError("Recap envelope was opened as paper or lost its identity");
+        invoke(book, "openEnvelope", new Class<?>[] { String.class }, new Object[] { envelope.id() });
+        if (!(client.gui.screen() instanceof MatchRecapScreen opened) || !opened.key().equals(key))
+            throw new AssertionError("Recap envelope opened the wrong target");
+        client.gui.setScreen(null);
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
         ClientGameState.clear();
     }
 

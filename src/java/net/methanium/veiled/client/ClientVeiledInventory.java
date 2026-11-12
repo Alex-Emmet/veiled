@@ -23,13 +23,15 @@ public final class ClientVeiledInventory {
         if (request(client)) openBookWhenReady = true;
     }
 
+    public static boolean takeBookRequest() {
+        boolean requested = openBookWhenReady;
+        clear();
+        return requested;
+    }
+
     public static void tick(Minecraft client) {
         if (client.player != null && client.player.containerMenu instanceof VeiledInventoryMenu) {
             requestTicks = 0;
-            if (openBookWhenReady && client.gui.screen() instanceof net.methanium.veiled.client.screen.VeiledScreen screen) {
-                openBookWhenReady = false;
-                client.gui.setScreen(new net.methanium.veiled.client.screen.BookAndLetterScreen(client.player, screen));
-            }
         } else if (requestTicks > 0) {
             requestTicks--;
             if (requestTicks == 0) openBookWhenReady = false;

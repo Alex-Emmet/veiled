@@ -25,8 +25,8 @@ class HeadsmanTest {
             var target = session.players().get(1);
             session.ledger().nomination(new NominationRecord(nominatedRound, 0, actor.id(), target.id(), 1));
             var ability = ExpandedRoleTestSupport.ability(actor, "headsman_kill");
-            var result = new AbilityExecutor(session).executePending(new AbilityIntent(actor.id(), ability.instanceId(),
-                new AbilityTarget.PlayerTarget(target.id())));
+            var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(),
+                new AbilityTarget.PlayerTarget(target.id())), null);
             assertTrue(result.successful());
             var attack = result.effects().lethalAttempts().getFirst();
             assertEquals(nominatedRound == 1 ? LethalPolicy.UNSTOPPABLE : LethalPolicy.NORMAL, attack.policy());

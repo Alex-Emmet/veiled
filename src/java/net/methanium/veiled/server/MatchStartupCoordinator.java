@@ -141,7 +141,7 @@ final class MatchStartupCoordinator {
 
     void startGame(UUID initiatedBy) {
         manager.requireWaiting();
-        if (manager.hostedMaps != null && manager.hostedMaps.startBlocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
+        if (manager.configuration.saving() || manager.hostedMaps != null && manager.hostedMaps.startBlocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         GameStartCheck check = checkStart();
         if (!check.ready()) {
             throw VeiledOperationException.validation("error.veiled.match.start_blocked", check.issues());
@@ -392,7 +392,7 @@ final class MatchStartupCoordinator {
         }
         if (manager.shutdown.hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
         if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime"));
-        if (manager.hostedMaps != null && manager.hostedMaps.startBlocked()) issues.add(error("game.setup.saving", "config"));
+        if (manager.configuration.saving() || manager.hostedMaps != null && manager.hostedMaps.startBlocked()) issues.add(error("game.setup.saving", "config"));
         if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime"));
         if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime"));
         if (!manager.previews.deferredPreviewCleanup.isEmpty()) issues.add(error("map.preview.cleanup", "runtime"));

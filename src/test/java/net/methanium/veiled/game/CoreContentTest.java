@@ -131,9 +131,9 @@ class CoreContentTest {
             net.methanium.veiled.game.win.StandardWinRules.BAD_FINAL_THREE_ID));
         assertTrue(hold.suppressedRuleIds().contains("general_deadline"));
 
-        var moonchild = AbilityRegistry.get("moonchild_resolve");
-        assertEquals(OwnerLifePolicy.DEAD_ONLY, moonchild.ownerLifePolicy());
-        assertEquals(ResolutionStep.PROTECTION_AND_LETHAL, moonchild.resolutionStep());
+        var moonchild = AbilityRegistry.get("moonchild_choice");
+        assertEquals(OwnerLifePolicy.ON_DEATH_ONLY, moonchild.ownerLifePolicy());
+        assertEquals(ResolutionStep.DEATH_EFFECTS, moonchild.resolutionStep());
         assertEquals(ActionVisibility.PUBLIC, AbilityRegistry.get("moonchild_choice").actionVisibility());
         assertEquals(ActionVisibility.PRIVATE, AbilityRegistry.get("ravenkeeper_info").actionVisibility());
     }
@@ -163,13 +163,13 @@ class CoreContentTest {
     }
 
     @Test
-    void moonchildChoiceIsRequiredAndPublic() {
+    void moonchildChoiceIsDeferredWithPrivatePendingInput() {
         AbilityRegistry.initialize();
         var choice = AbilityRegistry.get("moonchild_choice");
         assertEquals(ChoiceRequirement.REQUIRED, choice.choiceRequirement());
-        assertEquals(TriggerInteraction.PROMPTED, choice.triggerInteraction());
-        assertEquals(PromptVisibility.PUBLIC, choice.promptVisibility());
-        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE, choice.promptTimeoutPolicy());
+        assertEquals(TriggerInteraction.DEFERRED, choice.triggerInteraction());
+        assertEquals(PromptVisibility.PRIVATE, choice.promptVisibility());
+        assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP, choice.promptTimeoutPolicy());
         assertSame(net.methanium.veiled.game.prompt.PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE,
             AbilityRegistry.get("ravenkeeper_info").promptTimeoutPolicy());
         assertEquals(net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,

@@ -4,6 +4,10 @@ import net.methanium.veiled.client.ClientRoomState;
 import net.methanium.veiled.hosting.catalogue.PackageWorkPhase;
 import net.methanium.veiled.network.payload.setup.HostedMapProgressPayload;
 import net.minecraft.network.chat.Component;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.client.diagnostics.WorkOutcome;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 
 public final class ClientHostedMapProgress {
     private static HostedMapProgressPayload view;
@@ -14,14 +18,19 @@ public final class ClientHostedMapProgress {
         var room=ClientRoomState.view();if(room==null || !room.roomEpoch().equals(incoming.epoch()))return;
         if(view!=null && view.epoch().equals(incoming.epoch()) && view.revision()>=incoming.revision())return;
         if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.operation(),incoming.operation())) {
-            if(view!=null && phaseWork!=null) {
-                var stage=stage(view.phase());
-                if(stage!=null)net.methanium.veiled.client.diagnostics.ClientDiagnostics.finishWork(stage,phaseWork,
-                    view.phase()==PackageWorkPhase.DOWNLOADING?view.received():1);
-            }
-            if(view==null || !java.util.Objects.equals(view.operation(),incoming.operation()))
-                permission=net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
-            phaseWork=net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork(permission);
+            boolean replaced=view!=null && !java.util.Objects.equals(view.operation(),incoming.operation());
+            var outcome=replaced?WorkOutcome.CANCELLED:switch(incoming.phase()) {
+                case FAILED -> WorkOutcome.FAILED;
+                case CANCELLED, IDLE -> WorkOutcome.CANCELLED;
+                default -> WorkOutcome.COMPLETED;
+            };
+            finishPhase(outcome);
+            if(replaced)finishRoot(WorkOutcome.CANCELLED);
+            if(permission==null && incoming.operation()!=null)
+                permission=ClientDiagnostics.beginOperation(incoming.operation());
+            if(stage(incoming.phase())!=null)phaseWork=ClientDiagnostics.beginWork(permission);
+            if(incoming.phase()==PackageWorkPhase.COMPLETED || incoming.phase()==PackageWorkPhase.FAILED
+                    || incoming.phase()==PackageWorkPhase.CANCELLED || incoming.phase()==PackageWorkPhase.IDLE)finishRoot(outcome);
         }
         view=incoming;
     }
@@ -46,5 +55,15 @@ public final class ClientHostedMapProgress {
             default -> null;
         };
     }
-    public static void clear(){view=null;permission=null;phaseWork=null;}
+    private static void finishPhase(WorkOutcome outcome) {
+        if(view!=null && stage(view.phase())!=null)ClientDiagnostics.completeWork(stage(view.phase()),phaseWork,
+            view.phase()==PackageWorkPhase.DOWNLOADING?view.received():1,outcome,DiagnosticFailurePoint.HOSTED_MAP_OPERATION,null);
+        phaseWork=null;
+    }
+    private static void finishRoot(WorkOutcome outcome) {
+        ClientDiagnostics.completeWork(DiagnosticStage.HOSTED_MAP_OPERATION,permission,1,outcome,
+            DiagnosticFailurePoint.HOSTED_MAP_OPERATION,null);
+        permission=null;
+    }
+    public static void clear(){finishPhase(WorkOutcome.CANCELLED);finishRoot(WorkOutcome.CANCELLED);view=null;}
 }

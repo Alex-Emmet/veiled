@@ -249,19 +249,15 @@ public final class PlayerViewService {
             new TargetSpecContext(session, viewer, ability));
         AbilityTarget selected = session.actions().selectedTarget(viewer.id(), ability.instanceId());
         NightDecisionState decisionState = session.actions().nightDecisionState(viewer, ability);
-        boolean completedImmediateNightDecision = ability.definition().actionWindow() == ActionWindow.NIGHT
-            && ability.definition().resolutionTiming() == net.methanium.veiled.game.ability.ResolutionTiming.IMMEDIATE
-            && decisionState == NightDecisionState.SELECTED;
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
         boolean selectionLocked = ability.definition().actionWindow() == ActionWindow.NIGHT
             && session.actions().nightSelectionLocked(viewer.id());
-        boolean editingExisting = selected != null && !completedImmediateNightDecision && !selectionLocked;
-        boolean available = manual && !completedImmediateNightDecision && (ability.hasUses() || editingExisting)
+        boolean editingExisting = selected != null && !selectionLocked;
+        boolean available = manual && (ability.hasUses() || editingExisting)
             && (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT
                 || net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(viewer, ability))
             && session.selectedRoles().grantAvailable(ability)
             && !net.methanium.veiled.game.core.CoreProposedCommitments.replacedNightAttack(session, viewer, ability)
-            && (session.phase() != MatchPhase.NIGHT_SELECTION || session.nightDeferrals().permitsSelection(ability))
             && lifeAllowed(viewer, ability.definition().ownerLifePolicy())
             && ActionWindowRules.allows(session, ability.definition().actionWindow())
             && !selectionLocked
@@ -294,7 +290,7 @@ public final class PlayerViewService {
     }
 
     private List<PendingPromptView> prompts(GameSession session, GamePlayer viewer) {
-        return session.prompts().pending().stream()
+        var result = new java.util.ArrayList<>(session.prompts().pending().stream()
             .filter(prompt -> session.player(prompt.player()).roleGeneration() == prompt.ownerRoleGeneration())
             .filter(prompt -> prompt.player().equals(viewer.id())
                 || prompt.visibility() == net.methanium.veiled.game.ability.PromptVisibility.PUBLIC)
@@ -311,7 +307,17 @@ public final class PlayerViewService {
                     ownPrompt ? hydra ? ActionPresentationRegistry.KILL : ActionPresentationRegistry.forAbility(ability.definition().id()).id() : null,
                     prompt.targetSpec(), prompt.visibility(), hydra ? ChoiceRequirement.REQUIRED : ability.definition().choiceRequirement(), prompt.timeoutTick(),
                     answerable);
-            }).toList();
+            }).toList());
+        session.choices().pending().stream().filter(choice -> choice.owner().equals(viewer.id())
+                && session.phase() != MatchPhase.GAME_END).forEach(choice -> {
+            var definition = choice.capability().definition();
+            result.add(new PendingPromptView(ClientActionHandles.forSession(session).prompt(choice.id()), choice.owner(),
+                definition.id(), definition.nameTranslationKey(), definition.descriptionTranslationKey(),
+                ActionPresentationRegistry.forAbility(definition.id()).id(), choice.input().targetSpec(),
+                net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, definition.choiceRequirement(), Long.MAX_VALUE,
+                choice.state() == net.methanium.veiled.game.choice.DeferredChoiceService.State.OPEN && !session.choices().boundaryClosed()));
+        });
+        return List.copyOf(result);
     }
 
     private boolean lifeAllowed(GamePlayer player, OwnerLifePolicy policy) {

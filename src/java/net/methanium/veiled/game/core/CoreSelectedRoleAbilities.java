@@ -68,10 +68,10 @@ public final class CoreSelectedRoleAbilities {
             });
     }
 
-    public static TargetSpec tribunalSpec(GameSession session) {
-        var execution = session.ledger().lastSuccessfulExecutionInRound(session.round());
+    public static TargetSpec tribunalSpec(GameSession session, UUID actor, int selectedRound) {
+        var execution = session.ledger().lastSuccessfulExecutionInRound(selectedRound);
         var voters = execution.map(value -> SelectedRoleState.yesVoters(session, value).stream()
-            .filter(id -> session.player(id).alive()).toList()).orElse(List.of());
+            .filter(id -> !id.equals(actor) && PublicInformationDomains.aliveBeforeNight(session, id, selectedRound)).toList()).orElse(List.of());
         return TargetSpec.player(true, false).withExcludedPlayers(voters.isEmpty() ? Set.of() : session.players().stream()
             .map(player -> player.id()).filter(id -> !voters.contains(id)).collect(java.util.stream.Collectors.toSet()));
     }
@@ -83,10 +83,10 @@ public final class CoreSelectedRoleAbilities {
 
     private static void attacks() {
         AbilityBuilders.requiredNightAction("tribunal_kill", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
-            context -> tribunalSpec(context.session()), AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            context -> tribunalSpec(context.session(), context.actor().id(), context.session().round()), AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
             ResolutionStep.PROTECTION_AND_LETHAL, (context, intent, out) -> {
                 UUID target = intent.target().explicitPlayers().getFirst();
-                if (tribunalSpec(context.session()).excludedPlayers().contains(target)) return false;
+                if (tribunalSpec(context.session(), intent.actorId(), context.selectedRound()).excludedPlayers().contains(target)) return false;
                 out.lethal(new LethalAttempt(intent.actorId(), target, "tribunal_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
             });
@@ -133,7 +133,7 @@ public final class CoreSelectedRoleAbilities {
                 UUID target = intent.target().explicitPlayers().getFirst();
                 var selected = context.player(target).role().definition();
                 if (selected.archetype() == RoleArchetype.INSTIGATOR) out.pairedTransform(new PairedRoleTransformEffect(intent.actorId(),
-                    intent.actorId(), "snake_charmer", selected.id(), target, selected.id(), "lunatic", "snake_charmer",
+                    intent.actorId(), context.player(intent.actorId()).role().definition().id(), selected.id(), target, selected.id(), "lunatic", "snake_charmer",
                     context.player(intent.actorId()).roleGeneration(), context.player(target).roleGeneration()));
                 return true;
             });
@@ -152,12 +152,14 @@ public final class CoreSelectedRoleAbilities {
             });
         AbilityBuilders.requiredNightAction("collector_copy", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL, (context, intent, out) -> {
-                out.causalFact(new SelectedRoleState.Collection(intent.actorId(), intent.target().explicitPlayers().getFirst(), context.selectedRound(), context.session().round()));
+                out.causalFact(new SelectedRoleState.Collection(intent.actorId(), intent.target().explicitPlayers().getFirst(),
+                    context.selectedRound(), context.session().round(), context.executionId()));
                 return true;
             });
         AbilityBuilders.requiredNightAction("vigilant_guard", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL, (context, intent, out) -> {
-                out.causalFact(new SelectedRoleState.Guard(intent.actorId(), intent.target().explicitPlayers().getFirst(), context.session().round()));
+                out.causalFact(new SelectedRoleState.Guard(intent.actorId(), intent.target().explicitPlayers().getFirst(),
+                    context.session().round(), context.selectedRound(), context.executionId()));
                 return true;
             });
     }
@@ -208,12 +210,14 @@ public final class CoreSelectedRoleAbilities {
             (context, target) -> TargetRules.LIVING_PLAYER.valid(context, target) && context.session().meeting().boardOccupants().contains(((AbilityTarget.PlayerTarget) target).playerId()),
             TargetSpec.player(true, true), context -> TargetSpec.player(true, true).withExcludedPlayers(context.session().players().stream()
                 .map(player -> player.id()).filter(id -> !context.session().meeting().boardOccupants().contains(id)).collect(java.util.stream.Collectors.toSet())),
-            OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC,
+            OwnerLifePolicy.ALIVE_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
             ActionVisibility.PUBLIC, (context, intent, out) -> {
                 UUID target = intent.target().explicitPlayers().getFirst();
                 var entry = context.session().meeting().boardEntry(target);
                 if (entry == null) return false;
-                out.causalFact(new SelectedRoleState.BoardVeto(intent.actorId(), target, entry.nominationId()));
+                out.causalFact(new SelectedRoleState.BoardVeto(intent.actorId(), target, entry.nominationId(),
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(intent.actorId())),
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(target))));
                 out.publicNotice(new PublicNoticeEffect("public.veiled.councillor.title", "public.veiled.councillor.veto", context.session().playerName(target)));
                 return true;
             });

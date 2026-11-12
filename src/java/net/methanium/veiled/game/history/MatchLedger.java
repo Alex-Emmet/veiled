@@ -12,6 +12,21 @@ import net.methanium.veiled.game.information.Observation;
 public final class MatchLedger {
     private final List<RecordedFact<?>> timeline = new ArrayList<>();
     private long nextFactId = 1;
+    private java.util.function.LongConsumer factCapture;
+    private final java.util.Set<ActionExecutionId> resolvedActions = new java.util.HashSet<>();
+
+    public boolean actionResolved(ActionExecutionId id) { return resolvedActions.contains(id); }
+    public void actionResolution(FactContext context, ActionResolutionRecord record) {
+        if (resolvedActions.add(record.executionId())) append(context, record);
+    }
+
+    public interface FactCapture extends AutoCloseable { @Override void close(); }
+
+    public FactCapture captureFacts(java.util.function.LongConsumer capture) {
+        var previous = factCapture;
+        factCapture = capture;
+        return () -> factCapture = previous;
+    }
     private final List<NominationRecord> nominations = new ArrayList<>();
     private final List<VoteRecord> votes = new ArrayList<>();
     private final List<ExecutionRecord> executions = new ArrayList<>();
@@ -33,6 +48,7 @@ public final class MatchLedger {
     private <T> RecordedFact<T> append(FactContext context, T value) {
         RecordedFact<T> fact = new RecordedFact<>(nextFactId++, context, value);
         timeline.add(fact);
+        if (factCapture != null) factCapture.accept(fact.id());
         return fact;
     }
 
@@ -53,7 +69,7 @@ public final class MatchLedger {
     public void vote(VoteRecord record) { vote(unspecified(), record); }
     public void execution(FactContext context, ExecutionRecord record) { executions.add(record); append(context, record); }
     public void execution(ExecutionRecord record) { execution(unspecified(), record); }
-    public void death(FactContext context, DeathRecord record) { deaths.add(record); append(context, record); }
+    public RecordedFact<DeathRecord> death(FactContext context, DeathRecord record) { deaths.add(record); return append(context, record); }
     public void death(DeathRecord record) { death(new FactContext(record.round(), record.phase(), 0), record); }
     public void meeting(FactContext context, MeetingRecord record) { meetings.add(record); append(context, record); }
     public void meeting(MeetingRecord record) { meeting(unspecified(), record); }
@@ -108,7 +124,8 @@ public final class MatchLedger {
         return nominations.stream().filter(record -> record.nominationId() == nominationId).findFirst();
     }
 
-    public void causalFact(FactContext context, Object record) { append(context, record); }
+    public <T> RecordedFact<T> recordFact(FactContext context, T record) { return append(context, record); }
+    public void causalFact(FactContext context, Object record) { recordFact(context, record); }
     public boolean madeActiveNightDecision(UUID player, int round) {
         return timeline.stream().anyMatch(fact -> fact.context().round() == round
             && fact.value() instanceof AbilityDecisionRecord decision && decision.actor().equals(player)

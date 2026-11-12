@@ -8,7 +8,7 @@ import net.minecraft.world.phys.Vec3;
 
 public final class VoicePathCache {
     public record Entry(long worldGeneration, long geometryRevision, Vec3 speaker, Vec3 listener,
-                        VoiceGeometrySnapshot scene, VoicePathSolver.Result result) {
+                        VoiceGeometrySnapshot scene, VoicePathSolver.Result result, long geometryCapturedNanos, long endpointsObservedNanos) {
         public boolean matches(long generation, Vec3 source, Vec3 target, double threshold) {
             return worldGeneration == generation && speaker.distanceToSqr(source) < threshold * threshold
                 && listener.distanceToSqr(target) < threshold * threshold;

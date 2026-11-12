@@ -47,6 +47,27 @@ class VoteResolverTest {
     }
 
     @Test
+    void devouredVoteUsesStatusProvenanceAtCountTime() {
+        GameSession session = session(2);
+        var source = session.players().getFirst();
+        var voter = session.players().get(1);
+        var vote = new VoteSession(source.id(), List.of(voter.id()));
+        vote.lock(new LockedVote(voter.id(), VoteIntent.YES, true, true, false, 0, null, null, List.of()));
+        var provenance = new net.methanium.veiled.game.action.EffectProvenance(source.id(), UUID.randomUUID(), "devourer_devour");
+        session.statuses().apply(new net.methanium.veiled.game.action.StatusApplication(source.id(), voter.id(),
+            net.methanium.veiled.game.core.CoreStatuses.DEVOURED, 0), provenance);
+
+        var evaluation = new VoteResolver().evaluate(session, vote);
+        var change = evaluation.votes().getFirst().changes().getFirst();
+        assertEquals(EffectiveVoteState.NO, change.after());
+        assertEquals(source.id(), change.cause().sourcePlayer());
+        assertEquals("devourer_devour", change.cause().sourceAbilityId());
+        session.statuses().remove(voter, net.methanium.veiled.game.core.CoreStatuses.DEVOURED);
+        assertEquals(source.id(), change.cause().sourcePlayer());
+        assertEquals(EffectiveVoteState.YES, new VoteResolver().evaluate(session, vote).votes().getFirst().counted());
+    }
+
+    @Test
     void livingYesAndNoUseLockedIntents() {
         GameSession session = session(2);
         List<GamePlayer> players = session.players();

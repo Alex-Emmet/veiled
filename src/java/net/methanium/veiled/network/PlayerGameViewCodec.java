@@ -75,12 +75,14 @@ public final class PlayerGameViewCodec {
             uuid(out, exclusion.player());
             string(out, exclusion.reasonTranslationKey());
         });
+        optional(buffer, value.allowedRoleIds(), (out, roles) -> list(out, roles.stream().sorted().toList(), PlayerGameViewCodec::string));
     }
 
     private static TargetSpec targetSpec(RegistryFriendlyByteBuf buffer) {
         return new TargetSpec(buffer.readEnum(TargetInputKind.class), buffer.readVarInt(), buffer.readVarInt(),
             buffer.readEnum(TargetLifeRequirement.class), buffer.readBoolean(), buffer.readEnum(TargetLifeView.class),
-            list(buffer, in -> new net.methanium.veiled.game.ability.TargetExclusion(uuid(in), string(in))));
+            list(buffer, in -> new net.methanium.veiled.game.ability.TargetExclusion(uuid(in), string(in))),
+            optional(buffer, in -> java.util.Set.copyOf(list(in, PlayerGameViewCodec::string))));
     }
 
     private static void ability(RegistryFriendlyByteBuf buffer, AbilityView value) {

@@ -63,6 +63,8 @@ public final class PanoramaService implements AutoCloseable {
         boolean busy,cancelled;
         long touched;
         Chunk last;
+        Chunk pending;
+        boolean advancePending;
         Transfer(ServerPlayer actor,Request first,Path root,InstalledPackageRegistry.Lease lease,long tick) {
             this.actor=actor;this.first=first;this.root=root;this.lease=lease;touched=tick;
         }
@@ -234,8 +236,10 @@ public final class PanoramaService implements AutoCloseable {
             transfer=new Transfer(actor,request,root,lease,manager.server.getTickCount());transfers.put(actor.getUUID(),transfer);
         }
         var active=transfer;
-        if(!active.first.digest().equals(request.digest()) || active.busy)return;
-        if(active.last!=null && active.last.file()==request.file() && active.last.offset()==request.offset()){send(actor,active.last);return;}
+        if(!active.first.digest().equals(request.digest()) || active.busy || active.pending!=null)return;
+        if(active.last!=null && active.last.file()==request.file() && active.last.offset()==request.offset()){
+            active.pending=active.last;active.advancePending=false;return;
+        }
         if(active.file!=request.file() || active.offset!=request.offset()){unavailable(actor,request);return;}
         active.busy=true;active.touched=manager.server.getTickCount();
         io.supply(() -> {
@@ -256,10 +260,7 @@ public final class PanoramaService implements AutoCloseable {
             active.busy=false;
             if(active.cancelled || closed){retiring.remove(active);active.release();return;}
             if(failure!=null || !authorized(actor,request.digest())){cancel(active);unavailable(actor,request);return;}
-            active.last=chunk;
-            active.offset+=chunk.bytes().length;
-            if(active.file==-1 || active.offset==chunk.total()){active.file++;active.offset=0;}
-            send(actor,chunk);
+            active.pending=chunk;active.advancePending=true;
         }));
     }
     private void unavailable(ServerPlayer actor,Request request) { send(actor,new Chunk(request.request(),request.digest(),-1,0,0,new byte[0],"error.veiled.map.panorama.unavailable")); }
@@ -281,6 +282,20 @@ public final class PanoramaService implements AutoCloseable {
         }
         for(var grant:List.copyOf(grants.values()))if(tick-grant.touched>POLICY.idleTicks() || !current(grant))end(grant,Phase.CANCELLED,"error.veiled.map.panorama.stale",null);
         for(var transfer:List.copyOf(transfers.values()))if(tick-transfer.touched>POLICY.idleTicks() || !authorized(transfer.actor,transfer.first.digest()))cancel(transfer);
+        for(var transfer:List.copyOf(transfers.values())) {
+            if(transfer.pending==null)continue;
+            manager.assetSendScheduler().offer(transfer,transfer.actor,() -> PanoramaLimits.MAX_MANIFEST_BYTES+1024,() -> {
+                if(transfers.get(transfer.actor.getUUID())!=transfer || transfer.pending==null || !authorized(transfer.actor,transfer.first.digest()))return false;
+                var chunk=transfer.pending;
+                if(!send(transfer.actor,chunk))return false;
+                transfer.pending=null;
+                if(transfer.advancePending){
+                    transfer.last=chunk;transfer.offset+=chunk.bytes().length;
+                    if(transfer.file==-1 || transfer.offset==chunk.total()){transfer.file++;transfer.offset=0;}
+                }
+                return false;
+            });
+        }
         long revision=manager.hostedMaps==null?0:manager.hostedMaps.snapshot().selectionRevision();
         var info=new Info(manager.roomEpoch(),revision,selected());
         for(var player:manager.server.getPlayerList().getPlayers()){

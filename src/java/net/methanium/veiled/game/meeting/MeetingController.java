@@ -313,13 +313,14 @@ public final class MeetingController {
         );
         allowMeetingMovement();
         positionExecutionBoard(pendingExecutions, tick, timing);
-        executionPositioningDeadline = TickMath.deadline(tick, session.config().executionPositioningTicks());
+        executionPositioningDeadline = TickMath.deadline(tick,
+            Math.max(session.config().executionPositioningTicks(), session.config().triggeredPromptTimeoutTicks()));
         executionPositioningForceDeadline = executionPositioningDeadline;
         state = MeetingState.EXECUTION_POSITIONING;
         session.playersBySeat().stream().filter(player -> player.alive() && player.abilities().stream()
             .anyMatch(ability -> ability.definition().id().equals("councillor_veto") && ability.hasUses()))
             .map(GamePlayer::id).forEach(pendingVetoes::addLast);
-        offerNextVeto();
+        while (offerNextVeto()) { }
         session.views().publishAll();
     }
 
@@ -353,6 +354,7 @@ public final class MeetingController {
     private void tickExecutionPositioning(long tick) {
         if (!session.resolution().stable()) return;
         if (offerNextVeto()) return;
+        if (tick < executionPositioningDeadline) return;
         if (pendingExecutions.isEmpty()) { finishMeeting(); return; }
         List<UUID> players = livingPendingExecutions().stream().map(BoardEntry::nominee).toList();
         if (session.positionController().allConnectedPlayersInside(
@@ -533,6 +535,7 @@ public final class MeetingController {
     }
 
     public UUID currentNominee() { return voting.currentVote == null ? currentNomination == null ? null : currentNomination.nominee() : voting.currentVote.nominee(); }
+    public void closeInterruptedBallot() { voting.closeInterruptedBallot(); }
     public UUID currentVoter() { return voting.currentVote == null ? null : voting.currentVote.currentVoter(); }
     public VoteIntent lockedVoteIntent(UUID voter) {
         return voting.currentVote == null ? null : voting.currentVote.lockedIntents().get(voter);

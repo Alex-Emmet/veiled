@@ -55,20 +55,14 @@ public final class InformationDomains {
         };
     }
 
-    public static InformationDomain anyPublicRole() { return includingTruth(publicRole(role -> true)); }
+    public static InformationDomain anyPublicRole() { return publicRole(role -> true); }
 
     public static InformationDomain dreamerPair() {
         return (session, request) -> {
-            List<String> good = publicRoleIds(session, role -> role.team() == Team.GOOD
-                || net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()));
-            List<String> bad = publicRoleIds(session, role -> role.team() == Team.BAD
-                || net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()));
-            if (good.isEmpty() || bad.isEmpty()) throw new IllegalStateException("Dreamer requires Good and Bad roles");
-            List<InformationValue> values = new ArrayList<>();
-            for (String goodRole : good) for (String badRole : bad) {
-                var value = InformationValue.roles(List.of(goodRole, badRole));
-                if (value.roleIds().size() == 2) values.add(value);
-            }
+            var values = new java.util.LinkedHashSet<InformationValue>();
+            for (String id : CandidateRoles.ids(session)) for (Team team : Team.values())
+                if (CandidateRoles.canRegisterAs(session.content().role(id), team))
+                    values.addAll(CandidateRoles.dreamerPairs(session, id, team));
             return List.copyOf(values);
         };
     }
@@ -136,16 +130,14 @@ public final class InformationDomains {
     }
 
     private static List<String> publicRoleIds(GameSession session, Predicate<RoleDefinition> predicate) {
-        return session.possibleRoleIds().stream().sorted().map(session.content()::role)
+        return CandidateRoles.ids(session).stream().map(session.content()::role)
             .filter(predicate)
             .map(RoleDefinition::id).toList();
     }
 
     public static InformationDomain lookoutTriples() {
         return (session, request) -> {
-            var roles = session.possibleRoleIds().stream().collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
-            request.mechanicalValue().roleIds().forEach(roles::add);
-            List<String> ids = List.copyOf(roles);
+            List<String> ids = CandidateRoles.ids(session);
             List<InformationValue> values = new ArrayList<>();
             for (int first = 0; first < ids.size(); first++) {
                 for (int second = first + 1; second < ids.size(); second++) {

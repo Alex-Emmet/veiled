@@ -68,7 +68,7 @@ final class LetterModelFactory {
                 LetterKind.INITIAL_INFORMATION, "initial_information");
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.DAILY),
                 LetterKind.ROLE_INFORMATION, "information");
-            var team = teamLetter(game);
+            var team = teamLetter(reference, game, groups.get(LetterKnowledgeRouting.Group.LUNATIC_IDENTITIES));
             if (team != null) result.add(team);
             addKnowledgeLetter(result, reference, game, groups.get(LetterKnowledgeRouting.Group.TEAM),
                 LetterKind.TEAM_DOSSIER, "team_information");
@@ -101,7 +101,6 @@ final class LetterModelFactory {
                     Component.translatable("ability.veiled.hydra_consensus.name")));
             }
         }
-        if (matchResult != null && resultReference != null) result.add(summaryLetter(resultReference, matchResult));
         return List.copyOf(result);
     }
 
@@ -157,7 +156,7 @@ final class LetterModelFactory {
         return new LetterModel(game.matchId() + ":role", LetterKind.ROLE, paragraphs);
     }
 
-    private static LetterModel teamLetter(PlayerGameView game) {
+    private static LetterModel teamLetter(BookReferenceView reference, PlayerGameView game, List<KnowledgeView> lunaticIdentities) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
         var teammates = game.badTeamMembers().stream().filter(member -> !member.playerId().equals(game.selfId())).toList();
         for (var archetype : teammates.stream().map(member -> member.archetype()).distinct().toList()) {
@@ -171,6 +170,7 @@ final class LetterModelFactory {
             paragraphs.add(players.size() == 1 ? LetterTextTemplate.translated(key, Map.of("player", players.getFirst()))
                 : LetterTextTemplate.translatedList(key + ".plural", players, "letter.veiled.list.join"));
         }
+        paragraphs.addAll(KnowledgeSentenceFormatter.format(reference, game, lunaticIdentities));
         return paragraphs.isEmpty() ? null : new LetterModel(game.matchId() + ":team", LetterKind.TEAM_DOSSIER, paragraphs);
     }
 
@@ -218,36 +218,6 @@ final class LetterModelFactory {
             }
         }
         return paragraphs;
-    }
-
-    private static LetterModel summaryLetter(BookReferenceView reference, GameResultView result) {
-        List<LetterParagraph> paragraphs = new ArrayList<>();
-        paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.winner", Map.of(
-            "team", LetterSpan.text(net.minecraft.network.chat.Component.translatable("team.veiled."
-                + result.winningTeam().toLowerCase(java.util.Locale.ROOT)).withStyle(
-                    net.methanium.veiled.client.VeiledRoleText.teamColor(result.winningTeam()))))));
-        paragraphs.add(new LetterParagraph(List.of(LetterText.translated(result.descriptionTranslationKey()))));
-        for (var announcement : result.publicDeathAnnouncements()) {
-            paragraphs.add(new LetterParagraph(List.of(LetterSpan.text(net.minecraft.network.chat.Component.translatable(
-                announcement.titleTranslationKey(), net.minecraft.network.chat.Component.literal(announcement.argument()))))));
-        }
-        paragraphs.addAll(declarationParagraphs(result.publicDeclarations()));
-        for (var player : result.players()) {
-            var status = LetterSpan.text(net.minecraft.network.chat.Component.translatable(
-                player.alive() ? "status.veiled.alive" : "status.veiled.dead").withStyle(
-                    player.alive() ? net.minecraft.ChatFormatting.DARK_GREEN : net.minecraft.ChatFormatting.DARK_RED));
-            var startingRole = LetterText.role(reference, player.startingRoleId());
-            var finalRole = LetterText.role(reference, player.finalRoleId());
-            if (player.startingRoleId().equals(player.finalRoleId())) {
-                paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player", Map.of(
-                    "player", LetterText.raw(player.name()), "role", finalRole, "status", status)));
-            } else {
-                paragraphs.add(LetterTextTemplate.translated("letter.veiled.summary.player_transformed", Map.of(
-                    "player", LetterText.raw(player.name()), "starting_role", startingRole,
-                    "final_role", finalRole, "status", status)));
-            }
-        }
-        return new LetterModel("match_summary", LetterKind.SUMMARY, paragraphs);
     }
 
     private static LetterModel rosterLetter(BookReferenceView reference, PlayerGameView game) {

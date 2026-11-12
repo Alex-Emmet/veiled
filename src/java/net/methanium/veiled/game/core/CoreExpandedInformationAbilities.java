@@ -102,10 +102,10 @@ final class CoreExpandedInformationAbilities {
             UseResetPolicy.EACH_NIGHT, CoreActionPolicies.LOCKED_INFORMATION, DysfunctionPolicy.UNRELIABLE_INFORMATION,
             (context, intent, out) -> {
                 var players = ((AbilityTarget.PlayerListTarget) intent.target()).players();
-                int count = (int) players.stream().filter(player -> selectedActiveNightAbility(context.session(), player)).count();
+                int count = (int) players.stream().filter(player -> selectedActiveNightAbility(context.session(), player, context.selectedRound())).count();
                 observe(out, intent.actorId(), InformationSubject.players(players), InformationValue.integer(count),
                     InformationRecipientPolicy.ALIVE_OR_DEAD,
-                    net.methanium.veiled.game.information.PublicNightActionDomains.chambermaid(intent.actorId(), players));
+                    net.methanium.veiled.game.information.PublicNightActionDomains.chambermaid(intent.actorId(), players, context.selectedRound()));
                 return true;
             });
         AbilityBuilders.nightAction("nightwatchman_info", TargetRules.OTHER_LIVING_PLAYER,
@@ -137,8 +137,8 @@ final class CoreExpandedInformationAbilities {
         });
     }
 
-    private static boolean selectedActiveNightAbility(GameSession session, UUID player) {
-        return session.ledger().abilityDecisionsInRound(session.round()).stream()
+    private static boolean selectedActiveNightAbility(GameSession session, UUID player, int selectedRound) {
+        return session.ledger().abilityDecisionsInRound(selectedRound).stream()
             .filter(record -> record.actor().equals(player) && record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED)
             .anyMatch(record -> record.abilityId().equals("hydra_consensus")
                 || session.content().ability(record.abilityId()).trigger() == AbilityTrigger.ACTIVE_NIGHT);

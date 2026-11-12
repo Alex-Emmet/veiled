@@ -15,6 +15,17 @@ public final class RoomDiagnosticScene {
     public static long revision() { return revision; }
     public static DiagnosticWorkload classify(Screen screen) {
         if (screen == null) return DiagnosticWorkload.WORLD;
+        if (screen instanceof MatchRecapScreen recap) {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(recap.key());
+            return entry != null && entry.page == net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY
+                ? DiagnosticWorkload.MATCH_HISTORY : DiagnosticWorkload.MATCH_SUMMARY;
+        }
+        if (screen instanceof BookAndLetterScreen || screen instanceof RoleInfoScreen) return DiagnosticWorkload.ROLE_BOOK;
+        var childWorkload = RoomNavigation.childWorkload(screen);
+        if (childWorkload != DiagnosticWorkload.OTHER) return childWorkload;
+        if (screen instanceof PhotographScreen) return DiagnosticWorkload.PHOTOGRAPH;
+        if (screen instanceof ShopScreen) return DiagnosticWorkload.ACTION;
+        if (screen instanceof MapViewerScreen || screen instanceof MapCanvasEditorScreen) return DiagnosticWorkload.MAP_PREVIEW;
         if (screen instanceof net.methanium.veiled.client.panorama.PanoramaPreviewScreen) return DiagnosticWorkload.MAP_PREVIEW;
         if (screen instanceof PrivateRoomScreen room) return room.workload();
         if (screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen || screen instanceof PublishedCartographyScreen)

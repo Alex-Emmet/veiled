@@ -11,9 +11,9 @@ public record UploadPhotographPayload(UUID matchId, UUID exposureId, byte[] jpeg
     public static final Type<UploadPhotographPayload> TYPE = new Type<>(Veiled.id("upload_photograph"));
     public static final StreamCodec<RegistryFriendlyByteBuf, UploadPhotographPayload> CODEC = StreamCodec.of(
         (buf, value) -> {
-            if (value.jpeg().length > MAX_BYTES) throw new IllegalArgumentException("Photograph upload is too large");
-            buf.writeUUID(value.matchId()); buf.writeUUID(value.exposureId()); buf.writeVarInt(value.jpeg().length);
-            buf.writeBytes(value.jpeg());
+            if (value.jpeg.length > MAX_BYTES) throw new IllegalArgumentException("Photograph upload is too large");
+            buf.writeUUID(value.matchId()); buf.writeUUID(value.exposureId()); buf.writeVarInt(value.jpeg.length);
+            buf.writeBytes(value.jpeg);
         }, buf -> {
             UUID match = buf.readUUID(); UUID exposure = buf.readUUID(); int length = buf.readVarInt();
             if (length < 1 || length > MAX_BYTES || length > buf.readableBytes()) {

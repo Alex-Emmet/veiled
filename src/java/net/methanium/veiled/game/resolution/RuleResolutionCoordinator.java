@@ -14,21 +14,35 @@ public final class RuleResolutionCoordinator {
     private final GameSession session;
     private boolean abandoned;
     private final ResolutionLimits limits;
+    private final ResolutionObserver observer;
+    private long observedCandidates;
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
-    private record PendingEffects(List<AbilityResolution> results, DeathCause cause) {}
+    private record PendingEffects(List<AbilityResolution> results, DeathCause cause, Runnable committed) {}
     private final Deque<PendingEffects> pendingEffects = new ArrayDeque<>();
 
     public void enqueueResolutions(List<AbilityResolution> results, DeathCause cause) {
         if (abandoned || results.isEmpty() || status == ResolutionStatus.FAILED) return;
-        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause));
+        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
         unsettled();
     }
     public void cancelPendingResolutions() { pendingEffects.clear(); }
+    public void requestSettlement() { if (!abandoned && status != ResolutionStatus.FAILED) unsettled(); }
+    public void enqueueChoiceResolutions(List<AbilityResolution> results, Runnable committed) {
+        pendingEffects.addLast(new PendingEffects(List.copyOf(results), DeathCause.ABILITY, committed));
+        unsettled();
+    }
     public void abandonForGameEnd() {
         session.nightContinuations().clear();
         session.nightResponses().clear();
         abandoned = true;
         eventBatches.clear();
+        for (var pending : pendingEffects) for (var result : pending.results()) {
+            session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.ActionResolutionRecord(
+                result.executionId(), result.intent().actorId(), result.selectedAbilityInstanceId(), result.selectedAbilityId(),
+                result.selectedRound() == null ? session.round() : result.selectedRound(),
+                result.selectedPhase() == null ? session.phase() : result.selectedPhase(),
+                net.methanium.veiled.game.history.ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
+        }
         pendingEffects.clear();
         promptCandidates.clear();
         cursor = null;
@@ -49,12 +63,20 @@ public final class RuleResolutionCoordinator {
     private ResolutionStatus status = ResolutionStatus.STABLE;
     private String failure;
     private String lastCandidate = "none";
+    private net.methanium.veiled.game.MatchPhase logicalPhase;
+    public net.methanium.veiled.game.MatchPhase logicalPhase() { return logicalPhase == null ? session.phase() : logicalPhase; }
+    public void carryLogicalPhase(net.methanium.veiled.game.MatchPhase phase) { logicalPhase = phase; }
 
     public RuleResolutionCoordinator(GameSession session) { this(session, ResolutionLimits.configured()); }
 
     public RuleResolutionCoordinator(GameSession session, ResolutionLimits limits) {
+        this(session, limits, session.host().resolutionObserver(session.matchId().value()));
+    }
+
+    public RuleResolutionCoordinator(GameSession session, ResolutionLimits limits, ResolutionObserver observer) {
         this.session = session;
         this.limits = limits;
+        this.observer = java.util.Objects.requireNonNull(observer);
     }
 
     public ResolutionStatus status() { return status; }
@@ -109,6 +131,7 @@ public final class RuleResolutionCoordinator {
     }
 
     private void pumpSlice(long tick) {
+        long observedStart = System.nanoTime(), candidatesBefore = observedCandidates;
         if (budgetTick != tick) {
             budgetTick = tick;
             candidatesThisTick = 0;
@@ -133,6 +156,7 @@ public final class RuleResolutionCoordinator {
                         }
                         candidatesThisTick++;
                         cascadeCandidates++;
+                        observedCandidates++;
                         cursor.step();
                         if (abandoned) return;
                         lastCandidate = cursor.position();
@@ -160,10 +184,13 @@ public final class RuleResolutionCoordinator {
                     continue;
                 }
                 if (!pendingEffects.isEmpty()) {
-                    var pending = pendingEffects.removeFirst();
+                    var pending = pendingEffects.getFirst();
                     enqueueBatch(session.effects().apply(pending.results(), pending.cause()).producedEvents());
+                    pending.committed().run();
+                    pendingEffects.removeFirst();
                     continue;
                 }
+                if (session.choices().drain(new net.methanium.veiled.game.action.AbilityExecutor(session))) continue;
                 var continuations = session.nightContinuations().takeReadyPromptBatch();
                 if (!continuations.isEmpty()) {
                     session.prompts().openBatch(continuations);
@@ -172,12 +199,16 @@ public final class RuleResolutionCoordinator {
                     return;
                 }
                 status = ResolutionStatus.STABLE;
+                logicalPhase = null;
                 break;
             }
         } catch (RuntimeException exception) {
-            fail("DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception);
+            fail("DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
         } finally {
             pumping = false;
+            try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - observedStart,
+                observedCandidates - candidatesBefore, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
+            catch (RuntimeException | LinkageError ignored) { }
         }
         if (stable() && !settled) {
             settled = true;
@@ -191,6 +222,13 @@ public final class RuleResolutionCoordinator {
     }
 
     private void fail(String reason) {
+        fail(reason, null);
+    }
+
+    private void fail(String reason, Throwable cause) {
+        try { observer.failed(reason.substring(0, reason.indexOf(':') < 0 ? reason.length() : reason.indexOf(':')), cause); }
+        catch (RuntimeException | LinkageError ignored) { }
+        session.choices().failed(reason);
         status = ResolutionStatus.FAILED;
         failure = reason;
         session.audit("resolution_failed", reason + ":events=" + cascadeEvents + ":candidates=" + cascadeCandidates);

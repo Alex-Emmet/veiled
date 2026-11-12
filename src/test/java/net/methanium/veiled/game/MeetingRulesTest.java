@@ -60,7 +60,7 @@ class MeetingRulesTest {
         assertEquals(MeetingState.EXECUTION_POSITIONING, session.meeting().state());
         assertEquals(1, session.prompts().pending().size());
         var prompt = session.prompts().pending().iterator().next();
-        assertEquals(net.methanium.veiled.game.ability.PromptVisibility.PUBLIC, prompt.visibility());
+        assertEquals(net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, prompt.visibility());
         assertFalse(prompt.targetSpec().excludedPlayers().contains(id(3)));
         assertTrue(prompt.targetSpec().excludedPlayers().contains(id(1)));
         session.meeting().tick(session.currentTick() + 1_000);

@@ -1,0 +1,239 @@
+package net.methanium.veiled.game.choice;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.ability.*;
+import net.methanium.veiled.game.action.AbilityExecutor;
+import net.methanium.veiled.game.action.AbilityResolution;
+import net.methanium.veiled.game.event.GameEvent;
+import net.methanium.veiled.game.history.PublicActionRecord;
+import net.methanium.veiled.game.prompt.PendingAbilityPrompt;
+import net.methanium.veiled.game.prompt.PromptAnswer;
+import net.methanium.veiled.game.prompt.PromptRoute;
+import net.methanium.veiled.game.prompt.PromptTimeoutContext;
+import net.methanium.veiled.game.prompt.PromptTimeoutPolicy;
+import net.methanium.veiled.game.win.WinClaim;
+import net.methanium.veiled.server.GameRuleException;
+
+/** Acquired capabilities are match state, not another layer of blocking prompts. */
+public final class DeferredChoiceService {
+    public enum State { OPEN, READY, RESOLVING, RESOLVED }
+    public enum RolePolicy { RETAIN_ACQUIRED, REQUIRE_ORIGINAL_ROLE }
+    public enum Checkpoint { CASCADE, NIGHT_PREPARATION }
+    public enum OutcomeRelevance { INFORMATION_ONLY, CAN_CHANGE_OUTCOME }
+
+    public static final class Obligation {
+        private final PendingAbilityPrompt input;
+        private final AbilityInstance capability;
+        private final boolean triggerEligible;
+        private final RolePolicy rolePolicy;
+        private final Checkpoint finalCheckpoint;
+        private final PromptTimeoutPolicy fallbackPolicy;
+        private final Set<UUID> dependencies;
+        private final UUID simultaneousGroup;
+        private final OutcomeRelevance outcomeRelevance;
+        private final AbilityTarget contingency;
+        private final net.methanium.veiled.game.action.LethalAttempt.SourceRole sourceRole;
+        private State state = State.OPEN;
+        private PromptAnswer answer;
+        private boolean fallbackSelected;
+        private AbilityResolution result;
+        private String failure;
+
+        private Obligation(PendingAbilityPrompt input, AbilityInstance capability, boolean triggerEligible,
+                RolePolicy rolePolicy, Checkpoint finalCheckpoint, PromptTimeoutPolicy fallbackPolicy,
+                Set<UUID> dependencies, UUID simultaneousGroup, OutcomeRelevance outcomeRelevance, AbilityTarget contingency,
+                net.methanium.veiled.game.action.LethalAttempt.SourceRole sourceRole) {
+            this.input = input;
+            this.capability = capability.lockedCopy();
+            this.triggerEligible = triggerEligible;
+            this.rolePolicy = rolePolicy;
+            this.finalCheckpoint = finalCheckpoint;
+            this.fallbackPolicy = fallbackPolicy;
+            this.dependencies = Set.copyOf(dependencies);
+            this.simultaneousGroup = simultaneousGroup;
+            this.outcomeRelevance = outcomeRelevance;
+            this.contingency = contingency;
+            this.sourceRole = sourceRole;
+        }
+
+        public UUID id() { return input.promptId(); }
+        public UUID owner() { return input.player(); }
+        public PendingAbilityPrompt input() { return input; }
+        public AbilityInstance capability() { return capability; }
+        public State state() { return state; }
+        public PromptAnswer answer() { return answer; }
+        public AbilityResolution result() { return result; }
+        public String failure() { return failure; }
+        public boolean fallbackSelected() { return fallbackSelected; }
+        public boolean triggerEligible() { return triggerEligible; }
+        public RolePolicy rolePolicy() { return rolePolicy; }
+        public Checkpoint finalCheckpoint() { return finalCheckpoint; }
+        public PromptTimeoutPolicy fallbackPolicy() { return fallbackPolicy; }
+        public Set<UUID> dependencies() { return dependencies; }
+        public UUID simultaneousGroup() { return simultaneousGroup; }
+        public OutcomeRelevance outcomeRelevance() { return outcomeRelevance; }
+        public AbilityTarget contingency() { return contingency; }
+        public net.methanium.veiled.game.action.LethalAttempt.SourceRole sourceRole() { return sourceRole; }
+    }
+
+    private final GameSession session;
+    private final Map<UUID, Obligation> obligations = new LinkedHashMap<>();
+    private long sequence;
+    private boolean boundaryClosed;
+    private final List<WinClaim> claims = new ArrayList<>();
+    private record ContingencyKey(UUID owner, UUID capability) {}
+    private final Map<ContingencyKey, AbilityTarget> contingencies = new LinkedHashMap<>();
+
+    public void saveContingency(UUID owner, UUID capability, AbilityTarget target) {
+        var actor = session.player(owner);
+        var ability = session.findAbility(actor, capability);
+        var spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, actor, ability));
+        if (boundaryClosed || !AbilityTargetValidator.valid(session, actor, ability, spec, target))
+            throw new GameRuleException("INVALID_TARGET");
+        contingencies.put(new ContingencyKey(owner, capability), target);
+    }
+
+    public DeferredChoiceService(GameSession session) { this.session = session; }
+    public List<Obligation> obligations() { return List.copyOf(obligations.values()); }
+    public List<Obligation> pending() {
+        return obligations.values().stream().filter(value -> value.state != State.RESOLVED).toList();
+    }
+    public boolean contains(UUID id) { return obligations.containsKey(id); }
+    public boolean boundaryClosed() { return boundaryClosed; }
+    public void openBoundary() { boundaryClosed = false; }
+    public List<WinClaim> claims() { return List.copyOf(claims); }
+    public boolean holdsOutcome() {
+        return pending().stream().anyMatch(value -> value.outcomeRelevance == OutcomeRelevance.CAN_CHANGE_OUTCOME);
+    }
+
+    public Obligation acquire(UUID owner, AbilityInstance capability, GameEvent event, TargetSpec targets,
+            RolePolicy rolePolicy, Checkpoint checkpoint, PromptTimeoutPolicy fallback,
+            Set<UUID> dependencies, UUID simultaneousGroup, OutcomeRelevance outcomeRelevance) {
+        if (!capability.hasUses()) throw new IllegalStateException("Choice capability has no uses remaining");
+        if (!obligations.keySet().containsAll(dependencies)) throw new IllegalArgumentException("Unknown choice dependency");
+        if (simultaneousGroup != null && obligations.values().stream().anyMatch(value ->
+                simultaneousGroup.equals(value.simultaneousGroup)
+                    && (value.state == State.RESOLVING || value.state == State.RESOLVED || dependencies.contains(value.id()))))
+            throw new IllegalArgumentException("Invalid simultaneous choice group");
+        UUID id = UUID.nameUUIDFromBytes((session.matchId() + ":choice:" + sequence++).getBytes(StandardCharsets.UTF_8));
+        var input = new PendingAbilityPrompt(id, owner, capability.instanceId(), event, targets,
+            PromptVisibility.PRIVATE, Long.MAX_VALUE, session.player(owner).roleGeneration(), PromptRoute.TRIGGER_NOW);
+        var actor = session.player(owner);
+        var role = actor.role().definition();
+        var obligation = new Obligation(input, capability, true, rolePolicy, checkpoint, fallback, dependencies, simultaneousGroup,
+            outcomeRelevance, contingencies.get(new ContingencyKey(owner, capability.instanceId())),
+            new net.methanium.veiled.game.action.LethalAttempt.SourceRole(role.id(), actor.effectiveTeam(), role.archetype()));
+        obligations.put(id, obligation);
+        capability.consume();
+        requestSettlement();
+        return obligation;
+    }
+
+    public void confirm(UUID owner, UUID id, AbilityTarget target) {
+        if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
+            throw new GameRuleException("RESOLUTION_FAILED");
+        var choice = obligations.get(id);
+        if (choice == null) throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!choice.owner().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (choice.state != State.OPEN) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
+        if (boundaryClosed || session.phase() == net.methanium.veiled.game.MatchPhase.GAME_END)
+            throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+        if (choice.rolePolicy == RolePolicy.REQUIRE_ORIGINAL_ROLE
+                && session.player(owner).roleGeneration() != choice.input.ownerRoleGeneration())
+            throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!AbilityTargetValidator.valid(session, session.player(owner), choice.capability, choice.input.targetSpec(), target))
+            throw new GameRuleException("INVALID_TARGET");
+        choice.answer = new PromptAnswer.Target(target);
+        choice.state = State.READY;
+        requestSettlement();
+    }
+
+    public void requestSettlement() { session.resolution().requestSettlement(); }
+    public void closeBoundary() { boundaryClosed = true; requestSettlement(); }
+    public void failed(String reason) {
+        obligations.values().stream().filter(value -> value.state == State.RESOLVING).forEach(value -> value.failure = reason);
+    }
+
+    /** Called only by the coordinator after automatic work has drained. */
+    public boolean drain(AbilityExecutor executor) {
+        for (var choice : obligations.values()) {
+            if (choice.state != State.RESOLVED && choice.state != State.RESOLVING
+                    && choice.rolePolicy == RolePolicy.REQUIRE_ORIGINAL_ROLE
+                    && session.player(choice.owner()).roleGeneration() != choice.input.ownerRoleGeneration()) {
+                choice.answer = new PromptAnswer.Skipped();
+                choice.state = State.READY;
+            }
+            if (choice.state == State.OPEN && boundaryClosed) {
+                try {
+                    choice.answer = choice.contingency != null && AbilityTargetValidator.valid(session,
+                        session.player(choice.owner()), choice.capability, choice.input.targetSpec(), choice.contingency)
+                        ? new PromptAnswer.Target(choice.contingency)
+                        : choice.fallbackPolicy.resolve(new PromptTimeoutContext(session, choice.input,
+                            session.player(choice.owner()), choice.capability, true)).orElseThrow(
+                                () -> new IllegalStateException("Due choice has no automatic fallback: " + choice.id()));
+                } catch (RuntimeException exception) {
+                    choice.failure = exception.toString();
+                    throw exception;
+                }
+                choice.fallbackSelected = true;
+                choice.state = State.READY;
+            }
+        }
+        var ready = obligations.values().stream().filter(this::ready).toList();
+        if (ready.isEmpty()) return false;
+        var first = ready.getFirst();
+        var group = first.simultaneousGroup == null ? List.of(first) : ready.stream()
+            .filter(value -> first.simultaneousGroup.equals(value.simultaneousGroup)).toList();
+        group.forEach(value -> value.state = State.RESOLVING);
+        if (first.input.trigger() instanceof GameEvent.PlayerDied death)
+            session.resolution().carryLogicalPhase(death.death().logicalPhase());
+        var results = new ArrayList<AbilityResolution>();
+        try {
+            for (var choice : group) {
+                if (choice.answer instanceof PromptAnswer.Target target) {
+                    choice.result = executor.executeAcquired(choice.owner(), choice.capability, target.value(), choice.input.trigger());
+                    choice.result.effects().captureSourceRole(choice.owner(), choice.sourceRole);
+                    results.add(choice.result);
+                }
+            }
+            session.resolution().enqueueChoiceResolutions(results, () -> {
+                for (var choice : group) {
+                    if (choice.result != null && choice.result.successful()) {
+                        choice.result.effects().causalFacts().stream().filter(WinClaim.class::isInstance)
+                            .map(WinClaim.class::cast).forEach(claims::add);
+                        if (choice.capability.definition().actionVisibility() == ActionVisibility.PUBLIC)
+                            session.ledger().publicAction(session.factContext(), new PublicActionRecord(session.round(),
+                                session.currentTick(), choice.owner(), choice.capability.definition().id(), choice.result.intent().target()));
+                    }
+                    choice.state = State.RESOLVED;
+                }
+            });
+        } catch (RuntimeException exception) {
+            group.forEach(value -> value.failure = exception.toString());
+            throw exception;
+        }
+        return true;
+    }
+
+    private boolean ready(Obligation choice) {
+        if (choice.state != State.READY || choice.failure != null) return false;
+        if (!(choice.answer instanceof PromptAnswer.Skipped)
+                && choice.finalCheckpoint == Checkpoint.NIGHT_PREPARATION && !boundaryClosed) return false;
+        if (choice.dependencies.stream().anyMatch(id -> obligations.get(id).state != State.RESOLVED)) return false;
+        if (!(choice.answer instanceof PromptAnswer.Skipped) && choice.rolePolicy == RolePolicy.REQUIRE_ORIGINAL_ROLE
+                && session.player(choice.owner()).roleGeneration() != choice.input.ownerRoleGeneration()) return false;
+        return choice.simultaneousGroup == null || obligations.values().stream()
+            .filter(value -> choice.simultaneousGroup.equals(value.simultaneousGroup))
+            .allMatch(value -> value.state == State.READY && value.failure == null
+                && (value.answer instanceof PromptAnswer.Skipped || value.finalCheckpoint == Checkpoint.CASCADE || boundaryClosed) && value.dependencies.stream()
+                .allMatch(id -> obligations.get(id).state == State.RESOLVED));
+    }
+}

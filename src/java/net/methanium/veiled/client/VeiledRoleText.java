@@ -34,7 +34,7 @@ public final class VeiledRoleText {
     }
 
     public static String displayArchetype(RolePublicView role) {
-        return net.methanium.veiled.game.role.RoleFamilies.GOON.contains(role.id()) ? "NEUTRAL" : role.archetype();
+        return net.methanium.veiled.game.role.RoleDisplay.archetype(role.id(), role.archetype());
     }
 
     public static MutableComponent archetype(RolePublicView role) {

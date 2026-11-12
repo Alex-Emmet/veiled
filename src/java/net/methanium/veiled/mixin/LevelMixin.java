@@ -26,13 +26,16 @@ public abstract class LevelMixin {
                 ci.setReturnValue(false);
                 return;
             }
-            net.methanium.veiled.acoustic.AcousticRuntime.blockChanging(level, pos);
             var current = level.getBlockState(pos);
-            var manager = net.methanium.veiled.server.ServerRuntime.find(level.getServer());
-            if (manager != null && (manager.isActiveMatchLevel(level) || manager.isLobbyLevel(level)) && !current.equals(state)
-                    && (current.getBlock() != state.getBlock()
-                        || net.methanium.veiled.server.ObserverMaintenancePolicy.authorizedActor(level) != null))
-                net.methanium.veiled.acoustic.AcousticRuntime.geometryChanging(level, pos);
+            var impact = net.methanium.veiled.acoustic.AcousticMutationImpact.classify(current, state);
+            if (impact != net.methanium.veiled.acoustic.AcousticMutationImpact.Impact.NONE) {
+                net.methanium.veiled.acoustic.AcousticRuntime.blockChanging(level, pos);
+                boolean managed = owner != null && (owner.isActiveMatchLevel(level) || owner.isLobbyLevel(level));
+                boolean maintainedPortal = impact == net.methanium.veiled.acoustic.AcousticMutationImpact.Impact.PORTAL_STATE
+                    && net.methanium.veiled.server.ObserverMaintenancePolicy.authorizedActor(level) != null;
+                if (managed && (impact == net.methanium.veiled.acoustic.AcousticMutationImpact.Impact.GEOMETRY || maintainedPortal))
+                    net.methanium.veiled.acoustic.AcousticRuntime.geometryChanging(level, pos);
+            }
         }
     }
 

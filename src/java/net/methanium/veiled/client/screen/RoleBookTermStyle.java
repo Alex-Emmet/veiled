@@ -26,7 +26,7 @@ final class RoleBookTermStyle {
             .withHoverEvent(new HoverEvent.ShowText(tooltip)));
     }
 
-    private static ChatFormatting color(GameTerm term) {
+    static ChatFormatting color(GameTerm term) {
         return switch (term) {
             case GOOD, GOOD_VICTORY, SAFE, LIVING, RETURN_TO_LIFE, PROTECTION -> ChatFormatting.DARK_GREEN;
             case EVIL, INSTIGATOR_NIGHT_KILL, UNSTOPPABLE, EXECUTION, INSTIGATOR, SUCCESSION,

@@ -10,7 +10,10 @@ import net.methanium.veiled.game.meeting.VoteModifier;
 public final class CoreProposedRoleRules {
     private CoreProposedRoleRules() {}
 
-    public record FoolSaved(UUID player) {}
+    public record FoolSaved(UUID player, net.methanium.veiled.game.history.HistoricalIdentity identity,
+            java.util.Set<net.methanium.veiled.game.history.ActionExecutionId> preventedExecutions) {
+        public FoolSaved { preventedExecutions = java.util.Set.copyOf(preventedExecutions); }
+    }
     public record TwinPair(UUID good, UUID evil) {}
 
     public static boolean twinsVeto(net.methanium.veiled.game.win.WinClaim claim, net.methanium.veiled.game.GameSession session) {
@@ -38,7 +41,8 @@ public final class CoreProposedRoleRules {
                     .anyMatch(fact -> fact instanceof FoolSaved saved && saved.player().equals(context.owner().id()));
                 if (!request.replaceable() || !request.victim().equals(context.owner().id()) || used)
                     return new DeathInterception.Unchanged(request);
-                context.session().ledger().causalFact(context.session().factContext(), new FoolSaved(context.owner().id()));
+                context.session().ledger().causalFact(context.session().factContext(), new FoolSaved(context.owner().id(),
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.owner()), request.onlyFirstAttempt().executionIds()));
                 return request.remainingAttempts() == null ? new DeathInterception.Protected()
                     : new DeathInterception.PreventedFirst(request.remainingAttempts());
             }

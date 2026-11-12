@@ -175,13 +175,13 @@ class SelectedRolesTest {
         execution(session, 3, 1, 9);
         vote(session, 1, 3, 9, true, false);
         vote(session, 2, 3, 9, false, true);
-        var spec = CoreSelectedRoleAbilities.tribunalSpec(session);
+        var spec = CoreSelectedRoleAbilities.tribunalSpec(session, session.players().getFirst().id(), session.round());
         assertTrue(spec.excludedPlayers().contains(session.players().get(1).id()));
         assertFalse(spec.excludedPlayers().contains(session.players().get(2).id()));
         assertFalse(resolve(session, 0, "tribunal_kill", target(session, 1)).successful());
         assertTrue(resolve(session, 0, "tribunal_kill", target(session, 2)).successful());
         session.players().get(2).markDead();
-        assertTrue(CoreSelectedRoleAbilities.tribunalSpec(session).excludedPlayers().isEmpty());
+        assertTrue(CoreSelectedRoleAbilities.tribunalSpec(session, session.players().getFirst().id(), session.round()).excludedPlayers().isEmpty());
     }
 
     @Test void tyrantAllowsDistinctTwoTargetsOnlyWithoutSuccessfulExecution() {
@@ -387,14 +387,21 @@ class SelectedRolesTest {
             "spy_grimoire", false, InformationProvenance.empty(), List.of(session.grimoire().snapshot()));
         session.information().deliverStored(grimoire);
         assertTrue(session.players().getFirst().knowledge().entries().isEmpty());
+        var executionId = net.methanium.veiled.game.history.ActionExecutionId.create();
         var observation = new Observation(ObservationType.BOOLEAN_RESULT, recipient.id(), InformationSubject.player(session.players().get(2).id()),
             InformationValue.yesNo(true), InformationValue.yesNo(false), InformationRecipientPolicy.ALIVE_ONLY, 0,
-            MatchPhase.NIGHT_RESOLUTION, "registrar_info", true, InformationProvenance.empty(), List.of(InformationValue.yesNo(true), InformationValue.yesNo(false)));
+            MatchPhase.NIGHT_RESOLUTION, "registrar_info", true, InformationProvenance.empty(), List.of(InformationValue.yesNo(true), InformationValue.yesNo(false)), executionId, 123);
         UUID delivery = UUID.randomUUID();
         session.information().deliverStoredOnce(delivery, observation);
         session.information().deliverStoredOnce(delivery, observation);
         assertEquals(1, session.players().getFirst().knowledge().entries().size());
         assertEquals(InformationValue.yesNo(false), session.players().getFirst().knowledge().entries().getFirst().value());
+        var copy = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ObservationDeliveryRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ObservationDeliveryRecord.class::cast)
+            .filter(record -> record.observation().observer().equals(session.players().getFirst().id())).findFirst().orElseThrow();
+        assertEquals(executionId, copy.executionId());
+        assertEquals(123, copy.generationFactId());
     }
 
     @Test void pariahWithoutAnotherLivingRecipientReceivesTheSinglePayment() {

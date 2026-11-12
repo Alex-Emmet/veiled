@@ -11,6 +11,10 @@ import net.methanium.veiled.network.payload.photography.PhotographStatusRequestP
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
 import net.minecraft.client.Minecraft;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.client.diagnostics.WorkOutcome;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 
 /** Keeps submitted images alive until the server reports a terminal exposure result. */
 public final class ClientCaptureOperations {
@@ -32,15 +36,21 @@ public final class ClientCaptureOperations {
     }
 
     public static void submitted(UploadPhotographPayload payload) {
+        submitted(payload,null);
+    }
+
+    public static void submitted(UploadPhotographPayload payload, ClientDiagnostics.WorkToken work) {
         if (OPERATIONS.values().stream().filter(operation -> operation.payload != null).count() >= MAX_OPERATIONS
                 && !OPERATIONS.containsKey(payload.exposureId())) {
             cancel(payload.matchId(), payload.exposureId());
+            complete(work,WorkOutcome.FAILED);
             net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage(
                 "screen.veiled.camera.capture_failed");
             return;
         }
         Operation operation = OPERATIONS.computeIfAbsent(payload.exposureId(),
             ignored -> new Operation(payload.matchId(), payload.exposureId(), payload));
+        if(operation.work==null)operation.work=work;
         sendUpload(operation);
     }
 
@@ -67,12 +77,21 @@ public final class ClientCaptureOperations {
             operation.processingNotified = true;
             return Receipt.PROCESSING_FIRST;
         } else {
+            complete(operation.work,payload.outcome()==PhotographOutcome.SAVED?WorkOutcome.COMPLETED
+                :operation.cancelRequested?WorkOutcome.CANCELLED:WorkOutcome.FAILED);
             OPERATIONS.remove(payload.exposureId());
             return Receipt.TERMINAL_FIRST;
         }
     }
 
-    public static void clear() { OPERATIONS.clear(); }
+    public static void clear() {
+        OPERATIONS.values().forEach(operation -> complete(operation.work,WorkOutcome.CANCELLED));
+        OPERATIONS.clear();
+    }
+
+    private static void complete(ClientDiagnostics.WorkToken work,WorkOutcome outcome) {
+        ClientDiagnostics.completeWork(DiagnosticStage.PHOTO_CAPTURE,work,1,outcome,DiagnosticFailurePoint.PHOTO_UPLOAD,null);
+    }
 
     private static void tick(Minecraft client) {
         tick++;
@@ -123,6 +142,7 @@ public final class ClientCaptureOperations {
         private int uploadRetries;
         private int statusRetries;
         private boolean cancelRequested;
+        private ClientDiagnostics.WorkToken work;
 
         private Operation(UUID matchId, UUID exposureId, UploadPhotographPayload payload) {
             this.matchId = matchId;

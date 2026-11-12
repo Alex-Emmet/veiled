@@ -16,6 +16,19 @@ public final class ResolutionContext {
     private final boolean unreliableInformation;
     private final int selectedRound;
     private final net.methanium.veiled.game.ability.AbilityTarget originalTarget;
+    private final net.methanium.veiled.game.history.ActionExecutionId executionId;
+    private java.util.Map<UUID, net.methanium.veiled.game.memory.RuntimeMemory> stageMemory;
+
+    void setStageMemory(java.util.Map<UUID, net.methanium.veiled.game.memory.RuntimeMemory> memory) { stageMemory = memory; }
+
+    public net.methanium.veiled.game.memory.RuntimeMemory roleMemory(UUID player) {
+        if (stageMemory == null) return session.player(player).role().memory();
+        return stageMemory.computeIfAbsent(player, id -> {
+            var memory = new net.methanium.veiled.game.memory.RuntimeMemory();
+            memory.copyFrom(session.player(id).role().memory());
+            return memory;
+        });
+    }
 
     public ResolutionContext(
         GameSession session
@@ -47,6 +60,12 @@ public final class ResolutionContext {
 
     public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
             boolean unreliableInformation, int selectedRound, net.methanium.veiled.game.ability.AbilityTarget originalTarget) {
+        this(session, ability, event, observer, unreliableInformation, selectedRound, originalTarget, null);
+    }
+
+    public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
+            boolean unreliableInformation, int selectedRound, net.methanium.veiled.game.ability.AbilityTarget originalTarget,
+            net.methanium.veiled.game.history.ActionExecutionId executionId) {
         this.session = session;
         this.ability = ability;
         this.event = event;
@@ -57,6 +76,7 @@ public final class ResolutionContext {
         this.unreliableInformation = unreliableInformation;
         this.selectedRound = selectedRound;
         this.originalTarget = originalTarget;
+        this.executionId = executionId;
     }
 
     public GameSession session() {
@@ -74,6 +94,7 @@ public final class ResolutionContext {
     public RegistrationQueryScope registration() { return registration; }
     public boolean unreliableInformation() { return unreliableInformation; }
     public int selectedRound() { return selectedRound; }
+    public net.methanium.veiled.game.history.ActionExecutionId executionId() { return executionId; }
     public net.methanium.veiled.game.ability.AbilityTarget originalTarget() { return originalTarget; }
 
     public GamePlayer player(UUID id) {

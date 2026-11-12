@@ -44,14 +44,28 @@ public final class DiagnosticBoundaryCheck {
         run("DSN validation", DiagnosticBoundaryCheck::dsnValidation);
         run("typed UI history and maximum report size",DiagnosticBoundaryCheck::uiHistory);
         run("presentation context rejects untyped values",DiagnosticBoundaryCheck::presentationContext);
+        run("operation correlation validates exact identifiers", DiagnosticBoundaryCheck::operationContext);
         System.out.println("Diagnostic boundary checks passed: " + passed);
+    }
+
+    private static void operationContext() throws IOException {
+        var values = Map.of("operation_id", SESSION.toString(), "parent_operation_id", new UUID(0, 200).toString(),
+            "connection_generation", "42", "configuration_revision", "7");
+        var report = new DiagnosticReport(UUID.randomUUID(), SESSION, 0, 0, DiagnosticReport.Kind.MANUAL,
+            null, null, 0, 0, values, EMPTY_TIMELINE);
+        equal(values, report.context(), "correlation survives projection");
+        Files.writeString(work.resolve("correlation.json"), DiagnosticJson.encode(report));
+        var invalid = new DiagnosticReport(UUID.randomUUID(), SESSION, 0, 0, DiagnosticReport.Kind.MANUAL,
+            null, null, 0, 0, Map.of("operation_id", MESSAGE_SECRET, "parent_operation_id", "not-a-uuid",
+                "connection_generation", "9223372036854775808", "configuration_revision", "-1"), EMPTY_TIMELINE);
+        require(invalid.context().isEmpty(), "invalid correlation is not exported");
     }
 
     private static void presentationContext() {
         var valid=Map.of("room_surface","PRIVATE_ROOM","startup_stage","WAITING","panorama_state","READY",
             "map_operation_stage","DOWNLOADING","voice_state","DISABLED","launch_mode","HOST_SELECTED",
             "selection_matches","true","voice_activation_mode","PUSH_TO_TALK");
-        var recorder=new ClientFlightRecorder(16,16,50_000_000,3,0,0);
+        var recorder=new ClientFlightRecorder(16,16,50_000_000,3);
         var report=new DiagnosticReport(UUID.randomUUID(),SESSION,0,0,DiagnosticReport.Kind.MANUAL,null,null,0,0,valid,recorder.snapshot());
         equal(valid,report.context(),"approved presentation context survives");
         var invalid=new java.util.HashMap<String,String>();valid.keySet().forEach(key -> invalid.put(key,MESSAGE_SECRET));
@@ -65,7 +79,7 @@ public final class DiagnosticBoundaryCheck {
         for(int i=0;i<UiHistory.CAPACITY*2;i++)history.add(new UiMark(i,NavigationReason.RECONCILE,
             DiagnosticWorkload.WORLD,DiagnosticWorkload.LETTERS,true,false,true));
         equal(UiHistory.CAPACITY,history.snapshot().size(),"bounded UI history");
-        var recorder=new ClientFlightRecorder(2048,2048,50_000_000,3,0,0);
+        var recorder=new ClientFlightRecorder(2048,2048,50_000_000,3);
         for(int i=0;i<2050;i++){
             recorder.frame(i*10_000_000L,true,DiagnosticWorkload.LETTERS);
             recorder.span(DiagnosticStage.LETTERS_EXTRACT,i*10_000_000L,1_000_000,1000);

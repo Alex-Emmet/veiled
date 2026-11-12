@@ -9,22 +9,33 @@ import net.methanium.veiled.game.role.Team;
 public final class PublicBooleanDomains {
     private PublicBooleanDomains() {}
 
-    public record HistoricalSubject(UUID player, boolean alive) {}
+    public record HistoricalSubject(UUID player, boolean alive, long factId) {
+        public HistoricalSubject(UUID player, boolean alive) { this(player, alive, Long.MAX_VALUE); }
+    }
+
+    public static long eventId(GameSession session, Object event) {
+        return session.ledger().timeline().stream().filter(fact -> fact.value() == event
+                || event instanceof net.methanium.veiled.game.history.VoteRecord vote
+                    && fact.context().round() == vote.round()
+                    && fact.value() instanceof net.methanium.veiled.game.history.VoteLockedRecord locked
+                    && locked.nominationId() == vote.nominationId() && locked.voter().equals(vote.voter()))
+            .mapToLong(net.methanium.veiled.game.history.RecordedFact::id).findFirst().orElseThrow();
+    }
 
     public static InformationDomain anyRegistration(UUID observer, List<HistoricalSubject> subjects, RoleArchetype archetype) {
         return (session, request) -> {
             var no = new PublicWorldQuery(session, observer);
-            subjects.forEach(subject -> no.registration(subject.player(), subject.alive(), identity -> identity.archetype() != archetype));
+            subjects.forEach(subject -> no.registrationAt(subject.player(), subject.alive(), subject.factId(), identity -> identity.archetype() != archetype));
             boolean yes = subjects.stream().anyMatch(subject -> new PublicWorldQuery(session, observer)
-                .registration(subject.player(), subject.alive(), identity -> identity.archetype() == archetype).possible());
+                .registrationAt(subject.player(), subject.alive(), subject.factId(), identity -> identity.archetype() == archetype).possible());
             return InformationDomains.booleans(no.possible(), yes).candidates(session, request);
         };
     }
 
-    public static boolean aliveAt(GameSession session, UUID player, int round, long tick) {
+    public static boolean aliveBeforeEvent(GameSession session, UUID player, long eventId) {
         boolean alive = true;
         for (var fact : session.ledger().timeline()) {
-            if (fact.context().round() > round || fact.context().round() == round && fact.context().tick() > tick) continue;
+            if (fact.id() >= eventId) break;
             if (fact.value() instanceof net.methanium.veiled.game.death.DeathRecord death && death.victim().equals(player)) alive = false;
             if (fact.value() instanceof net.methanium.veiled.game.history.RevivalRecord revival && revival.target().equals(player)) alive = true;
         }

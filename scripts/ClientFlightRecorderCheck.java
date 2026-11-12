@@ -16,8 +16,7 @@ public final class ClientFlightRecorderCheck {
         run("bounded frames and detached snapshots", ClientFlightRecorderCheck::frameBounds);
         run("baseline warmup and adaptation", ClientFlightRecorderCheck::baselineWarmup);
         run("absolute and relative thresholds", ClientFlightRecorderCheck::thresholdConjunction);
-        run("cooldown and no replay", ClientFlightRecorderCheck::cooldownAndNoReplay);
-        run("session caps survive suspension", ClientFlightRecorderCheck::sessionCaps);
+        run("candidates remain visible to admission", ClientFlightRecorderCheck::repeatedCandidates);
         run("inactive gaps and fresh warmup", ClientFlightRecorderCheck::inactiveGaps);
         run("invalid frame intervals", ClientFlightRecorderCheck::invalidIntervals);
         run("negative origins and clock wrap", ClientFlightRecorderCheck::clockWrap);
@@ -28,22 +27,16 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void constructorValidation() {
-        illegal(() -> new ClientFlightRecorder(0, 1, 100, 2, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 0, 100, 2, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 0, 2, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 100, 0.9, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 100, Double.NaN, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 100, Double.POSITIVE_INFINITY, 0, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 100, 2, -1, 1));
-        illegal(() -> new ClientFlightRecorder(1, 1, 100, 2, 0, -1));
-        var recorder = new ClientFlightRecorder(1, 1, 100, 1, 0, 0);
-        long now = warm(recorder, 0, 10);
-        empty(recorder.frame(now + 100, true), "zero cap must disable automatic incidents");
-        equal(1, recorder.snapshot().frames().size(), "zero cap must still retain frames");
+        illegal(() -> new ClientFlightRecorder(0, 1, 100, 2));
+        illegal(() -> new ClientFlightRecorder(1, 0, 100, 2));
+        illegal(() -> new ClientFlightRecorder(1, 1, 0, 2));
+        illegal(() -> new ClientFlightRecorder(1, 1, 100, 0.9));
+        illegal(() -> new ClientFlightRecorder(1, 1, 100, Double.NaN));
+        illegal(() -> new ClientFlightRecorder(1, 1, 100, Double.POSITIVE_INFINITY));
     }
 
     private static void spanBounds() {
-        var recorder = recorder(3, 3, 100, 2, 0, 1);
+        var recorder = recorder(3, 3, 100, 2);
         for (int i = 1; i <= 5; i++)
             recorder.span(DiagnosticStage.VOICE_CAPTURE, -i, i, i - 1);
         recorder.span(null, 0, 1, 0);
@@ -62,7 +55,7 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void frameBounds() {
-        var recorder = recorder(3, 1, 1000, 2, 0, 1);
+        var recorder = recorder(3, 1, 1000, 2);
         long now = -100;
         empty(recorder.frame(now, true), "first frame only anchors the clock");
         for (int i = 0; i < 7; i++) {
@@ -83,7 +76,7 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void baselineWarmup() {
-        var recorder = recorder(32, 1, 100, 2, 0, 3);
+        var recorder = recorder(32, 1, 100, 2);
         long now = 0;
         recorder.frame(now, true);
         for (int i = 1; i < ClientFlightRecorder.BASELINE_WARMUP_INTERVALS; i++) {
@@ -97,9 +90,9 @@ public final class ClientFlightRecorderCheck {
         require(first.baselineNanos() > 0 && first.baselineNanos() < 1000,
             "baseline must represent prior intervals");
         equal(1000, first.intervalNanos(), "incident interval");
-        equal(1000, last(first.snapshot().frames()).durationNanos(), "incident included in snapshot");
+        equal(1000, last(recorder.snapshot().frames()).durationNanos(), "incident included in snapshot");
 
-        var adaptive = recorder(32, 1, 100, 2, 0, 3);
+        var adaptive = recorder(32, 1, 100, 2);
         long stable = warm(adaptive, 0, 10);
         stable += 26;
         empty(adaptive.frame(stable, true), "ordinary interval updates baseline");
@@ -110,60 +103,43 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void thresholdConjunction() {
-        var relativeOnly = recorder(32, 1, 100, 2, 0, 3);
+        var relativeOnly = recorder(32, 1, 100, 2);
         long now = warm(relativeOnly, 0, 10);
         empty(relativeOnly.frame(now + 50, true), "relative threshold alone is insufficient");
 
-        var absoluteOnly = recorder(32, 1, 150, 3, 0, 3);
+        var absoluteOnly = recorder(32, 1, 150, 3);
         now = warm(absoluteOnly, 0, 100);
         empty(absoluteOnly.frame(now + 200, true), "absolute threshold alone is insufficient");
 
-        var boundary = recorder(32, 1, 20, 2, 0, 3);
+        var boundary = recorder(32, 1, 20, 2);
         now = warm(boundary, 0, 10);
         present(boundary.frame(now + 20, true), "both inclusive threshold boundaries");
     }
 
-    private static void cooldownAndNoReplay() {
-        var recorder = recorder(64, 1, 100, 2, 500, 3);
+    private static void repeatedCandidates() {
+        var recorder = recorder(64, 1, 100, 2);
         long now = warm(recorder, 0, 10);
         now += 100;
         present(recorder.frame(now, true), "first incident");
         now += 100;
-        empty(recorder.frame(now, true), "cooldown suppresses incident");
+        present(recorder.frame(now, true), "repeated candidate remains visible to admission");
         for (int i = 0; i < 50; i++) {
             now += 10;
-            empty(recorder.frame(now, true), "suppressed incident must not replay after cooldown");
+            empty(recorder.frame(now, true), "ordinary frames do not replay candidates");
         }
         now += 100;
         var next = present(recorder.frame(now, true), "new incident after cooldown");
         equal(10, next.baselineNanos(), "suppressed stalls must not distort baseline");
         empty(recorder.frame(now, true), "same boundary must not report twice");
 
-        var boundary = recorder(32, 1, 100, 2, 100, 3);
+        var boundary = recorder(32, 1, 100, 2);
         now = warm(boundary, 0, 10);
         present(boundary.frame(now + 100, true), "first cooldown boundary incident");
         present(boundary.frame(now + 200, true), "cooldown is inclusive at elapsed limit");
     }
 
-    private static void sessionCaps() {
-        var recorder = recorder(32, 1, 100, 2, 0, 1);
-        long now = warm(recorder, 0, 10);
-        present(recorder.frame(now + 100, true), "first capped incident");
-        empty(recorder.frame(now + 200, true), "session cap");
-        recorder.suspend();
-        now = warm(recorder, 10000, 10);
-        empty(recorder.frame(now + 100, true), "suspension must not re-arm session cap");
-
-        var cooldown = recorder(32, 1, 100, 2, 1000, 3);
-        now = warm(cooldown, 0, 10);
-        present(cooldown.frame(now + 100, true), "first incident before suspend");
-        cooldown.suspend();
-        now = warm(cooldown, now + 110, 10);
-        empty(cooldown.frame(now + 100, true), "suspension must preserve cooldown");
-    }
-
     private static void inactiveGaps() {
-        var recorder = recorder(32, 1, 100, 2, 0, 3);
+        var recorder = recorder(32, 1, 100, 2);
         warm(recorder, 0, 10);
         int retained = recorder.snapshot().frames().size();
         empty(recorder.frame(100000, false), "inactive boundary");
@@ -185,7 +161,7 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void invalidIntervals() {
-        var recorder = recorder(32, 1, 100, 2, 0, 3);
+        var recorder = recorder(32, 1, 100, 2);
         long now = warm(recorder, 0, 10);
         int retained = recorder.snapshot().frames().size();
         empty(recorder.frame(now, true), "zero interval");
@@ -198,14 +174,14 @@ public final class ClientFlightRecorderCheck {
         }
         present(recorder.frame(now + 100, true), "clock can recover after invalid samples");
 
-        var overflow = recorder(1, 1, 100, 2, 0, 1);
+        var overflow = recorder(1, 1, 100, 2);
         overflow.frame(Long.MIN_VALUE + 1, true);
         empty(overflow.frame(Long.MAX_VALUE - 1, true), "ambiguous overlong interval");
         equal(0, overflow.snapshot().frames().size(), "overflowed negative duration is ignored");
     }
 
     private static void clockWrap() {
-        var recorder = recorder(32, 1, 100, 2, 100, 3);
+        var recorder = recorder(32, 1, 100, 2);
         long now = warm(recorder, Long.MAX_VALUE - 200, 10);
         now += 100;
         present(recorder.frame(now, true), "incident before clock wraps");
@@ -214,12 +190,12 @@ public final class ClientFlightRecorderCheck {
         require(now < 0, "test must cross the signed clock boundary");
         var wrapped = present(recorder.frame(now, true), "wrapped clock and cooldown");
         equal(100, wrapped.intervalNanos(), "wrapped elapsed interval");
-        equal(started, last(wrapped.snapshot().frames()).startedNanos(), "wrapped frame start");
+        equal(started, last(recorder.snapshot().frames()).startedNanos(), "wrapped frame start");
 
-        var negative = recorder(32, 1, 100, 2, 0, 1);
+        var negative = recorder(32, 1, 100, 2);
         now = warm(negative, -1000, 10);
         var incident = present(negative.frame(now + 100, true), "negative clock origin");
-        equal(now, last(incident.snapshot().frames()).startedNanos(), "negative incident start");
+        equal(now, last(negative.snapshot().frames()).startedNanos(), "negative incident start");
     }
 
     private static void snapshotCopies() {
@@ -235,7 +211,7 @@ public final class ClientFlightRecorderCheck {
     }
 
     private static void concurrentSnapshots() throws InterruptedException {
-        var recorder = recorder(16, 16, 1000000, 2, 0, 1);
+        var recorder = recorder(16, 16, 1000000, 2);
         var start = new CountDownLatch(1);
         var failure = new AtomicReference<Throwable>();
         List<Thread> workers = new ArrayList<>();
@@ -289,9 +265,8 @@ public final class ClientFlightRecorderCheck {
         }
     }
 
-    private static ClientFlightRecorder recorder(int frames, int spans, long absolute, double relative,
-                                                 long cooldown, int reports) {
-        return new ClientFlightRecorder(frames, spans, absolute, relative, cooldown, reports);
+    private static ClientFlightRecorder recorder(int frames, int spans, long absolute, double relative) {
+        return new ClientFlightRecorder(frames, spans, absolute, relative);
     }
 
     private static long warm(ClientFlightRecorder recorder, long start, long interval) {

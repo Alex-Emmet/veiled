@@ -18,7 +18,7 @@ public final class PeerVoiceEndpoint implements AutoCloseable {
             transport=new VoiceDatagrams(grant,relay,bytes -> {
                 try { socket.send(new DatagramPacket(bytes,bytes.length)); }
                 catch (IOException failure) { close(); }
-            });
+            }, net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.HOST_VOICE).observer());
         } catch (IOException | RuntimeException failure) { socket.close(); receiver.shutdownNow(); throw failure; }
         receiver.execute(() -> {
             byte[] bytes=new byte[VoiceCipher.MAX_PAYLOAD+1];

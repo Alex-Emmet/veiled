@@ -80,12 +80,14 @@ final class CoreEventAbilities {
                 var scarletWoman = successors.stream()
                     .filter(player -> player.role().definition().id().equals("scarlet_woman")).findFirst();
                 if (scarletWoman.isPresent()) {
-                    effects.transform(new RoleTransformEffect(intent.actorId(), scarletWoman.get().id(), "hydra"));
+                    effects.transform(new RoleTransformEffect(intent.actorId(), scarletWoman.get().id(), "hydra",
+                        net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(executed.player())), null, executed.execution()));
                     return true;
                 }
                 revealHydra(context, effects, executed.player());
                 if (!successors.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
-                    context.session().random().choose(successors).id(), "hydra"));
+                    context.session().random().choose(successors).id(), "hydra",
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(executed.player())), null, executed.execution()));
                 return true;
             });
         AbilityBuilders.eventTrigger("po_charge_expiry", AbilityTrigger.ON_MORNING, EventRules.ANY,
@@ -103,7 +105,7 @@ final class CoreEventAbilities {
             });
         AbilityBuilders.eventTrigger("ravenkeeper_info", AbilityTrigger.ON_DEATH,
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerDied death
-                && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
+                && death.death().logicalPhase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
                 && death.player().equals(owner.id()), TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false),
             OwnerLifePolicy.ON_DEATH_ONLY, TriggerInteraction.PROMPTED, PromptVisibility.PRIVATE,
             ActionVisibility.PRIVATE, ChoiceRequirement.REQUIRED,
@@ -169,17 +171,13 @@ final class CoreEventAbilities {
             });
         AbilityBuilders.eventTrigger("moonchild_choice", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
             TargetRules.OTHER_LIVING_PLAYER, TargetSpec.publicPlayer(true, false), OwnerLifePolicy.ON_DEATH_ONLY,
-            TriggerInteraction.PROMPTED, PromptVisibility.PUBLIC, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
-            PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE,
+            TriggerInteraction.DEFERRED, PromptVisibility.PRIVATE, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
+            PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
             DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
-                if (context.player(target).effectiveTeam() != Team.GOOD) return true;
-                if (context.event() instanceof GameEvent.PlayerDied death
-                        && death.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) {
+                if (context.registration().resolve(target).team() == Team.GOOD)
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));
-                } else effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
-                    CoreMemoryKeys.MOONCHILD_PENDING_TARGET, target));
                 return true;
             });
         AbilityBuilders.eventTrigger("butler_clear_master", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
@@ -193,7 +191,8 @@ final class CoreEventAbilities {
                     session, owner.id(), death.death()), TargetRules.NONE, TargetSpec.none(), OwnerLifePolicy.ALIVE_ONLY,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, (context, intent, effects) -> {
                 var death = (GameEvent.PlayerDied) context.event();
-                effects.transform(new RoleTransformEffect(intent.actorId(), intent.actorId(), death.death().victimRole().roleId()));
+                effects.transform(new RoleTransformEffect(intent.actorId(), intent.actorId(), death.death().victimRole().roleId(),
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(death.player())), death.death(), null));
                 return true;
             });
         AbilityBuilders.eventTrigger("imp_succession", AbilityTrigger.ON_DEATH,
@@ -210,7 +209,8 @@ final class CoreEventAbilities {
                     .filter(player -> !InstigatorSuccessionRules.reservedForScarletClaim(
                         context.session(), player.id(), death.death())).toList();
                 if (!successor.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
-                    context.session().random().choose(successor).id(), "imp"));
+                    context.session().random().choose(successor).id(), "imp",
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(death.player())), death.death(), null));
                 return true;
             });
         AbilityBuilders.eventTrigger("greater_imp_succession", AbilityTrigger.ON_DEATH,
@@ -227,7 +227,8 @@ final class CoreEventAbilities {
                     .filter(player -> !InstigatorSuccessionRules.reservedForScarletClaim(
                         context.session(), player.id(), death.death())).toList();
                 if (!successors.isEmpty()) effects.transform(new RoleTransformEffect(intent.actorId(),
-                    context.session().random().choose(successors).id(), "greater_imp"));
+                    context.session().random().choose(successors).id(), "greater_imp",
+                    net.methanium.veiled.game.history.HistoricalIdentity.from(context.session().player(death.player())), death.death(), null));
                 return true;
             });
         AbilityBuilders.eventTrigger("witch_trigger", AbilityTrigger.ON_NOMINATION,

@@ -80,7 +80,12 @@ class FailedAbilityEffectSemanticsTest {
                 var result = new AbilityResolution(ability, new AbilityIntent(actor.id(), ability.instanceId(),
                     new AbilityTarget.NoTarget()), output, false);
                 assertTrue(session.effects().apply(List.of(result), DeathCause.ABILITY).producedEvents().isEmpty());
-                assertEquals(facts, session.ledger().timeline().size());
+                var recorded = session.ledger().timeline().subList(facts, session.ledger().timeline().size());
+                assertEquals(1, recorded.size());
+                var resolution = assertInstanceOf(net.methanium.veiled.game.history.ActionResolutionRecord.class,
+                    recorded.getFirst().value());
+                assertTrue(resolution.committedEffectFactIds().isEmpty());
+                assertNotEquals(net.methanium.veiled.game.history.ActionResolutionStatus.APPLIED, resolution.status());
                 assertTrue(target.alive());
                 assertFalse(dead.alive());
                 assertEquals("monk", target.role().definition().id());

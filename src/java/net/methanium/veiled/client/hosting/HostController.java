@@ -17,6 +17,10 @@ import net.methanium.veiled.voice.hosting.HostedVoiceEndpoints;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.server.IntegratedServer;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.client.diagnostics.WorkOutcome;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 
 public final class HostController implements AutoCloseable {
     public enum State { INSTALLING, OPENING_WORLD, PREPARING, RUNNING, STOPPING, CLOSED, FAILED }
@@ -48,6 +52,7 @@ public final class HostController implements AutoCloseable {
     private long regenerateAfter;
     private net.methanium.veiled.client.ClientRoomSession.Token ownerToken;
     private net.methanium.veiled.client.diagnostics.ClientDiagnostics.WorkToken diagnosticWork;
+    private ClientDiagnostics.WorkToken startupWork;
     public HostController(HostLaunchRequest launch,SharingMode sharing,AdmissionPolicy policy,Screen parent) {
         this.launch=launch; this.release=launch.selectedRelease(); this.sharing=sharing; this.policy=policy; this.parent=parent;
     }
@@ -65,7 +70,8 @@ public final class HostController implements AutoCloseable {
     public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && (!relayReady() || relay.advertisementFailed()); }
     public void start() {
         ownerToken=net.methanium.veiled.client.ClientRoomSession.begin(this);
-        diagnosticWork=net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
+        startupWork=ClientDiagnostics.beginWork();
+        diagnosticWork=ClientDiagnostics.beginWork(startupWork);
         UUID owner=Minecraft.getInstance().getUser().getProfileId();
         String ownerName=Minecraft.getInstance().getUser().getName();
         PrivateHosting.content().supply(() -> {
@@ -123,9 +129,13 @@ public final class HostController implements AutoCloseable {
                 catch (Exception failure) { lease.close(); if (reserved!=null) reserved.close(); throw failure; }
             } catch (PreparationFailure failure) { throw failure; }
             catch (Exception failure) { throw new PreparationFailure(failureKey,failure); }
-        }).whenComplete((prepared,failure) -> Minecraft.getInstance().execute(() -> {
+        }).whenComplete((prepared,failure) -> {
+            Throwable terminalCause=WorkOutcome.unwrap(failure);
+            if(terminalCause instanceof PreparationFailure && terminalCause.getCause()!=null)terminalCause=WorkOutcome.unwrap(terminalCause.getCause());
+            ClientDiagnostics.completeWork(DiagnosticStage.HOST_PREPARATION,diagnosticWork,downloaded,
+                WorkOutcome.of(terminalCause),DiagnosticFailurePoint.HOST_PREPARATION,terminalCause);
+            Minecraft.getInstance().execute(() -> {
             if (cancelled.get()) { if (prepared!=null) { prepared.context().source().close(); if (prepared.reservation()!=null) prepared.reservation().close(); } return; }
-            net.methanium.veiled.client.diagnostics.ClientDiagnostics.finishWork(net.methanium.veiled.debug.client.DiagnosticStage.HOST_PREPARATION,diagnosticWork,downloaded);
             if (failure!=null) {
                 Throwable cause=failure;
                 while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
@@ -139,7 +149,8 @@ public final class HostController implements AutoCloseable {
                 if (startFailure!=null) { fail("hosting.veiled.start_failed",startFailure); return; }
                 server=running; state=State.PREPARING; preparingAt=System.nanoTime();
             })); } catch (RuntimeException startFailure) { fail("hosting.veiled.start_failed",startFailure); }
-        }));
+            });
+        });
     }
     public void tick() {
         if (platform!=null) platform.tick();
@@ -186,6 +197,7 @@ public final class HostController implements AutoCloseable {
     private void running() {
         if (cancelled.get() || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this)) return;
         state=State.RUNNING;
+        ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.COMPLETED,null,null);
         parent=null;
         net.methanium.veiled.client.screen.RoomNavigation.reconcile(net.methanium.veiled.debug.client.NavigationReason.HOST_START_COMPLETED);
     }
@@ -215,6 +227,8 @@ public final class HostController implements AutoCloseable {
         }));
     }
     private void fail(String key,Throwable failure) {
+        ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.of(failure),
+            DiagnosticFailurePoint.HOST_PREPARATION,state==State.INSTALLING?null:failure);
         for(Throwable cause=failure;cause!=null;cause=cause.getCause())
             if(cause instanceof HostedBootstrapResolver.IntentMismatchException) {
                 net.methanium.veiled.client.diagnostics.ClientDiagnostics.signal(net.methanium.veiled.debug.client.DiagnosticSignal.MAP_INTENT_MISMATCH,diagnosticWork);
@@ -226,6 +240,7 @@ public final class HostController implements AutoCloseable {
     }
     @Override public void close() {
         if (!cancelled.compareAndSet(false,true)) return;
+        ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.CANCELLED,null,null);
         if(net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this))
             net.methanium.veiled.client.ClientRoomSession.beginClosing(ownerToken);
         state=State.STOPPING;

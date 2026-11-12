@@ -48,11 +48,43 @@ public final class CollectiveNightActionService {
     private final GameSession session;
     private final Map<UUID, CollectiveDecision> decisions = new LinkedHashMap<>();
     private LockedHydraDecision lockedHydra;
+    private record Provenance(int roleGeneration, long lifeRevision, UUID sourceAbility,
+            int sourceRoleGeneration, long sourceLifeRevision) {}
+    private final Map<UUID, Provenance> provenance = new LinkedHashMap<>();
+    private List<CollectiveDecision> frozen;
+    private List<CollectiveDecision> admitted;
+
+    private void capture(UUID participant, UUID source) {
+        var player = session.player(participant);
+        var holder = session.player(source);
+        var capability = holder.abilities().stream().filter(value -> value.definition().id().equals("hydra_resolve"))
+            .findFirst().orElseThrow();
+        provenance.put(participant, new Provenance(player.roleGeneration(), player.lifeRevision(), capability.instanceId(),
+            holder.roleGeneration(), holder.lifeRevision()));
+    }
+
+    public void freeze() { if (frozen == null) frozen = List.copyOf(decisions.values()); }
+    public void admit() {
+        freeze();
+        admitted = frozen.stream().filter(value -> {
+            var player = session.player(value.participant());
+            var original = provenance.get(value.participant());
+            var holder = session.player(value.source());
+            return player.alive() && original != null && original.roleGeneration() == player.roleGeneration()
+                && original.lifeRevision() == player.lifeRevision() && holder.alive()
+                && original.sourceRoleGeneration() == holder.roleGeneration() && original.sourceLifeRevision() == holder.lifeRevision()
+                && holder.abilities().stream().anyMatch(ability -> ability.instanceId().equals(original.sourceAbility()))
+                && HydraRules.isActiveHolder(session, value.source());
+        }).toList();
+    }
 
     public CollectiveNightActionService(GameSession session) { this.session = session; }
 
     public void beginNight() {
         decisions.clear();
+        provenance.clear();
+        frozen = null;
+        admitted = null;
         lockedHydra = null;
         if (session.round() == 0) return;
         HydraRules.activeLivingHolder(session).ifPresent(hydra -> {
@@ -62,6 +94,7 @@ public final class CollectiveNightActionService {
                 String value = session.matchId().value() + ":" + session.round() + ":hydra_consensus:" + participant;
                 UUID instance = UUID.nameUUIDFromBytes(value.getBytes(StandardCharsets.UTF_8));
                 decisions.put(instance, new CollectiveDecision(instance, participant, hydra.id(), null, false));
+                capture(participant, hydra.id());
             }
             session.audit("hydra_collective_open", hydra.id() + ":" + participants);
         });
@@ -70,19 +103,21 @@ public final class CollectiveNightActionService {
     public boolean handles(UUID instanceId) { return decisions.containsKey(instanceId); }
 
     private CollectiveDecision editable(UUID participant, UUID instanceId) {
+        if (frozen != null) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         if (session.phase() != MatchPhase.NIGHT_SELECTION) throw new GameRuleException("NOT_NIGHT");
         CollectiveDecision decision = decisions.get(instanceId);
         if (decision == null || !decision.participant().equals(participant)) throw new GameRuleException("ABILITY_NOT_OWNED");
+        if (!session.player(participant).alive()) throw new GameRuleException("ABILITY_LIFE_STATE_DISALLOWED");
         if (selectionLocked(participant)) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         return decision;
     }
 
     public void select(UUID participant, UUID instanceId, AbilityTarget target) {
-        session.nightDeferrals().ordinarySelection();
         CollectiveDecision decision = editable(participant, instanceId);
         if (!TargetSpecValidator.valid(session, session.player(participant), HYDRA_TARGETS, target))
             throw new GameRuleException("INVALID_TARGET");
         decisions.put(instanceId, new CollectiveDecision(instanceId, participant, decision.source(), target, false));
+        capture(participant, decision.source());
         if (!java.util.Objects.equals(decision.target(), target)) session.nightResponses().contentChanged(participant);
         session.audit("hydra_collective_select", participant + ":" + instanceId + ":" + target);
     }
@@ -100,6 +135,15 @@ public final class CollectiveNightActionService {
     }
 
     public NightDecisionState decisionState(UUID participant) {
+        var player = session.player(participant);
+        if (!player.alive()) return NightDecisionState.NOT_APPLICABLE;
+        var original = provenance.get(participant);
+        if (frozen == null && original != null && (original.roleGeneration() != player.roleGeneration()
+                || original.lifeRevision() != player.lifeRevision())) {
+            decisions.replaceAll((id, decision) -> decision.participant().equals(participant)
+                ? new CollectiveDecision(id, participant, decision.source(), null, false) : decision);
+            provenance.remove(participant);
+        }
         return decisions.values().stream().filter(decision -> decision.participant().equals(participant))
             .map(decision -> decision.target() != null ? NightDecisionState.SELECTED
                 : decision.forcedSkip() ? NightDecisionState.PASSED : NightDecisionState.UNRESOLVED)
@@ -109,7 +153,7 @@ public final class CollectiveNightActionService {
     public boolean nightComplete(UUID participant) { return !session.player(participant).alive() || decisionState(participant) != NightDecisionState.UNRESOLVED; }
 
     public boolean selectionLocked(UUID participant) {
-        return lockedHydra != null || session.actions().nightSelectionLocked(participant);
+        return frozen != null || lockedHydra != null || session.actions().nightSelectionLocked(participant);
     }
 
     public List<UUID> unresolvedRequiredIds(UUID participant) {
@@ -138,7 +182,7 @@ public final class CollectiveNightActionService {
         for (var entry : decisions.entrySet()) {
             CollectiveDecision decision = entry.getValue();
             if (participant != null && !decision.participant().equals(participant)) continue;
-            if (decision.target() != null || decision.forcedSkip()) continue;
+            if (decisionState(decision.participant()) != NightDecisionState.UNRESOLVED) continue;
             entry.setValue(new CollectiveDecision(decision.instanceId(), decision.participant(), decision.source(), null, true));
             session.nightResponses().contentChanged(decision.participant());
             session.audit("hydra_collective_forced_skip", decision.participant() + ":" + decision.instanceId());
@@ -152,7 +196,8 @@ public final class CollectiveNightActionService {
         if (decisions.values().stream().anyMatch(decision -> !nightComplete(decision.participant())))
             throw new IllegalStateException("Cannot lock unresolved collective decisions");
         Map<UUID, Set<UUID>> selections = new LinkedHashMap<>();
-        for (CollectiveDecision decision : decisions.values()) {
+        if (admitted == null) admit();
+        for (CollectiveDecision decision : admitted) {
             if (decision.target() instanceof AbilityTarget.PlayerListTarget target) {
                 selections.put(decision.participant(), Set.copyOf(target.players()));
                 if (session.journal() != null) session.journal().abilityChoice(decision.participant(), "hydra_consensus", target);
@@ -165,7 +210,7 @@ public final class CollectiveNightActionService {
                 net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT, decision.target());
         }
         lockedHydra = new LockedHydraDecision(session.round(), decisions.values().iterator().next().source(),
-            decisions.values().stream().map(CollectiveDecision::participant).toList(), selections);
+            admitted.stream().map(CollectiveDecision::participant).toList(), selections);
         Set<UUID> targets = lockedHydra.hydraSelection();
         if (!targets.isEmpty()) {
             var hydra = session.player(lockedHydra.hydra());

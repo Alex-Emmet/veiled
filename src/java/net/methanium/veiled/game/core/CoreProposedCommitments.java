@@ -12,13 +12,40 @@ import net.methanium.veiled.game.role.Team;
 
 public final class CoreProposedCommitments {
     private CoreProposedCommitments() {}
-    public record HarbingerMark(UUID source, UUID target, int round) {}
+    public record HarbingerMark(UUID source, UUID target, int round, int roleGeneration) {}
+    public record HarbingerAttackLocked(net.methanium.veiled.game.history.ActionExecutionId executionId,
+            HarbingerMark mark, UUID holder, int roleGeneration) {}
     public record HostageOrder(UUID source, UUID target, UUID ability, int round, LethalAttempt.SourceRole sourceRole) {}
 
     public static java.util.Optional<HarbingerMark> attackMark(GameSession session) {
         return session.ledger().timeline().stream().map(fact -> fact.value())
             .filter(HarbingerMark.class::isInstance).map(HarbingerMark.class::cast)
             .filter(mark -> mark.round() + 1 == session.round()).findFirst();
+    }
+
+    public static java.util.Optional<HarbingerMark> attackMark(GameSession session,
+            net.methanium.veiled.game.player.GamePlayer actor) {
+        if (!actor.alive() || actor.effectiveTeam() != Team.BAD
+                || actor.role().definition().archetype() != RoleArchetype.INSTIGATOR) return java.util.Optional.empty();
+        return session.selectedRoles().facts(HarbingerMark.class).stream()
+            .filter(mark -> mark.round() + 1 == session.round()).filter(mark -> {
+                UUID holder = mark.source();
+                int generation = mark.roleGeneration();
+                for (var succession : session.selectedRoles().facts(net.methanium.veiled.game.history.SuccessionRecord.class)) {
+                    if (succession.predecessor().player().equals(holder) && succession.predecessor().roleGeneration() == generation) {
+                        holder = succession.successorAfter().player();
+                        generation = succession.successorAfter().roleGeneration();
+                    }
+                }
+                return actor.id().equals(holder) && actor.roleGeneration() == generation;
+            }).findFirst();
+    }
+
+    public static void locked(GameSession session, LockedNightAction action) {
+        if (!action.ability().definition().id().equals("harbinger_kill")
+                || action.ability().nature() == AbilityNature.APPARENT) return;
+        attackMark(session, session.player(action.actor())).ifPresent(mark -> session.ledger().causalFact(session.factContext(),
+            new HarbingerAttackLocked(action.executionId(), mark, action.actor(), action.ownerRoleGeneration())));
     }
 
     public static boolean authorized(GameSession session, net.methanium.veiled.game.player.GamePlayer player) {
@@ -47,7 +74,7 @@ public final class CoreProposedCommitments {
             return !ability.definition().id().equals("harbinger_kill") && !ability.definition().id().equals("hydra_consensus")
                 && session.apparentRoles().harbingerAttack(actor)
                 && ability.definition().resolutionStep() == ResolutionStep.PROTECTION_AND_LETHAL;
-        return !ability.definition().id().equals("harbinger_kill") && authorized(session, actor) && attackMark(session).isPresent()
+        return !ability.definition().id().equals("harbinger_kill") && attackMark(session, actor).isPresent()
             && ability.definition().resolutionStep() == ResolutionStep.PROTECTION_AND_LETHAL
             && (ability.definition().trigger() == AbilityTrigger.ACTIVE_NIGHT || ability.definition().trigger() == AbilityTrigger.EACH_NIGHT);
     }

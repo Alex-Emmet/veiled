@@ -14,10 +14,18 @@ public final class KnowledgeTextFormatter {
     private KnowledgeTextFormatter() {}
 
     public static Component format(PlayerGameView view, KnowledgeView entry) {
-        return KnowledgePresentations.render(view, entry);
+        return format(KnowledgeTextContext.live(view), entry);
+    }
+
+    public static Component format(KnowledgeTextContext context, KnowledgeView entry) {
+        return KnowledgePresentations.render(context, entry);
     }
 
     public static Component formatValue(PlayerGameView view, KnowledgeView entry) {
+        return formatValue(KnowledgeTextContext.live(view), entry);
+    }
+
+    public static Component formatValue(KnowledgeTextContext view, KnowledgeView entry) {
         var value = entry.value();
         return switch (value.type()) {
             case BOOLEAN -> Component.translatable(value.booleanValue() ? "knowledge.veiled.yes" : "knowledge.veiled.no");
@@ -43,7 +51,7 @@ public final class KnowledgeTextFormatter {
 
 
     public static Component timing(KnowledgeView entry) {
-        int round = entry.round() + 1;
+        int round = net.methanium.veiled.game.history.HistoryTiming.displayRound(entry.round(), entry.phase());
         return switch (timingKind(entry.phase())) {
             case STARTING -> Component.translatable("timing.veiled.start");
             case MORNING -> Component.translatable("knowledge.veiled.timing.morning", round);
@@ -70,15 +78,19 @@ public final class KnowledgeTextFormatter {
     enum TimingKind { STARTING, MORNING, DAY, MEETING, RETURN_HOME, NIGHT, GAME_END }
 
     static Component player(PlayerGameView view, UUID id) {
-        return view.players().stream().filter(value -> value.id().equals(id)).findFirst()
-            .<Component>map(value -> Component.literal(value.name()))
-            .orElseGet(() -> Component.literal(id.toString()));
+        return player(KnowledgeTextContext.live(view), id);
     }
 
     static Component role(PlayerGameView view, String id) {
-        return net.methanium.veiled.client.ClientBookReferenceState.role(id)
-            .<Component>map(net.methanium.veiled.client.VeiledRoleText::roleName)
-            .orElseGet(() -> Component.translatable("role.veiled." + id + ".name"));
+        return role(KnowledgeTextContext.live(view), id);
+    }
+
+    static Component player(KnowledgeTextContext context, UUID id) {
+        return context.player(id);
+    }
+
+    static Component role(KnowledgeTextContext context, String id) {
+        return context.role(id);
     }
 
     private static Component join(List<? extends Component> components) {

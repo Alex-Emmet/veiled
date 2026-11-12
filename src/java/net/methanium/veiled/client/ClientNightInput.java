@@ -56,7 +56,7 @@ public record ClientNightInput(
     }
 
     public int total() {
-        return unresolvedAbilityIds.size() + answerablePromptIds.size() + (confirmationPending ? 1 : 0);
+        return unresolvedAbilityIds.size() + answerablePromptIds.size();
     }
 
     public boolean pending() {

@@ -10,6 +10,9 @@ import javax.crypto.spec.*;
 
 /** AES-256-GCM, independent directional keys, fixed epoch, and a 64-packet replay window. */
 public final class VoiceCipher {
+    public static final class ReplayException extends IOException {
+        public ReplayException() { super("Voice replay"); }
+    }
     public static final int MAX_PAYLOAD = 1200;
     public static final int HEADER_BYTES = 74;
     public static final int MAX_DATAGRAM = HEADER_BYTES + 16 + MAX_PAYLOAD;
@@ -37,7 +40,7 @@ public final class VoiceCipher {
                 || in.getLong() != grant.session().generation() || !uuid(in).equals(grant.peer().value())
                 || !uuid(in).equals(grant.association()) || in.get() != (relay ? 0 : 1) || in.getInt() != 0) throw new IOException("Voice association mismatch");
         long serial = in.getLong();
-        if (serial < 0 || highest >= serial && (highest - serial >= 64 || (seen & 1L << (highest - serial)) != 0)) throw new IOException("Voice replay");
+        if (serial < 0 || highest >= serial && (highest - serial >= 64 || (seen & 1L << (highest - serial)) != 0)) throw new ReplayException();
         byte[] header = Arrays.copyOf(packet,HEADER_BYTES);
         byte[] result = crypt(Cipher.DECRYPT_MODE, relay ? grant.uplinkKey() : grant.downlinkKey(),serial,header,
             Arrays.copyOfRange(packet,HEADER_BYTES,packet.length));

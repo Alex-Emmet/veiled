@@ -17,11 +17,21 @@ public record Observation(
     String sourceAbilityId,
     boolean unreliable,
     InformationProvenance provenance,
-    List<InformationValue> plausibleValues
+    List<InformationValue> plausibleValues,
+    net.methanium.veiled.game.history.ActionExecutionId executionId,
+    long generationFactId
 ) {
     public Observation {
         java.util.Objects.requireNonNull(subject);
         plausibleValues = List.copyOf(plausibleValues);
+    }
+
+    public Observation(ObservationType type, UUID observer, InformationSubject subject,
+            InformationValue mechanicalValue, InformationValue deliveredValue, InformationRecipientPolicy recipientPolicy,
+            int sourceRound, MatchPhase sourcePhase, String sourceAbilityId, boolean unreliable,
+            InformationProvenance provenance, List<InformationValue> plausibleValues) {
+        this(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase,
+            sourceAbilityId, unreliable, provenance, plausibleValues, null, 0);
     }
 
     public Observation(ObservationType type, UUID observer, InformationSubject subject,
@@ -66,16 +76,21 @@ public record Observation(
 
     public Observation withDeliveredValue(InformationValue newValue) {
         return new Observation(type, observer, subject, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
-            sourceAbilityId, unreliable, provenance, plausibleValues);
+            sourceAbilityId, unreliable, provenance, plausibleValues, executionId, generationFactId);
     }
 
     public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, abilityId, isUnreliable, provenance, plausibleValues);
+            sourcePhase, abilityId, isUnreliable, provenance, plausibleValues, executionId, generationFactId);
     }
 
     public Observation withProvenance(InformationProvenance value) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, sourceAbilityId, unreliable, value, plausibleValues);
+            sourcePhase, sourceAbilityId, unreliable, value, plausibleValues, executionId, generationFactId);
+    }
+
+    public Observation withCorrelation(net.methanium.veiled.game.history.ActionExecutionId id, long factId) {
+        return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
+            sourcePhase, sourceAbilityId, unreliable, provenance, plausibleValues, id, factId);
     }
 }

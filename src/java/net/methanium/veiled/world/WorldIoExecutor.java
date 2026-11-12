@@ -16,22 +16,43 @@ public final class WorldIoExecutor implements AutoCloseable {
                 return thread;
             }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     }
-    private final java.util.Set<CompletableFuture<?>> pending = new java.util.HashSet<>();
+    private final java.util.Set<Work<?>> pending = new java.util.HashSet<>();
     private boolean accepting = true;
 
     public synchronized <T> CompletableFuture<T> supply(Callable<T> operation) {
-        if (!accepting) return CompletableFuture.failedFuture(new java.util.concurrent.RejectedExecutionException("World I/O is draining"));
-        var future = new CompletableFuture<T>();
-        pending.add(future);
-        try { executor.execute(() -> {
-            try { future.complete(operation.call()); }
-            catch (Throwable failure) { future.completeExceptionally(failure); }
-            finally { synchronized (this) { pending.remove(future); } }
-        }); } catch (java.util.concurrent.RejectedExecutionException failure) {
-            pending.remove(future);
-            future.completeExceptionally(failure);
+        return submit(operation).completion();
+    }
+
+    /** Rejection is evidence of non-admission, unlike an exceptional worker completion. */
+    public record Submission<T>(boolean admitted, CompletableFuture<T> completion, CompletableFuture<Void> workerFinished) {}
+
+    public synchronized <T> Submission<T> submit(Callable<T> operation) {
+        if (!accepting) return new Submission<>(false, CompletableFuture.failedFuture(new java.util.concurrent.RejectedExecutionException("World I/O is draining")), CompletableFuture.completedFuture(null));
+        var work = new Work<>(operation);
+        pending.add(work);
+        try { executor.execute(work); }
+        catch (java.util.concurrent.RejectedExecutionException failure) {
+            pending.remove(work);
+            work.result.completeExceptionally(failure);
+            work.finished.complete(null);
+            return new Submission<>(false, work.result, work.finished);
         }
-        return future;
+        return new Submission<>(true, work.result, work.finished);
+    }
+
+    private final class Work<T> implements Runnable {
+        private final Callable<T> operation;
+        private final CompletableFuture<T> result = new CompletableFuture<>();
+        private final CompletableFuture<Void> finished = new CompletableFuture<>();
+        Work(Callable<T> operation) { this.operation = operation; }
+        @Override public void run() {
+            try { result.complete(operation.call()); }
+            catch (Throwable failure) { result.completeExceptionally(failure); }
+            finally {
+                finished.complete(null);
+                synchronized (WorldIoExecutor.this) { pending.remove(this); }
+            }
+        }
     }
 
     public <T> CompletableFuture<T> supplyTimed(net.methanium.veiled.debug.performance.PerformanceStage stage,
@@ -57,16 +78,20 @@ public final class WorldIoExecutor implements AutoCloseable {
     public synchronized CompletableFuture<Void> drain() {
         accepting = false;
         executor.shutdown();
-        return CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new));
+        return CompletableFuture.allOf(pending.stream().map(work -> work.finished).toArray(CompletableFuture[]::new));
     }
 
     /** Emergency shutdown settles queued futures too, rather than leaving callers waiting forever. */
     public synchronized void terminate() {
         accepting = false;
-        executor.shutdownNow();
+        var queued = executor.shutdownNow();
         var failure = new java.util.concurrent.CancellationException("World I/O terminated");
-        for (var future : java.util.List.copyOf(pending)) future.completeExceptionally(failure);
-        pending.clear();
+        for (var work : java.util.List.copyOf(pending)) work.result.completeExceptionally(failure);
+        for (var task : queued) {
+            var work = (Work<?>) task;
+            work.finished.complete(null);
+            pending.remove(work);
+        }
     }
 
     @Override public void close() { drain(); }

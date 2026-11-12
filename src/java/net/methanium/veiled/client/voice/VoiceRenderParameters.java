@@ -3,11 +3,12 @@ package net.methanium.veiled.client.voice;
 import net.minecraft.world.phys.Vec3;
 
 public record VoiceRenderParameters(Vec3 apparentPosition, double pathLength, double transmissionGain,
-                                    double directionalGain, long geometryRevision, long routeId, String routeKey) {
+                                    double directionalGain, long geometryRevision, long routeId, String routeKey,
+                                    long endpointsObservedNanos, long geometryCapturedNanos) {
     public VoiceRenderParameters(Vec3 apparentPosition, double pathLength, double transmissionGain,
                                  double directionalGain, long geometryRevision, long routeId) {
         this(apparentPosition, pathLength, transmissionGain, directionalGain, geometryRevision, routeId,
-            Long.toString(routeId));
+            Long.toString(routeId), -1, -1);
     }
 
     public VoiceRenderParameters {

@@ -15,6 +15,7 @@ io.netty:netty-handler:4.1.140.Final=compileClasspath,runtimeClasspath,testCompi
 io.netty:netty-resolver:4.1.140.Final=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.netty:netty-transport-native-unix-common:4.1.140.Final=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 io.netty:netty-transport:4.1.140.Final=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+io.sentry:sentry:8.62.0=runtimeClasspath,testRuntimeClasspath
 org.apache.commons:commons-compress:1.28.0=runtimeClasspath,testRuntimeClasspath
 org.apache.commons:commons-lang3:3.18.0=runtimeClasspath,testRuntimeClasspath
 org.apiguardian:apiguardian-api:1.1.2=testCompileClasspath

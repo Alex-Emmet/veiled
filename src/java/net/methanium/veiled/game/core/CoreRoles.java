@@ -106,7 +106,7 @@ public final class CoreRoles {
         register("saint", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 4), List.of("saint_execution_qualify"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(StandardWinRules.SAINT_EXECUTED), List.of());
-        burdener("moonchild", scores(2, 3, 2), "moonchild_choice", "moonchild_resolve");
+        burdener("moonchild", scores(2, 3, 2), "moonchild_choice");
         burdener("tinkerer", RoleScores.UNSCORED, "tinkerer_morning_check", "tinkerer_meeting_check",
             "tinkerer_evening_check",
             "tinkerer_nominate_check", "tinkerer_nominated_check", "tinkerer_yes_vote_check",
@@ -119,7 +119,7 @@ public final class CoreRoles {
         burdener("zealot", scores(1, 4, 4), List.of(), RosterModifiers.NONE,
              List.of(RoleModifierBinding.aliveOnly("zealot_vote", CoreExpandedRoleRules.zealotVote())), List.of(), List.of(), List.of(), RoleSetupHooks.NONE);
         register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
-            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(CoreExpandedRoleRules.KLUTZ_WIN), List.of());
+            List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
 
         accomplice("poisoner", scores(2, 4, -1), "poisoner_poison");
         register("spy", RoleArchetype.ACCOMPLICE, Team.BAD, scores(3, 4, -1), List.of("spy_grimoire"), RosterModifiers.NONE,
@@ -215,16 +215,11 @@ public final class CoreRoles {
 
     private static VoteModifier butlerVote() {
         return lock -> {
+            if (lock.voter().role().memory().get(CoreMemoryKeys.BUTLER_MASTER_DAY).orElse(-1) != lock.session().round())
+                return net.methanium.veiled.game.meeting.VoteModifierSnapshot.identity();
             UUID master = lock.voter().role().memory().get(CoreMemoryKeys.BUTLER_MASTER).orElse(null);
             if (master == null) return net.methanium.veiled.game.meeting.VoteModifierSnapshot.identity();
-            return (input, context) -> {
-                if (input == net.methanium.veiled.game.meeting.EffectiveVoteState.NO) return input;
-                return switch (context.baseVote(master)) {
-                    case UNLOCKED -> net.methanium.veiled.game.meeting.EffectiveVoteState.PENDING;
-                    case NO -> net.methanium.veiled.game.meeting.EffectiveVoteState.NO;
-                    case YES -> net.methanium.veiled.game.meeting.EffectiveVoteState.YES;
-                };
-            };
+            return new net.methanium.veiled.game.meeting.ButlerVoteSnapshot(master);
         };
     }
 

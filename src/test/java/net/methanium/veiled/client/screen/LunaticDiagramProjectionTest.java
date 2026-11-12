@@ -47,18 +47,17 @@ class LunaticDiagramProjectionTest {
         assertTrue(LunaticDiagramProjection.choicesForTarget(next, target.id()).isEmpty());
     }
 
-    @Test void incomingChangesRequireConfirmationWithoutCreatingPopupInput() {
+    @Test void incomingChangesStayAutomaticallyConfirmedWithoutCreatingPopupInput() {
         var session = fixture();
         var source = session.players().getFirst();
         var observer = session.players().get(1);
         session.selectAbility(observer.id(), observer.abilities().getFirst().instanceId(), new AbilityTarget.PlayerTarget(session.players().get(3).id()));
-        session.confirmNightResponse(observer.id(), session.round(), session.nightResponses().confirmation(observer.id()).revision());
         var before = ClientNightInput.from(new PlayerViewService().build(session, observer.id()));
         assertFalse(before.pending());
         session.selectAbility(source.id(), source.abilities().getFirst().instanceId(), new AbilityTarget.PlayerTarget(observer.id()));
         var after = ClientNightInput.from(new PlayerViewService().build(session, observer.id()));
-        assertTrue(after.pending());
-        assertTrue(after.confirmationPending());
+        assertFalse(after.pending());
+        assertFalse(after.confirmationPending());
         assertFalse(after.hasNewInputComparedTo(before));
         var self = new PlayerViewService().build(session, source.id());
         assertFalse(self.knownLunaticPlayers().contains(source.id()));

@@ -87,7 +87,16 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         detailPages = null;
         rolePages = List.of();
         var view = reference();
-        if (view == null) return;
+        if (view == null) {
+            letterModels = List.of();
+            addLastMatch();
+            presentation.reconcile(letterModels);
+            compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
+                minecraft.gui.setScreen(new ClosedLetterSelectorScreen(shell, this, closedModels(), this::openEnvelope)))
+                .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
+            refreshLetterLayout(null);
+            return;
+        }
         ensureSelection(view);
         rolePages = RoleBookRoleList.paginate(view, chapter.entries(view), bookLayout.leftBody(), font);
         if (followSelectedRole) {
@@ -115,10 +124,11 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
             document == null ? null : document.content().settings(),
             document == null ? null : document.key(), game == null
                 ? ClientBookReferenceState.documentForMatch(ClientGameState.lastResultMatchId()) : document);
+        addLastMatch();
         List<String> newlyAdded = presentation.reconcile(letterModels);
         String requestedId = newlyAdded.isEmpty() ? null : newlyAdded.getLast();
         if (initialLetter != null) {
-            var requested = letterModels.stream().filter(model -> model.kind() == initialLetter).findFirst();
+            var requested = letterModels.stream().filter(model -> model.kind() == initialLetter && model.kind() != LetterKind.LAST_MATCH).findFirst();
             if (requested.isPresent()) {
                 requestedId = requested.get().id();
                 if (maximumOpenLetters() > 0) presentation.state(requestedId).open();
@@ -138,12 +148,12 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     }
 
     private List<LetterModel> openModels() {
-        return letterModels.stream().filter(model -> !presentation.state(model.id()).closed).toList();
+        return letterModels.stream().filter(model -> model.kind() != LetterKind.LAST_MATCH && !presentation.state(model.id()).closed).toList();
     }
     public boolean lettersVisible() { return !openModels().isEmpty(); }
 
     List<LetterModel> closedModels() {
-        return letterModels.stream().filter(model -> presentation.state(model.id()).closed).toList();
+        return letterModels.stream().filter(model -> model.kind() == LetterKind.LAST_MATCH || presentation.state(model.id()).closed).toList();
     }
 
     private int maximumOpenLetters() {
@@ -179,6 +189,11 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     }
 
     private void openEnvelope(String id) {
+        var selected = letterModels.stream().filter(letter -> letter.id().equals(id)).findFirst().orElseThrow();
+        if (selected.recapKey() != null) {
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.open(selected.recapKey());
+            return;
+        }
         if (maximumOpenLetters() == 0) {
             var model = letterModels.stream().filter(letter -> letter.id().equals(id)).findFirst().orElseThrow();
             minecraft.gui.setScreen(new LetterReaderScreen(shell, this, model, presentation));
@@ -189,6 +204,16 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         letters.bringToFront(id);
         letters.layout(bookLayout.letterArea(), font);
         playPageTurnSound();
+    }
+
+    private void addLastMatch() {
+        if (preview != null) return;
+        var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.latest();
+        if (entry == null) return;
+        var models = new java.util.ArrayList<>(letterModels);
+        models.add(new LetterModel("last_match:" + entry.header.key().matchId() + ":" + entry.header.revision(), LetterKind.LAST_MATCH,
+            List.of(), LetterKind.LAST_MATCH.seal().texture(), Component.translatable("letter.veiled.envelope.last_match"), entry.header.key()));
+        letterModels = List.copyOf(models);
     }
 
     private void closeLetter(String id) {

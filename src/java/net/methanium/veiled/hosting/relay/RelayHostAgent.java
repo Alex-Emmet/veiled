@@ -115,7 +115,8 @@ public final class RelayHostAgent implements AutoCloseable {
             var ready=HostingProtocol.readFrame(owned.data.getInputStream());
             if (ready.kind()!=STREAM_READY) throw new IOException("Relay data pairing failed"); HostingProtocol.end(ready.input());
             if (closed.get() || owned.ended.get() || HostedServerContexts.get(server)!=context) throw new IOException("Obsolete host attachment");
-            owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED),deadlines,workers)); owned.pipe.start();
+            owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED),deadlines,workers,
+                net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.HOST_PIPE))); owned.pipe.start();
         } catch (Exception failure) {
             owned.close(); if (peer!=null) { peers.remove(peer,owned); state(peer,PeerStage.CLOSED); }
         }

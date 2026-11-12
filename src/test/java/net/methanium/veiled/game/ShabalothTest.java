@@ -74,12 +74,14 @@ class ShabalothTest {
             List.of(new DeathSource(shabaloth.id(), "shabaloth_kill", AttackKind.DEMON_NIGHT_KILL,
                 Team.BAD, RoleArchetype.INSTIGATOR)), false)));
         assertFalse(oldVictim.alive());
-        session.advanceRound();
+        session.beginLaterNightForTesting(0);
         assertEquals(5, session.players().stream().filter(net.methanium.veiled.game.player.GamePlayer::alive).count());
         var intent = new AbilityIntent(shabaloth.id(), kill.instanceId(),
             new AbilityTarget.PlayerListTarget(List.of(victimA.id(), victimB.id())));
         var resolver = new NightResolver(session, new AbilityExecutor(session), new EffectResolver(session));
-        resolver.begin(Map.of(kill.instanceId(), intent));
+        session.actions().select(shabaloth.id(), kill.instanceId(), intent.target());
+        session.actions().forceResolveNightDecisions();
+        resolver.begin(session.actions().lockAllAndSnapshot());
         for (int tick = 0; tick < 32 && !resolver.complete(); tick++) resolver.tick(tick);
         assertTrue(resolver.complete());
         assertFalse(victimA.alive());

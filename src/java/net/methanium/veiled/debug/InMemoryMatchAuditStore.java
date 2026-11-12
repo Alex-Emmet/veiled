@@ -13,6 +13,10 @@ public final class InMemoryMatchAuditStore extends MatchAuditStore {
     @Override public void save(long seed, MatchAuditLog log) { entries.addAll(log.entries()); }
     @Override public void save(MatchId matchId, long seed, MatchAuditLog log) { entries.addAll(log.entries()); }
     @Override public void save(Path path, MatchAuditLog log) { entries.addAll(log.entries()); }
+    @Override public PreparedWrite prepare(MatchId matchId, long seed, MatchAuditLog log) {
+        var snapshot = log.entries();
+        return () -> entries.addAll(snapshot);
+    }
 
     public List<AuditEntry> entries() { return List.copyOf(entries); }
 }

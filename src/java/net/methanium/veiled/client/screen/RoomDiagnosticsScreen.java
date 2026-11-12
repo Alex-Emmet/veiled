@@ -17,10 +17,7 @@ final class RoomDiagnosticsScreen extends VeiledSubScreen {
     RoomDiagnosticsScreen(Screen parent){super(parent,Component.translatable("screen.veiled.room.diagnostics"));}
     @Override protected void init(){
         int w=Math.min(360,width-16),x=(width-w)/2,half=(w-4)/2;
-        for(var mode:ClientDiagnosticsSettings.Mode.values()){
-            action(x+mode.ordinal()%2*(half+4),28+mode.ordinal()/2*22,half,
-                Component.literal(mode.name().toLowerCase(java.util.Locale.ROOT)),() -> ClientDiagnostics.mode(mode));
-        }
+        action(x,28,w,Component.translatable("screen.veiled.diagnostics.report"),ClientDiagnostics::reportIssue);
         action(x,76,half,Component.translatable("screen.veiled.diagnostics.export"),ClientDiagnostics::exportLocal);
         action(x+half+4,76,half,Component.translatable("screen.veiled.diagnostics.test"),ClientDiagnostics::testUpload);
         action(x,98,half,Component.translatable("screen.veiled.diagnostics.profile_start"),() -> ClientDiagnostics.profile(true));

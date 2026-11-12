@@ -13,6 +13,7 @@ public final class ClientMatchEndReconciler {
         var current = ClientGameState.view();
         if (current != null && !current.matchId().equals(matchId)) return;
 
+        ClientUiRefresh.clear();
         net.methanium.veiled.client.hud.ClientUiState.matchEnded(matchId, client);
         ClientShopState.clear();
         if (client.gui.screen() instanceof net.methanium.veiled.client.screen.ShopScreen) {
@@ -31,8 +32,6 @@ public final class ClientMatchEndReconciler {
         if (current != null) ClientGameState.clearLiveSession();
         net.methanium.veiled.client.discord.VeiledDiscordPresence.onSessionEnded(matchId);
 
-        if (matchId.equals(ClientGameState.lastResultMatchId())) {
-            ClientVictoryOpening.request(matchId, client);
-        }
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(matchId);
     }
 }

@@ -91,8 +91,10 @@ class ScytheTest {
             new GameEvent.NightStep(1, net.methanium.veiled.game.ability.ResolutionStep.PROTECTION_AND_LETHAL));
 
         assertTrue(result.successful());
-        assertTrue(result.effects().roleMemoryEffects().isEmpty());
-        assertTrue(result.effects().lethalAttempts().isEmpty());
+        assertEquals(session.players().getLast().id(), result.effects().lethalAttempts().getFirst().target());
+        var route = (net.methanium.veiled.game.core.ScytheRoute) ((net.methanium.veiled.game.action.RoleMemoryEffect.Set<?>)
+            result.effects().roleMemoryEffects().getFirst()).value();
+        assertEquals(session.players().getLast().id(), route.cursor());
     }
 
     @Test

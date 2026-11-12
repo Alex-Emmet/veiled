@@ -80,6 +80,10 @@ final class WaitingConfigurationCoordinator {
     private long lastLobbyPresenceTick = Long.MIN_VALUE;
     private long waitingConfigRevision;
     private boolean rosterAdaptationPending;
+    private final net.methanium.veiled.world.WorldIoExecutor storage = new net.methanium.veiled.world.WorldIoExecutor("Veiled-Waiting-Storage", 1);
+    private record PendingWrite(java.util.concurrent.CompletableFuture<WaitingConfig> io,
+            java.util.concurrent.CompletableFuture<Void> completion) {}
+    private PendingWrite pendingWrite;
     private record SetupSnapshotInputs(long configRevision, long editorRevision, long rosterRevision,
             MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
             List<net.methanium.veiled.network.view.MatchPresetOptionView> presets, boolean presetLoadFailed) {}
@@ -152,15 +156,50 @@ final class WaitingConfigurationCoordinator {
         waitingConfig = snapshot.config(); waitingConfigRevision = snapshot.configRevision(); gameSettingsChanged();
     }
 
-    void commitWaitingConfig(WaitingConfig candidate) {
+    java.util.concurrent.CompletableFuture<Void> commitWaitingConfig(WaitingConfig candidate) {
+        var completion = commitWaitingConfig(candidate, null, null);
+        completion.whenComplete((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Waiting configuration write failed; the previous configuration remains active", failure);
+        });
+        return completion;
+    }
+
+    java.util.concurrent.CompletableFuture<Void> commitWaitingConfig(WaitingConfig candidate, UUID operation, String digest) {
         manager.requireWaiting();
-        if (candidate.equals(waitingConfig)) return;
+        if (candidate.equals(waitingConfig)) return java.util.concurrent.CompletableFuture.completedFuture(null);
         validateWaitingConfiguration(candidate);
-        if (manager.hostedMaps == null) manager.configStore.saveWaiting(candidate);
-        else manager.hostedMaps.commit(candidate);
-        waitingConfig = candidate;
-        waitingConfigRevision++;
-        gameSettingsChanged();
+        if (manager.hostedMaps != null) return manager.hostedMaps.commit(candidate, operation, digest);
+        var store = manager.configStore;
+        return submitWaiting(() -> { store.saveWaiting(candidate); return candidate; });
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> submitWaiting(java.util.concurrent.Callable<WaitingConfig> operation) {
+        var io = storage.supply(operation);
+        var completion = new java.util.concurrent.CompletableFuture<Void>();
+        pendingWrite = new PendingWrite(io, completion);
+        return completion;
+    }
+
+    boolean saving() { return pendingWrite != null; }
+
+    void tickPersistence() {
+        var pending = pendingWrite;
+        if (pending == null || !pending.io().isDone()) return;
+        pendingWrite = null;
+        try {
+            var candidate = pending.io().join();
+            validateWaitingConfiguration(candidate);
+            if (!candidate.equals(waitingConfig)) {
+                waitingConfig = candidate; waitingConfigRevision++; gameSettingsChanged();
+            }
+            pending.completion().complete(null);
+        } catch (RuntimeException failure) { pending.completion().completeExceptionally(failure); }
+    }
+
+    void closeStorage() {
+        var drained = storage.drain();
+        manager.server.managedBlock(drained::isDone);
+        drained.join(); tickPersistence();
     }
 
     void replaceWaitingConfigForTest(WaitingConfig candidate) {
@@ -206,7 +245,7 @@ final class WaitingConfigurationCoordinator {
     }
 
     net.methanium.veiled.network.view.RosterSetupView rosterSetupView() {
-        manager.requireWaiting();
+        manager.requireWaitingState();
         RosterConfiguration configuration = waitingConfig.roster().configuration();
         java.util.Set<String> selectedRoles = configuration.possibleRoleIds();
         int playerCount = manager.connections.waitingParticipants().size();
@@ -425,7 +464,7 @@ final class WaitingConfigurationCoordinator {
 
     void onParticipantCountChanged(int previousCount, int newCount) {
         if (previousCount == newCount) return;
-        if (manager.hostedMaps != null && manager.hostedMaps.blocked()) { rosterAdaptationPending = true; return; }
+        if (saving() || manager.hostedMaps != null && manager.hostedMaps.blocked()) { rosterAdaptationPending = true; return; }
         adaptRoster(newCount);
     }
 
@@ -439,22 +478,18 @@ final class WaitingConfigurationCoordinator {
     void reloadConfig() {
         manager.requireWaiting();
         if (manager.hostedMaps != null) {
-            manager.hostedMaps.verifySnapshot(); manager.matchPresets.reload(); return;
+            manager.hostedMaps.verifySnapshot().thenRun(manager.matchPresets::reload); return;
         }
-        WaitingConfig loaded = manager.configStore.loadWaiting();
-        validateWaitingConfiguration(loaded);
-        manager.matchPresets.reload();
-        if (loaded.equals(waitingConfig)) return;
-        waitingConfig = loaded;
-        waitingConfigRevision++;
-        gameSettingsChanged();
+        submitWaiting(manager.configStore::loadWaiting).thenRun(manager.matchPresets::reload);
     }
 
     void saveConfig() {
         manager.requireWaiting();
         validateWaitingConfiguration(waitingConfig);
         if (manager.hostedMaps != null) { manager.hostedMaps.verifySnapshot(); return; }
-        manager.configStore.saveWaiting(waitingConfig);
+        var current = waitingConfig;
+        var store = manager.configStore;
+        submitWaiting(() -> { store.saveWaiting(current); return current; });
     }
 
     boolean hasRolesToEnable() {
@@ -654,7 +689,7 @@ final class WaitingConfigurationCoordinator {
 
     void publishPendingConfiguration(long tick) {
         if (!manager.isWaitingOperational()) return;
-        if (rosterAdaptationPending && (manager.hostedMaps == null || !manager.hostedMaps.blocked())) {
+        if (rosterAdaptationPending && !saving() && (manager.hostedMaps == null || !manager.hostedMaps.blocked())) {
             rosterAdaptationPending = false;
             adaptRoster(manager.connections.waitingParticipants().size());
         }

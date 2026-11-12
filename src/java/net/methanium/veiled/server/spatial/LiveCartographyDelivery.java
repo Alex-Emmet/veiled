@@ -24,7 +24,6 @@ public final class LiveCartographyDelivery {
     private final String hash;
     private final int fragments;
     private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
-    private int rotation;
     public LiveCartographyDelivery(MinecraftServer server, PlayerSpatialContexts contexts, SpatialContextView context, CartographyDefinition book) {
         this.server = server; this.contexts = contexts; this.context = context;
         bytes = book == null ? null : CartographyCodec.encode(book);
@@ -46,16 +45,18 @@ public final class LiveCartographyDelivery {
             }
         }
         deliveries.keySet().retainAll(online);
-        if (deliveries.isEmpty() || bytes == null) return;
-        var active = List.copyOf(deliveries.values());
-        int budget = 16, first = Math.floorMod(rotation++, active.size());
-        for (int round = 0; round < 4 && budget > 0; round++) for (int i = 0; i < active.size() && budget > 0; i++) {
-            var delivery = active.get((first + i) % active.size());
+        if (bytes == null) return;
+        var scheduler = net.methanium.veiled.server.ServerRuntime.get(server).assetSendScheduler();
+        for (var delivery : deliveries.values()) {
             if (delivery.next < 0 || delivery.next >= fragments) continue;
-            int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
-            ServerPlayNetworking.send(delivery.player, new LiveCartographyFragmentPayload(context.id().value(), delivery.sequence, hash,
-                delivery.next++, Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
-            budget--;
+            scheduler.offer(delivery, delivery.player, () -> Math.min(CartographyLimits.FRAGMENT_BYTES,
+                    bytes.length - delivery.next * CartographyLimits.FRAGMENT_BYTES) + 512, () -> {
+                if (deliveries.get(delivery.player.getUUID()) != delivery || !contexts.matches(delivery.player, context.id(), delivery.sequence)) return false;
+                int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
+                ServerPlayNetworking.send(delivery.player, new LiveCartographyFragmentPayload(context.id().value(), delivery.sequence, hash,
+                    delivery.next, Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
+                return ++delivery.next < fragments;
+            });
         }
     }
     public void request(ServerPlayer player, UUID id, long sequence, String requestedHash) {

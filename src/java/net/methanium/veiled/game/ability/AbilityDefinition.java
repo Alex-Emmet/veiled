@@ -154,7 +154,7 @@ public record AbilityDefinition(
 
     private static PromptTimeoutPolicy defaultPromptTimeout(TriggerInteraction interaction,
             ChoiceRequirement requirement) {
-        if (interaction == TriggerInteraction.PROMPTED && requirement == ChoiceRequirement.REQUIRED)
+        if (interaction != TriggerInteraction.AUTOMATIC && requirement == ChoiceRequirement.REQUIRED)
             throw new IllegalArgumentException("Required prompted abilities require an explicit timeout policy");
         return PromptTimeoutPolicies.SKIP;
     }

@@ -30,6 +30,7 @@ public final class ClientAudienceState {
         dimension = payload.dimension();
         players = payload.players();
         localMode = payload.localObserverMode();
+        if (localMode != null) net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(match);
         if (localMode != null) net.methanium.veiled.client.hud.ClientUiState.acceptMatch(match);
         if (localMode == null && Minecraft.getInstance().gui.screen() instanceof net.methanium.veiled.client.screen.ObserverScreen)
             Minecraft.getInstance().gui.setScreen(null);

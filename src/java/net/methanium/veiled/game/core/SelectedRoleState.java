@@ -17,8 +17,8 @@ public final class SelectedRoleState {
     public record Redirected(UUID decisionId, UUID source, UUID from, UUID to, int round) {}
     public record LockedDecision(UUID decisionId, long lockedOrder, UUID actor, UUID ability, AbilityTarget originalTarget, int round) {}
     public record Suppression(UUID source, UUID target, int round) {}
-    public record Collection(UUID source, UUID target, int selectedRound, int resolveRound) {}
-    public record Guard(UUID source, UUID target, int round) {}
+    public record Collection(UUID source, UUID target, int selectedRound, int resolveRound, ActionExecutionId executionId) {}
+    public record Guard(UUID source, UUID target, int round, int selectedRound, ActionExecutionId executionId) {}
     public record Patron(UUID heir, UUID patron) {}
     public record Retaliation(UUID source, String executionId, List<UUID> voters, int round, LethalAttempt.SourceRole role) {
         public Retaliation { voters = List.copyOf(voters); }
@@ -27,7 +27,10 @@ public final class SelectedRoleState {
     public record AllegianceChanged(int round, UUID player, Team former, Team next, UUID source, String reason) {}
     public record PairedTransformation(PairedRoleTransformEffect effect) {}
     public record ObservationCopied(long deliveryId, UUID collector, UUID recipient) {}
-    public record BoardVeto(UUID councillor, UUID target, long nominationId) {}
+    public record BoardVeto(UUID councillor, UUID target, long nominationId, HistoricalIdentity sourceIdentity,
+            HistoricalIdentity targetIdentity) {
+        public BoardVeto(UUID councillor, UUID target, long nominationId) { this(councillor, target, nominationId, null, null); }
+    }
     public record OncePerMatchUse(UUID owner, String abilityId, UUID instance) {}
     public record RetaliationResolved(Retaliation commitment, UUID target) {}
     public record VigilantTriggered(Guard choice, UUID poisonedPlayer) {}
@@ -75,6 +78,14 @@ public final class SelectedRoleState {
     public boolean grantAvailable(AbilityInstance ability) {
         var grant = grants.get(ability.instanceId());
         return !expiredGrants.contains(ability.instanceId()) && (grant == null || grant.round() == session.round());
+    }
+    public boolean grantAvailable(AbilityInstance ability, int selectedRound) {
+        if (grantAvailable(ability)) return true;
+        return facts(Borrow.class).stream().anyMatch(grant -> grant.round() == selectedRound
+            && grant.ability().equals(ability.definition().id())
+            && session.ledger().abilityDecisionsInRound(selectedRound).stream().anyMatch(decision ->
+                decision.abilityInstanceId().equals(ability.instanceId()) && decision.actor().equals(grant.owner())
+                    && decision.kind() == AbilityDecisionRecord.DecisionKind.SELECTED));
     }
     public boolean borrowed(AbilityInstance ability) { return grants.containsKey(ability.instanceId()); }
 
@@ -150,10 +161,11 @@ public final class SelectedRoleState {
     public AbilityIntent rewrite(AbilityIntent intent, AbilityInstance ability, int selectedRound) {
         if (ability.definition().trigger() != AbilityTrigger.ACTIVE_NIGHT
                 || ability.nature() == AbilityNature.APPARENT
-                || !(intent.target() instanceof AbilityTarget.PlayerTarget original)) return intent;
+                || intent.target().explicitPlayers().size() != 1) return intent;
+        UUID original = intent.target().explicitPlayers().getFirst();
         for (var redirect : facts(Redirect.class)) {
-            if (redirect.dueRound() != selectedRound || consumed.contains(redirect) || !redirect.from().equals(original.playerId())) continue;
-            var target = new AbilityTarget.PlayerTarget(redirect.to());
+            if (redirect.dueRound() != selectedRound || consumed.contains(redirect) || !redirect.from().equals(original)) continue;
+            var target = intent.target().replaceSinglePlayer(redirect.to());
             var actor = session.player(intent.actorId());
             var spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, actor, ability));
             if (!AbilityTargetValidator.valid(session, actor, ability, spec, intent.target())
@@ -162,7 +174,7 @@ public final class SelectedRoleState {
             UUID decision = facts(LockedDecision.class).stream().filter(locked -> locked.round() == selectedRound
                 && locked.ability().equals(intent.abilityInstanceId())).map(LockedDecision::decisionId).findFirst().orElse(intent.abilityInstanceId());
             pendingRewrites.put(intent.abilityInstanceId(), Map.entry(redirect, new Redirected(decision, redirect.source(),
-                original.playerId(), redirect.to(), selectedRound)));
+                 original, redirect.to(), selectedRound)));
             return new AbilityIntent(intent.actorId(), intent.abilityInstanceId(), target);
         }
         return intent;
@@ -175,29 +187,29 @@ public final class SelectedRoleState {
         else consumed.remove(pending.getKey());
     }
 
-    public void copyObservation(Observation observation, int generatedRound) {
+    public void copyObservation(Observation observation) {
         long delivery = session.ledger().latestFactId();
         if (observation.sourceAbilityId().startsWith("collector_copy/") || observation.deliveredValue().type() == InformationValueType.GRIMOIRE) return;
         for (var collection : facts(Collection.class)) {
-            if (collection.resolveRound() != generatedRound || session.round() > collection.resolveRound() + 1
+            if (collection.selectedRound() != observation.sourceRound()
                     || !collection.target().equals(observation.observer())
                     || consumed.contains(collection) || !session.player(collection.source()).alive()) continue;
             consumed.add(collection);
             session.information().deliverCopy(new Observation(observation.type(), collection.source(), observation.subject(),
                 observation.deliveredValue(), observation.deliveredValue(), InformationRecipientPolicy.ALIVE_ONLY,
                 observation.sourceRound(), observation.sourcePhase(), "collector_copy/" + observation.sourceAbilityId(), false,
-                InformationProvenance.empty(), observation.plausibleValues()));
+                InformationProvenance.empty(), observation.plausibleValues(), observation.executionId(), observation.generationFactId()));
             session.ledger().causalFact(session.factContext(), new ObservationCopied(delivery, collection.source(), observation.observer()));
             session.views().publish(collection.source());
         }
     }
 
     public void reactToAttacks() {
-        var attempts = session.ledger().lethalAttemptsTonight(session.round());
+        var attempts = facts(AttackReception.class).stream().filter(attempt -> attempt.round() == session.round()).toList();
         for (var guard : facts(Guard.class)) {
             if (guard.round() != session.round() || consumed.contains(guard)
-                    || attempts.stream().noneMatch(attempt -> attempt.target().equals(guard.target())
-                        && attempt.attackKind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL)) continue;
+                    || attempts.stream().noneMatch(attempt -> attempt.recipient().equals(guard.target())
+                        && attempt.kind() == net.methanium.veiled.game.death.AttackKind.DEMON_NIGHT_KILL)) continue;
             consumed.add(guard);
             var evil = session.playersBySeat().stream().filter(GamePlayer::alive).filter(player -> player.effectiveTeam() == Team.BAD).toList();
             if (evil.isEmpty()) continue;
@@ -236,7 +248,8 @@ public final class SelectedRoleState {
     }
 
     public UUID incomeDestination(UUID payer, int day) {
-        if (!actual(payer, "pariah")) return payer;
+        if (!actual(payer, "pariah") || session.statuses().hasFlag(session.player(payer),
+                net.methanium.veiled.game.status.StatusFlag.DUD_ABILITIES)) return payer;
         var others = session.playersBySeat().stream().filter(GamePlayer::alive).map(GamePlayer::id).filter(id -> !id.equals(payer)).toList();
         return others.isEmpty() ? payer : session.random(RandomDomain.ECONOMY).choose(others);
     }

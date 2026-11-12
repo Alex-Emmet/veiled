@@ -12,6 +12,7 @@ public final class ClientMapEditorState {
     private static String cartographyPage;
     private static net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload cartographySnapshot;
     private static net.methanium.veiled.network.CartographyFragmentAssembler cartographyTransfer;
+    private static net.methanium.veiled.network.CartographyFragmentAssembler cartographyDecoding;
     private static long cartographyRequestAt;
     private static int cartographyRetries;
     private static long requestedRevision = -1;
@@ -19,7 +20,7 @@ public final class ClientMapEditorState {
     private static CartographyStatus cartographyStatus = CartographyStatus.UNAVAILABLE;
     public static CartographyStatus cartographyStatus() { return cartographyReady() ? CartographyStatus.READY : cartographyStatus; }
     public static void retryCartography() {
-        cartographyRetries = 0; cartographyRequestAt = 0; cartographySnapshot = null; cartographyTransfer = null;
+        cartographyRetries = 0; cartographyRequestAt = 0; cartographySnapshot = null; cartographyTransfer = null; cartographyDecoding = null;
         cartographyStatus = CartographyStatus.LOADING;
     }
     public static void recoverCartography() {
@@ -64,6 +65,7 @@ public final class ClientMapEditorState {
         if (view == null || !view.cartography().configured() || !net.methanium.veiled.client.screen.MapCanvasEditorScreen.isCartographyEditor(client.gui.screen())
                 || cartographyReady()) return;
         if (requestedRevision != view.cartography().revision()) { retryCartography(); requestedRevision = view.cartography().revision(); }
+        if (cartographyDecoding != null) return;
         long now = System.nanoTime();
         if (now < cartographyRequestAt) return;
         if (cartographyRetries >= 3) { cartographyStatus = CartographyStatus.FAILED; return; }
@@ -75,7 +77,7 @@ public final class ClientMapEditorState {
 
     public static void cartographySnapshot(net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload snapshot) {
         if (view == null || !snapshot.sessionId().equals(view.sessionId()) || snapshot.revision() != view.cartography().revision()) return;
-        cartographySnapshot = snapshot;
+        cartographySnapshot = snapshot; cartographyDecoding = null;
         cartographyTransfer = new net.methanium.veiled.network.CartographyFragmentAssembler(snapshot.hash(), snapshot.length(), snapshot.fragments());
     }
 
@@ -85,11 +87,12 @@ public final class ClientMapEditorState {
                 || !fragment.hash().equals(cartographySnapshot.hash())) return;
         try {
             if (!cartographyTransfer.accept(fragment.index(), fragment.bytes())) return;
-            byte[] bytes = cartographyTransfer.finish(); cartographyTransfer = null;
+            var completed = cartographyTransfer; cartographyTransfer = null; cartographyDecoding = completed;
             var snapshot = cartographySnapshot;
-            ClientCartographyNetworking.decode(bytes, (book, failure) -> {
-                if (view == null || cartographySnapshot != snapshot || !snapshot.sessionId().equals(view.sessionId())
+            ClientCartographyNetworking.decodeCompleted(completed, (book, failure) -> {
+                if (view == null || cartographySnapshot != snapshot || cartographyDecoding != completed || !snapshot.sessionId().equals(view.sessionId())
                         || snapshot.revision() != view.cartography().revision()) return;
+                cartographyDecoding = null;
                 if (failure != null) { cartographyRequestAt = 0; return; }
                 cartography = book; cartographyRevision = snapshot.revision();
                 cartographyStatus = CartographyStatus.READY;
@@ -106,14 +109,14 @@ public final class ClientMapEditorState {
         try {
             var change = net.methanium.veiled.network.CartographyDeltaCodec.decode(delta.bytes());
             cartography = change.apply(cartography); cartographyRevision = delta.revision();
-            cartographySnapshot = null; cartographyTransfer = null; cartographyStatus = CartographyStatus.READY;
+            cartographySnapshot = null; cartographyTransfer = null; cartographyDecoding = null; cartographyStatus = CartographyStatus.READY;
             if (cartography.page(cartographyPage) == null) cartographyPage = cartography.basePageId();
         } catch (RuntimeException failure) { retryCartography(); }
     }
 
     private static void clearCartography() {
         cartography = null; cartographyRevision = -1; cartographyPage = null; cartographySnapshot = null;
-        cartographyTransfer = null; pendingStroke = java.util.List.of(); requestedRevision = -1; cartographyRetries = 0;
+        cartographyTransfer = null; cartographyDecoding = null; pendingStroke = java.util.List.of(); requestedRevision = -1; cartographyRetries = 0;
         cartographyStatus = CartographyStatus.UNAVAILABLE;
         capturedRegion(null, null, 0);
     }

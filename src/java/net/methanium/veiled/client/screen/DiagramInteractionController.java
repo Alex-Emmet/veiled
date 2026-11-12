@@ -36,6 +36,7 @@ final class DiagramInteractionController {
     private boolean poAttack;
     private PendingOperation pendingOperation;
     private int autoConfirmTicks;
+    private PlayerGameView view;
 
     DiagramInteractionController() { this(NetworkClientActionSink.INSTANCE); }
     DiagramInteractionController(ClientActionSink actions) { this.actions = java.util.Objects.requireNonNull(actions); }
@@ -58,7 +59,9 @@ final class DiagramInteractionController {
     boolean canSubmit() {
         int count = selectedCount();
         return targetSpec != null && count >= Math.max(poAttack ? 1 : 0, targetSpec.minimumPlayers())
-            && count <= targetSpec.maximumPlayers();
+            && count <= targetSpec.maximumPlayers()
+            && selectedPlayers.stream().allMatch(this::playerAllowed)
+            && guesses.stream().allMatch(guess -> playerAllowed(guess.player()) && roleAllowed(guess.roleId()));
     }
     boolean hasGuess(UUID id) { return guesses.stream().anyMatch(guess -> guess.player().equals(id)); }
     String guessedRole(UUID id) { return guesses.stream().filter(guess -> guess.player().equals(id)).map(PlayerRoleGuess::roleId).findFirst().orElse(null); }
@@ -125,6 +128,9 @@ final class DiagramInteractionController {
     }
     void clickPlayer(UUID playerId) {
         if (!active() || targetSpec == null || pendingSubmission()) return;
+        boolean removing = targetSpec.kind() == TargetInputKind.PLAYER_LIST && selectedPlayers.contains(playerId)
+            || targetSpec.kind() == TargetInputKind.GUESS_LIST && hasGuess(playerId);
+        if (!removing && !playerAllowed(playerId)) return;
         autoConfirmTicks = 0;
         switch (targetSpec.kind()) {
             case PLAYER -> submit(new AbilityTarget.PlayerTarget(playerId));
@@ -148,11 +154,11 @@ final class DiagramInteractionController {
         }
     }
     void chooseRole(String roleId) {
-        if (!rolePickerOpen || pendingSubmission()) return;
+        if (!rolePickerOpen || pendingSubmission() || !roleAllowed(roleId)) return;
         if (targetSpec.kind() == TargetInputKind.ROLE) {
             submit(new AbilityTarget.RoleTarget(roleId)); return;
         }
-        if (rolePlayer == null) return;
+        if (rolePlayer == null || !playerAllowed(rolePlayer)) return;
         if (targetSpec.kind() == TargetInputKind.PLAYER_ROLE_GUESS) {
             submit(new AbilityTarget.PlayerRoleGuessTarget(rolePlayer, roleId)); return;
         }
@@ -212,9 +218,13 @@ final class DiagramInteractionController {
     }
     void cancel() { if (!pendingSubmission()) reset(); }
     void reconcile(PlayerGameView view) {
+        this.view = view;
         if (source instanceof InteractionSource.Ability activeAbility) {
             AbilityView ability = view.abilities().stream().filter(value -> value.instanceId().equals(activeAbility.abilityInstance())).findFirst().orElse(null);
             if (ability == null || ability.selectionLocked()) { reset(); return; }
+            targetSpec = ability.targetSpec();
+            choiceRequirement = ability.choiceRequirement();
+            reconcileTargets();
             confirmedTarget = ability.selectedTarget();
             if (pendingOperation instanceof PendingOperation.Pass) {
                 if (ability.nightDecisionState() == net.methanium.veiled.game.action.NightDecisionState.PASSED
@@ -247,9 +257,17 @@ final class DiagramInteractionController {
             return;
         }
         if (source instanceof InteractionSource.Prompt activePrompt) {
-            boolean answerable = view.prompts().stream().anyMatch(prompt -> prompt.promptId().equals(activePrompt.promptId()) && prompt.canAnswer());
-            if (!answerable) reset();
+            var prompt = view.prompts().stream().filter(value -> value.promptId().equals(activePrompt.promptId())).findFirst().orElse(null);
+            if (prompt == null || !prompt.canAnswer()) { reset(); return; }
+            targetSpec = prompt.targetSpec();
+            choiceRequirement = prompt.choiceRequirement();
+            reconcileTargets();
             return;
+        }
+        if (source instanceof InteractionSource.Nomination) {
+            if (!pendingSubmission() && !view.nomination().available()) { reset(); return; }
+            targetSpec = view.nomination().targetSpec();
+            reconcileTargets();
         }
         AbilityTarget target = pendingTarget();
         if (source instanceof InteractionSource.Nomination && target instanceof AbilityTarget.PlayerTarget player
@@ -283,6 +301,11 @@ final class DiagramInteractionController {
     }
     private void submit(AbilityTarget target) {
         if (pendingSubmission()) return;
+        if (!target.explicitPlayers().stream().allMatch(this::playerAllowed)) return;
+        if (target instanceof AbilityTarget.RoleTarget role && !roleAllowed(role.roleId())) return;
+        if (target instanceof AbilityTarget.PlayerRoleGuessTarget guess && !roleAllowed(guess.roleId())) return;
+        if (target instanceof AbilityTarget.GuessListTarget list
+                && !list.guesses().stream().allMatch(guess -> roleAllowed(guess.roleId()))) return;
         autoConfirmTicks = 0;
         switch (source) {
             case InteractionSource.Ability ability -> actions.selectAbility(ability.abilityInstance(), target);
@@ -291,6 +314,29 @@ final class DiagramInteractionController {
             case null -> { return; }
         }
         pendingOperation = new PendingOperation.Target(target); rolePlayer = null; rolePickerOpen = false; directionPickerOpen = false;
+    }
+
+    private boolean playerAllowed(UUID playerId) {
+        if (view == null) return true;
+        return view.players().stream().filter(player -> player.id().equals(playerId)).findFirst()
+            .map(player -> ClientTargetEligibility.evaluate(view, snapshot(), player).selectable()).orElse(false);
+    }
+
+    private boolean roleAllowed(String roleId) {
+        return roleId != null && (targetSpec.allowedRoleIds() == null || targetSpec.allowedRoleIds().contains(roleId));
+    }
+
+    private void reconcileTargets() {
+        if (pendingSubmission()) return;
+        boolean changed = selectedPlayers.removeIf(player -> !playerAllowed(player));
+        changed |= guesses.removeIf(guess -> !playerAllowed(guess.player()) || !roleAllowed(guess.roleId()));
+        if (rolePlayer != null && !playerAllowed(rolePlayer)) {
+            rolePlayer = null;
+            rolePickerOpen = false;
+            changed = true;
+        }
+        if (selectedPlayers.isEmpty()) directionPickerOpen = false;
+        if (changed || !canSubmit()) autoConfirmTicks = 0;
     }
     private void loadExisting(AbilityTargetData selected) {
         switch (selected.kind()) {

@@ -22,10 +22,14 @@ final class MapTileRenderer {
     private static final long RETAINED_BYTES = 32L * 1024 * 1024;
     private static final class Cached {
         final DynamicTexture texture;
-        long lastUsed;
-        Cached(DynamicTexture texture, long lastUsed) { this.texture = texture; this.lastUsed = lastUsed; }
+        final GuiTextureLease lease;
+        Cached(DynamicTexture texture, GuiTextureLease lease) { this.texture = texture; this.lease = lease; }
     }
-    private final Map<PixelTile, Cached> textures = new IdentityHashMap<>();
+    private final IdentityLru<PixelTile, Cached> textures = new IdentityLru<>();
+    private final java.util.concurrent.atomic.AtomicLong residentBytes = new java.util.concurrent.atomic.AtomicLong();
+    private PixelLayer visiblePixels;
+    private MapPoint visibleTop, visibleBottom;
+    private List<MapPoint> visibleTiles = List.of();
     private long hits, misses, creations, evictions;
 
     void render(GuiGraphicsExtractor graphics, PixelLayer pixels, MapCanvasTransform transform, MapPoint top, MapPoint bottom,
@@ -39,25 +43,41 @@ final class MapTileRenderer {
         long now = System.nanoTime();
         int left = Math.max(0, (int) Math.floor(top.x() / 32)), right = Math.min(255, (int) Math.ceil(bottom.x() / 32) - 1);
         int upper = Math.max(0, (int) Math.floor(top.y() / 32)), lower = Math.min(255, (int) Math.ceil(bottom.y() / 32) - 1);
-        var visible = new ArrayList<MapPoint>();
-        for (int y = upper; y <= lower; y++) for (int x = left; x <= right; x++)
-            if (pixels.tile(x, y) != null) visible.add(new MapPoint(x, y));
-        double centerX = (top.x() + bottom.x()) / 2, centerY = (top.y() + bottom.y()) / 2;
-        visible.sort(Comparator.comparingDouble(point -> Math.pow(point.x() * 32 + 16 - centerX, 2) + Math.pow(point.y() * 32 + 16 - centerY, 2)));
-        for (var coordinate : visible) {
+        if (visiblePixels != pixels || !top.equals(visibleTop) || !bottom.equals(visibleBottom)) {
+            var visible = new ArrayList<MapPoint>();
+            for (int y = upper; y <= lower; y++) for (int x = left; x <= right; x++)
+                if (pixels.tile(x, y) != null) visible.add(new MapPoint(x, y));
+            double centerX = (top.x() + bottom.x()) / 2, centerY = (top.y() + bottom.y()) / 2;
+            visible.sort(Comparator.comparingDouble(point -> Math.pow(point.x() * 32 + 16 - centerX, 2) + Math.pow(point.y() * 32 + 16 - centerY, 2)));
+            visiblePixels = pixels; visibleTop = top; visibleBottom = bottom; visibleTiles = visible;
+        }
+        for (var coordinate : visibleTiles) {
             int x = (int) coordinate.x(), y = (int) coordinate.y();
             var tile = pixels.tile(x, y);
-            var cached = textures.get(tile);
+            var cached = textures.get(tile, now);
             if (cached == null) {
                 misses++;
+                if (residentBytes.get() + TILE_BYTES > RETAINED_BYTES) {
+                    var oldest = textures.oldest();
+                    if (oldest != null) { textures.remove(oldest.key).lease.release(); evictions++; }
+                    continue;
+                }
                 if (!budget.tryAcquire()) continue;
-                var image = new NativeImage(32, 32, false); int[] cells = tile.decode();
-                for (int i = 0; i < cells.length; i++) image.setPixel(i % 32, i / 32, cells[i]);
-                cached = new Cached(new DynamicTexture(() -> "Veiled cartography tile", image), now);
-                textures.put(tile, cached); creations++;
+                var image = new NativeImage(32, 32, false);
+                DynamicTexture texture;
+                try {
+                    int[] cells = tile.decode();
+                    for (int i = 0; i < cells.length; i++) image.setPixel(i % 32, i / 32, cells[i]);
+                    texture = new DynamicTexture(() -> "Veiled cartography tile", image);
+                } catch (RuntimeException | Error failure) { image.close(); throw failure; }
+                residentBytes.addAndGet(TILE_BYTES);
+                var lease = new GuiTextureLease(() -> {
+                    try { texture.close(); } finally { residentBytes.addAndGet(-TILE_BYTES); }
+                });
+                cached = new Cached(texture, lease);
+                textures.put(tile, cached, now); creations++;
             } else {
                 hits++;
-                cached.lastUsed = now;
             }
             var a = transform.toScreen(new MapPoint(x * 32, y * 32));
             var b = transform.toScreen(new MapPoint((x + 1) * 32, (y + 1) * 32));
@@ -65,6 +85,7 @@ final class MapTileRenderer {
                 rect.left() < b.x() && rect.right() > a.x() && rect.top() < b.y() && rect.bottom() > a.y()
                     && rect.left() < scissor.right() && rect.right() > scissor.left()
                     && rect.top() < scissor.bottom() && rect.bottom() > scissor.top()).toList();
+            cached.lease.retainFor(graphics.guiRenderState);
             graphics.guiRenderState.addGuiElement(new TileState(cached.texture, a, b, clips, new Matrix3x2f(graphics.pose()), scissor, scissor));
         }
     }
@@ -74,23 +95,27 @@ final class MapTileRenderer {
         long cachedEntries = 0;
         try {
             long cutoff = System.nanoTime() - 120_000_000_000L;
-            var entries = new ArrayList<>(textures.entrySet());
-            cachedEntries = entries.size();
-            entries.sort(Comparator.comparingLong(entry -> entry.getValue().lastUsed));
             long bytes = (long) textures.size() * TILE_BYTES;
-            for (var entry : entries) {
-                if (bytes <= RETAINED_BYTES && entry.getValue().lastUsed >= cutoff) break;
-                entry.getValue().texture.close(); textures.remove(entry.getKey()); bytes -= TILE_BYTES; evictions++;
+            var slice = new net.methanium.veiled.client.performance.WorkSlice(64, 1_000_000L, System::nanoTime);
+            while (textures.oldest() != null && slice.tryAcquire()) {
+                var entry = textures.oldest();
+                cachedEntries++;
+                if (bytes <= RETAINED_BYTES && entry.touched >= cutoff) break;
+                textures.remove(entry.key).lease.release(); bytes -= TILE_BYTES; evictions++;
             }
         } finally {
             ClientDiagnostics.finish(DiagnosticStage.MAP_TEXTURE_MAINTENANCE, started, cachedEntries);
         }
     }
-    void clear() { textures.values().forEach(cached -> cached.texture.close()); textures.clear(); }
+    void clear() {
+        while (textures.oldest() != null) textures.remove(textures.oldest().key).lease.release();
+        visiblePixels = null; visibleTop = visibleBottom = null; visibleTiles = List.of();
+    }
     void release(PixelLayer pixels) {
+        if (visiblePixels == pixels) { visiblePixels = null; visibleTiles = List.of(); }
         for (var tile : pixels.tiles()) {
             var cached = textures.remove(tile);
-            if (cached != null) { cached.texture.close(); evictions++; }
+            if (cached != null) { cached.lease.release(); evictions++; }
         }
     }
     int cachedTextures() { return textures.size(); }

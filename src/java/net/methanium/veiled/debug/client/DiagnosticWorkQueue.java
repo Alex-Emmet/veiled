@@ -23,13 +23,16 @@ public final class DiagnosticWorkQueue {
     private final Object submissionLock = new Object();
     private final Runnable onDropped;
     private final ThreadPoolExecutor executor;
+    private final int capacity;
     private boolean stopping;
+    private boolean terminalSubmitted;
 
     public DiagnosticWorkQueue(int capacity, Runnable onDropped) {
-        if (capacity <= 0) throw new IllegalArgumentException("Queue capacity must be positive");
+        if (capacity <= 0 || capacity > Integer.MAX_VALUE - 2) throw new IllegalArgumentException("Invalid queue capacity");
         this.onDropped = Objects.requireNonNull(onDropped);
+        this.capacity = capacity;
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(capacity), operation -> {
+            new ArrayBlockingQueue<>(capacity + 2), operation -> {
                 Thread thread = new Thread(operation, "Veiled-Client-Diagnostics");
                 thread.setDaemon(true);
                 return thread;
@@ -40,7 +43,19 @@ public final class DiagnosticWorkQueue {
         Work work = new Work(operation);
         boolean accepted;
         synchronized (submissionLock) {
-            accepted = !stopping && execute(work);
+            accepted = !stopping && executor.getQueue().size() < capacity && execute(work);
+        }
+        if (!accepted) reject(work);
+        return work.result;
+    }
+
+    /** Reserve a final crash record independently of ordinary evidence and shutdown cleanup. */
+    public CompletableFuture<String> terminal(Callable<String> operation) {
+        Work work = new Work(operation);
+        boolean accepted;
+        synchronized (submissionLock) {
+            accepted = !stopping && !terminalSubmitted && execute(work);
+            if (accepted) terminalSubmitted = true;
         }
         if (!accepted) reject(work);
         return work.result;
@@ -55,9 +70,21 @@ public final class DiagnosticWorkQueue {
         return replacePending(operation, false);
     }
 
-    /** Reject later submissions, supersede pending work, and run final cleanup. */
+    /** Close admission and run final cleanup after every accepted operation. */
     public CompletableFuture<String> shutdown(Callable<String> operation) {
-        return replacePending(operation, true);
+        Work work = new Work(operation);
+        boolean accepted;
+        synchronized (submissionLock) {
+            accepted = !stopping;
+            if (accepted) {
+                stopping = true;
+                // Ordinary submissions cannot consume this reserved queue slot.
+                accepted = execute(work);
+                executor.shutdown();
+            }
+        }
+        if (!accepted) reject(work);
+        return work.result;
     }
 
     private CompletableFuture<String> replacePending(Callable<String> operation, boolean shutdown) {

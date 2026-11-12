@@ -22,6 +22,7 @@ final class MeetingVotingCoordinator {
     VoteSession currentVote;
     long currentTurnEndTick;
     long voteSettlementTick;
+    private net.methanium.veiled.game.history.BallotCheckpointRecord lastCheckpoint;
     final Map<UUID, RoleSnapshot> voteRoleSnapshots = new HashMap<>();
     final Map<UUID, RegistrationSnapshot> voteRegistrationSnapshots = new HashMap<>();
     final Map<UUID, net.methanium.veiled.game.history.ObserverRegistrationSnapshot> observerRegistrationSnapshots = new HashMap<>();
@@ -63,18 +64,32 @@ final class MeetingVotingCoordinator {
         }
         boolean aliveAtLock = voter.alive();
         boolean consumedDeadYes = false;
-        boolean baseYes = intent == VoteIntent.YES && session.participation().contributesVote(voter);
-        if (intent == VoteIntent.YES && session.participation().canSpendDeadYes(voter)
-                && voter.voting().consumeDeadYes()) {
+        boolean baseYes = false;
+        BaseVoteCause baseCause;
+        if (intent == VoteIntent.NO) baseCause = BaseVoteCause.SHOWN_NO;
+        else if (session.participation().contributesVote(voter)) {
+            baseYes = true;
+            baseCause = BaseVoteCause.LIVING_VOTE;
+        } else if (session.participation().devoured(voter)) baseCause = BaseVoteCause.DEVOURED;
+        else if (session.participation().canSpendDeadYes(voter) && voter.voting().consumeDeadYes()) {
             baseYes = true;
             consumedDeadYes = true;
-        }
+            baseCause = BaseVoteCause.GHOST_VOTE_SPENT;
+        } else baseCause = BaseVoteCause.NO_GHOST_VOTES;
         LockedVote locked = new LockedVote(voterId, intent, aliveAtLock, baseYes, consumedDeadYes,
             currentVote.nextLockSequence(), snapshot(voterId), registrationSnapshot(voterId),
-            snapshotVoteModifiers(voter));
+            snapshotVoteModifiers(voter), baseCause);
         voteRoleSnapshots.put(voterId, locked.roleSnapshot());
         voteRegistrationSnapshots.put(voterId, locked.registrationSnapshot());
         currentVote.lock(locked);
+        VoteChangeCause baseCauseSource = baseCause == BaseVoteCause.DEVOURED
+            ? session.statuses().find(voter, net.methanium.veiled.game.core.CoreStatuses.DEVOURED)
+                .map(status -> new VoteChangeCause("devoured", status.source().actor(), null, status.source().abilityId()))
+                .orElse(null) : null;
+        session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.VoteLockedRecord(
+            currentVote.nomination().nominationId(), voterId, intent, aliveAtLock, baseYes, consumedDeadYes,
+            baseCause, locked.sequence(), locked.roleSnapshot(), locked.registrationSnapshot(),
+            locked.modifierSnapshots().stream().map(VoteModifierSnapshot::id).toList(), baseCauseSource));
         session.presentation().playVoteSound(voterId, intent);
         session.audit("vote_lock", voterId + ":" + intent + ":alive=" + aliveAtLock + ":baseYes=" + baseYes);
         currentVote.advance();
@@ -88,8 +103,7 @@ final class MeetingVotingCoordinator {
         VoteLockContext context = new VoteLockContext(session, voter);
         var snapshots = new ArrayList<VoteModifierSnapshot>(voter.role().functionalDefinition().voteModifiers().stream()
             .filter(binding -> binding.active(session, voter))
-            .map(RoleModifierBinding::modifier)
-            .map(modifier -> VoteModifierSnapshot.named(voter.role().definition().id(), modifier.snapshot(context)))
+            .map(binding -> VoteModifierSnapshot.named(binding.id(), binding.modifier().snapshot(context)))
             .toList());
         snapshots.addAll(session.voteEffects().forVoter(voter.id()));
         return List.copyOf(snapshots);
@@ -98,18 +112,20 @@ final class MeetingVotingCoordinator {
     void onResolutionStable() {
         if (meeting.state != MeetingState.VOTING || currentVote == null || !currentVote.settling()) return;
         VoteProgress previous = currentVote.progress();
-        VoteProgress next = new VoteResolver().resolveProgress(session, currentVote);
+        VoteEvaluation evaluation = new VoteResolver().evaluate(session, currentVote);
+        VoteProgress next = evaluation.progress();
+        currentVote.setEvaluation(evaluation);
         if (!next.equals(previous)) {
             if (previous.livingCount() > 0 && previous.livingCount() != next.livingCount()) {
                 currentVote.markWinCheckPending();
             }
-            currentVote.setProgress(next);
             session.audit("vote_progress", currentVote.nominee() + ":yes=" + next.yesCount()
                 + ":required=" + next.requiredCount() + ":qualified=" + next.qualified());
             session.resolveEvent(new GameEvent.VoteProgressed(currentVote.nominee(), previous, next));
             return;
         }
         currentVote.finishSettlement();
+        recordCheckpoint();
         if (currentVote.consumeWinCheckPending() && session.checkWinConditions()) {
             session.host().resumeWorldTime();
             meeting.state = MeetingState.FINISHED;
@@ -127,22 +143,18 @@ final class MeetingVotingCoordinator {
             throw new IllegalStateException("Completed vote still contains pending votes");
         }
         GamePlayer nominee = session.player(currentVote.nominee());
-        for (LockedVote vote : currentVote.lockedVotes().values()) {
+        for (CountedVote counted : currentVote.evaluation().votes()) {
+            LockedVote vote = currentVote.lockedVotes().get(counted.voter());
             UUID voter = vote.voter();
-            for (var rule : new VoteResolver().consumedBy(session, currentVote, vote)) {
+            for (var rule : counted.pendingConsumptions()) {
+                if (session.voteEffects().consumed(rule)) continue;
                 session.ledger().causalFact(session.factContext(), new FirstYesConsumption(session.round(),
                     currentVote.nomination().nominationId(), rule));
-                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.VoteModificationRecord(
-                    session.round(), currentVote.nomination().nominationId(), voter, rule.id(), EffectiveVoteState.YES, EffectiveVoteState.NO));
             }
-            var modifierContext = new VoteEvaluationContext(session, nominee.id(), currentVote.lockedVotes());
-            EffectiveVoteState state = vote.baseYes() ? EffectiveVoteState.YES : EffectiveVoteState.NO;
-            for (var modifier : vote.modifierSnapshots()) {
-                var modified = modifier.modify(state, modifierContext);
-                if (modified != state) session.ledger().causalFact(session.factContext(),
+            for (var change : counted.changes()) {
+                session.ledger().causalFact(session.factContext(),
                     new net.methanium.veiled.game.history.VoteModificationRecord(session.round(),
-                        currentVote.nomination().nominationId(), voter, modifier.id(), state, modified));
-                state = modified;
+                        currentVote.nomination().nominationId(), voter, change.cause().reasonId(), change.before(), change.after()));
             }
             boolean effectiveYes = resolution.effectiveVotes().get(voter) == EffectiveVoteState.YES;
             session.ledger().vote(session.factContext(), new VoteRecord(session.round(), currentVote.nomination().nominationId(), nominee.id(), voter,
@@ -181,6 +193,8 @@ final class MeetingVotingCoordinator {
             placement.thresholdBypassed(), placement.blocks().stream().map(block -> new net.methanium.veiled.game.history.QualificationBlockRecord(
                 block.sourceActor(), block.sourceRoleId(), block.ruleId(), block.sourceAbilityInstanceId(),
                 block.sourceAbilityId(), block.statusId(), block.statusAppliedRound())).toList(), rejectionReason);
+        session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.BallotCloseRecord(
+            currentVote.nomination().nominationId(), net.methanium.veiled.game.history.BallotCloseRecord.Status.COMPLETED, update));
         if (session.journal() != null) {
             session.journal().voteResolved(outcome, update);
         }
@@ -209,10 +223,33 @@ final class MeetingVotingCoordinator {
         session.presentation().clearDefendingSpeaker();
         observerRegistrationSnapshots.clear();
         currentVote = new VoteSession(meeting.currentNomination, createVotingOrder(nominee));
-        currentVote.setProgress(new VoteResolver().resolveProgress(session, currentVote));
+        lastCheckpoint = null;
+        currentVote.setEvaluation(new VoteResolver().evaluate(session, currentVote));
+        recordCheckpoint();
         meeting.state = MeetingState.VOTING;
         session.host().pauseWorldTime();
         beginCurrentVoterTurn(tick);
+    }
+
+    void recordCheckpoint() {
+        var progress = currentVote.progress();
+        var rows = currentVote.evaluation().votes().stream().map(vote ->
+            new net.methanium.veiled.game.history.BallotCheckpointRecord.Row(vote.voter(), vote.shown(),
+                vote.counted(), vote.baseCause(), vote.changes())).toList();
+        var checkpoint = new net.methanium.veiled.game.history.BallotCheckpointRecord(
+            currentVote.nomination().nominationId(), currentVote.order(), rows, progress.yesCount(),
+            progress.livingCount(), progress.requiredCount(), progress.qualified());
+        if (!checkpoint.equals(lastCheckpoint)) {
+            session.ledger().causalFact(session.factContext(), checkpoint);
+            lastCheckpoint = checkpoint;
+        }
+    }
+
+    void closeInterruptedBallot() {
+        if (currentVote == null) return;
+        session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.BallotCloseRecord(
+            currentVote.nomination().nominationId(), net.methanium.veiled.game.history.BallotCloseRecord.Status.INTERRUPTED_BY_MATCH_END, null));
+        currentVote = null;
     }
 
     void beginCurrentVoterTurn(long tick) {

@@ -15,6 +15,7 @@ public final class ClientFlightRecorder {
     public static final int BASELINE_WARMUP_INTERVALS = 8;
     private static final int BASELINE_SMOOTHING_DIVISOR = 16;
     private static final DiagnosticStage[] STAGES = DiagnosticStage.values();
+    private static final DiagnosticWorkload[] WORKLOADS = DiagnosticWorkload.values();
 
     public record Frame(long startedNanos, long durationNanos, DiagnosticWorkload workload) {
         public Frame(long startedNanos, long durationNanos) { this(startedNanos, durationNanos, DiagnosticWorkload.WORLD); }
@@ -30,7 +31,7 @@ public final class ClientFlightRecorder {
     }
 
     /** The baseline is the estimate before the reported interval was observed. */
-    public record Stall(long intervalNanos, long baselineNanos, Snapshot snapshot) {}
+    public record Stall(long intervalNanos, long baselineNanos) {}
 
     private final long[] frameStarts;
     private final long[] frameDurations;
@@ -41,8 +42,6 @@ public final class ClientFlightRecorder {
     private final long[] spanUnits;
     private final long slowFrameNanos;
     private final double relativeMultiplier;
-    private final long cooldownNanos;
-    private final int maxAutomaticReports;
 
     private int frameNext;
     private int frameCount;
@@ -53,20 +52,15 @@ public final class ClientFlightRecorder {
     private DiagnosticWorkload previousFrameWorkload;
     private int baselineSamples;
     private long baselineNanos;
-    private boolean hasPreviousReport;
-    private long previousReportNanos;
-    private int automaticReports;
 
     public ClientFlightRecorder(int frameCapacity, int spanCapacity, long slowFrameNanos,
-                               double relativeMultiplier, long cooldownNanos, int maxAutomaticReports) {
+                               double relativeMultiplier) {
         if (frameCapacity <= 0 || spanCapacity <= 0)
             throw new IllegalArgumentException("Timing capacities must be positive");
         if (slowFrameNanos <= 0)
             throw new IllegalArgumentException("The slow-frame threshold must be positive");
         if (!Double.isFinite(relativeMultiplier) || relativeMultiplier < 1.0)
             throw new IllegalArgumentException("The relative multiplier must be finite and at least one");
-        if (cooldownNanos < 0 || maxAutomaticReports < 0)
-            throw new IllegalArgumentException("Report limits must be nonnegative");
         frameStarts = new long[frameCapacity];
         frameDurations = new long[frameCapacity];
         frameWorkloads = new int[frameCapacity];
@@ -76,8 +70,6 @@ public final class ClientFlightRecorder {
         spanUnits = new long[spanCapacity];
         this.slowFrameNanos = slowFrameNanos;
         this.relativeMultiplier = relativeMultiplier;
-        this.cooldownNanos = cooldownNanos;
-        this.maxAutomaticReports = maxAutomaticReports;
     }
 
     /** Invalid samples are ignored. A negative start is a valid nanoTime origin. */
@@ -97,14 +89,13 @@ public final class ClientFlightRecorder {
      * focus; resuming first anchors the clock, then warms a fresh baseline.
      * An incident requires both the absolute and relative thresholds. Samples
      * that meet them never train the baseline, including rate-limited samples.
-     * Suppressed incidents are consumed here, never queued for later replay.
+     * Candidates are not rate limited here. The caller admits expensive snapshots separately.
      */
     public Optional<Stall> frame(long nowNanos, boolean eligible) {
         return frame(nowNanos, eligible, DiagnosticWorkload.WORLD);
     }
 
     public Optional<Stall> frame(long nowNanos, boolean eligible, DiagnosticWorkload workload) {
-        RawSnapshot retained;
         long interval;
         long incidentBaseline;
         synchronized (this) {
@@ -141,19 +132,9 @@ public final class ClientFlightRecorder {
                 learnBaseline(interval);
                 return Optional.empty();
             }
-            if (automaticReports >= maxAutomaticReports) return Optional.empty();
-            if (hasPreviousReport) {
-                long elapsed = nowNanos - previousReportNanos;
-                if (elapsed < 0 || elapsed < cooldownNanos) return Optional.empty();
-            }
             incidentBaseline = baselineNanos;
-            previousReportNanos = nowNanos;
-            hasPreviousReport = true;
-            automaticReports++;
-            retained = capture();
         }
-        // Only bounded primitive array copies occur while holding the monitor.
-        return Optional.of(new Stall(interval, incidentBaseline, retained.snapshot()));
+        return Optional.of(new Stall(interval, incidentBaseline));
     }
 
     public Snapshot snapshot() {
@@ -164,7 +145,7 @@ public final class ClientFlightRecorder {
         return retained.snapshot();
     }
 
-    /** Retains history and session report limits, but excludes the inactive gap. */
+    /** Retains history but excludes the inactive gap. */
     public synchronized void suspend() {
         resetContinuity();
     }
@@ -221,7 +202,7 @@ public final class ClientFlightRecorder {
         Snapshot snapshot() {
             var frames = new ArrayList<Frame>(frameStarts.length);
             for (int i = 0; i < frameStarts.length; i++)
-                frames.add(new Frame(frameStarts[i], frameDurations[i], DiagnosticWorkload.values()[frameWorkloads[i]]));
+                frames.add(new Frame(frameStarts[i], frameDurations[i], WORKLOADS[frameWorkloads[i]]));
             var spans = new ArrayList<Span>(spanStarts.length);
             for (int i = 0; i < spanStarts.length; i++)
                 spans.add(new Span(STAGES[spanStages[i]], spanStarts[i], spanDurations[i], spanUnits[i]));

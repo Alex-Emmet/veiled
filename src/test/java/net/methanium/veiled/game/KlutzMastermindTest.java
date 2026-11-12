@@ -69,7 +69,7 @@ class KlutzMastermindTest {
     }
 
     @Test
-    void klutzExecutionWaitsForPublicChoiceAndResolvesRegistrationExactlyOnce() {
+    void klutzExecutionKeepsPrivateChoiceAndResolvesRegistrationExactlyOnce() {
         for (boolean evil : List.of(true, false)) {
             var session = session("klutz", "monk", "chef", "imp", "poisoner");
             var counter = new AtomicInteger();
@@ -84,14 +84,14 @@ class KlutzMastermindTest {
                 })), List.of(), original.scores(), RoleSetupHooks.NONE, List.of(), List.of()));
             var owner = session.players().getFirst();
             session.executePlayer(owner.id());
-            assertFalse(session.resolution().stable());
-            assertTrue(session.execution().hasPending());
+            assertTrue(session.resolution().stable());
+            assertFalse(session.execution().hasPending());
             assertNull(session.outcome());
-            var prompt = session.prompts().pending().iterator().next();
-            assertEquals(PromptVisibility.PUBLIC, prompt.visibility());
+            var prompt = session.choices().pending().getFirst().input();
+            assertEquals(PromptVisibility.PRIVATE, prompt.visibility());
             var ability = ability(owner, "klutz_choice");
             assertFalse(AbilityTargetValidator.valid(session, owner, ability, prompt.targetSpec(), target(session, 0)));
-            session.prompts().answer(owner.id(), prompt.promptId(), target(session, 1));
+            session.answerPrompt(owner.id(), prompt.promptId(), target(session, 1));
             assertTrue(session.resolution().stable());
             assertFalse(session.execution().hasPending());
             assertEquals(1, counter.get());
@@ -125,10 +125,11 @@ class KlutzMastermindTest {
         var imp = session.players().get(1);
         imp.abilities().add(session.newAbilityInstance(imp, session.content().ability("klutz_choice")));
         session.executePlayer(imp.id());
-        assertTrue(session.prompts().hasPending());
+        assertFalse(session.prompts().hasPending());
+        assertEquals(1, session.choices().pending().size());
         assertTrue(session.players().getFirst().role().memory().get(CoreMemoryKeys.MASTERMIND_ACTIVATION_ROUND).isEmpty());
-        var prompt = session.prompts().pending().iterator().next();
-        session.prompts().answer(imp.id(), prompt.promptId(), target(session, 2));
+        var prompt = session.choices().pending().getFirst().input();
+        session.answerPrompt(imp.id(), prompt.promptId(), target(session, 2));
         assertTrue(session.resolution().stable());
         assertTrue(session.players().getFirst().role().memory().get(CoreMemoryKeys.MASTERMIND_ACTIVATION_ROUND).isPresent());
     }

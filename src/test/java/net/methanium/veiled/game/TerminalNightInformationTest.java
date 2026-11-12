@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class TerminalNightInformationTest {
     @Test
     void terminalNightDeliversEligibleFortuneTellerReading() {
-        var session = ExpandedRoleTestSupport.session("fortune_teller", "imp", "chef");
+        var session = ExpandedRoleTestSupport.session("fortune_teller", "imp", "chef", "monk");
         var teller = session.players().get(0);
         var demon = session.players().get(1);
         session.beginLaterNightForTesting(0);
@@ -22,13 +22,22 @@ class TerminalNightInformationTest {
             new AbilityTarget.PlayerTarget(session.players().get(2).id()));
         session.actions().forceResolveNightDecisions();
         session.nightResponses().forceConfirmAll("test_terminal_night");
-        session.actions().lockAllAndSnapshot();
 
         for (int tick = 1; tick <= 20 && session.outcome() == null; tick++) session.tick(tick);
 
         assertNotNull(session.outcome());
         assertEquals(1, teller.knowledge().entries().size());
         assertEquals("fortune_teller_info", teller.knowledge().entries().getFirst().source());
+        var decision = session.ledger().abilityDecisions().stream()
+            .filter(value -> value.abilityInstanceId().equals(reading.instanceId())).findFirst().orElseThrow();
+        var delivery = session.ledger().timeline().stream().map(fact -> fact.value())
+            .filter(net.methanium.veiled.game.history.ObservationDeliveryRecord.class::isInstance)
+            .map(net.methanium.veiled.game.history.ObservationDeliveryRecord.class::cast)
+            .filter(value -> value.observation().observer().equals(teller.id())).findFirst().orElseThrow();
+        assertEquals(decision.executionId(), delivery.executionId());
+        assertTrue(delivery.terminal());
+        assertTrue(delivery.generationFactId() > 0);
+        assertEquals(teller.knowledge().entries().getFirst().value(), delivery.observation().deliveredValue());
     }
 
     private static net.methanium.veiled.game.ability.AbilityInstance ability(

@@ -31,7 +31,7 @@ public final class TargetSpecValidator {
             }
             case PLAYER_ROLE_GUESS -> target instanceof AbilityTarget.PlayerRoleGuessTarget guess
                 && playerAllowed(context, spec, guess.player())
-                && roleAllowed(context, guess.roleId());
+                && roleAllowed(context, spec, guess.roleId());
             case GUESS_LIST -> {
                 if (!(target instanceof AbilityTarget.GuessListTarget list)
                         || list.guesses().size() < spec.minimumPlayers()
@@ -41,10 +41,10 @@ public final class TargetSpecValidator {
                 Set<UUID> players = new HashSet<>();
                 yield list.guesses().stream().allMatch(guess -> players.add(guess.player())
                     && playerAllowed(context, spec, guess.player())
-                    && roleAllowed(context, guess.roleId()));
+                    && roleAllowed(context, spec, guess.roleId()));
             }
             case TEXT -> target instanceof AbilityTarget.TextTarget text && text.text() != null;
-            case ROLE -> target instanceof AbilityTarget.RoleTarget role && roleAllowed(context, role.roleId());
+            case ROLE -> target instanceof AbilityTarget.RoleTarget role && roleAllowed(context, spec, role.roleId());
             case PLAYER_DIRECTION -> target instanceof AbilityTarget.PlayerDirectionTarget choice
                 && choice.direction() != null && playerAllowed(context, spec, choice.playerId());
         };
@@ -58,7 +58,8 @@ public final class TargetSpecValidator {
             && (spec.allowSelf() || !context.actor().id().equals(playerId));
     }
 
-    private static boolean roleAllowed(TargetValidationContext context, String roleId) {
-        return roleId != null && context.session().possibleRoleIds().contains(roleId);
+    private static boolean roleAllowed(TargetValidationContext context, TargetSpec spec, String roleId) {
+        return roleId != null && context.session().possibleRoleIds().contains(roleId)
+            && (spec.allowedRoleIds() == null || spec.allowedRoleIds().contains(roleId));
     }
 }

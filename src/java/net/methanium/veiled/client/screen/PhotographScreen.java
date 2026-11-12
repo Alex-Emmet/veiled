@@ -1,11 +1,8 @@
 package net.methanium.veiled.client.screen;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import javax.imageio.ImageIO;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.photography.PhotoDecoder;
 import net.methanium.veiled.network.payload.photography.PhotographViewPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -17,6 +14,7 @@ import net.minecraft.network.chat.Component;
 
 public final class PhotographScreen extends Screen {
     private final net.minecraft.resources.Identifier textureId;
+    private final GuiTextureLease textureLease;
     private final int imageWidth;
     private final int imageHeight;
     private final Component metadata;
@@ -26,38 +24,27 @@ public final class PhotographScreen extends Screen {
     private double panY;
     private boolean panning;
 
-    public PhotographScreen(PhotographViewPayload payload) throws IOException {
+    public PhotographScreen(PhotographViewPayload payload, PhotoDecoder.Pixels pixels) {
         super(Component.translatable("screen.veiled.photograph.title"));
         metadata = Component.translatable("screen.veiled.photograph.metadata", payload.dimension(),
             String.format(java.util.Locale.ROOT, "%.1f, %.1f, %.1f", payload.x(), payload.y(), payload.z()),
             String.format(java.util.Locale.ROOT, "%.1f° / %.1f°", payload.yaw(), payload.pitch()), payload.phase());
-        NativeImage image = decodeJpeg(payload.jpeg());
+        NativeImage image = new NativeImage(pixels.width(), pixels.height(), false);
+        DynamicTexture texture = null;
         try {
-            if (image.getWidth() != 640 || image.getHeight() != 360) {
-                throw new IOException("Unexpected photograph dimensions");
-            }
+            for (int y = 0; y < pixels.height(); y++)
+                for (int x = 0; x < pixels.width(); x++) image.setPixel(x, y, pixels.pixel(x, y));
             imageWidth = image.getWidth();
             imageHeight = image.getHeight();
-            textureId = Veiled.id("photograph/" + payload.photoId());
-            minecraft.getTextureManager().register(textureId, new DynamicTexture(() -> "veiled photograph", image));
-        } catch (IOException | RuntimeException failure) {
-            image.close();
+            textureId = Veiled.id("photograph/" + java.util.UUID.randomUUID());
+            texture = new DynamicTexture(() -> "veiled photograph", image);
+            var manager = minecraft.getTextureManager();
+            manager.register(textureId, texture);
+            textureLease = new GuiTextureLease(() -> manager.release(textureId));
+        } catch (RuntimeException | Error failure) {
+            if (texture == null) image.close(); else texture.close();
             throw failure;
         }
-    }
-
-    private static NativeImage decodeJpeg(byte[] jpeg) throws IOException {
-        BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(jpeg));
-        if (decoded == null) throw new IOException("Photograph JPEG could not be decoded");
-        if (decoded.getWidth() != 640 || decoded.getHeight() != 360) {
-            throw new IOException("Unexpected photograph dimensions");
-        }
-        NativeImage image = new NativeImage(decoded.getWidth(), decoded.getHeight(), false);
-        for (int y = 0; y < decoded.getHeight(); y++) {
-            for (int x = 0; x < decoded.getWidth(); x++) image.setPixel(x, y, decoded.getRGB(x, y));
-        }
-        decoded.flush();
-        return image;
     }
 
     @Override protected void init() {
@@ -75,6 +62,7 @@ public final class PhotographScreen extends Screen {
         int drawHeight = (int) (this.imageHeight * scale);
         int x = (int) (width / 2.0 - drawWidth / 2.0 + panX);
         int y = (int) (height / 2.0 - drawHeight / 2.0 + panY);
+        textureLease.retainFor(graphics.guiRenderState);
         graphics.blit(RenderPipelines.GUI_TEXTURED, textureId, x, y, 0, 0,
             drawWidth, drawHeight, this.imageWidth, this.imageHeight, this.imageWidth, this.imageHeight, 0xFFFFFFFF);
         graphics.text(font, title, width / 2 - font.width(title) / 2, 18, 0xFFF2E8D2, false);
@@ -123,6 +111,6 @@ public final class PhotographScreen extends Screen {
     private void releaseTexture() {
         if (released) return;
         released = true;
-        minecraft.getTextureManager().release(textureId);
+        textureLease.release();
     }
 }

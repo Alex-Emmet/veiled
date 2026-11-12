@@ -121,10 +121,14 @@ public final class CoreNextRoleAbilities {
             context -> context.actor().role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).isPresent()
                 && context.session().round() > 0,
             (context, intent, effects) -> {
-                var route = context.player(intent.actorId()).role().memory().get(CoreMemoryKeys.SCYTHE_ROUTE).orElseThrow();
+                var route = context.roleMemory(intent.actorId()).get(CoreMemoryKeys.SCYTHE_ROUTE).orElseThrow();
                 var cursor = context.session().player(route.cursor());
                 var target = route.direction() == net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE
                     ? context.session().seats().nextAlive(cursor) : context.session().seats().previousAlive(cursor);
+                if (target.id().equals(intent.actorId())) {
+                    target = route.direction() == net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE
+                        ? context.session().seats().nextAlive(target) : context.session().seats().previousAlive(target);
+                }
                 if (target.id().equals(intent.actorId())) return true;
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.SCYTHE_ROUTE,
                     new ScytheRoute(target.id(), route.direction())));
@@ -185,9 +189,7 @@ public final class CoreNextRoleAbilities {
         AbilityBuilders.eventTrigger("provocateur_registration_report", AbilityTrigger.ON_MORNING,
             (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.MorningStarted morning
                 && owner.alive() && !qualifyingProvocateurNominations(session, owner.id(), morning.round() - 1).isEmpty(),
-            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
             net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 int reportRound = context.session().round() - 1;
                 for (var report : provocateurYesVoters(
@@ -207,9 +209,7 @@ public final class CoreNextRoleAbilities {
                 && owner.alive() && session.matchParameters().roleRules().get(
                     net.methanium.veiled.config.role.CoreRoleRuleSettings.PROVOCATEUR_COPIES_NIGHT_INFORMATION)
                 && !qualifyingProvocateurNominations(session, owner.id(), morning.round() - 1).isEmpty(),
-            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE,
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
             net.methanium.veiled.game.ability.DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
                 int reportRound = context.session().round() - 1;
                 for (var report : provocateurYesVoters(
@@ -240,7 +240,7 @@ public final class CoreNextRoleAbilities {
             context -> context.actor().role().memory().get(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND)
                 .filter(triggerRound -> context.session().round() == triggerRound).isPresent(),
             1, UseResetPolicy.NEVER,
-            ResolutionStep.CONTROL, (context, intent, effects) -> {
+            ActionPolicy.deferred(ResolutionStep.CONTROL), DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
                 UUID chosen = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 boolean qualified = context.session().player(chosen).effectiveTeam() == Team.GOOD;
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TARGET_QUALIFIED,
@@ -256,9 +256,8 @@ public final class CoreNextRoleAbilities {
                 && !executed.player().equals(owner.id()) && executed.executedRole().team()
                     == net.methanium.veiled.game.role.Team.BAD
                 && owner.role().memory().get(CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND).isEmpty(),
-            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, 1, UseResetPolicy.NEVER,
+            DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(), CoreMemoryKeys.TURNCOAT_TRIGGER_ROUND,
                     context.session().round()));
                 return true;
@@ -273,7 +272,7 @@ public final class CoreNextRoleAbilities {
                     && executed.execution().tick() > selectedAt
                     && !session.ledger().diedAfter(owner.id(), selectedAt);
             }, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, 1,
-            UseResetPolicy.NEVER, net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT,
+            UseResetPolicy.NEVER, net.methanium.veiled.game.ability.DysfunctionPolicy.UNAFFECTED,
             (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
                     CoreMemoryKeys.TURNCOAT_EXECUTION_QUALIFIED, true));
@@ -288,7 +287,7 @@ public final class CoreNextRoleAbilities {
                 && executed.execution().round() >= session.matchParameters().roleRules().get(
                     net.methanium.veiled.config.role.CoreRoleRuleSettings.MARTYR_START_DAY),
             net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD, 1, UseResetPolicy.NEVER,
-            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
                     CoreMemoryKeys.MARTYR_EXECUTION_QUALIFIED, true));
                 return true;
@@ -303,7 +302,7 @@ public final class CoreNextRoleAbilities {
                 return session.ledger().nomination(executed.execution().nominationId())
                     .map(nomination -> nomination.nominator().equals(owner.id())).orElse(false);
             }, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER,
-            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+            net.methanium.veiled.game.ability.DysfunctionPolicy.UNAFFECTED, (context, intent, effects) -> {
                 var executed = (net.methanium.veiled.game.event.GameEvent.PlayerExecuted) context.event();
                 var owner = context.session().player(intent.actorId());
                 var progress = owner.role().memory().getOrDefault(CoreMemoryKeys.DEMAGOGUE_PROGRESS,
@@ -320,9 +319,8 @@ public final class CoreNextRoleAbilities {
             (session, owner, ability, event) -> event instanceof net.methanium.veiled.game.event.GameEvent.PlayerNominated nomination
                 && nomination.nominator().equals(owner.id())
                 && session.memory().get(CoreMemoryKeys.PROSECUTOR_TARGET).filter(nomination.nominee()::equals).isPresent(),
-            TargetRules.NONE, TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+            net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY, -1, UseResetPolicy.NEVER,
+            DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 var nomination = (net.methanium.veiled.game.event.GameEvent.PlayerNominated) context.event();
                 effects.executionWin(new net.methanium.veiled.game.action.ExecutionWinCommitment(
                     nomination.nominee(), nomination.nominationId(), Integer.MAX_VALUE,
@@ -391,10 +389,8 @@ public final class CoreNextRoleAbilities {
 
     private static void registerPlagueSpread() {
         AbilityBuilders.eventTrigger("plaguebearer_spread", AbilityTrigger.ON_EVENING,
-            net.methanium.veiled.game.ability.EventRules.ANY, net.methanium.veiled.game.ability.TargetRules.NONE,
-            TargetSpec.none(), net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
-            net.methanium.veiled.game.ability.TriggerInteraction.AUTOMATIC,
-            net.methanium.veiled.game.ability.PromptVisibility.PRIVATE, (context, intent, effects) -> {
+            net.methanium.veiled.game.ability.EventRules.ANY, net.methanium.veiled.game.ability.OwnerLifePolicy.ALIVE_ONLY,
+            -1, UseResetPolicy.NEVER, DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
                 var owner = context.session().player(intent.actorId());
                 // Snapshot: a player infected during this evening does not become a new spread source.
                 var spreaders = context.session().players().stream()

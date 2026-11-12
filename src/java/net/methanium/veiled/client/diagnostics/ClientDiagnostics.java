@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -15,6 +16,7 @@ import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientMapEditorState;
 import net.methanium.veiled.debug.client.*;
 import net.minecraft.client.Minecraft;
+import net.methanium.veiled.telemetry.TelemetryHub;
 
 /**
  * Client adapter only. No domain state objects, player identifiers, content, or
@@ -25,37 +27,39 @@ public final class ClientDiagnostics {
     private static final int FRAME_CAPACITY = 2048;
     private static final int SPAN_CAPACITY = 2048;
     private static final long SLOW_FRAME_NANOS = 50_000_000L;
-    private static final long REPORT_COOLDOWN_NANOS = 60_000_000_000L;
-    private static final int MAX_STALL_REPORTS = 12;
-    private static final int MAX_ERROR_REPORTS = 24;
     private static final int RETAINED_REPORTS = 16;
     private static final int MAX_PENDING_WORK = 4;
     private static volatile ClientDiagnostics instance;
 
-    private static final class Authorization {
-        private volatile boolean revoked;
-        void revoke() { revoked = true; }
-        boolean allowed() { return !revoked; }
-    }
-
-    /** The mode and its revocable permission travel together from observation to send. */
-    private record Observation(Authorization token, ClientDiagnosticsSettings settings,
-                               ClientFlightRecorder recorder, UiHistory history) {
-        Observation(Authorization token, ClientDiagnosticsSettings settings, ClientFlightRecorder recorder) {
-            this(token, settings, recorder, new UiHistory());
+    private record Observation(ClientFlightRecorder recorder, UiHistory history) {
+        Observation(ClientFlightRecorder recorder) {
+            this(recorder, new UiHistory());
         }
     }
 
-    private final Path settingsPath;
     private final Path reportDirectory;
     private final DiagnosticReportStore store;
     private final UUID session = UUID.randomUUID();
     private final AtomicLong dropped = new AtomicLong();
     private final DiagnosticWorkQueue worker = new DiagnosticWorkQueue(MAX_PENDING_WORK, dropped::incrementAndGet);
-    private final Object settingsLock = new Object();
+    private final Object lifecycleLock = new Object();
     private final LocalDiagnosticProfile profile = new LocalDiagnosticProfile();
-    private final long[] lastError = new long[DiagnosticFailurePoint.values().length];
-    private final boolean[] seenError = new boolean[DiagnosticFailurePoint.values().length];
+    private final IncidentAdmission admission = new IncidentAdmission();
+    private final StageWindowAccumulator stageWindows = new StageWindowAccumulator();
+    private final ClientWatchdog watchdog = new ClientWatchdog();
+    private static final DiagnosticWorkload[] WORKLOADS = DiagnosticWorkload.values();
+    private final FrameWindowAccumulator[] frameWindows = Arrays.stream(WORKLOADS)
+        .map(ignored -> new FrameWindowAccumulator(new long[] {
+            8_333_334L, 16_666_667L, 25_000_000L, 33_333_334L, 50_000_000L, 100_000_000L, 250_000_000L, 1_000_000_000L
+        })).toArray(FrameWindowAccumulator[]::new);
+    private final SustainedFrameDetector[] sustainedFrames = Arrays.stream(WORKLOADS)
+        .map(ignored -> new SustainedFrameDetector(120, 2_000_000_000L, 0.25, 0.10, 2))
+        .toArray(SustainedFrameDetector[]::new);
+    private long lastFrameBoundary, frameWindowStarted, frameWindowUnixMillis, frameWindowSequence;
+    private boolean hasFrameBoundary;
+    private FrameWindowAccumulator.Coverage previousCoverage;
+    private Object previousScreenObject;
+    private long previousBudgetNanos;
     private final Properties build = new Properties();
     private final String release;
     private volatile Observation observation;
@@ -69,49 +73,44 @@ public final class ClientDiagnostics {
     private DiagnosticWorkload previousWorkload = DiagnosticWorkload.INELIGIBLE;
     private long previousSceneRevision, previousConnectionGeneration;
     private Observation previousObservation;
-    private final long[] lastSignal = new long[DiagnosticSignal.values().length];
-    private final boolean[] seenSignal = new boolean[DiagnosticSignal.values().length];
-    private int anomalyReports;
     private boolean previousSprinting, previousMoving;
     private String previousPhase = "NO_MATCH", previousScreen = "menu";
     private long tickStarted, lastEnvironmentRefresh;
-    private int errorReports;
+    private long configurationRevision;
     private boolean crashReported;
-    // Worker-owned. The token is revoked before this client is closed.
-    private SentryDiagnosticTransport transport;
-    private Authorization transportAuthorization;
+    private CompletableFuture<String> drain;
 
     private ClientDiagnostics() {
         var loader = FabricLoader.getInstance();
-        settingsPath = loader.getConfigDir().resolve("veiled/client-diagnostics.properties");
         reportDirectory = loader.getGameDir().resolve("debug/veiled/client-diagnostics");
         store = new DiagnosticReportStore(reportDirectory, RETAINED_REPORTS);
-        ClientDiagnosticsSettings loaded;
-        try {
-            loaded = ClientDiagnosticsSettings.load(settingsPath);
-        } catch (java.io.IOException | RuntimeException invalid) {
-            // Invalid configuration never enables remote reporting.
-            loaded = new ClientDiagnosticsSettings(ClientDiagnosticsSettings.Mode.LOCAL, "");
-            System.getLogger(ClientDiagnostics.class.getName()).log(System.Logger.Level.WARNING,
-                "Client diagnostics configuration could not be loaded; using local mode.");
-        }
-        observation = new Observation(new Authorization(), loaded, newRecorder());
+        // Preserve the legacy settings file, but never use it as collection policy or destination.
+        observation = new Observation(newRecorder());
         try (var input = ClientDiagnostics.class.getResourceAsStream("/veiled-diagnostics-build.properties")) {
             if (input != null) build.load(input);
         } catch (java.io.IOException ignored) {
             // Missing build identity is reported as development, never guessed.
         }
-        String version = build.getProperty("version", loader.getModContainer("veiled")
-            .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("development"));
         String buildId = build.getProperty("build", "development");
-        release = "veiled@" + version + "+" + buildId;
+        release = TelemetryHub.policy().release();
         environment = Map.of("release", release, "build", buildId);
         lastEnvironmentRefresh = System.nanoTime();
+        frameWindowStarted = lastEnvironmentRefresh;
+        frameWindowUnixMillis = System.currentTimeMillis();
     }
 
     public static void initialize() {
         if (instance != null) return;
         instance = new ClientDiagnostics();
+        TelemetryHub.evidenceDrain(ClientDiagnostics::stopEvidenceQueue);
+        TelemetryHub.clientHealth(() -> {
+            var current = instance;
+            return net.methanium.veiled.telemetry.TelemetryIncident.info("client.collection.health", Map.of(),
+                new net.methanium.veiled.telemetry.TelemetryNumbers(Map.of(
+                    "frames_observed", current.framesObserved, "eligible_frames_observed", current.eligibleFramesObserved,
+                    "failed_or_dropped_work", current.dropped.get(), "incident_occurrences", current.admission.occurrences(),
+                    "suppressed_captures", current.admission.suppressed()), Map.of()));
+        });
         ClientDiagnosticsCommands.register();
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
             var current = instance;
@@ -151,35 +150,75 @@ public final class ClientDiagnostics {
     public static final class WorkToken {
         private final Observation observation;
         private final long startedNanos;
+        private final long startedUnixMillis;
+        private final AtomicBoolean finished = new AtomicBoolean();
+        private final AtomicBoolean errorRecorded = new AtomicBoolean();
+        private final UUID operationId;
+        private final UUID parentOperationId;
         private final net.methanium.veiled.client.ClientRoomSession.Token connection;
-        private WorkToken(Observation observation) {
-            this(observation,net.methanium.veiled.client.ClientRoomSession.token());
-        }
-        private WorkToken(Observation observation,net.methanium.veiled.client.ClientRoomSession.Token connection) {
+        private final Map<String, String> context;
+        private WorkToken(Observation observation, net.methanium.veiled.client.ClientRoomSession.Token connection,
+                          Map<String, String> context, UUID operationId, UUID parentOperationId) {
             this.observation = observation;
             startedNanos = System.nanoTime();
+            startedUnixMillis = System.currentTimeMillis();
             this.connection = connection;
+            this.context = Map.copyOf(context);
+            this.operationId = operationId;
+            this.parentOperationId = parentOperationId;
+        }
+
+        private Map<String, String> context() {
+            var values = new HashMap<>(context);
+            values.put("operation_id", operationId.toString());
+            if (parentOperationId != null) values.put("parent_operation_id", parentOperationId.toString());
+            values.put("connection_generation", Long.toString(connection.generation()));
+            values.put("work_origin", connection.equals(net.methanium.veiled.client.ClientRoomSession.token())
+                ? "current" : "stale_connection");
+            return Map.copyOf(values);
         }
     }
 
     public static WorkToken beginWork() {
+        return beginOperation(UUID.randomUUID());
+    }
+    public static WorkToken beginOperation(UUID operationId) {
         var current = instance;
         if (current == null) return null;
         var observed = current.observation;
-        return current.collecting(observed) ? new WorkToken(observed) : null;
+        try {
+            return current.collecting() ? new WorkToken(observed,
+                net.methanium.veiled.client.ClientRoomSession.token(), current.currentContext(), Objects.requireNonNull(operationId), null) : null;
+        } catch (RuntimeException | LinkageError ignored) {
+            current.dropped.incrementAndGet();
+            return null;
+        }
     }
     public static WorkToken beginWork(WorkToken permission) {
         var current=instance;
-        if(current==null || permission==null || !current.collecting(permission.observation)
-            || !permission.connection.equals(net.methanium.veiled.client.ClientRoomSession.token()))return null;
-        return new WorkToken(permission.observation,permission.connection);
+        if(current==null || permission==null || !current.collecting())return null;
+        return new WorkToken(permission.observation,permission.connection,permission.context,UUID.randomUUID(),permission.operationId);
     }
 
-    public static void finishWork(DiagnosticStage stage, WorkToken work, long units) {
+    public static void completeWork(DiagnosticStage stage, WorkToken work, long units, WorkOutcome outcome,
+            DiagnosticFailurePoint point, Throwable failure) {
+        if (units < 0 || outcome == null || outcome.recordsFailure() && point == null)
+            throw new IllegalArgumentException("Invalid work completion");
         var current = instance;
-        if (current == null || work == null || !current.collecting(work.observation)
-                || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())) return;
-        try { work.observation.recorder().span(stage, work.startedNanos, System.nanoTime() - work.startedNanos, units); }
+        if (current == null || work == null || stage == null || !work.finished.compareAndSet(false, true)) return;
+        try {
+            if (failure != null && outcome.recordsFailure()) error(point, WorkOutcome.unwrap(failure), work);
+            long duration = System.nanoTime() - work.startedNanos;
+            work.observation.recorder().span(stage, work.startedNanos, duration, units);
+            current.stageWindows.record(stage, duration, units);
+            var values = new HashMap<>(work.context());
+            values.put("stage", stage.name());
+            values.put("outcome", outcome.wireValue());
+            var numbers = new net.methanium.veiled.telemetry.TelemetryNumbers(Map.of(
+                "duration_nanos", duration, "started_unix_ms", work.startedUnixMillis, "units", units), Map.of());
+            if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("client.operation", values, numbers)))
+                current.dropped.incrementAndGet();
+        }
         catch (RuntimeException | LinkageError ignored) { current.dropped.incrementAndGet(); }
     }
 
@@ -187,30 +226,19 @@ public final class ClientDiagnostics {
         var current = instance;
         if (current == null) return;
         var observed = current.observation;
-        if (current.collecting(observed)) observed.history().add(mark);
+        if (current.collecting()) observed.history().add(mark);
     }
 
     public static void signal(DiagnosticSignal signal) { signal(signal, beginWork()); }
 
     public static void signal(DiagnosticSignal signal, WorkToken work) {
         var current = instance;
-        if (current == null || work == null || signal == null || !current.collecting(work.observation)
-                || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())) return;
+        if (current == null || work == null || signal == null || !current.collecting()) return;
         long now = System.nanoTime();
-        int index = signal.ordinal();
-        synchronized (current) {
-            // Process-wide budget survives mode changes and repeated screen repairs.
-            if (current.anomalyReports >= 12 || current.seenSignal[index]
-                    && now - current.lastSignal[index] < REPORT_COOLDOWN_NANOS) {
-                current.dropped.incrementAndGet(); return;
-            }
-            current.seenSignal[index] = true;
-            current.lastSignal[index] = now;
-            current.anomalyReports++;
-        }
         try {
+            if (!current.admission.acquire(0x100000000L + signal.ordinal(), now)) return;
             current.enqueue(new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(), now,
-                DiagnosticReport.Kind.ANOMALY, null, null, 0, 0, current.currentContext(),
+                DiagnosticReport.Kind.ANOMALY, null, null, 0, 0, work.context(),
                 work.observation.recorder().snapshot(), signal, work.observation.history().snapshot()), false, work.observation);
         } catch (RuntimeException | LinkageError ignored) { current.dropped.incrementAndGet(); }
     }
@@ -219,9 +247,11 @@ public final class ClientDiagnostics {
         var current = instance;
         if (current == null) return;
         Observation observed = current.observation;
-        if (!current.collecting(observed)) return;
+        if (!current.collecting()) return;
         try {
-            observed.recorder().span(stage, startedNanos, System.nanoTime() - startedNanos, actualWorkUnits);
+            long duration = System.nanoTime() - startedNanos;
+            observed.recorder().span(stage, startedNanos, duration, actualWorkUnits);
+            current.stageWindows.record(stage, duration, actualWorkUnits);
         } catch (RuntimeException | LinkageError ignored) { current.dropped.incrementAndGet(); }
     }
 
@@ -230,18 +260,34 @@ public final class ClientDiagnostics {
         var current = instance;
         if (current == null) return;
         Observation observed = current.observation;
-        if (!current.collecting(observed)) return;
+        if (!current.collecting()) return;
         long now = System.nanoTime();
-        boolean eligible = client.level != null && client.player != null
-            && client.getWindow().isFocused() && !client.getWindow().isIconified()
-            && client.gui.overlay() == null
-            && (RoomDiagnosticScene.stable(client) || !client.isPaused() && client.gui.screen() == null);
+        if (!current.hasFrameBoundary) TelemetryHub.registerThread(Thread.currentThread(), "render");
+        var coverage = ClientFrameClassifier.scene(client.getWindow().isIconified(), client.getWindow().isFocused(),
+            client.gui.overlay() != null || client.level == null && client.gui.screen() == null,
+            client.isPaused(), client.gui.screen() != null);
+        int cap = client.options.framerateLimit().get();
+        long budgetNanos = ClientFrameClassifier.targetPeriodNanos(
+            cap >= net.minecraft.client.Options.UNLIMITED_FRAMERATE_CUTOFF ? 0 : cap, client.options.enableVsync().get());
+        boolean eligible = coverage == FrameWindowAccumulator.Coverage.ACTIVE_WORLD || coverage == FrameWindowAccumulator.Coverage.ACTIVE_UI;
+        current.watchdog.heartbeat(now, eligible);
         var workload = RoomDiagnosticScene.classify(client.gui.screen());
         long revision = RoomDiagnosticScene.revision();
         long connectionGeneration = net.methanium.veiled.client.ClientRoomSession.token().generation();
         boolean sameWindow = current.previousLevel == client.level && current.previousObservation == observed
             && current.previousWorkload == workload && current.previousSceneRevision == revision
-            && current.previousConnectionGeneration == connectionGeneration;
+            && current.previousConnectionGeneration == connectionGeneration
+            && current.previousCoverage == coverage && current.previousScreenObject == client.gui.screen()
+            && current.previousBudgetNanos == budgetNanos;
+        if (current.hasFrameBoundary) {
+            current.frameWindows[current.previousWorkload.ordinal()].add(now - current.lastFrameBoundary,
+                ClientFrameClassifier.interval(current.previousCoverage, coverage, sameWindow), current.previousBudgetNanos, 1_000_000L);
+            if (current.previousBudgetNanos != budgetNanos) current.flushFrameWindows(now);
+        }
+        current.lastFrameBoundary = now;
+        current.hasFrameBoundary = true;
+        if (now - current.frameWindowStarted >= TimeUnit.MILLISECONDS.toNanos(TelemetryHub.policy().limits().intervalMillis()))
+            current.flushFrameWindows(now);
         if (!sameWindow) {
             observed.recorder().suspend();
             current.previousEligible = false;
@@ -250,13 +296,13 @@ public final class ClientDiagnostics {
         current.framesObserved++;
         if (eligible && current.previousEligible) current.eligibleFramesObserved++;
         var stall = observed.recorder().frame(now, eligible && current.previousEligible && sameWindow, workload);
-        if (stall.isPresent()) {
+        if (stall.isPresent() && current.admission.acquire(0x200000000L + workload.ordinal(), now)) {
             var incident = stall.get();
             var context = current.context(current.previousPhase, current.previousScreen,
                 current.previousSprinting, current.previousMoving, true);
             current.enqueue(new DiagnosticReport(UUID.randomUUID(), current.session,
                 System.currentTimeMillis(), now, DiagnosticReport.Kind.FRAME_STALL, null, null,
-                incident.intervalNanos(), incident.baselineNanos(), context, incident.snapshot(), null, observed.history().snapshot()), false, observed);
+                incident.intervalNanos(), incident.baselineNanos(), context, observed.recorder().snapshot(), null, observed.history().snapshot()), false, observed);
         }
         current.focused = client.getWindow().isFocused();
         current.sprinting = client.player != null && client.player.isSprinting();
@@ -274,6 +320,86 @@ public final class ClientDiagnostics {
         current.previousSceneRevision = revision;
         current.previousConnectionGeneration = connectionGeneration;
         current.previousObservation = observed;
+        current.previousCoverage = coverage;
+        current.previousScreenObject = client.gui.screen();
+        current.previousBudgetNanos = budgetNanos;
+    }
+
+    private void flushFrameWindows(long now) {
+        long started = frameWindowStarted;
+        long unixMillis = frameWindowUnixMillis;
+        long sequence = ++frameWindowSequence;
+        frameWindowStarted = now;
+        frameWindowUnixMillis = System.currentTimeMillis();
+        var stages = stageWindows.drain();
+        var batch = new ArrayList<net.methanium.veiled.telemetry.TelemetryIncident>();
+        for (var stage : stages) {
+            var numbers = new HashMap<String, Long>(Map.of("count", stage.count(), "sum_nanos", stage.sumNanos(),
+                "maximum_nanos", stage.maximumNanos(), "units", stage.units(), "sequence", sequence,
+                "window_duration_nanos", now - started, "configuration_revision", configurationRevision));
+            for (int i = 0; i < stage.histogram().size(); i++) numbers.put("duration_bucket_" + i, stage.histogram().get(i));
+            batch.add(net.methanium.veiled.telemetry.TelemetryIncident.info("client.stage.window",
+                Map.of("stage", stage.stage().name(), "histogram_schema", "log2_ns_v1"),
+                new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())));
+        }
+        for (var workload : WORKLOADS) {
+            var window = frameWindows[workload.ordinal()].drain();
+            if (Arrays.stream(window.countByCoverage()).sum() == 0 && window.invalidIntervals() == 0) continue;
+            var sustained = sustainedFrames[workload.ordinal()].update(window);
+            if (sustained == SustainedFrameDetector.State.DEGRADED && admission.acquire(0x300000000L + workload.ordinal(), now)) {
+                var observed = observation;
+                enqueue(new DiagnosticReport(UUID.randomUUID(), session, System.currentTimeMillis(), now,
+                    DiagnosticReport.Kind.FRAME_STALL, null, null, window.maximumActiveNanos(), previousBudgetNanos,
+                    Map.of("workload", workload.name(), "release", release), observed.recorder().snapshot(), null,
+                    observed.history().snapshot()), false, observed);
+            }
+            {
+                var values = new HashMap<String, String>();
+                values.put("component", "client");
+                values.put("workload", workload.name());
+                values.put("policy_version", "1");
+                values.put("sustained_state", sustained.name());
+                values.put("sequence", Long.toString(sequence));
+                values.put("window_start_unix_ms", Long.toString(unixMillis));
+                values.put("window_duration_nanos", Long.toString(now - started));
+                values.put("coverage_names", Arrays.toString(FrameWindowAccumulator.Coverage.values()));
+                values.put("coverage_counts", Arrays.toString(window.countByCoverage()));
+                values.put("coverage_nanos", Arrays.toString(window.nanosByCoverage()));
+                values.put("duration_upper_bounds_nanos", Arrays.toString(window.durationUpperBoundsNanos()));
+                values.put("active_duration_buckets", Arrays.toString(window.activeDurationBuckets()));
+                values.put("active_frames", Long.toString(window.activeFrames()));
+                values.put("active_nanos", Long.toString(window.activeNanos()));
+                values.put("window_max_nanos", Long.toString(window.maximumActiveNanos()));
+                values.put("window_mean_nanos", window.activeFrames() == 0 ? "0" : Long.toString(window.activeNanos() / window.activeFrames()));
+                values.put("budgeted_frames", Long.toString(window.budgetedFrames()));
+                values.put("budgeted_nanos", Long.toString(window.budgetedNanos()));
+                values.put("over_budget_frames", Long.toString(window.overBudgetFrames()));
+                values.put("excess_budget_nanos", Long.toString(window.excessBudgetNanos()));
+                values.put("invalid_intervals", Long.toString(window.invalidIntervals()));
+                var numbers = new HashMap<String, Long>();
+                for (var key : List.of("sequence", "window_start_unix_ms", "window_duration_nanos", "active_frames", "active_nanos",
+                        "window_max_nanos", "window_mean_nanos", "budgeted_frames", "budgeted_nanos", "over_budget_frames",
+                        "excess_budget_nanos", "invalid_intervals")) numbers.put(key, Long.parseLong(values.remove(key)));
+                values.remove("coverage_counts"); values.remove("coverage_nanos"); values.remove("active_duration_buckets");
+                numbers.put("configuration_revision", configurationRevision);
+                for (int i = 0; i < window.countByCoverage().length; i++) {
+                    numbers.put("coverage_count_" + i, window.countByCoverage()[i]);
+                    numbers.put("coverage_nanos_" + i, window.nanosByCoverage()[i]);
+                }
+                for (int i = 0; i < window.activeDurationBuckets().length; i++)
+                    numbers.put("active_duration_bucket_" + i, window.activeDurationBuckets()[i]);
+                values.put("frame_budget_source", environment.getOrDefault("frame_budget_source", "unknown"));
+                batch.add(net.methanium.veiled.telemetry.TelemetryIncident.info("client.frame.window", values,
+                    new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())));
+            }
+        }
+        if (!batch.isEmpty()) worker.submit(() -> {
+            for (var incident : batch) if (!TelemetryHub.submit(incident)) dropped.incrementAndGet();
+            return "Measurement batch processed.";
+        }).thenAccept(result -> {
+            if (DiagnosticWorkQueue.REJECTED.equals(result) || DiagnosticWorkQueue.DISCARDED.equals(result)
+                    || DiagnosticWorkQueue.FAILED.equals(result)) dropped.addAndGet(batch.size());
+        });
     }
 
     /** Capture unexpected faults at their recovery boundary, keeping existing game behavior. */
@@ -284,17 +410,17 @@ public final class ClientDiagnostics {
     public static void error(DiagnosticFailurePoint point, Throwable failure, WorkToken work) {
         var current = instance;
         if (current == null || point == null || failure == null
-                || work==null || !work.connection.equals(net.methanium.veiled.client.ClientRoomSession.token())
+                || work==null
                 || failure instanceof VirtualMachineError || failure instanceof ThreadDeath) return;
         Observation observed = work.observation;
-        if (!current.collecting(observed)) return;
+        if (!current.collecting()) return;
         try {
-            if (SanitizedFailure.expected(failure)) return;
+            if (SanitizedFailure.expected(failure) || !work.errorRecorded.compareAndSet(false, true)) return;
             long now = System.nanoTime();
-            if (!current.admitError(point, now)) return;
+            if (!current.admitError(point, failure, now)) return;
             var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
                 now, DiagnosticReport.Kind.ERROR, point, SanitizedFailure.capture(failure), 0, 0,
-                current.currentContext(), observed.recorder().snapshot(), null, observed.history().snapshot());
+                work.context(), observed.recorder().snapshot(), null, observed.history().snapshot());
             var pending = current.enqueue(report, point == DiagnosticFailurePoint.CLIENT_CRASH, observed);
             if (point == DiagnosticFailurePoint.CLIENT_CRASH) {
                 // Fatal path only. Do not delay normal frames or recoverable error handling.
@@ -307,63 +433,55 @@ public final class ClientDiagnostics {
         }
     }
 
-    private synchronized boolean admitError(DiagnosticFailurePoint point, long now) {
+    private synchronized boolean admitError(DiagnosticFailurePoint point, Throwable failure, long now) {
         if (point == DiagnosticFailurePoint.CLIENT_CRASH) {
             if (crashReported) { dropped.incrementAndGet(); return false; }
             crashReported = true;
             return true;
         }
-        int index = point.ordinal();
-        if (errorReports >= MAX_ERROR_REPORTS
-                || seenError[index] && now - lastError[index] < REPORT_COOLDOWN_NANOS) {
-            dropped.incrementAndGet();
-            return false;
-        }
-        seenError[index] = true;
-        lastError[index] = now;
-        errorReports++;
-        return true;
+        return admission.acquire(IncidentAdmission.fingerprint(point, failure), now);
     }
 
     private CompletableFuture<String> enqueue(DiagnosticReport report, boolean crash, Observation observed) {
-        Authorization token = observed.token();
-        ClientDiagnosticsSettings captured = observed.settings();
+        return enqueue(report, crash, observed, report.kind() != DiagnosticReport.Kind.MANUAL);
+    }
+
+    private CompletableFuture<String> enqueue(DiagnosticReport report, boolean crash, Observation observed, boolean remote) {
         Callable<String> operation = () -> {
-            if (!collecting(observed)) return "Report discarded.";
-            if (crash) closeResources();
             byte[] bytes = DiagnosticJson.encode(report).getBytes(StandardCharsets.UTF_8);
-            Path path = store.write(report, bytes);
-            boolean permitted = switch (report.kind()) {
-                case ERROR, TEST_UPLOAD -> captured.mode().remote();
-                case FRAME_STALL, ANOMALY -> captured.mode() == ClientDiagnosticsSettings.Mode.DIAGNOSTICS;
-                case MANUAL -> false;
-            };
-            if (report.kind() != DiagnosticReport.Kind.MANUAL && permitted
-                    && !captured.sentryDsn().isEmpty() && collecting(observed)) {
-                if (transport == null || transportAuthorization != token) {
-                    closeTransport();
-                    transportAuthorization = token;
-                    transport = new SentryDiagnosticTransport(captured.sentryDsn(),
-                        release,
-                        build.getProperty("build", "development").equals("development") ? "development" : "production",
-                        () -> collecting(observed) && observation.settings().mode().remote());
-                }
-                transport.send(report, bytes);
-                if (crash) transport.flushForCrash();
+            String local;
+            try {
+                local = "Diagnostic report saved locally: " + store.write(report, bytes);
+            } catch (java.io.IOException | RuntimeException failure) {
+                dropped.incrementAndGet();
+                local = "Local report could not be saved.";
             }
-            return "Diagnostic report saved locally: " + path
-                + (report.kind() == DiagnosticReport.Kind.TEST_UPLOAD
-                    ? ". Check the receiving project for the connection-test event and attachment; this message does not confirm delivery."
-                    : "");
+            boolean queued = false;
+            if (remote && !TelemetryHub.policy().dsn().isEmpty()) {
+                var incident = SentryDiagnosticTransport.project(report, bytes);
+                if (crash) {
+                    var submission = TelemetryHub.submitPersisted(incident);
+                    try {
+                        boolean persisted = submission.persisted().get(1, TimeUnit.SECONDS);
+                        return local + (persisted ? " Telemetry envelope persisted; delivery is unconfirmed."
+                            : submission.admitted() ? " Telemetry admitted; persistence is unconfirmed." : " Telemetry admission rejected.");
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    } catch (ExecutionException | TimeoutException ignored) { }
+                    return local + " Telemetry persistence is unconfirmed.";
+                }
+                queued = TelemetryHub.submit(incident);
+            }
+            return local + (queued ? " Submitted to telemetry; this is not delivery confirmation." : " No upload submitted.");
         };
         // Reserve queue space for the final crash independently of recoverable reports.
         if (crash) {
-            synchronized (settingsLock) {
-                if (!collecting(observed)) return CompletableFuture.completedFuture("Report discarded.");
-                return worker.control(operation);
+            synchronized (lifecycleLock) {
+                if (!collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
+                return worker.terminal(operation);
             }
         }
-        if (!collecting(observed)) return CompletableFuture.completedFuture("Report discarded.");
+        if (!collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
         return worker.submit(operation);
     }
 
@@ -371,7 +489,7 @@ public final class ClientDiagnostics {
         var current = instance;
         if (current == null) return CompletableFuture.completedFuture("Diagnostics are unavailable.");
         Observation observed = current.observation;
-        if (!current.collecting(observed)) return CompletableFuture.completedFuture("Diagnostics are off.");
+        if (!current.collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
         var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
             System.nanoTime(), DiagnosticReport.Kind.MANUAL, null, null, 0, 0,
             current.currentContext(), observed.recorder().snapshot(), null, observed.history().snapshot());
@@ -383,78 +501,48 @@ public final class ClientDiagnostics {
         var current = instance;
         if (current == null) return CompletableFuture.completedFuture("Diagnostics are unavailable.");
         Observation observed = current.observation;
-        if (!current.collecting(observed) || !observed.settings().mode().remote()
-                || observed.settings().sentryDsn().isEmpty())
-            return CompletableFuture.completedFuture("Configure a destination and explicitly enable errors or diagnostics before testing an upload.");
+        if (!current.collecting() || TelemetryHub.policy().dsn().isEmpty())
+            return CompletableFuture.completedFuture("This build has no telemetry destination.");
         var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
             System.nanoTime(), DiagnosticReport.Kind.TEST_UPLOAD, null, null, 0, 0,
             current.environment, new ClientFlightRecorder.Snapshot(List.of(), List.of()));
         return current.enqueue(report, false, observed);
     }
 
+    /** A report action is distinct from a local export and never enables collection. */
+    public static CompletableFuture<String> reportIssue() {
+        var current = instance;
+        if (current == null || !current.collecting())
+            return CompletableFuture.completedFuture("Diagnostics are unavailable.");
+        var observed = current.observation;
+        var report = new DiagnosticReport(UUID.randomUUID(), current.session, System.currentTimeMillis(),
+            System.nanoTime(), DiagnosticReport.Kind.MANUAL, null, null, 0, 0,
+            current.currentContext(), observed.recorder().snapshot(), null, observed.history().snapshot());
+        return current.enqueue(report, false, observed, true);
+    }
+
     public static String status() {
         var current = instance;
         if (current == null) return "Diagnostics are unavailable.";
-        var settings = current.observation.settings();
-        String destination = settings.sentryDsn().isEmpty() ? "not configured"
-            : java.net.URI.create(settings.sentryDsn()).getHost();
-        return "Diagnostics: " + settings.mode().name().toLowerCase(Locale.ROOT)
+        var policy = TelemetryHub.policy();
+        String destination = policy.dsn().isEmpty() ? "not configured" : java.net.URI.create(policy.dsn()).getHost();
+        return "Diagnostics: " + (policy.privatePlaytest() ? "private-playtest, always enabled" : "development")
             + "; remote destination: " + destination + "; failed/dropped operations and suppressed errors: " + current.dropped.get()
-            + ". Local exports never upload. Errors contain exception types/stacks and build/device data; "
-            + "diagnostics mode also sends sampled frame-stall timing reports.";
-    }
-
-    public static CompletableFuture<String> mode(ClientDiagnosticsSettings.Mode next) {
-        var current = instance;
-        if (current == null) return CompletableFuture.completedFuture("Diagnostics are unavailable.");
-        synchronized (current.settingsLock) {
-            if (current.closed) return CompletableFuture.completedFuture("Diagnostics are stopping.");
-            var previous = current.observation;
-            if (next.remote() && previous.settings().sentryDsn().isEmpty())
-                return CompletableFuture.completedFuture("No destination is configured. Configure sentryDsn locally and restart first.");
-            // Publish a mode/permission pair atomically. An observation begun under
-            // LOCAL can never inherit a later remote choice while it is being captured.
-            previous.token().revoke();
-            var requested = previous.settings().withMode(next);
-            // Begin the new choice with a fresh timing history. This also keeps a
-            // newly authorized report from attaching the preceding local history.
-            var pending = new Observation(new Authorization(),
-                requested.withMode(next.remote() ? ClientDiagnosticsSettings.Mode.LOCAL : next), newRecorder());
-            current.observation = pending;
-            current.previousEligible = false;
-            String message;
-            try {
-                // This is an explicit settings command, never a frame/error callback.
-                requested.save(current.settingsPath);
-                pending.token().revoke();
-                current.observation = new Observation(new Authorization(), requested, newRecorder());
-                message = "Diagnostics mode saved: " + next.name().toLowerCase(Locale.ROOT)
-                    + (next.remote() ? ". Uploads use sanitized reports; content and raw logs are excluded."
-                        : ". Queued uploads are blocked; an upload already started cannot be recalled.");
-            } catch (java.io.IOException | RuntimeException failure) {
-                message = "Uploads are disabled for this session, but the setting could not be saved. "
-                    + "Fix the diagnostics configuration file before restarting.";
-            }
-            String result = message + " Any unsaved local profile is discarded.";
-            // Cleanup has queue priority even if persistence failed. All control jobs
-            // close both resources, so a newer control job can safely supersede this one.
-            return current.worker.control(() -> { current.closeResources(); return result; });
-        }
+            + "; incident occurrences: " + current.admission.occurrences() + "; suppressed captures: " + current.admission.suppressed()
+            + "; delivery: " + TelemetryHub.status()
+            + ". Local exports never upload. Technical reports exclude game content and raw logs.";
     }
 
     public static CompletableFuture<String> clearLocal() {
         var current = instance;
         if (current == null) return CompletableFuture.completedFuture("Diagnostics are unavailable.");
-        synchronized (current.settingsLock) {
+        synchronized (current.lifecycleLock) {
             if (current.closed) return CompletableFuture.completedFuture("Diagnostics are stopping.");
-            var previous = current.observation;
-            previous.token().revoke();
-            current.observation = new Observation(new Authorization(), previous.settings(), newRecorder());
+            current.observation = new Observation(newRecorder());
             current.previousEligible = false;
-            return current.worker.control(() -> {
-                current.closeResources();
+            return current.worker.submit(() -> {
                 current.store.clear();
-                return "Retained JSON reports, timing history, and any unsaved profile cleared. Saved local JFR profiles are unchanged.";
+                return "Retained JSON reports and timing history cleared. Pending delivery and saved profiles are unchanged.";
             });
         }
     }
@@ -462,11 +550,9 @@ public final class ClientDiagnostics {
     public static CompletableFuture<String> profile(boolean start) {
         var current = instance;
         if (current == null)
-            return CompletableFuture.completedFuture("Enable local diagnostics before profiling.");
-        Observation observed = current.observation;
-        if (!current.collecting(observed)) return CompletableFuture.completedFuture("Enable local diagnostics before profiling.");
+            return CompletableFuture.completedFuture("Diagnostics are unavailable.");
+        if (!current.collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
         return current.worker.submit(() -> {
-            if (!current.collecting(observed)) return "Profile request discarded after diagnostics settings changed.";
             if (start) {
                 current.profile.start();
                 return "Local JFR recording started; capture stops after two minutes. Use profile stop to save. JFR is never uploaded automatically.";
@@ -476,12 +562,7 @@ public final class ClientDiagnostics {
         });
     }
 
-    private boolean collecting() { return collecting(observation); }
-
-    private boolean collecting(Observation observed) {
-        return !closed && observed.token().allowed() && observed.token() == observation.token()
-            && observed.settings().mode() != ClientDiagnosticsSettings.Mode.OFF;
-    }
+    private boolean collecting() { return !closed; }
 
     private Map<String, String> currentContext() { return context(phase, screen, sprinting, moving, focused); }
 
@@ -549,38 +630,51 @@ public final class ClientDiagnostics {
             values.put("window_height", Integer.toString(client.getWindow().getHeight()));
             values.put("render_distance", Integer.toString(client.options.getEffectiveRenderDistance()));
             values.put("vsync", Boolean.toString(client.options.enableVsync().get()));
-            environment = Map.copyOf(values);
+            values.put("frame_limit", Integer.toString(client.options.framerateLimit().get()));
+            values.put("fullscreen", Boolean.toString(client.options.fullscreen().get()));
+            values.put("frame_budget_source", ClientFrameClassifier.targetPeriodNanos(
+                client.options.framerateLimit().get() >= net.minecraft.client.Options.UNLIMITED_FRAMERATE_CUTOFF
+                    ? 0 : client.options.framerateLimit().get(), client.options.enableVsync().get()) == 0 ? "unknown" : "configured_cap");
+            if (!values.equals(environment)) {
+                flushFrameWindows(System.nanoTime());
+                configurationRevision++;
+                environment = Map.copyOf(values);
+                var numbers = new HashMap<String, Long>();
+                numbers.put("configuration_revision", configurationRevision);
+                if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("client.environment", values,
+                        new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())))) dropped.incrementAndGet();
+            }
             lastEnvironmentRefresh = System.nanoTime();
         } catch (RuntimeException | LinkageError ignored) { dropped.incrementAndGet(); }
     }
 
-    private void closeTransport() {
-        var previous = transport;
-        transport = null;
-        transportAuthorization = null;
-        if (previous != null) previous.close();
-    }
-
     private void closeResources() {
         try { profile.close(); }
-        finally { closeTransport(); }
+        finally { watchdog.close(); }
     }
 
     private static ClientFlightRecorder newRecorder() {
-        return new ClientFlightRecorder(FRAME_CAPACITY, SPAN_CAPACITY, SLOW_FRAME_NANOS,
-            3.0, REPORT_COOLDOWN_NANOS, MAX_STALL_REPORTS);
+        return new ClientFlightRecorder(FRAME_CAPACITY, SPAN_CAPACITY, SLOW_FRAME_NANOS, 3.0);
     }
 
     private static void shutdown() {
         var current = instance;
         if (current == null) return;
-        synchronized (current.settingsLock) {
+        current.flushFrameWindows(System.nanoTime());
+        TelemetryHub.close();
+    }
+
+    private static CompletableFuture<String> stopEvidenceQueue() {
+        var current = instance;
+        if (current == null) return CompletableFuture.completedFuture("Diagnostics unavailable.");
+        synchronized (current.lifecycleLock) {
+            if (current.drain != null) return current.drain;
             current.closed = true;
-            current.observation.token().revoke();
-            current.worker.shutdown(() -> {
+            current.drain = current.worker.shutdown(() -> {
                 current.closeResources();
                 return "Diagnostics stopped.";
             });
+            return current.drain;
         }
     }
 }

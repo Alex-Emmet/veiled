@@ -36,12 +36,13 @@ public final class ClientLetterPresentationStore {
         states.keySet().retainAll(ids);
         openOrder.removeIf(id -> !ids.contains(id) || states.get(id).closed);
         for (var model : models) {
+            if (model.kind() == LetterKind.LAST_MATCH) continue;
             var state = states.get(model.id());
             if (state != null && !state.closed && !openOrder.contains(model.id())) openOrder.add(model.id());
         }
         var newlyAdded = new ArrayList<String>();
         for (var model : models) {
-            boolean rules = model.kind() == LetterKind.RULES || model.kind() == LetterKind.RESULT_RULES;
+            boolean rules = model.kind() == LetterKind.RULES || model.kind() == LetterKind.RESULT_RULES || model.kind() == LetterKind.LAST_MATCH;
             var state = states.get(model.id());
             if (state == null) {
                 state = new LetterPresentationState(rules);
@@ -52,7 +53,10 @@ public final class ClientLetterPresentationStore {
                 }
             }
             state.observe(model);
-            if (rules) state.markRead();
+            if (model.kind() == LetterKind.LAST_MATCH) {
+                var recap = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(model.recapKey());
+                state.unread = recap != null && recap.automaticPresentation != null && recap.automaticPresentation.pending();
+            } else if (rules) state.markRead();
         }
         return List.copyOf(newlyAdded);
     }

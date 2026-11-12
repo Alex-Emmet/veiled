@@ -167,8 +167,8 @@ class HistoricalInformationRolesTest {
         var actor = session.players().getFirst();
         var ability = session.newAbilityInstance(actor, AbilityRegistry.get(id));
         actor.abilities().add(ability);
-        var result = new AbilityExecutor(session).executePending(
-            new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target)));
+        var result = new AbilityExecutor(session).execute(
+            new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target)), null);
         assertTrue(result.successful());
         return result;
     }

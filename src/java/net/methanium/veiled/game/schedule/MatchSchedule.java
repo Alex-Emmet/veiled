@@ -101,6 +101,17 @@ public final class MatchSchedule {
         commitments.removeAll(due);
         if (!due.isEmpty()) {
             var deaths = session.deaths().finalizeResolved(due.stream().map(ScheduledDeath::request).toList());
+            var facts = session.ledger().timeline();
+            for (var commitment : due) {
+                var affected = facts.stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.death.DeathRecord death
+                    && deaths.contains(death) && death.victim().equals(commitment.request().victim())).map(net.methanium.veiled.game.history.RecordedFact::id).toList();
+                var player = session.findPlayer(commitment.request().victim());
+                if (!affected.isEmpty() && player != null) session.ledger().causalFact(session.factContext(),
+                    new net.methanium.veiled.game.history.ResultContextRecord(net.methanium.veiled.game.history.ResultContextRecord.Kind.DEATH_DEFERRED,
+                        net.methanium.veiled.game.history.HistoricalIdentity.from(player), List.of(),
+                        java.util.stream.Stream.concat(affected.stream(), facts.stream().filter(fact -> fact.value().equals(commitment))
+                            .map(net.methanium.veiled.game.history.RecordedFact::id)).toList(), ""));
+            }
             var events = new ArrayList<net.methanium.veiled.game.event.GameEvent>(GameEvents.forDeaths(deaths));
             for (var death : deaths) {
                 if (death.cause() != net.methanium.veiled.game.DeathCause.EXECUTION) continue;

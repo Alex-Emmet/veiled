@@ -41,7 +41,10 @@ public final class SvcClientUiAdapter {
     }
     public static Screen returning(Screen previous, Screen requested) {
         if (returnOwner == null || !returnOwner.equals(net.methanium.veiled.client.ClientRoomSession.token())
-                || !net.methanium.veiled.client.screen.RoomNavigation.required()) { clear(); return requested; }
+                || !net.methanium.veiled.client.screen.RoomNavigation.required()
+                    && !(returnTo instanceof net.methanium.veiled.client.screen.MatchRecapScreen recap && recap.ownsConnection())) {
+            clear(); return requested;
+        }
         if (requested == null && permitted(previous)) { var parent=returnTo; clear(); return parent; }
         return requested;
     }

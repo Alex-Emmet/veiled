@@ -7,6 +7,15 @@ import net.methanium.veiled.game.information.InformationUnreliabilityCause;
 import net.methanium.veiled.game.information.registration.RegistrationResolution;
 
 public final class ResolutionAccumulator {
+    private final java.util.List<Long> committedFactIds = new java.util.ArrayList<>();
+    public java.util.List<Long> committedFactIds() { return java.util.List.copyOf(committedFactIds); }
+    void committedFact(long id) { committedFactIds.add(id); }
+    private boolean invalidated;
+    private boolean applied;
+    void invalidate() { invalidated = true; }
+    boolean invalidated() { return invalidated; }
+    void applied() { applied = true; }
+    boolean wasApplied() { return applied; }
     private boolean forceUnreliableInformation;
     private List<RegistrationResolution> registrationTrace = List.of();
     private Set<InformationUnreliabilityCause> unreliabilityCauses = Set.of();
@@ -22,6 +31,9 @@ public final class ResolutionAccumulator {
 
     private final List<StatusApplication>
         statusApplications = new ArrayList<>();
+    private final Set<StatusApplication> appliedStatuses = new java.util.HashSet<>();
+    void statusApplied(StatusApplication status) { appliedStatuses.add(status); }
+    boolean wasStatusApplied(StatusApplication status) { return appliedStatuses.contains(status); }
 
     private final List<KnowledgeGrant>
         knowledgeGrants = new ArrayList<>();
@@ -72,6 +84,11 @@ public final class ResolutionAccumulator {
         LethalAttempt attempt
     ) {
         lethalAttempts.add(attempt);
+    }
+
+    public void captureSourceRole(java.util.UUID source, LethalAttempt.SourceRole role) {
+        lethalAttempts.replaceAll(attempt -> attempt.source().equals(source) && attempt.sourceRole() == null
+            ? attempt.withSourceRole(role) : attempt);
     }
 
     public void protect(

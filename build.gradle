@@ -90,6 +90,8 @@ processGametestResources {
 dependencies {
 	implementation project(':shared-hosting')
 	include project(':shared-hosting')
+	implementation project(':telemetry')
+	include project(':telemetry')
 	if (providers.gradleProperty("withItemPhysic").isPresent()) {
 		runtimeOnly files(
 			"mods/CreativeCore_FABRIC_v2.14.24_mc26.3.jar",
@@ -110,8 +112,7 @@ dependencies {
 	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
 	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
-	// Explicit, opt-in diagnostic events only; no Sentry agent or logging integrations.
-	clientImplementation("io.sentry:sentry:${project.sentry_version}") { transitive = false }
+	// Loom does not recursively package the telemetry module's SDK dependency.
 	include("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
@@ -148,6 +149,9 @@ tasks.register("verifyEngineBoundary") {
 			.findAll { it.text =~ /net\.(minecraft|fabricmc)\./ }
 		if (!violations.isEmpty()) throw new GradleException("Rules engine depends on Minecraft/Fabric:\n" +
 			violations.collect { project.relativePath(it) }.sort().join("\n"))
+		def sentry = files(fileTree('src/java/net/methanium/veiled/game') { include '**/*.java' },
+			fileTree('shared-hosting/src/main/java') { include '**/*.java' }).findAll { it.text =~ /import\s+io\.sentry\./ }
+		if (!sentry.isEmpty()) throw new GradleException('Sentry dependency crosses the domain boundary:\n' + sentry.collect { project.relativePath(it) }.sort().join('\n'))
 	}
 }
 
@@ -185,27 +189,44 @@ tasks.register("verifyVeiled") {
 	dependsOn "runClientGameTest"
 }
 
+def telemetryProfile = providers.gradleProperty('telemetryProfile').orElse('development')
+def telemetryDsn = providers.gradleProperty('telemetryDsn').orElse(providers.environmentVariable('VEILED_GAME_SENTRY_DSN')).orElse('')
 processResources {
 	def version = project.version
 	def diagnosticsBuildId = providers.gradleProperty("diagnosticsBuildId").orElse("development").get()
-	inputs.property "version", version
-	inputs.property "diagnosticsBuildId", diagnosticsBuildId
+	def profile = telemetryProfile.get()
+	def endpoint = telemetryDsn.get().strip()
+	def telemetryValues = [version: version.toString(), diagnosticsBuildId: diagnosticsBuildId,
+		telemetryProfile: profile, telemetryDsn: endpoint,
+		telemetryEnvironment: profile == 'private-playtest' ? 'private-playtest' : 'development', telemetrySchema: '1']
+	inputs.properties(telemetryValues)
+	doFirst {
+		if (!(profile in ['development', 'private-playtest'])) throw new GradleException('Unknown telemetry profile')
+		if (!(version.toString() ==~ /[A-Za-z0-9._+-]+/) || !(diagnosticsBuildId ==~ /[A-Za-z0-9._+-]+/)) throw new GradleException('Invalid telemetry build metadata')
+		if (profile == 'private-playtest' && diagnosticsBuildId == 'development') throw new GradleException('Private telemetry requires diagnosticsBuildId')
+		if (profile == 'private-playtest' || !endpoint.isEmpty()) {
+			def uri
+			try { uri = new URI(endpoint) } catch (Exception ignored) { throw new GradleException('Invalid game telemetry DSN') }
+			if (uri.scheme != 'https' || !uri.host || !(uri.rawUserInfo ==~ /[A-Za-z0-9]+/) || !(uri.rawPath ==~ /\/(?:[A-Za-z0-9_-]+\/)*[0-9]+/) || uri.query != null || uri.fragment != null || (uri.port != -1 && (uri.port < 1 || uri.port > 65535)) || uri.rawAuthority.endsWith(':')) throw new GradleException('Expected a public HTTPS Sentry DSN')
+		}
+	}
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
 	filesMatching("veiled-diagnostics-build.properties") {
-		expand version: version, diagnosticsBuildId: diagnosticsBuildId
+		expand telemetryValues
 	}
 	def hostingSources = project.files(fileTree('src/java') {
 		include '**/*.java'
 		exclude 'net/methanium/veiled/client/**', 'net/methanium/veiled/mixin/client/**'
-	}, fileTree('shared-hosting/src/main/java') { include '**/*.java' },
-		fileTree('src/resources') { include 'data/**', 'fabric.mod.json', 'veiled*.mixins.json' },
-		file('gradle.properties'), file('shared-hosting/gradle.lockfile'))
+	}, fileTree('shared-hosting/src/main/java') { include '**/*.java' }, fileTree('telemetry/src/main/java') { include '**/*.java' },
+		fileTree('src/resources') { include 'data/**', 'fabric.mod.json', 'veiled*.mixins.json', 'veiled-diagnostics-build.properties' },
+		file('gradle.properties'), file('shared-hosting/gradle.lockfile'), file('telemetry/build.gradle'), file('telemetry/gradle.lockfile'))
 	inputs.files(hostingSources)
 	doLast {
 		def digest = java.security.MessageDigest.getInstance('SHA-256')
+		digest.update(telemetryValues.toString().getBytes('UTF-8'))
 		hostingSources.files.sort { project.relativePath(it).replace('\\', '/') }.each { file ->
 			digest.update(project.relativePath(file).replace('\\', '/').getBytes('UTF-8'))
 			digest.update((byte) 0)
@@ -215,6 +236,19 @@ processResources {
 			'fingerprint=' + java.util.HexFormat.of().formatHex(digest.digest()) + '\n'
 	}
 }
+
+tasks.register('verifyPrivatePlaytestArtifact') {
+	group = 'verification'
+	dependsOn tasks.named('jar')
+	doLast {
+		def metadata = zipTree(tasks.named('jar').get().archiveFile.get().asFile).matching { include 'veiled-diagnostics-build.properties' }.files
+		if (metadata.size() != 1) throw new GradleException('Expected one telemetry build resource')
+		def values = new Properties()
+		metadata.first().withInputStream { values.load(it) }
+		if (values.getProperty('profile') != 'private-playtest' || values.getProperty('environment') != 'private-playtest' || !values.getProperty('dsn') || values.getProperty('build') == 'development') throw new GradleException('Invalid packaged private telemetry metadata')
+	}
+}
+tasks.withType(PublishToMavenRepository).configureEach { dependsOn tasks.named('verifyPrivatePlaytestArtifact') }
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 25

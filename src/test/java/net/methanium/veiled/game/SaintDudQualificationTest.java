@@ -20,6 +20,7 @@ class SaintDudQualificationTest {
     void saintQualifiesWhenExecutionAbilityWorks() {
         var session = ExpandedRoleTestSupport.session("saint", "chef", "imp");
         var saint = session.players().getFirst();
+        assertEquals(Team.GOOD, saint.role().definition().team());
         var execution = ExecutionRecord.successful(session.round(), 10, saint.id(),
             new RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), 1L, null);
         saint.markDead();
@@ -30,6 +31,7 @@ class SaintDudQualificationTest {
 
         assertTrue(saint.role().memory().getOrDefault(CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, false));
         assertEquals("saint_executed", session.winConditions().evaluate().orElseThrow().ruleId());
+        assertEquals(Team.BAD, session.winConditions().evaluate().orElseThrow().winningTeam());
     }
 
     @Test

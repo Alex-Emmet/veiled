@@ -10,5 +10,11 @@ public record WinClaim(
     String ruleId,
     String descriptionTranslationKey,
     UUID owner,
-    String ownerRoleId
-) {}
+    String ownerRoleId,
+    net.methanium.veiled.game.history.HistoricalIdentity ownerIdentity
+) {
+    public WinClaim(Team winningTeam, WinPriority priority, String ruleId, String descriptionTranslationKey,
+            UUID owner, String ownerRoleId) {
+        this(winningTeam, priority, ruleId, descriptionTranslationKey, owner, ownerRoleId, null);
+    }
+}

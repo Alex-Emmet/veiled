@@ -84,18 +84,17 @@ class LunaticObservationTest {
         assertEquals(before, view(session, 2).observedLunaticDecisions(), "No transitive forwarding");
     }
 
-    @Test void changedInputRequiresANewConfirmationButIdenticalRetriesAndLockDoNot() {
+    @Test void changedInputStaysAutomaticallyConfirmedButStillAdvancesRevision() {
         var session = fixture();
         select(session, 0, "imp_kill", 4);
         select(session, 1, "imp_kill", 5);
         var observer = session.players().get(1);
         long revision = session.nightResponses().confirmation(observer.id()).revision();
-        session.nightResponses().confirm(observer.id(), session.round(), revision);
         select(session, 0, "imp_kill", 4);
         assertEquals(revision, session.nightResponses().confirmation(observer.id()).revision());
         assertTrue(session.nightResponses().ready(observer.id()));
         select(session, 0, "imp_kill", 6);
-        assertFalse(session.nightResponses().ready(observer.id()));
+        assertTrue(session.nightResponses().ready(observer.id()));
         assertThrows(GameRuleException.class, () -> session.nightResponses().confirm(observer.id(), session.round(), revision));
         assertEquals(target(session, 5), session.actions().selectedTarget(observer.id(), ability(observer, "imp_kill").instanceId()));
         session.actions().forceResolveNightDecisions();

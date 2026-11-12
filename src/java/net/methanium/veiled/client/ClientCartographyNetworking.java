@@ -46,8 +46,9 @@ public final class ClientCartographyNetworking {
         });
     }
 
-    static void decode(byte[] bytes, BiConsumer<CartographyDefinition, Throwable> complete) {
-        worker.supply(() -> CartographyCodec.decode(bytes))
+    static void decodeCompleted(net.methanium.veiled.network.CartographyFragmentAssembler transfer,
+            BiConsumer<CartographyDefinition, Throwable> complete) {
+        worker.supply(() -> CartographyCodec.decode(transfer.finish()))
             .whenComplete((book, failure) -> Minecraft.getInstance().execute(() -> complete.accept(book, failure)));
     }
 }

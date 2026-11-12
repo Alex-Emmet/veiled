@@ -17,6 +17,15 @@ public final class NavigationAccessProjector {
     public NavigationAccessSnapshot forPlayer(GameSession session, UUID playerId, NavigationGraph graph, long revision) {
         boolean permitted = NavigationGuidancePolicy.permitted(session.phase())
             && session.players().stream().anyMatch(player -> player.id().equals(playerId));
+        return project(graph, revision, permitted);
+    }
+
+    /** Caller has already established that every recipient is a session member. */
+    public NavigationAccessSnapshot forMembers(GameSession session, NavigationGraph graph) {
+        return project(graph, 0, NavigationGuidancePolicy.permitted(session.phase()));
+    }
+
+    private NavigationAccessSnapshot project(NavigationGraph graph, long revision, boolean permitted) {
         var blocked = new HashSet<Integer>();
         if (permitted) for (int i = 0; i < graph.portals().size(); i++)
             if (nightLocked.test(graph.portals().get(i))) blocked.add(i);

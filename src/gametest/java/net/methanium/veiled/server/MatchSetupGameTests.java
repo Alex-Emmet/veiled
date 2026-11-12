@@ -38,16 +38,19 @@ public final class MatchSetupGameTests {
             for (var player : participants) manager.waitingRoster.setState(player, "PresetProbe", JoinState.EXPLICIT_YES);
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(id, previous.roster(), GameConfigOverrides.none()));
             manager.applyPreset("auto_standard", 8);
+            awaitStorage(manager);
             var first = manager.waitingConfig().roster().configuration();
             var overrides = net.methanium.veiled.config.GameConfigOverridesEditor.set(GameConfigOverrides.none(), GameSettingKey.FREE_DAY_TICKS, "7m");
             long before = manager.configuration.waitingConfigRevision();
             manager.configuration.applyMatchPreset(new net.methanium.veiled.config.MatchPreset("quick", "auto_accomplice_heavy", null, overrides));
+            awaitStorage(manager);
             var snapshot = manager.waitingConfig();
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "A full preset must commit exactly once");
             helper.assertTrue(id.equals(snapshot.mapId()), "A null preset map must preserve the selected map");
             helper.assertFalse(first.equals(snapshot.roster().configuration()), "Fixture presets must differ");
             helper.assertTrue(snapshot.equals(ConfigStore.loadWaitingConfig()), "Full preset must persist atomically");
             manager.applyPreset("auto_standard", 8);
+            awaitStorage(manager);
             helper.assertTrue(manager.waitingConfig().gameOverrides().equals(overrides), "Roster-only presets must preserve overrides");
             var roster = snapshot.roster().configuration();
             var effective = manager.configuration.resolveGameConfig(map, snapshot.gameOverrides());
@@ -139,6 +142,7 @@ public final class MatchSetupGameTests {
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
             manager.applyPreset("auto_standard", 5);
+            awaitStorage(manager);
             var expected = manager.waitingConfig();
             helper.assertTrue(attempts.get() == 0, "Configuration commits must not send packets");
             helper.assertTrue(expected.equals(ConfigStore.loadWaitingConfig()), "Committed memory and persistence must agree");
@@ -197,22 +201,27 @@ public final class MatchSetupGameTests {
             helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
                 "Without a map, rule-dependent analysis must remain unresolved");
             manager.selectMap(id, true);
+            awaitStorage(manager);
             var warnings = manager.configuration.roleSynergyIssues(configuration, 4);
             helper.assertTrue(hasExorcistWarning(warnings), "Initial-only infection cannot be suppressed after the first night");
             helper.assertTrue(warnings == manager.configuration.roleSynergyIssues(configuration, 4), "Repeated analysis must reuse cached findings");
             var beforeTimingEdit = manager.rosterSetupView();
             var beforeTimingSearch = manager.rosterPlanner.diagnostics();
             manager.setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
+            awaitStorage(manager);
             helper.assertTrue(beforeTimingEdit == manager.rosterSetupView(), "Timer edits must reuse the roster setup view");
             helper.assertTrue(beforeTimingSearch.equals(manager.rosterPlanner.diagnostics()), "Timer edits must not query roster feasibility");
             long revision = manager.rosterSetupView().revision();
             manager.setGameOverride(interval, "2");
+            awaitStorage(manager);
             helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
                 "Changing an effective role rule must recompute warnings");
             helper.assertTrue(manager.rosterSetupView().revision() > revision, "Rule changes must refresh the roster setup view");
             manager.selectMap(id, true);
+            awaitStorage(manager);
             helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Clearing overrides must restore the warning");
             manager.selectMap(other.id(), true);
+            awaitStorage(manager);
             helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Map defaults must participate in the cache key");
             var changedPool = new java.util.HashSet<>(pool);
             changedPool.remove("plaguebearer");
@@ -253,7 +262,9 @@ public final class MatchSetupGameTests {
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(id, previous.roster(), GameConfigOverrides.none()));
             manager.setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
+            awaitStorage(manager);
             manager.selectMap(id, false);
+            awaitStorage(manager);
             helper.assertTrue(GameSettingKey.FREE_DAY_TICKS.overrideValue(manager.waitingConfig().gameOverrides()) != null,
                 "Map switch must retain overrides when requested");
             helper.assertTrue(ConfigStore.loadWaitingConfig().equals(manager.waitingConfig()), "Persisted config must match final selection");
@@ -267,9 +278,11 @@ public final class MatchSetupGameTests {
             helper.assertTrue(!selected.compatible(), "Unavailable map with missing acoustics must be incompatible");
             helper.assertTrue(setup.timingOverrideCount() == 1 && setup.overrideCount() == 1, "Projection must classify overrides");
             manager.setGameOverride("generalDayNumber", "3");
+            awaitStorage(manager);
             helper.assertTrue(manager.matchSetupView().roleOverrideCount() == 1, "Projection must count role-specific overrides");
             manager.applyGameSettingChanges(List.of(
                 new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change("freeDayTicks", true, "")));
+            awaitStorage(manager);
             helper.assertTrue(GameSettingKey.FREE_DAY_TICKS.overrideValue(manager.waitingConfig().gameOverrides()) == null
                 && manager.matchSetupView().roleOverrideCount() == 1, "Section reset must retain role-specific overrides");
             var beforeBatch = manager.waitingConfig();
@@ -284,6 +297,7 @@ public final class MatchSetupGameTests {
                 helper.assertTrue(java.util.Arrays.equals(beforeBatchFile, Files.readAllBytes(path)), "Failed batch must not change persisted settings");
             }
             manager.setGameOverride(GameSettingKey.VOTER_TURN_MIN_TICKS, "3s");
+            awaitStorage(manager);
             var incompatible = manager.matchSetupView().maps().stream().filter(option -> option.id().equals(other.id())).findFirst().orElseThrow();
             helper.assertTrue(incompatible.issues().stream().anyMatch(issue -> issue.code().equals("game.config.invalid")),
                 "Cross-map overrides must report invalid effective configuration without aborting the dashboard");
@@ -300,9 +314,11 @@ public final class MatchSetupGameTests {
                 helper.assertTrue(java.util.Arrays.equals(persisted, Files.readAllBytes(path)), "Failed validation must not persist partial state");
             }
             manager.selectMap(id, true);
+            awaitStorage(manager);
             helper.assertTrue(manager.waitingConfig().gameOverrides().equals(GameConfigOverrides.none()), "Map defaults choice must clear all overrides");
             helper.assertTrue(ConfigStore.loadWaitingConfig().equals(manager.waitingConfig()), "Only the final map and overrides may be persisted");
             manager.selectMap(other.id(), true);
+            awaitStorage(manager);
             helper.assertTrue(manager.waitingConfig().mapId().equals(other.id()), "Discarding overrides must allow valid new map defaults");
         } finally {
             manager.configuration.replaceWaitingConfigForTest(previous);
@@ -402,12 +418,14 @@ public final class MatchSetupGameTests {
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, manager.rosterEditor.applyPreset("auto_standard", 5), GameConfigOverrides.none()));
             manager.configuration.onParticipantCountChanged(5, 6);
+            awaitStorage(manager);
             helper.assertTrue(manager.waitingConfig().roster().configuration().publicCounts().total() == 6, "Untouched preset must adapt to supported counts");
             helper.assertTrue(ConfigStore.loadWaitingConfig().roster().automaticallyAdapt(), "Automatic adaptation policy must persist");
             var supported = manager.waitingConfig();
             manager.configuration.onParticipantCountChanged(6, 2);
             helper.assertTrue(manager.waitingConfig().equals(supported), "Unsupported counts must retain the roster");
             manager.setRoleEnabled("washerwoman", false);
+            awaitStorage(manager);
             var customized = manager.waitingConfig();
             helper.assertFalse(customized.roster().automaticallyAdapt(), "Manual customization must disable automatic adaptation");
             manager.configuration.onParticipantCountChanged(6, 7);
@@ -417,5 +435,13 @@ public final class MatchSetupGameTests {
             if (existed) Files.write(path, original); else Files.deleteIfExists(path);
         }
         helper.succeed();
+    }
+
+    private static void awaitStorage(GameManager manager) {
+        manager.server.managedBlock(() -> {
+            manager.configuration.tickPersistence();
+            if (manager.hostedMaps != null) manager.hostedMaps.tickPersistence();
+            return !manager.configuration.saving() && (manager.hostedMaps == null || !manager.hostedMaps.blocked());
+        });
     }
 }

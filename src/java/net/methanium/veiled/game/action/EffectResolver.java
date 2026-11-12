@@ -39,7 +39,25 @@ public final class EffectResolver {
             }
             session.views().publish(result.intent().actorId());
         }
-        return applySuccessful(results.stream().filter(AbilityResolution::successful).toList(), lethalCause);
+        var applied = applySuccessful(results.stream().filter(AbilityResolution::successful).toList(), lethalCause);
+        for (var result : results) {
+            var status = result.effects().invalidated() ? net.methanium.veiled.game.history.ActionResolutionStatus.INVALIDATED
+                : result.effects().wasApplied() ? net.methanium.veiled.game.history.ActionResolutionStatus.APPLIED
+                : net.methanium.veiled.game.history.ActionResolutionStatus.NO_EFFECT;
+            session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.ActionResolutionRecord(
+                result.executionId(), result.intent().actorId(), result.selectedAbilityInstanceId(), result.selectedAbilityId(),
+                result.selectedRound() == null ? session.round() : result.selectedRound(),
+                result.selectedPhase() == null ? session.phase() : result.selectedPhase(), status, result.effects().committedFactIds()));
+        }
+        return applied;
+    }
+
+    private void captureEach(List<AbilityResolution> results, java.util.function.Consumer<List<AbilityResolution>> commit) {
+        for (var result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
+                commit.accept(List.of(result));
+            }
+        }
     }
 
     private EffectApplicationResult applySuccessful(List<AbilityResolution> results, DeathCause lethalCause) {
@@ -51,12 +69,14 @@ public final class EffectResolver {
                 var role = session.player(source).role().definition();
                 return new LethalAttempt.SourceRole(role.id(), session.player(source).effectiveTeam(), role.archetype());
             }));
-        removeStatuses(results);
+        captureEach(results, this::removeStatuses);
         applyStatuses(results);
         for (AbilityResolution result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
             result.effects().causalFacts().forEach(fact -> {
                 session.ledger().causalFact(session.factContext(), fact);
                 session.selectedRoles().commit(fact);
+                result.effects().applied();
             });
             if (result.effects().observations().isEmpty()) {
                 for (var check : result.effects().registrationTrace()) {
@@ -66,6 +86,7 @@ public final class EffectResolver {
             }
             for (var suppression : result.effects().suppressions()) {
                 session.suppressions().apply(suppression);
+                result.effects().applied();
                 session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.AbilitySuppressionRecord(
                     session.round(), result.intent().actorId(), result.ability().definition().id(), suppression.target(),
                     suppression.abilityInstanceIds(), suppression.expiry()));
@@ -75,26 +96,34 @@ public final class EffectResolver {
                 session.audit("private_ability_feedback", notice.toString());
             }
             for (PublicNoticeEffect notice : result.effects().publicNotices()) {
+                result.effects().applied();
                 session.recordPublicDeclaration(notice);
                 session.presentation().splashAll(notice.titleTranslationKey(), notice.subtitleTranslationKey(),
                     notice.argument(), net.methanium.veiled.network.notice.UiNoticePriority.PUBLIC_DECLARATION, "declaration");
                 session.audit("public_ability_feedback", result.ability().definition().id());
             }
+            }
         }
-        applyNominationPlacementEffects(results);
-        applyCommittedEffects(results);
-        applyTransforms(results, events);
+        captureEach(results, this::applyNominationPlacementEffects);
+        captureEach(results, this::applyCommittedEffects);
+        captureEach(results, one -> applyTransforms(one, events));
         for (var result : results) {
             // Last committed change in stable resolution order wins.
-            for (var change : result.effects().teamChanges()) session.selectedRoles().changeTeam(change);
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
+                for (var change : result.effects().teamChanges()) {
+                    var previous = session.player(change.target()).effectiveTeam();
+                    session.selectedRoles().changeTeam(change);
+                    if (previous != session.player(change.target()).effectiveTeam()) result.effects().applied();
+                }
+            }
         }
-        applyRevivals(results, events);
-        applyRoleMemory(results);
-        applyMatchMemory(results);
-        applyKnowledge(results);
-        applyExecutions(results, events);
+        captureEach(results, one -> applyRevivals(one, events));
+        captureEach(results, this::applyRoleMemory);
+        captureEach(results, this::applyMatchMemory);
+        captureEach(results, this::applyKnowledge);
+        captureEach(results, one -> applyExecutions(one, events));
         events.addAll(resolveLethalBatch(results, lethalCause, sourceRoles));
-        deliverObservations(results);
+        captureEach(results, this::deliverObservations);
         addAbilityResolvedEvents(events, results);
         if (results.stream().anyMatch(result -> result.effects().hasSharedViewEffects())) {
             session.views().publishAll();
@@ -126,6 +155,7 @@ public final class EffectResolver {
             if (!result.successful()) continue;
             for (MatchMemoryEffect<?> effect : result.effects().matchMemoryEffects()) {
                 effect.apply(session.memory());
+                result.effects().applied();
             }
         }
     }
@@ -134,9 +164,15 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             if (!result.successful()) continue;
             var source = net.methanium.veiled.game.effect.CommittedEffectSource.from(session, result);
-            for (var effect : result.effects().scheduledLethals()) session.committedEffects().schedule(
-                new net.methanium.veiled.game.effect.ScheduledLethalEffect(source, effect.target(),
+            if (!result.effects().executionWins().isEmpty()
+                    || !result.effects().executionRegistrationWins().isEmpty() || !result.effects().executionPardons().isEmpty())
+                result.effects().applied();
+            for (var effect : result.effects().scheduledLethals()) {
+                if (effect.prerequisite() != null && !result.effects().wasStatusApplied(effect.prerequisite())) continue;
+                session.committedEffects().schedule(new net.methanium.veiled.game.effect.ScheduledLethalEffect(source, effect.target(),
                     effect.resolveRound(), effect.resolveStep(), effect.attackKind(), effect.policy()));
+                result.effects().applied();
+            }
             for (var effect : result.effects().executionWins()) session.committedEffects().addWinEffect(
                 new net.methanium.veiled.game.effect.ExecutionWinEffect(source, effect.executionTarget(),
                     effect.nominationId(), effect.expiresAfterRound(), effect.winningTeam(), effect.priority(),
@@ -154,11 +190,13 @@ public final class EffectResolver {
     private void removeStatuses(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (StatusRemoval removal : result.effects().statusRemovals()) {
+                int before = session.player(removal.target()).statuses().size();
                 if (removal.appliedRound() == null) {
                     session.statuses().remove(session.player(removal.target()), removal.status(), removal.source());
                 } else {
                     session.statuses().remove(session.player(removal.target()), removal.status(), removal.source(), removal.appliedRound());
                 }
+                if (session.player(removal.target()).statuses().size() != before) result.effects().applied();
             }
         }
     }
@@ -167,6 +205,7 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             for (NominationPlacementEffect effect : result.effects().nominationPlacementEffects()) {
                 session.meeting().applyPlacementEffect(effect);
+                result.effects().applied();
             }
         }
     }
@@ -174,24 +213,30 @@ public final class EffectResolver {
     private void applyStatuses(List<AbilityResolution> results) {
         // Protection must apply before poison, including effects from the same night step.
         for (AbilityResolution result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
             var provenance = new EffectProvenance(result.intent().actorId(),
                 result.ability().instanceId(), result.ability().definition().id());
             for (StatusApplication status : result.effects().statusApplications()) {
                 if (status.status().flags().contains(StatusFlag.POISON_IMMUNE)) session.statuses().apply(status, provenance);
             }
+            }
         }
         for (AbilityResolution result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
             EffectProvenance provenance = new EffectProvenance(result.intent().actorId(),
                 result.ability().instanceId(), result.ability().definition().id());
             for (StatusApplication status : result.effects().statusApplications()) {
                 if (!status.status().flags().contains(StatusFlag.POISON_IMMUNE)
                         && !session.statuses().apply(status, provenance)) continue;
+                result.effects().statusApplied(status);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
                         session.round(), session.currentTick(), result.intent().actorId(),
                         result.ability().instanceId(), result.ability().definition().id(),
                         status.target(), status.status().id()));
                 }
+                result.effects().applied();
+            }
             }
         }
     }
@@ -199,6 +244,7 @@ public final class EffectResolver {
     private void applyKnowledge(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (KnowledgeGrant grant : result.effects().knowledgeGrants()) {
+                result.effects().applied();
                 session.player(grant.recipient()).knowledge().add(grant.entry());
                 session.ledger().knowledgeGrant(session.factContext(), new net.methanium.veiled.game.history.KnowledgeGrantRecord(
                     grant.recipient(), result.ability().definition().id(), grant.entry()));
@@ -210,6 +256,7 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             boolean unreliableInformation = result.effects().unreliableInformationForced();
             for (RoleMemoryEffect effect : result.effects().roleMemoryEffects()) {
+                result.effects().applied();
                 switch (effect) {
                     case RoleMemoryEffect.Set<?> set -> applyRoleMemorySet(set);
                     case RoleMemoryEffect.Remove remove -> session.player(remove.target()).role().memory().remove(remove.key());
@@ -218,14 +265,17 @@ public final class EffectResolver {
             for (RoleMemorySetEffect effect : result.effects().roleMemorySets()) {
                 if (!unreliableInformation || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
                     setMemory(session.player(effect.target()).role().memory(), effect);
+                    result.effects().applied();
                 }
             }
             for (RoleMemoryRemoveEffect effect : result.effects().roleMemoryRemovals()) {
                 if (!unreliableInformation || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
                     session.player(effect.target()).role().memory().remove(effect.key());
+                    result.effects().applied();
                 }
             }
             for (AbilityMemoryEffect effect : result.effects().abilityMemoryEffects()) {
+                result.effects().applied();
                 var ability = session.findAbility(session.player(effect.owner()), effect.abilityInstanceId());
                 switch (effect) {
                     case AbilityMemoryEffect.Set<?> set -> setAbilityMemory(ability.memory(), set);
@@ -255,13 +305,34 @@ public final class EffectResolver {
     private void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (RoleTransformEffect transform : result.effects().transformations()) {
+                result.effects().applied();
+                var before = net.methanium.veiled.game.history.HistoricalIdentity.from(session.player(transform.target()));
                 String previous = session.player(transform.target()).role().definition().id();
                 events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
-                session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RoleChangeCauseRecord(
+                long changeId = session.ledger().recordFact(session.factContext(), new net.methanium.veiled.game.history.RoleChangeCauseRecord(
                     session.round(), session.currentTick(), transform.target(), transform.source(), result.ability().instanceId(),
-                    result.ability().definition().id(), previous, transform.newRoleId()));
+                    result.ability().definition().id(), previous, transform.newRoleId())).id();
+                if (transform.predecessor() != null) {
+                    var evidence = new java.util.ArrayList<Long>();
+                    for (var fact : session.ledger().timeline()) {
+                        if ((transform.triggeringDeath() != null && transform.triggeringDeath().equals(fact.value()))
+                                || (transform.triggeringExecution() != null && transform.triggeringExecution().equals(fact.value())))
+                            evidence.add(fact.id());
+                    }
+                    evidence.add(changeId);
+                    session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.SuccessionRecord(
+                        result.ability().definition().id(), transform.predecessor(), before,
+                        net.methanium.veiled.game.history.HistoricalIdentity.from(session.player(transform.target())),
+                        transform.triggeringDeath(), transform.triggeringExecution(), evidence));
+                }
             }
-            for (var pair : result.effects().pairedTransforms()) session.selectedRoles().transform(pair, events);
+            for (var pair : result.effects().pairedTransforms()) {
+                int firstGeneration = session.player(pair.first()).roleGeneration();
+                int secondGeneration = session.player(pair.second()).roleGeneration();
+                session.selectedRoles().transform(pair, events);
+                if (firstGeneration != session.player(pair.first()).roleGeneration()
+                        || secondGeneration != session.player(pair.second()).roleGeneration()) result.effects().applied();
+            }
         }
     }
 
@@ -269,6 +340,7 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             for (ReviveEffect revive : result.effects().revivals()) {
                 session.life().revive(revive.target()).ifPresent(event -> {
+                    result.effects().applied();
                     events.add(event);
                     session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.RevivalRecord(
                         session.round(), session.currentTick(), revive.source(), result.ability().instanceId(),
@@ -284,6 +356,7 @@ public final class EffectResolver {
         for (AbilityResolution result : results) {
             for (ExecutionEffect execution : result.effects().executions()) {
                 var resolved = session.execution().execute(execution);
+                result.effects().applied();
                 events.addAll(net.methanium.veiled.game.event.GameEvents.forDeaths(resolved.deaths()));
             }
         }
@@ -295,8 +368,10 @@ public final class EffectResolver {
         List<ProtectionEffect> protections = new ArrayList<>();
         List<LethalRedirectEffect> redirects = new ArrayList<>();
         for (AbilityResolution result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
             for (ProtectionEffect protection : result.effects().protections()) {
                 protections.add(protection);
+                result.effects().applied();
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().protection(session.factContext(), new NightProtectionRecord(session.round(),
                         session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
@@ -304,6 +379,8 @@ public final class EffectResolver {
                 }
             }
             redirects.addAll(result.effects().lethalRedirects());
+            if (!result.effects().lethalRedirects().isEmpty()) result.effects().applied();
+            }
         }
         Map<java.util.UUID, List<LethalAttempt>> grouped = new java.util.LinkedHashMap<>();
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
@@ -312,7 +389,7 @@ public final class EffectResolver {
                     session.currentTick(), attempt.source(), java.util.UUID.nameUUIDFromBytes(attempt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
                     attempt.abilityId(), attempt.target(), attempt.attackKind(), attempt.sourceRole().team(), attempt.sourceRole().archetype()));
                 var routed = routeAttempt(attempt, cause, protections, redirects);
-                if (routed != null) grouped.computeIfAbsent(routed.victim(), ignored -> new ArrayList<>()).add(routed.attempt());
+                if (routed != null) grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
             }
         }
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
@@ -329,10 +406,13 @@ public final class EffectResolver {
                 session.audit("lethal_attempt", source.actor() + ":" + effect.target() + ":" + effect.attackKind());
             }
         }
+        Map<net.methanium.veiled.game.history.ActionExecutionId, AbilityResolution> owners = new java.util.HashMap<>();
         for (AbilityResolution result : results) {
+            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
             for (LethalAttempt emitted : result.effects().lethalAttempts()) {
-                LethalAttempt attempt = emitted.sourceRole() == null
-                    ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted;
+                LethalAttempt attempt = (emitted.sourceRole() == null
+                    ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted).withExecutionId(result.executionId());
+                owners.put(result.executionId(), result);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
                         session.currentTick(), attempt.source(), result.ability().instanceId(),
@@ -346,7 +426,10 @@ public final class EffectResolver {
                     throw new IllegalStateException("Instigator night kill used by non-Bad role " + attempt.source());
                 }
                 RoutedAttempt routed = routeAttempt(attempt, cause, protections, redirects);
-                if (routed != null) grouped.computeIfAbsent(routed.victim(), ignored -> new ArrayList<>()).add(routed.attempt());
+                if (routed != null) {
+                    grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
+                }
+            }
             }
         }
         List<DeathRequest> requests = new ArrayList<>();
@@ -355,7 +438,21 @@ public final class EffectResolver {
             if (resolved != null) requests.add(resolved);
         }
         if (!requests.isEmpty()) {
-            var records = session.deaths().finalizeResolved(session.deaths().replaceFinalLethal(requests, events));
+            var finalRequests = session.deaths().replaceFinalLethal(requests, events);
+            var records = session.deaths().finalizeResolved(finalRequests);
+            for (var record : records) {
+                var fact = session.ledger().timeline().stream().filter(entry -> entry.value() == record).findFirst().orElseThrow();
+                for (var request : finalRequests) {
+                    if (!request.victim().equals(record.victim())) continue;
+                    for (var executionId : request.executionIds()) {
+                        var owner = owners.get(executionId);
+                        if (owner != null) {
+                            owner.effects().committedFact(fact.id());
+                            owner.effects().applied();
+                        }
+                    }
+                }
+            }
             events.addAll(net.methanium.veiled.game.event.GameEvents.forDeaths(records));
         }
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
@@ -375,10 +472,8 @@ public final class EffectResolver {
         LethalAttempt routed = attempt;
         Set<UUID> visited = new LinkedHashSet<>();
         while (true) {
+            if (!session.player(victim).alive()) return null;
             visited.add(victim);
-            List<LethalAttempt> surviving = survivingAgainstDefenses(victim, List.of(routed), cause, protections);
-            if (surviving.isEmpty()) return null;
-            routed = surviving.getFirst();
             UUID currentVictim = victim;
             LethalAttempt currentAttempt = routed;
             LethalRedirectEffect redirect = redirects.stream()
@@ -386,15 +481,19 @@ public final class EffectResolver {
                 .sorted(java.util.Comparator.comparingInt((LethalRedirectEffect effect) -> session.player(effect.source()).seatIndex())
                     .thenComparing(effect -> effect.source().toString()).thenComparing(LethalRedirectEffect::abilityId))
                 .findFirst().orElse(null);
-            if (redirect == null) return new RoutedAttempt(victim, routed);
+            if (redirect == null) break;
             UUID next = redirect.redirectTarget();
             if (visited.contains(next)) {
                 session.audit("death_redirect_cycle", visited + " -> " + next);
-                return new RoutedAttempt(victim, routed);
+                break;
             }
             victim = next;
             routed = routed.targeting(victim);
         }
+        session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.AttackReception(
+            session.round(), routed.source(), victim, routed.abilityId(), routed.attackKind(), routed.executionId()));
+        var surviving = survivingAgainstDefenses(victim, List.of(routed), cause, protections);
+        return surviving.isEmpty() ? null : new RoutedAttempt(victim, surviving.getFirst());
     }
 
     private List<LethalAttempt> survivingAgainstDefenses(UUID victim, List<LethalAttempt> attempts,
@@ -478,10 +577,13 @@ public final class EffectResolver {
             var provenance = new net.methanium.veiled.game.information.InformationProvenance(
                 result.effects().registrationTrace(), result.effects().unreliabilityCauses());
             for (ObservationRequest request : result.effects().observations()) {
+                if (session.information().canReceive(session.player(request.observer()), request.recipientPolicy()))
+                    result.effects().applied();
                 ObservationRequest effective = result.effects().unreliableInformationForced()
                     ? request.forcedUnreliable() : request;
                 session.information().resolve(effective, result.ability().definition().deliveryTiming(),
-                    result.ability().definition().id(), provenance, result.selectedRound() == null ? session.round() : result.selectedRound());
+                    result.ability().definition().id(), provenance, result.selectedRound() == null ? session.round() : result.selectedRound(),
+                    result.executionId());
             }
         }
     }

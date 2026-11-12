@@ -86,6 +86,8 @@ public final class PhotographStore implements PhotographRepository {
         }
     }
 
+    public void delete(UUID photoId) throws IOException { Files.deleteIfExists(directory.resolve(photoId + ".jpg")); }
+
     private static String hash(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
