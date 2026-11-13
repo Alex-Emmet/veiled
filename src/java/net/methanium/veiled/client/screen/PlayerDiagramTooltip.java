@@ -28,6 +28,10 @@ final class PlayerDiagramTooltip {
             ownActions.add(Component.translatable(key, KnowledgeTextFormatter.player(view, player.player().id())));
         }
         List<PlayerTooltipSection> knowledge = new ArrayList<>();
+        for (var belief : LunaticDiagramProjection.instigatorBeliefsForTarget(view, player.player().id())) {
+            ownActions.add(Component.translatable("tooltip.veiled.lunatic_instigator",
+                KnowledgeTextFormatter.player(view, belief.subject().players().getFirst())));
+        }
         if (view.privatePlaguePlayers().contains(player.player().id())) {
             ownActions.add(Component.translatable("status.veiled.plague_infected"));
         }

@@ -66,6 +66,7 @@ final class KnowledgeSentenceFormatter {
             args.put("snitch", LetterText.role(reference, "snitch"));
         }
         if (entry.source().equals("provocateur_registration_report")) args.put("provocateur", LetterText.role(reference, "provocateur"));
+        if (entry.source().equals("lunatic_succession")) args.put("role", LetterText.role(reference, "lunatic"));
         args.put("night", LetterText.number(entry.round() + 1));
         args.put("timing", LetterSpan.text(Component.translatable("letter.veiled.info.timing."
             + presentation.deliveryTiming().name().toLowerCase(java.util.Locale.ROOT), entry.round() + 1)));

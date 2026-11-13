@@ -110,8 +110,8 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         var root = new SetupDashboardScreen();
         client.gui.setScreen(root); root.resize(width, height);
         Button start = button(root, Component.translatable("screen.veiled.match_setup.start").getString());
-        if (start.active) throw new AssertionError("Cached configuration enabled Start before the initial snapshot");
-        root.tick(); root.snapshotReceived(net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, true);
+        if (!start.active) throw new AssertionError("Authorized cached configuration did not enable Start immediately");
+        root.tick();
         if (!button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Compatibility warnings disabled Start");
         var readyView = ClientMatchSetupState.view();
@@ -232,50 +232,56 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
     private static void atomicFixture(MatchSetupView view) {
         var current = ClientSetupSnapshotState.current();
         ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(
-            net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), 0, 0, 0,
+            net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), ClientRoomState.view().configRevision(),
+            ClientRoomState.view().editorContextRevision(), ClientRoomState.view().rosterRevision(),
             net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
             view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of(), false));
     }
 
-    private static java.util.UUID pendingRequest(SetupDashboardScreen screen) {
+    private static java.util.UUID pendingRequest() {
         try {
-            var field = SetupDashboardScreen.class.getDeclaredField("pendingSnapshotRequest");
+            var field = ClientSetupRecovery.class.getDeclaredField("pending");
             field.setAccessible(true);
-            return (java.util.UUID) field.get(screen);
+            return (java.util.UUID) field.get(null);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
     private static void checkLoadingRecovery(Minecraft client) {
+        var cached = ClientSetupSnapshotState.available();
+        ClientSetupSnapshotState.clear();
+        ClientSetupRecovery.clear();
         var screen = new SetupDashboardScreen();
         client.gui.setScreen(screen);
-        screen.tick();
-        var first = pendingRequest(screen);
-        for (int tick = 0; tick < 320; tick++) screen.tick();
+        ClientSetupRecovery.tick(client); screen.tick();
+        var first = pendingRequest();
+        for (int tick = 0; tick < 320; tick++) { ClientSetupRecovery.tick(client); screen.tick(); }
         var retry = button(screen, Component.translatable("screen.veiled.setup.retry").getString());
         if (button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Timed out screen enabled Start from cached data");
         button(screen, Component.translatable("gui.veiled.back").getString());
         click(screen, retry);
         screen.tick();
-        var current = pendingRequest(screen);
+        var current = pendingRequest();
         if (first.equals(current)) throw new AssertionError("Retry reused an old request ID");
-        screen.snapshotFailed(first, Component.literal("Stale rejection"));
-        if (!current.equals(pendingRequest(screen))) throw new AssertionError("Stale failure cancelled the current request");
-        screen.snapshotReceived(first, false);
-        if (!current.equals(pendingRequest(screen))) throw new AssertionError("Old response released loading");
-        screen.snapshotReceived(current, false);
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(first, "error.veiled.setup.unavailable"));
+        if (!current.equals(pendingRequest())) throw new AssertionError("Stale failure cancelled the current request");
+        ClientSetupSnapshotState.update(cached);
+        ClientSetupRecovery.accepted(cached); screen.tick();
         if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Equal-revision response did not release loading");
-        screen.snapshotFailed(current, Component.literal("Late rejection"));
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(current, "error.veiled.setup.unavailable"));
         if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Late failure replaced a successful snapshot");
         var rejected = new SetupDashboardScreen();
+        ClientSetupSnapshotState.clear(); ClientSetupRecovery.clear();
         client.gui.setScreen(rejected);
+        ClientSetupRecovery.tick(client); rejected.tick();
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(pendingRequest(), "error.veiled.setup.unavailable"));
         rejected.tick();
-        rejected.snapshotFailed(pendingRequest(rejected), Component.translatable("error.veiled.setup.unavailable"));
         button(rejected, Component.translatable("screen.veiled.setup.retry").getString());
         rejected.keyPressed(escape());
         if (client.gui.screen() != null) throw new AssertionError("Error screen could not close");
+        ClientSetupSnapshotState.update(cached); ClientSetupRecovery.accepted(cached);
     }
 
     private static void checkSettingsDraft(Minecraft client, Screen back, int width, int height) {

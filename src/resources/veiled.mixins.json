@@ -27,6 +27,7 @@
     "InventoryMixin",
     "SlotMixin",
     "MinecraftServerWorldAccess",
+    "OverworldStartupMixin",
     "PlayerListDataAccess",
     "PlayerDataStorageAccess",
     "EntitySaveMixin",

@@ -29,9 +29,9 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override protected void init() {
         var room = ClientRoomState.view();
         capabilities = room == null ? null : room.capabilities();
-        book.inputBottom(height - 92); catalogue.inputBottom(height - 92);
-        if (!maps) { book.init(width, height); addWidget(book); }
-        else { catalogue.init(width, height); addWidget(catalogue); }
+        int contentHeight = Math.max(0, height - 92);
+        if (!maps) { book.init(width, contentHeight); addWidget(book); }
+        else { catalogue.init(width, contentHeight); addWidget(catalogue); }
         int count = capabilities != null && capabilities.editSetup() ? 5 : 4;
         int w = Math.max(1, Math.min(150, (width - 8) / count)); int x = (width - w * count) / 2, y = height - 24;
         button("screen.veiled.room.book", x, y, w, this::showBook); x += w;

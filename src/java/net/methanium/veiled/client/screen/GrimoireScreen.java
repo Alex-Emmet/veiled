@@ -101,7 +101,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
                     event.x() - left, event.y() - y - font.lineHeight * 2 - 4);
                 if (term != null && minecraft.player != null) {
                     if (RoomNavigation.required()) { RoomNavigation.openTerm(term); return true; }
-                    var book = new BookAndLetterScreen(minecraft.player, this);
+                    var book = new BookAndLetterScreen<>(minecraft.player.containerMenu, minecraft.player, this);
                     minecraft.gui.setScreen(book);
                     book.openTerm(term);
                     return true;

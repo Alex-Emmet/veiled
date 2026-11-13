@@ -245,7 +245,7 @@ public final class VeiledScreen
             .append("\n").append(Component.translatable("screen.veiled.book_and_letters_hotkey",
                 VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()));
         Button button = new Button(bounds.left(), bounds.top(), bounds.width(), bounds.height(), tooltip,
-            ignored -> minecraft.gui.setScreen(new BookAndLetterScreen(player, this)), narration -> narration.get()) {
+            ignored -> openBookAndLetters(), narration -> narration.get()) {
             @Override
             public void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
                 boolean highlighted = isHoveredOrFocused();
@@ -256,6 +256,13 @@ public final class VeiledScreen
         };
         button.setTooltip(Tooltip.create(tooltip));
         addRenderableWidget(button);
+    }
+
+    public boolean openBookAndLetters() {
+        var view = ClientGameState.view();
+        if (pickingRecipient() || net.methanium.veiled.client.ClientBookReferenceState.viewForMatch(view == null ? null : view.matchId()) == null) return false;
+        minecraft.gui.setScreen(new BookAndLetterScreen<>(player.containerMenu, player, this));
+        return true;
     }
 
     private void buildActionRail(UiRect rail, List<ActionBarEntry> entries) {

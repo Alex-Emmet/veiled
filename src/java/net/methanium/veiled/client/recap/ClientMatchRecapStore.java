@@ -253,7 +253,7 @@ public final class ClientMatchRecapStore {
         boolean usable = returned && client.player != null && client.level != null && client.getConnection() != null
             && room != null && room.roomEpoch().equals(e.header.key().roomEpoch())
             && activeMatch == null && !ClientMatchLifecycleState.returningToLobby()
-            && (screen == null || screen instanceof PrivateRoomScreen || screen instanceof BookAndLetterScreen);
+            && (screen == null || screen instanceof PrivateRoomScreen || screen instanceof net.methanium.veiled.client.screen.BookSurface);
         var reason = !returned ? RecapDiagnostics.Reason.RETURN : e.recap == null && !e.failed() ? RecapDiagnostics.Reason.CONTENT
             : usable ? null : RecapDiagnostics.Reason.DESTINATION;
         if (reason != e.deferredReason) {

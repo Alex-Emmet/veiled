@@ -13,9 +13,28 @@ public final class ClientShopState {
     private static ShopViewPayload view;
     private static final Map<UUID, PendingShopRequest> pendingRequests = new HashMap<>();
     private static final Set<UUID> cancellingOrders = new HashSet<>();
-    private static UUID pendingOpenMatch;
-    private static UUID pendingOpenRequest;
     private static long revision = -1;
+    private static UUID recoveryRequest;
+    private static int recoveryTicks, recoveryAttempts;
+    public static boolean recoveryFailed() { return recoveryAttempts >= 3 && recoveryRequest == null && view == null; }
+    public static void retryRecovery() { if (recoveryRequest == null) recoveryAttempts = 0; }
+    public static void tick(net.minecraft.client.Minecraft client) {
+        var connection = client.getConnection();
+        if (client.level == null || connection == null
+                || !ClientRoomSession.owns(ClientRoomSession.token(), connection.getConnection())) return;
+        var game = ClientGameState.view();
+        var room = ClientRoomState.view();
+        if (game == null || ClientAudienceState.observing() || room != null && (room.surface() != net.methanium.veiled.network.view.PlayerSurface.ACTIVE_PARTICIPANT
+                || !java.util.Objects.equals(room.matchId(), game.matchId()))) return;
+        if (view != null || recoveryFailed()) return;
+        if (recoveryRequest != null && ++recoveryTicks < 100) return;
+        recoveryRequest = null;
+        if (recoveryAttempts >= 3) return;
+        recoveryRequest = UUID.randomUUID(); recoveryTicks = 0; recoveryAttempts++;
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+            new net.methanium.veiled.network.payload.gameplay.RequestShopViewPayload(game.matchId(), recoveryRequest));
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.requestSent("shop");
+    }
 
     private ClientShopState() {}
     public static ShopViewPayload view() { return view; }
@@ -38,20 +57,16 @@ public final class ClientShopState {
     public static boolean update(ShopViewPayload next) {
         if (view != null && !view.matchId().equals(next.matchId())) clear();
         if (view != null && view.matchId().equals(next.matchId()) && next.revision() < revision) return false;
+        boolean changed = view == null || view.available() != next.available() || view.coins() != next.coins() || view.day() != next.day()
+            || !view.offers().equals(next.offers()) || !view.pendingOrders().equals(next.pendingOrders());
         view = next;
+        if (!next.available()) { pendingRequests.clear(); cancellingOrders.clear(); }
         revision = next.revision();
-        return true;
+        recoveryRequest = null; recoveryAttempts = 0;
+        return changed;
     }
-    public static void beginOpen(UUID matchId, UUID requestId) {
-        pendingOpenMatch = matchId; pendingOpenRequest = requestId;
-    }
-    public static boolean consumeOpen(UUID matchId, UUID requestId) {
-        boolean matches = requestId != null && matchId.equals(pendingOpenMatch) && requestId.equals(pendingOpenRequest);
-        if (matches) cancelOpen();
-        return matches;
-    }
-    public static void cancelOpen() { pendingOpenMatch = null; pendingOpenRequest = null; }
     public static void clear() {
-        view = null; revision = -1; pendingRequests.clear(); cancellingOrders.clear(); cancelOpen();
+        view = null; revision = -1; pendingRequests.clear(); cancellingOrders.clear();
+        recoveryRequest = null; recoveryAttempts = 0; recoveryTicks = 0;
     }
 }

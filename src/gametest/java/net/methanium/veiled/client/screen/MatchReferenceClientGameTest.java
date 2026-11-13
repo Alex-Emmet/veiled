@@ -18,6 +18,11 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             context.runOnClient(client -> {
                 var waiting = ClientBookReferenceState.viewForMatch(null);
                 UUID matchId = UUID.randomUUID();
+                var room = net.methanium.veiled.client.ClientRoomState.view();
+                net.methanium.veiled.client.ClientRoomState.update(new RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(),
+                    RoomStage.MATCH_ACTIVE, PlayerSurface.ACTIVE_PARTICIPANT, room.capabilities(), room.configRevision(),
+                    room.editorContextRevision(), room.rosterRevision(), room.publicRulesRevision(), room.players(), room.startStatus(),
+                    matchId, null, room.waitingCycle(), room.selectionRevision()));
                 var role = waiting.roles().stream().filter(candidate -> candidate.id().equals("chef")).findFirst().orElseThrow();
                 var result = new GameResultView("GOOD", "test", "screen.veiled.result.title",
                     List.of(new FinalPlayerView(client.player.getUUID(), "ReferenceProbe", "chef", "chef", true)), List.of(), List.of());
@@ -25,7 +30,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                     role, List.of(), true, false, 0, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                     waiting.baseRoster(), null, null, null, null, null, result);
                 ClientGameState.update(game);
-                var unavailable = new BookAndLetterScreen(client.player);
+                var unavailable = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(unavailable);
                 if (!models(unavailable).isEmpty()) throw new AssertionError("Live match used a waiting book reference");
 
@@ -34,7 +39,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 String effectiveTiming = "120s (2400 ticks)";
                 var settings = new PublicMatchSettingsView(matchId, List.of(new PublicMatchSettingsView.Entry("freeDayTicks", effectiveTiming)));
                 ReferenceProtocolFixture.receive(matchId, active, settings, null);
-                var book = new BookAndLetterScreen(client.player);
+                var book = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(book);
                 var roster = models(book).stream().filter(model -> model.kind() == LetterKind.RULES).findFirst().orElseThrow();
                 var rulesText = roster.paragraphs().stream().flatMap(paragraph -> paragraph.spans().stream())
@@ -51,7 +56,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 if (ClientBookReferenceState.viewForMatch(matchId) != active)
                     throw new AssertionError("Returning to waiting discarded the historical reference");
                 net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(matchId);
-                var victory = new BookAndLetterScreen(client.player);
+                var victory = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(victory);
                 if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES)))
                     throw new AssertionError("Victory book retained a duplicate summary or private live-match letters");
@@ -61,7 +66,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                     net.methanium.veiled.recap.model.PersonalResult.WIN, net.methanium.veiled.game.role.Team.GOOD, false, true));
                 if (client.gui.screen() instanceof MatchRecapScreen)
                     throw new AssertionError("A header opened the recap before return");
-                victory = new BookAndLetterScreen(client.player);
+                victory = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(victory);
                 var envelope = models(victory).stream().filter(model -> model.kind() == LetterKind.LAST_MATCH).findFirst().orElseThrow();
                 if (!key.equals(envelope.recapKey())) throw new AssertionError("Last match envelope lost its recap identity");
@@ -126,7 +131,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
           });
           context.runOnClient(client -> {
             if (client.gui.screen() instanceof MatchRecapScreen) throw new AssertionError("Decoded recap opened before WAITING");
-            client.gui.setScreen(new BookAndLetterScreen(client.player));
+            client.gui.setScreen(new BookAndLetterScreen<>(client.player.containerMenu, client.player));
             net.methanium.veiled.client.recap.ClientMatchRecapStore.lifecycleAccepted(new net.methanium.veiled.network.payload.match.MatchLifecyclePayload(
                 match, 100, net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING));
             net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();

@@ -20,7 +20,7 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
     private final CartographyCatalogueModel catalogue=new CartographyCatalogueModel();
     private String selectedVersion="";
     public PublishedCartographyBrowser(Screen shell) { super(Component.translatable("screen.veiled.room.maps")); this.shell = shell; }
-    private int pageSize() { return Math.max(1, (height - 132) / 42); }
+    private int pageSize() { return Math.max(1, (height - 72) / 42); }
     @Override protected void init() {
         if (document != null) { document.init(width, height); addWidget(document); return; }
         var search = new EditBox(font, 12, 12, Math.max(1, width - 24), 20, Component.translatable("screen.veiled.settings.search"));
@@ -48,12 +48,12 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
             y += 42;
         }
         addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page = Math.max(0, page - 1); rebuildWidgets(); })
-            .bounds(12, height - 84, 28, 20).build());
+            .bounds(12, height - 24, 28, 20).build());
         addRenderableWidget(Button.builder(Component.literal(">"), ignored -> { page++; rebuildWidgets(); })
-            .bounds(width - 40, height - 84, 28, 20).build());
+            .bounds(width - 40, height - 24, 28, 20).build());
         if (selected != null && ClientCartographyCatalogueState.failure() != null)
             addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> ClientCartographyCatalogueState.open(selected))
-                .bounds(width / 2 - 60, height - 84, 120, 20).build());
+                .bounds(width / 2 - 60, height - 24, 120, 20).build());
     }
     @Override public void tick() {
         if (document != null) { document.tick(); return; }
@@ -89,7 +89,7 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
         }
         if (selected != null && ClientCartographyCatalogueState.document(selected) == null)
             g.text(font, Component.translatable(ClientCartographyCatalogueState.failure() == null ? "screen.veiled.setup.loading" : ClientCartographyCatalogueState.failure()),
-                12, height - 100, 0xFFFFFFFF, false);
+                12, height - 40, 0xFFFFFFFF, false);
     }
     @Override public void onClose() {
         if (document != null || selected != null) { document = null; selected = null; ClientCartographyCatalogueState.cancel(); rebuildWidgets(); }

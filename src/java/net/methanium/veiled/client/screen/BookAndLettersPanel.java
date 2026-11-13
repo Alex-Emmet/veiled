@@ -80,6 +80,10 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         var game = gameSource.get();
         return ClientBookReferenceState.viewForMatch(game == null ? null : game.matchId());
     }
+    private net.methanium.veiled.network.view.PublicReferenceDocument document() {
+        var game = gameSource.get();
+        return preview != null ? preview : ClientBookReferenceState.documentForMatch(game == null ? null : game.matchId());
+    }
 
     @Override
     protected void init() {
@@ -98,7 +102,9 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
             return;
         }
         ensureSelection(view);
-        rolePages = RoleBookRoleList.paginate(view, chapter.entries(view), bookLayout.leftBody(), font);
+        var currentDocument = document();
+        rolePages = currentDocument == null ? RoleBookRoleList.paginate(view, chapter.entries(view), bookLayout.leftBody(), font)
+            : presentation.layouts.roles(currentDocument, chapter, bookLayout.leftBody(), font);
         if (followSelectedRole) {
             for (int page = 0; page < rolePages.size(); page++) {
                 if (rolePages.get(page).stream().anyMatch(role -> role.id().equals(selectedRoleId))) { roleListPage = page; break; }
@@ -110,7 +116,8 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         addNavigation(bookLayout.leftPage(), roleListPage, rolePages.size(), false);
         var selected = selectedRole(view);
         if (selected != null) {
-            detailPages = detailRenderer.paginate(font, selected, bookLayout.rightBody());
+            detailPages = currentDocument == null ? detailRenderer.paginate(font, selected, bookLayout.rightBody())
+                : presentation.layouts.details(currentDocument, selected, bookLayout.rightBody(), font);
             detailPage = Math.clamp(detailPage, 0, detailPages.body().size() - 1);
             addNavigation(bookLayout.rightPage(), detailPage, detailPages.body().size(), true);
         }
@@ -120,13 +127,13 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         else if (result == null) presentation.setMatch(null);
         var resultReference = game != null ? view : ClientBookReferenceState.viewForMatch(ClientGameState.lastResultMatchId());
         var document = preview != null ? preview : ClientBookReferenceState.documentForMatch(game == null ? null : game.matchId());
-        letterModels = LetterModelFactory.build(view, game, result, resultReference,
+        letterModels = preview == null && game != null && game == ClientGameState.view() ? ClientLetterInbox.snapshot() : LetterModelFactory.build(view, game, result, resultReference,
             document == null ? null : document.content().settings(),
             document == null ? null : document.key(), game == null
                 ? ClientBookReferenceState.documentForMatch(ClientGameState.lastResultMatchId()) : document);
         addLastMatch();
-        List<String> newlyAdded = presentation.reconcile(letterModels);
-        String requestedId = newlyAdded.isEmpty() ? null : newlyAdded.getLast();
+        presentation.reconcile(letterModels);
+        String requestedId = null;
         if (initialLetter != null) {
             var requested = letterModels.stream().filter(model -> model.kind() == initialLetter && model.kind() != LetterKind.LAST_MATCH).findFirst();
             if (requested.isPresent()) {
@@ -353,6 +360,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         }
         if (bookLayout == null) return;
         bookRenderer.extract(graphics, bookLayout.book());
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.background(shell, "paper");
         markerRenderer.extract(graphics, bookLayout.book(), chapter, mouseX, mouseY);
     }
 
@@ -367,6 +375,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         boolean overEnvelope = envelopeId != null;
         letters.extract(graphics, font, overEnvelope ? Integer.MIN_VALUE : mouseX, overEnvelope ? Integer.MIN_VALUE : mouseY);
         envelopes.extract(graphics);
+        if (reference() != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(shell);
         String hoveredLetter = overEnvelope ? null : letters.exposedLetterAt(mouseX, mouseY);
         if (hoveredLetter != null && letters.actionAt(mouseX, mouseY) == null) {
             String hint = letters.closeAt(mouseX, mouseY) != null ? "tooltip.veiled.letter.close"
@@ -457,6 +466,17 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     public void refreshFromView() { rebuildWidgets(); }
+
+    @Override public void refreshFromView(java.util.Set<net.methanium.veiled.client.UiDomain> changes) {
+        if (changes.contains(net.methanium.veiled.client.UiDomain.CONTEXT) || changes.contains(net.methanium.veiled.client.UiDomain.REFERENCE)) {
+            rebuildWidgets();
+        } else if (changes.contains(net.methanium.veiled.client.UiDomain.LETTERS) && preview == null && gameSource.get() != null) {
+            letterModels = ClientLetterInbox.snapshot();
+            addLastMatch();
+            presentation.reconcile(letterModels);
+            if (bookLayout != null) refreshLetterLayout(null);
+        }
+    }
 
     LetterModel letter(String id) {
         return letterModels.stream().filter(model -> model.id().equals(id)).findFirst().orElse(null);

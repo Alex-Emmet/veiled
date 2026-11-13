@@ -36,7 +36,10 @@ public final class ClientSetupOperations {
         ClientPlayNetworking.send(pending);
         return true;
     }
-    public static void retry() { if (pending != null) ClientPlayNetworking.send(pending); }
+    public static void retry() {
+        var room = ClientRoomState.view();
+        if (pending != null && room != null && room.capabilities().editSetup() && room.roomEpoch().equals(pending.roomEpoch())) ClientPlayNetworking.send(pending);
+    }
     public static void receive(SetupApplyResultPayload result) {
         if (pending == null || !pending.roomEpoch().equals(result.roomEpoch()) || !pending.operationId().equals(result.operationId())) return;
         var callback = completion;

@@ -111,11 +111,39 @@ class KnowledgeSentenceFormatterTest {
     void copiedInformationUsesItsDeclaredSourceLabel() throws Exception {
         var reference = LetterTestViews.reference();
         var game = LetterTestViews.game(reference, List.of());
-        var packet = new net.methanium.veiled.game.information.ReceivedInformationValue(
-            LetterTestViews.ALICE, ObservationType.CUSTOM, InformationSubject.of(LetterTestViews.BOB),
-            InformationValue.role("chef"), "undertaker_info");
-        var entry = new KnowledgeView(ObservationType.CUSTOM, InformationSubject.of(LetterTestViews.ALICE),
-            InformationValue.receivedInformation(packet), "provocateur_copy", 2, MatchPhase.NIGHT_RESOLUTION);
+        var session = net.methanium.veiled.game.TestSessionFactory.createLaterNightSelection(6);
+        var owner = session.players().getFirst();
+        var role = session.content().role("provocateur");
+        owner.setRole(new net.methanium.veiled.game.role.RoleInstance(role));
+        owner.nextRoleGeneration();
+        owner.abilities().clear();
+        for (var id : role.abilityIds()) owner.abilities().add(session.newAbilityInstance(owner, session.content().ability(id)));
+        var voter = session.players().get(1);
+        long nominationId = 41;
+        session.ledger().nomination(new net.methanium.veiled.game.history.NominationRecord(0, 0,
+            owner.id(), owner.id(), nominationId));
+        session.ledger().vote(new net.methanium.veiled.game.history.VoteRecord(0, nominationId, owner.id(),
+            voter.id(), net.methanium.veiled.game.meeting.VoteIntent.YES, true, false, true, true, null, null,
+            List.of(new net.methanium.veiled.game.history.ObserverRegistrationSnapshot(owner.id(),
+                new net.methanium.veiled.game.history.RegistrationSnapshot("monk",
+                    net.methanium.veiled.game.role.Team.GOOD, net.methanium.veiled.game.role.RoleArchetype.VILLAGER)))));
+        voter.knowledge().add(new net.methanium.veiled.game.information.KnowledgeEntry(ObservationType.PLAYER_ROLE,
+            InformationSubject.of(session.players().get(2).id()), InformationValue.role("chef"),
+            "undertaker_info", 0, MatchPhase.NIGHT_RESOLUTION));
+        var ability = owner.abilities().stream().filter(value -> value.definition().id().equals("provocateur_copy_report"))
+            .findFirst().orElseThrow();
+        var result = session.executeTriggered(new net.methanium.veiled.game.ability.AbilityIntent(owner.id(),
+            ability.instanceId(), new net.methanium.veiled.game.ability.AbilityTarget.NoTarget()),
+            new net.methanium.veiled.game.event.GameEvent.MorningStarted(1));
+        assertTrue(result.successful());
+        assertEquals(1, result.effects().observations().size());
+        session.information().resolve(result.effects().observations().getFirst(),
+            net.methanium.veiled.game.ability.DeliveryTiming.IMMEDIATE, ability.definition().id());
+        var delivered = owner.knowledge().entries().getLast();
+        var entry = new KnowledgeView(delivered.type(), delivered.subject(), delivered.value(), delivered.source(),
+            delivered.round(), delivered.phase());
+        assertEquals(net.methanium.veiled.game.information.InformationPresentations.require(delivered.source()),
+            net.methanium.veiled.game.information.InformationPresentations.require("provocateur_copy"));
         for (String locale : List.of("en_us", "de_de")) {
             try (var ignored = new LetterTranslations(locale)) {
                 String rendered = text(KnowledgeSentenceFormatter.format(reference, game, entry));

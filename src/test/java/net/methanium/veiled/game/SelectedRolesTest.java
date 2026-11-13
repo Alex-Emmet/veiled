@@ -98,7 +98,10 @@ class SelectedRolesTest {
         apply(session, resolve(session, 0, "imp_kill", target(session, 3)));
         assertTrue(session.players().get(3).alive());
         assertTrue(session.ledger().lethalAttemptsTonight(session.round()).isEmpty());
-        assertTrue(session.grimoire().snapshot().grimoire().stream().allMatch(entry -> entry.marks().isEmpty()));
+        for (var entry : session.grimoire().snapshot().grimoire()) {
+            assertEquals(entry.player().equals(session.players().get(3).id())
+                ? List.of(GrimoireMark.badge("lunatic_kill")) : List.of(), entry.marks());
+        }
         var views = new PlayerViewService();
         var self = views.build(session, lunatic.id());
         assertEquals("imp", self.ownRole().id());

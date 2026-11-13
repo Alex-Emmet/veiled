@@ -2,10 +2,15 @@ package net.methanium.veiled.game.role.apparent;
 
 import java.util.*;
 import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.RandomDomain;
 import net.methanium.veiled.game.ability.*;
 import net.methanium.veiled.game.action.NightDecisionState;
 import net.methanium.veiled.game.core.*;
+import net.methanium.veiled.game.death.DeathRecord;
 import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.role.*;
+import net.methanium.veiled.game.information.*;
+import net.methanium.veiled.game.history.KnowledgeGrantRecord;
 
 public final class ApparentRoleService {
     private final GameSession session;
@@ -16,7 +21,47 @@ public final class ApparentRoleService {
         if (state == null) throw new IllegalStateException("Missing apparent state for " + player);
         return state;
     }
-    public void install(UUID player, ApparentRoleState state) { states.put(player, state); }
+    public void install(UUID player, ApparentRoleState state) {
+        state.perceivedInstigator = player;
+        state.perceivedTeam.put(player, RoleArchetype.INSTIGATOR);
+        states.put(player, state);
+        refreshTeams();
+    }
+
+    public void refreshTeams() {
+        // Real role changes do not rewrite the Lunatic's remembered team.
+        for (var entry : states.entrySet()) {
+            if (!session.selectedRoles().actual(entry.getKey(), "lunatic")) continue;
+            for (var player : session.playersBySeat()) {
+                if (PerceivedTeamPolicy.isRevealedAccomplice(player))
+                    entry.getValue().perceivedTeam.putIfAbsent(player.id(), RoleArchetype.ACCOMPLICE);
+            }
+        }
+    }
+
+    public void onDeathsFinalized(List<DeathRecord> deaths) {
+        var victims = deaths.stream().map(DeathRecord::victim).collect(java.util.stream.Collectors.toSet());
+        for (var lunatic : session.playersBySeat()) {
+            if (lunatic.role() == null || !session.selectedRoles().actual(lunatic.id(), "lunatic")) continue;
+            var state = state(lunatic.id());
+            if (!victims.contains(state.perceivedInstigator)) continue;
+            var candidates = session.playersBySeat().stream().filter(GamePlayer::alive)
+                .filter(player -> state.perceivedTeam.get(player.id()) == RoleArchetype.ACCOMPLICE).toList();
+            if (candidates.isEmpty()) continue;
+            var successor = session.random(RandomDomain.SETUP_INFORMATION).choose(candidates);
+            state.perceivedInstigator = successor.id();
+            state.perceivedTeam.put(successor.id(), RoleArchetype.INSTIGATOR);
+            for (var recipient : session.playersBySeat()) {
+                if (recipient.effectiveTeam() != Team.BAD) continue;
+                var knowledge = new KnowledgeEntry(ObservationType.CUSTOM, InformationSubject.player(lunatic.id()),
+                    InformationValue.player(successor.id()), "lunatic_succession", session.round(), session.phase());
+                recipient.knowledge().add(knowledge);
+                session.ledger().knowledgeGrant(session.factContext(), new KnowledgeGrantRecord(recipient.id(), "lunatic_succession", knowledge));
+                session.views().publish(recipient.id());
+            }
+            session.views().publish(lunatic.id());
+        }
+    }
 
     public ApparentRoleState capture(GamePlayer player) {
         var state = new ApparentRoleState();

@@ -88,13 +88,25 @@ public final class RosterSetupScreen extends SetupScreen {
         rebuildRoleList();
     }
     private int roleListTop() { return searchBox.getY() + searchBox.getHeight() + 6; }
-    private int archetypeRowHeight() { return height < 300 ? 22 : 36; }
+    private int archetypeRowHeight() {
+        var view = SetupDashboardModel.get().rosterView();
+        return archetypeRowHeight(width, height, view == null ? 1 : view.archetypes().size());
+    }
+    static int archetypeRowHeight(int width, int height, int archetypes) {
+        int rows = (archetypes + (width >= 640 ? 4 : 2) - 1) / (width >= 640 ? 4 : 2);
+        return height - 80 - (92 + rows * 36) >= 3 * 22 ? 36 : 22;
+    }
     private int headerBottom() {
         var view = SetupDashboardModel.get().rosterView();
         int columns = width >= 640 ? 4 : 2;
         return 28 + (view == null ? 1 : (view.archetypes().size() + columns - 1) / columns) * archetypeRowHeight() + 14;
     }
-    private int visibleRoleRows() { return Math.max(0, (height - (height < 300 ? 54 : 80) - roleListTop()) / 22); }
+    private boolean showStatus() { return height - roleListTop() >= 80 + 3 * 22; }
+    private int visibleRoleRows() { return visibleRoleRows(height, roleListTop()); }
+    static int visibleRoleRows(int height, int listTop) {
+        int footer = height - listTop >= 80 + 3 * 22 ? 80 : 54;
+        return Math.max(0, (height - footer - listTop) / 22);
+    }
     private List<RoleSetupEntryView> filtered() {
         var view = SetupDashboardModel.get().rosterView();
         if (view == null) return List.of();
@@ -149,11 +161,11 @@ public final class RosterSetupScreen extends SetupScreen {
             var summary = view.archetypes().get(i);
             var name = archetypeName(RoleArchetype.valueOf(summary.archetype()));
             int left = x + i % columns * cell, top = 28 + i / columns * archetypeRowHeight();
-            var label = height < 300 ? name.copy().append(" " + SetupDashboardModel.get().count(RoleArchetype.valueOf(summary.archetype()))) : name;
+            var label = archetypeRowHeight() == 22 ? name.copy().append(" " + SetupDashboardModel.get().count(RoleArchetype.valueOf(summary.archetype()))) : name;
             graphics.text(font, font.substrByWidth(label, Math.max(1, cell - 44)).getString(), left, top, 0xFFFFFFFF, false);
             var slots = Component.translatable("screen.veiled.roster.slots", SetupDashboardModel.get().count(RoleArchetype.valueOf(summary.archetype())));
             var candidates = Component.translatable("screen.veiled.roster.candidates", summary.enabledCandidates());
-            if (height >= 300) {
+            if (archetypeRowHeight() == 36) {
                 graphics.text(font, slots, left, top + 16, 0xFFFFFFFF, false);
                 graphics.text(font, candidates, left, top + 26, 0xFFAAAAAA, false);
             }
@@ -169,7 +181,7 @@ public final class RosterSetupScreen extends SetupScreen {
         Component status = errors > 0 ? Component.translatable("screen.veiled.setup.error_count", errors)
             : warnings > 0 ? Component.translatable("screen.veiled.setup.warning_count", warnings)
             : Component.translatable("screen.veiled.setup.configuration_ready");
-        if (height >= 300) graphics.text(font, status, x, height - 72,
+        if (showStatus()) graphics.text(font, status, x, height - 72,
             errors > 0 ? 0xFFFF5555 : warnings > 0 ? 0xFFFFFF55 : 0xFF55FF55, false);
     }
     private void changeArchetypeCount(RosterSetupView view, RoleArchetype target, int delta) {

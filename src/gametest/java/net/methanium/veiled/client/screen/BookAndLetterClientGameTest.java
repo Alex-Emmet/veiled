@@ -51,6 +51,16 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 context.waitFor(client -> ClientBookReferenceState.view().availableRoleIds().contains("witch"));
                 context.runOnClient(client -> {
                     if (ClientGameState.view() != null) throw new AssertionError("Waiting player unexpectedly has private game state");
+                    var menuBeforeBook = client.player.containerMenu;
+                    var local = new LocalBookAndLetterScreen(client.player, null);
+                    client.gui.setScreen(local);
+                    if (client.gui.screen() != local || client.player.containerMenu != menuBeforeBook)
+                        throw new AssertionError("Local book changed the authorized menu");
+                    if (local.panel.closedModels().isEmpty() && !local.panel.lettersVisible())
+                        throw new AssertionError("Local book did not prepare cached letters");
+                    local.keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_R, 0, 0));
+                    if (client.gui.screen() != null || client.player.containerMenu != menuBeforeBook)
+                        throw new AssertionError("Closing the local book changed the menu");
                     var lobby = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
                         client.player.containerMenu.containerId, client.player.getInventory()), client.player,
                         net.minecraft.network.chat.Component.translatable("screen.veiled.main"));
@@ -176,6 +186,12 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                 });
                 world.runOnServer(server -> ServerRuntime.get(server).setRoleEnabled("witch", false));
                 context.waitFor(client -> !ClientBookReferenceState.view().availableRoleIds().contains("witch"));
+                context.waitFor(client -> {
+                    @SuppressWarnings("unchecked")
+                    var models = (Map<String, LetterModel>) field(field(client.gui.screen(), "letters"), "models");
+                    return models.values().stream().flatMap(model -> model.paragraphs().stream()).flatMap(paragraph -> paragraph.spans().stream())
+                        .noneMatch(span -> span.action() instanceof LetterAction.OpenRole role && role.roleId().equals("witch"));
+                });
                 context.runOnClient(client -> {
                     var screen = (BookAndLetterScreen) client.gui.screen();
                     if (!field(screen, "selectedRoleId").equals("witch")) throw new AssertionError("Disabling a role removed it from the book");
@@ -193,7 +209,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     if (staleLink) throw new AssertionError("Open roster letter did not refresh after a public update");
                     int scroll = ClientLetterPresentationStore.get().state("roster").scrollLine;
                     screen.onClose();
-                    var rebuilt = new BookAndLetterScreen(client.player, client.gui.screen());
+                    var rebuilt = new BookAndLetterScreen<>(client.player.containerMenu, client.player, client.gui.screen());
                     client.gui.setScreen(rebuilt);
                     if (ClientLetterPresentationStore.get().state("roster").scrollLine != scroll) {
                         throw new AssertionError("Reopening the book lost the roster scroll position");
@@ -205,7 +221,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                         client.options.guiScale().set(scale);
                         client.resizeGui();
                         ClientLetterPresentationStore.get().state("roster").open();
-                        var screen = new BookAndLetterScreen(client.player, client.gui.screen());
+                        var screen = new BookAndLetterScreen<>(client.player.containerMenu, client.player, client.gui.screen());
                         client.gui.setScreen(screen);
                         screen = exerciseEnvelopeLifecycle(screen);
                         invoke(screen, "closeLetter", new Class<?>[] { String.class }, new Object[] { "roster" });
@@ -248,7 +264,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
         if (!(client.gui.screen() instanceof MatchRecapScreen recap) || !recap.key().equals(key))
             throw new AssertionError("Post-match recap did not open");
-        var screen = new BookAndLetterScreen(client.player);
+        var screen = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
         client.gui.setScreen(screen);
         if (client.gui.screen() != screen) throw new AssertionError("Victory did not open the book");
         var book = screen;
@@ -298,7 +314,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
         screen.mouseClicked(new MouseButtonEvent(x, y, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_MIDDLE, 0)), false);
         if (!state.pinned) throw new AssertionError("Middle-click did not pin envelope");
         screen.onClose();
-        var rebuilt = new BookAndLetterScreen(client.player, client.gui.screen());
+        var rebuilt = new BookAndLetterScreen<>(client.player.containerMenu, client.player, client.gui.screen());
         client.gui.setScreen(rebuilt);
         if (!state.closed || !state.pinned || ClientLetterPresentationStore.get().state("roster") != state) {
             throw new AssertionError("Reopening book lost envelope presentation state");

@@ -44,8 +44,6 @@ final class PlayerDiagramRenderer {
     private PlayerDiagramFrame lastFrame;
     private DiagramViewport cachedViewport;
     private DiagramLayout cachedLayout;
-    private Object cachedModelView;
-    private PlayerDiagramModel cachedModel;
     private PlayerGameView cachedKnowledgeView;
     private net.methanium.veiled.network.view.BookReferenceView cachedBook;
     private Map<UUID, RoleArchetype> cachedArchetypes = Map.of();
@@ -98,14 +96,7 @@ final class PlayerDiagramRenderer {
     void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
             DiagramInteractionSnapshot interaction, double mouseX, double mouseY) {
         DiagramLayout layout = layout(viewport, view.tableLayout());
-        if (cachedModelView != view) {
-            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                    net.methanium.veiled.debug.performance.PerformanceStage.CLIENT_DIAGRAM_BUILD)) {
-                cachedModel = PlayerDiagramModel.from(view);
-            }
-            cachedModelView = view;
-        }
-        PlayerDiagramModel model = cachedModel;
+        PlayerDiagramModel model = ClientDiagramModels.participant(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
@@ -173,14 +164,7 @@ final class PlayerDiagramRenderer {
     void extractPublic(GuiGraphicsExtractor graphics, Minecraft minecraft,
             net.methanium.veiled.network.view.PublicMatchView view, DiagramViewport viewport, int mouseX, int mouseY) {
         var layout = layout(viewport, view.tableLayout());
-        if (cachedModelView != view) {
-            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                    net.methanium.veiled.debug.performance.PerformanceStage.CLIENT_DIAGRAM_BUILD)) {
-                cachedModel = PlayerDiagramModel.from(view);
-            }
-            cachedModelView = view;
-        }
-        var model = cachedModel;
+        var model = ClientDiagramModels.observer(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);

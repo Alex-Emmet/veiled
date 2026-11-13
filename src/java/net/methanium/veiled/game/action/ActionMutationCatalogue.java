@@ -36,6 +36,7 @@ public final class ActionMutationCatalogue {
         if (original.nature() == AbilityNature.APPARENT) return candidates;
         var ids = session.possibleRoleIds().stream().map(session.content()::role).flatMap(role -> role.abilityIds().stream()).distinct().sorted().toList();
         for (String id : ids) {
+            if (id.equals("spy_grimoire") || id.equals("heretic_name_role")) continue;
             var definition = session.content().ability(id);
             if (definition.trigger() != AbilityTrigger.ACTIVE_DAY && definition.trigger() != AbilityTrigger.ACTIVE_NIGHT
                     && definition.trigger() != AbilityTrigger.EACH_NIGHT) continue;

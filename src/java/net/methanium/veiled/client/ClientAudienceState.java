@@ -23,6 +23,7 @@ public final class ClientAudienceState {
 
     public static void receive(PlayerPresenceSnapshotPayload payload) {
         if (!Objects.equals(match, payload.matchId()) || localMode != payload.localObserverMode()) {
+            net.methanium.veiled.client.screen.ClientDiagramModels.clear();
             view = null;
             if (Minecraft.getInstance().player != null) ObserverPortalCollisionPolicy.clear(Minecraft.getInstance().player);
         }
@@ -39,6 +40,7 @@ public final class ClientAudienceState {
     public static void receive(PublicMatchView next) {
         if (localMode == null || !next.matchId().equals(match) || view != null && view.revision() > next.revision()) return;
         view = next;
+        net.methanium.veiled.client.screen.ClientDiagramModels.accept(next);
         net.methanium.veiled.client.hud.ClientUiState.acceptMatch(next.matchId());
         sampledAt = System.nanoTime();
     }
@@ -78,6 +80,7 @@ public final class ClientAudienceState {
         return observing;
     }
     public static void clear() {
+        net.methanium.veiled.client.screen.ClientDiagramModels.clear();
         match = null;
         dimension = null;
         players = Map.of();

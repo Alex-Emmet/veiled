@@ -20,7 +20,7 @@ public final class RoomDiagnosticScene {
             return entry != null && entry.page == net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY
                 ? DiagnosticWorkload.MATCH_HISTORY : DiagnosticWorkload.MATCH_SUMMARY;
         }
-        if (screen instanceof BookAndLetterScreen || screen instanceof RoleInfoScreen) return DiagnosticWorkload.ROLE_BOOK;
+        if (screen instanceof BookSurface || screen instanceof RoleInfoScreen) return DiagnosticWorkload.ROLE_BOOK;
         var childWorkload = RoomNavigation.childWorkload(screen);
         if (childWorkload != DiagnosticWorkload.OTHER) return childWorkload;
         if (screen instanceof PhotographScreen) return DiagnosticWorkload.PHOTOGRAPH;

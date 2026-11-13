@@ -17,6 +17,7 @@ import net.methanium.veiled.game.MatchPhase;
 enum DiagramBadge {
     KILL("kill"),
     LUNATIC_KILL("lunatic_kill"),
+    LUNATIC_INSTIGATOR("lunatic_instigator"),
     MURDER_TARGET("murder_target"),
     PROTECT("protect"),
     PROTECTED("protected"),
@@ -133,6 +134,7 @@ enum DiagramBadge {
             List<DiagramMarker> markers) {
         var badges = EnumSet.noneOf(DiagramBadge.class);
         if (!LunaticDiagramProjection.choicesForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_KILL);
+        if (!LunaticDiagramProjection.instigatorBeliefsForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_INSTIGATOR);
         badges.addAll(fromPublicActions(view.publicActions(), view.round(), player.player().id()));
         if (view.privatePlaguePlayers().contains(player.player().id())) badges.add(PLAGUE);
         if (view.privateHostessNeighbours().contains(player.player().id())) badges.add(HOSTESS_PROTECT);

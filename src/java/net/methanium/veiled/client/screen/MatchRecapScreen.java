@@ -73,7 +73,7 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         var e = entry(); if (e == null || !allowedInCurrentRoom() || !ClientMatchRecapStore.requestUserClose(key)) return;
         if (e.page == Page.HISTORY) saveAnchor(e);
         if (RoomNavigation.required()) { RoomNavigation.root().showBook(); RoomNavigation.openRoot(); }
-        else if (e.returnToLetters && minecraft.player != null) minecraft.gui.setScreen(new BookAndLetterScreen(minecraft.player, null, null));
+        else if (e.returnToLetters && minecraft.player != null) minecraft.gui.setScreen(new BookAndLetterScreen<>(minecraft.player.containerMenu, minecraft.player, null, null));
         else minecraft.gui.setScreen(null);
     }
     public boolean handleCloseKey(KeyEvent event) {

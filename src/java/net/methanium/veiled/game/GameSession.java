@@ -451,6 +451,7 @@ public final class GameSession {
     public void onDeathsFinalized(List<DeathRecord> deaths) {
         for (DeathRecord death : deaths) itemSystems.mail().onCommittedDeath(death.eventId(), death.victim(), round() + 1);
         outcome.onDeathsFinalized(deaths);
+        apparentRoles.onDeathsFinalized(deaths);
     }
 
     public void onPlayerRevived(UUID playerId) { outcome.onPlayerRevived(playerId); }

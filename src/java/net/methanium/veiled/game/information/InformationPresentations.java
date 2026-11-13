@@ -26,6 +26,7 @@ public final class InformationPresentations {
         Map.entry("tracker_info", role(InformationValueType.INTEGER, INTEGER, "tracker", NEXT_MORNING, true, null, "tracker")),
         Map.entry("groundskeeper_info", role(InformationValueType.INTEGER, INTEGER, "groundskeeper", IMMEDIATE, false, null, "groundskeeper")),
         Map.entry("lunatic_identity", role(InformationValueType.ROLE, ROLE, "lunatic_identity", IMMEDIATE, true, null, "lunatic")),
+        Map.entry("lunatic_succession", role(InformationValueType.PLAYER, PLAYER, "lunatic_succession", IMMEDIATE, true, null, "lunatic")),
         Map.entry("lunatic_fake_kill", role(InformationValueType.PLAYERS, PLAYER_LIST, "lunatic_choice", IMMEDIATE, true, null, "lunatic")),
         Map.entry("sentinel_info", role(InformationValueType.PLAYERS, PLAYER_LIST, "sentinel", NEXT_MORNING, true, null, "sentinel")),
         Map.entry("cartographer_info", role(InformationValueType.INTEGER, INTEGER, "cartographer", NEXT_MORNING, false, null, "cartographer")),
@@ -71,6 +72,7 @@ public final class InformationPresentations {
         Map.entry("hydra_execution_reveal", role(InformationValueType.ROLE, ROLE, "hydra_execution_reveal", IMMEDIATE, true, null, "hydra")),
         Map.entry("provocateur_registration_report", role(InformationValueType.ROLE, ROLE, "provocateur_vote_registration", NEXT_MORNING, true, null, "provocateur")),
         Map.entry("prosecutor_target", role(InformationValueType.PLAYER, PLAYER, "prosecutor_target", IMMEDIATE, false, null, "prosecutor")),
+        Map.entry("provocateur_copy_report", role(InformationValueType.RECEIVED_INFORMATION, RECEIVED_INFORMATION, "provocateur_received_information", NEXT_MORNING, false, null, "provocateur")),
         Map.entry("provocateur_copy", role(InformationValueType.RECEIVED_INFORMATION, RECEIVED_INFORMATION, "provocateur_received_information", NEXT_MORNING, false, null, "provocateur"))
     );
 

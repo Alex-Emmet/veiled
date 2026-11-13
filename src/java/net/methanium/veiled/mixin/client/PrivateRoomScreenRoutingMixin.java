@@ -15,12 +15,16 @@ public abstract class PrivateRoomScreenRoutingMixin {
     @Redirect(method = "extractRenderState", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"))
     private void veiled$composeRoom(Screen screen, net.minecraft.client.gui.GuiGraphicsExtractor graphics, int x, int y, float delta) {
-        net.methanium.veiled.client.panorama.RoomPresentation.extract(screen, graphics);
-        screen.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
+        net.methanium.veiled.client.ClientUiRefresh.flush(net.minecraft.client.Minecraft.getInstance());
+        Screen current = net.minecraft.client.Minecraft.getInstance().gui.screen();
+        if (current == null) return;
+        net.methanium.veiled.client.panorama.RoomPresentation.extract(current, graphics);
+        current.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
     }
     @Inject(method = "setScreen", at = @At("RETURN"))
     private void veiled$recordScreenChange(Screen requested, CallbackInfo ci) {
         RoomNavigation.screenChanged(((Gui)(Object)this).screen());
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.installed(((Gui)(Object)this).screen());
     }
     @Inject(method = "isPausing", at = @At("RETURN"), cancellable = true)
     private void veiled$keepRoomTicking(CallbackInfoReturnable<Boolean> cir) {

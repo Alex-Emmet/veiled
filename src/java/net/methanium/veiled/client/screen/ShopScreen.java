@@ -15,6 +15,10 @@ public final class ShopScreen extends Screen {
     private static final int ROW_HEIGHT = 25;
     private int offset;
     private int visibleRows;
+    private boolean recoveryFailed;
+    @Override public void tick() {
+        if (recoveryFailed != ClientShopState.recoveryFailed()) { recoveryFailed = ClientShopState.recoveryFailed(); rebuild(); }
+    }
 
     public ShopScreen() { super(Component.translatable("screen.veiled.shop.title")); }
     @Override protected void init() { rebuild(); }
@@ -23,7 +27,12 @@ public final class ShopScreen extends Screen {
     private void rebuild() {
         clearWidgets();
         var view = ClientShopState.view();
-        if (view == null) return;
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
+            .bounds(width / 2 - Math.min(100, width / 2), height - 25, Math.min(200, width), 20).build());
+        if (ClientShopState.recoveryFailed()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
+            ClientShopState.retryRecovery(); rebuild();
+        }).bounds(Math.max(0, width / 2 - 100), Math.max(0, height - 50), Math.min(200, width), 20).build());
+        if (view == null || !view.available()) return;
         int panelWidth = Math.min(400, width - 24);
         int left = (width - panelWidth) / 2;
         int contentLeft = left + 8;
@@ -75,8 +84,6 @@ public final class ShopScreen extends Screen {
         if (end < view.offers().size()) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored -> {
             offset = Math.min(Math.max(0, view.offers().size() - 1), offset + Math.max(1, visibleRows)); rebuild();
         }).bounds(contentLeft + contentWidth / 2 + 2, footerY, contentWidth / 2 - 2, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
-            .bounds(contentLeft, height - 25, contentWidth, 20).build());
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
@@ -84,11 +91,12 @@ public final class ShopScreen extends Screen {
         int panelWidth = Math.min(400, width - 24);
         int left = (width - panelWidth) / 2;
         graphics.fill(left - 4, 24, left + panelWidth + 4, height - 12, 0xF02A2925);
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.background(this, "custom");
         graphics.fill(left - 4, 24, left + panelWidth + 4, 47, 0xFF39362F);
         graphics.text(font, title, width / 2 - font.width(title) / 2, 31, 0xFFF2E8D2, false);
         var view = ClientShopState.view();
-        if (view == null) {
-            var loading = Component.translatable("screen.veiled.shop.loading");
+        if (view == null || !view.available()) {
+            var loading = Component.translatable(view == null ? "screen.veiled.shop.loading" : "screen.veiled.shop.result.shop_unavailable");
             graphics.text(font, loading, width / 2 - font.width(loading) / 2, 65, 0xFFCEC9BB, false);
         } else {
             var coins = Component.translatable("screen.veiled.shop.balance", view.coins());
@@ -100,10 +108,10 @@ public final class ShopScreen extends Screen {
             graphics.text(font, Component.translatable("screen.veiled.shop.available"), left + 4, productTop - 13, 0xFFCEC9BB, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta);
+        if (view != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
     }
 
     @Override public void onClose() {
-        ClientShopState.cancelOpen();
         minecraft.gui.setScreen(null);
     }
     @Override public boolean isPauseScreen() { return false; }

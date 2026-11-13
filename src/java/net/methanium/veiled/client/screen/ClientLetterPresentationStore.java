@@ -16,6 +16,7 @@ public final class ClientLetterPresentationStore {
     private final Map<String, LetterPresentationState> states = new HashMap<>();
     private final List<String> openOrder = new ArrayList<>();
     BookPosition bookPosition;
+    final BookLayoutCache layouts = new BookLayoutCache();
     int firstEnvelope;
 
     ClientLetterPresentationStore() {}
@@ -28,13 +29,19 @@ public final class ClientLetterPresentationStore {
             states.clear();
             openOrder.clear();
             firstEnvelope = 0;
+            layouts.clear();
         }
     }
 
     List<String> reconcile(List<LetterModel> models) {
+        return reconcile(models, true);
+    }
+
+    List<String> reconcile(List<LetterModel> models, boolean removeMissing) {
+        if (removeMissing) layouts.retainLetters(models);
         var ids = models.stream().map(LetterModel::id).collect(Collectors.toSet());
-        states.keySet().retainAll(ids);
-        openOrder.removeIf(id -> !ids.contains(id) || states.get(id).closed);
+        if (removeMissing) states.keySet().retainAll(ids);
+        openOrder.removeIf(id -> (removeMissing && !ids.contains(id)) || states.get(id).closed);
         for (var model : models) {
             if (model.kind() == LetterKind.LAST_MATCH) continue;
             var state = states.get(model.id());
@@ -52,16 +59,21 @@ public final class ClientLetterPresentationStore {
                     openOrder.add(model.id());
                 }
             }
-            state.observe(model);
+            if (this != INSTANCE || !ClientLetterInbox.owns(model.id())) state.observe(model);
             if (model.kind() == LetterKind.LAST_MATCH) {
                 var recap = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(model.recapKey());
                 state.unread = recap != null && recap.automaticPresentation != null && recap.automaticPresentation.pending();
-            } else if (rules) state.markRead();
+            } else if (rules || this == INSTANCE && model.kind() == LetterKind.ROSTER) state.markRead();
         }
         return List.copyOf(newlyAdded);
     }
 
     List<String> openOrder() { return List.copyOf(openOrder); }
+
+    void markRead(LetterModel model) {
+        if (this == INSTANCE && ClientLetterInbox.owns(model.id())) ClientLetterInbox.markRead(model);
+        else state(model.id()).markRead();
+    }
 
     List<String> reconcileOpenOrder(List<String> openIds) {
         var valid = new java.util.HashSet<>(openIds);
@@ -83,6 +95,7 @@ public final class ClientLetterPresentationStore {
     }
 
     public void clear() {
+        layouts.clear();
         matchId = null;
         states.clear();
         openOrder.clear();

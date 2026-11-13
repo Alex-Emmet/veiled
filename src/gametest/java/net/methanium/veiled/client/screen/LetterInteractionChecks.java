@@ -29,8 +29,9 @@ final class LetterInteractionChecks {
             reference.baseRoster(), null, null, null, null, null, null);
         ReferenceProtocolFixture.receive(view.matchId(), reference, null, null);
         ClientGameState.update(view);
-        var screen = new BookAndLetterScreen(client.player);
+        var screen = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
         client.gui.setScreen(screen);
+        screen.resize(854, 480);
         var store = ClientLetterPresentationStore.get();
         var initial = model(screen, LetterKind.INITIAL_INFORMATION);
         var claims = model(screen, LetterKind.SAFE_CLAIMS);
@@ -41,7 +42,8 @@ final class LetterInteractionChecks {
         if (store.state(initial.id()).closed) throw new AssertionError("Opening initial information left it closed");
         if (!text(initial).contains("7")) throw new AssertionError("Initial reading missing");
         openFromDock(screen, claims.id());
-        if (claims.kind().seal() != EnvelopeSeal.INSTIGATOR_SAFE_CLAIMS || store.state(claims.id()).closed) throw new AssertionError("Safe claims did not open with its own seal");
+        if (!claims.sealTexture().equals(EnvelopeSeal.INSTIGATOR_SAFE_CLAIMS.texture()) || store.state(claims.id()).closed)
+            throw new AssertionError("Safe claims did not open with its own seal");
         if (text(model(screen, LetterKind.ROLE)).contains("7") || text(model(screen, LetterKind.ROLE)).contains("Monk")) {
             throw new AssertionError("Knowledge was duplicated in Identity");
         }
@@ -50,7 +52,7 @@ final class LetterInteractionChecks {
         invoke(screen, "refreshLetterLayout", new Class<?>[] { String.class }, new Object[] { null });
         var order = letters.selectionOrder();
         screen.onClose();
-        screen = new BookAndLetterScreen(client.player);
+        screen = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
         client.gui.setScreen(screen);
         if (!order.equals(((LetterStack) field(screen, "letters")).selectionOrder())) throw new AssertionError("Paper ordering changed on reopen");
         checkCapacity(screen, claims.id(), initial.id());
@@ -58,7 +60,7 @@ final class LetterInteractionChecks {
         checkPinnedScrolling(screen);
         ClientGameState.clear();
         ReferenceProtocolFixture.receive(net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, reference, null, view.matchId());
-        client.gui.setScreen(new BookAndLetterScreen(client.player));
+        client.gui.setScreen(new BookAndLetterScreen<>(client.player.containerMenu, client.player));
         @SuppressWarnings("unchecked")
         var publicModels = (List<LetterModel>) field(client.gui.screen(), "letterModels");
         if (publicModels.stream().anyMatch(model -> model.kind() == LetterKind.SAFE_CLAIMS || model.kind() == LetterKind.TEAM_DOSSIER)) {
@@ -144,10 +146,11 @@ final class LetterInteractionChecks {
             layout.leftBody(), layout.rightBody(), new UiRect(0, 0, 1, 1)));
         var state = ClientLetterPresentationStore.get().state(id);
         state.close();
+        boolean unread = state.unread;
         invoke(screen, "refreshLetterLayout", new Class<?>[] { String.class }, new Object[] { null });
         invoke(screen, "openEnvelope", new Class<?>[] { String.class }, new Object[] { id });
-        if (!(client.gui.screen() instanceof LetterReaderScreen) || !state.closed || state.unread) {
-            throw new AssertionError("Full-screen reader did not display closed letter and mark it read");
+        if (!(client.gui.screen() instanceof LetterReaderScreen) || !state.closed || state.unread != unread) {
+            throw new AssertionError("Opening a reader changed placement or read state before extraction");
         }
         var reader = client.gui.screen();
         var text = (LetterTextLayout.Layout) field(reader, "text");

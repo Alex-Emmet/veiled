@@ -3,6 +3,7 @@ package net.methanium.veiled.debug.client;
 /** Fixed identifiers only. Never derive these from a packet, log message, or player input. */
 public enum DiagnosticFailurePoint {
     CLIENT_CRASH,
+    UI_OPEN,
     HOST_PREPARATION,
     MAP_CATALOGUE_LOOKUP,
     HOSTED_MAP_OPERATION,

@@ -63,6 +63,7 @@ public final class VeiledClient
         MapEditorLabelRenderer.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientUiState::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.SetupDashboardModel.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.screen.ClientLetterInbox::flushNotifications);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.panorama.ClientPanoramas.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.screen.RoomNavigation.reconcile(
             net.methanium.veiled.debug.client.NavigationReason.RECONCILE));
@@ -78,10 +79,17 @@ public final class VeiledClient
             new net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener() {
                 @Override public net.minecraft.resources.Identifier getFabricId() { return net.methanium.veiled.Veiled.id("recap_layout"); }
                 @Override public void onResourceManagerReload(net.minecraft.server.packs.resources.ResourceManager resources) {
-                    net.minecraft.client.Minecraft.getInstance().execute(net.methanium.veiled.client.recap.ClientMatchRecapStore::resourcesChanged);
+                    net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                        net.methanium.veiled.client.recap.ClientMatchRecapStore.resourcesChanged();
+                        net.methanium.veiled.client.screen.ClientLetterInbox.referencesChanged();
+                        ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.REFERENCE));
+                    });
                 }
             });
         ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(ClientSetupRecovery::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(ClientShopState::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.diagnostics.ClientUiOpening::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
         PointingNomination.register();
@@ -93,6 +101,8 @@ public final class VeiledClient
     }
 
     static void clearConnectionState(net.minecraft.client.Minecraft client) {
+            net.methanium.veiled.client.diagnostics.ClientUiOpening.clear();
+            ClientUiRefresh.clear();
             net.methanium.veiled.client.panorama.ClientPanoramas.disconnect();
             net.methanium.veiled.client.panorama.RoomBorderMarkers.clear();
             net.methanium.veiled.client.hosting.ClientHostedMapProgress.clear();
@@ -124,6 +134,7 @@ public final class VeiledClient
             net.methanium.veiled.client.locator.ClientLocatorBarState.clear();
             ClientMatchSetupState.clear();
             ClientSetupSnapshotState.clear();
+            ClientSetupRecovery.clear();
             ClientSetupOperations.clear();
             net.methanium.veiled.client.screen.SetupDashboardModel.clear();
             ClientMapEditorState.clear();

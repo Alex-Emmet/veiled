@@ -52,8 +52,12 @@ public final class ClientGameState {
             lastResultMatchId = null;
         }
         PlayerGameView previous = view;
+        if (previous != null && (!previous.matchId().equals(newView.matchId()) || !previous.selfId().equals(newView.selfId()))) ClientShopState.clear();
         ClientCartographyState.reconcile(newView.matchId());
         view = newView;
+        net.methanium.veiled.client.screen.ClientDiagramModels.accept(newView);
+        boolean lettersChanged = net.methanium.veiled.client.screen.ClientLetterInbox.acceptGame(newView);
+        ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), ClientPresentation.changes(previous, newView, lettersChanged));
         if (newView.result() != null) {
             lastResult = newView.result();
             lastResultMatchId = newView.matchId();
@@ -64,6 +68,8 @@ public final class ClientGameState {
     }
 
     public static void clear() {
+        net.methanium.veiled.client.screen.ClientDiagramModels.clear();
+        net.methanium.veiled.client.screen.ClientLetterInbox.clear();
         net.methanium.veiled.client.item.VeiledItemInputController.reset();
         ClientCartographyState.clear();
         snapshots.clear();
@@ -74,6 +80,8 @@ public final class ClientGameState {
     }
 
     public static void clearLiveSession() {
+        net.methanium.veiled.client.screen.ClientDiagramModels.clear();
+        net.methanium.veiled.client.screen.ClientLetterInbox.clear();
         ClientPortalPolicyState.clear();
         net.methanium.veiled.client.item.VeiledItemInputController.reset();
         if (view != null) ClientCartographyState.ended(view.matchId());

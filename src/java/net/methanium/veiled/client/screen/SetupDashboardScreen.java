@@ -18,14 +18,18 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private final List<Label> labels = new ArrayList<>();
     private final VerticalScrollState scroll = new VerticalScrollState();
     private Section section = Section.OVERVIEW;
-    private UUID pendingSnapshotRequest;
-    private int waitTicks, attempts;
-    private Component snapshotError;
-    private boolean loaded;
+    private long recoveryRevision, roomRevision = -1;
     private int y, contentHeight;
     private long modelRevision;
     private Button admissions;
-    public SetupDashboardScreen() { super(Component.translatable("screen.veiled.match_setup")); RoomNavigation.child(this); }
+    public SetupDashboardScreen() {
+        super(Component.translatable("screen.veiled.match_setup")); RoomNavigation.child(this);
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("setup", ClientSetupSnapshotState.available() != null);
+    }
+    @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {
+        super.extractBackground(g, x, y, delta);
+        net.methanium.veiled.client.diagnostics.ClientUiOpening.background(this, "unknown");
+    }
     @Override public boolean isPauseScreen() { return false; }
     private int top() { return width < 600 ? 82 : 56; }
     private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
@@ -34,10 +38,10 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private int contentWidth() { return SetupLayout.contentWidth(width); }
     @Override public void tick() {
         if(voiceFooter!=null)voiceFooter.tick();
-        if (!loaded && pendingSnapshotRequest == null && attempts < 3 && snapshotError == null) requestSnapshot();
-        else if (pendingSnapshotRequest != null && ++waitTicks >= 100) {
-            pendingSnapshotRequest = null;
-            if (attempts >= 3) snapshotError = Component.translatable("error.veiled.setup.timeout");
+        var room = ClientRoomState.view();
+        if (recoveryRevision != ClientSetupRecovery.revision() || room != null && roomRevision != room.roomRevision()) {
+            recoveryRevision = ClientSetupRecovery.revision();
+            roomRevision = room == null ? -1 : room.roomRevision();
             rebuildWidgets();
         }
         if (modelRevision != model.revision()) { modelRevision = model.revision(); rebuildWidgets(); }
@@ -46,18 +50,6 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             int count=net.methanium.veiled.server.hosting.HostedAdmissions.pending(host.server()).size();
             admissions.setMessage(Component.translatable(count==0?"hosting.veiled.controls":"hosting.veiled.pending_requests",count));
         }
-    }
-    private void requestSnapshot() {
-        pendingSnapshotRequest = UUID.randomUUID(); waitTicks = 0; attempts++;
-        ClientPlayNetworking.send(new RequestMatchSetupPayload(pendingSnapshotRequest));
-    }
-    public void snapshotReceived(UUID request, boolean changed) {
-        if (request.equals(pendingSnapshotRequest) || request.equals(SetupSnapshotPayload.PUSH)) {
-            pendingSnapshotRequest = null; snapshotError = null; loaded = true; rebuildWidgets();
-        }
-    }
-    public void snapshotFailed(UUID request, Component reason) {
-        if (request.equals(pendingSnapshotRequest)) { pendingSnapshotRequest = null; loaded = false; snapshotError = reason.copy(); rebuildWidgets(); }
     }
     public void startRejected() { rebuildWidgets(); }
     @Override public void refreshFromMatchSetup() { rebuildWidgets(); }
@@ -71,7 +63,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         int columns = width < 600 ? 3 : 6, w = Math.max(1, (width - 16) / columns);
         for (var s : Section.values()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard." + s.name().toLowerCase(Locale.ROOT)),
             ignored -> select(s)).bounds(8 + s.ordinal() % columns * w, 26 + s.ordinal() / columns * 24, w - 2, 20).build()).active = s != section;
-        var snapshot = ClientSetupSnapshotState.current();
+        var snapshot = ClientSetupSnapshotState.available();
         y = top() - scroll.offset();
         if (snapshot != null) switch (section) {
             case OVERVIEW -> overview(snapshot);
@@ -102,8 +94,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
                     offline.isEmpty()?Component.translatable("command.veiled.none"):Component.literal(String.join(", ",offline))), () -> model.start(room)));
             else model.start(room);
             rebuildWidgets();
-        }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = model.startPending() || loaded && snapshot != null && snapshot.matchSetup().ready()
-            && !model.dirty() && !model.busy();
+        }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = snapshot != null && (model.startPending()
+            || ClientSetupSnapshotState.revisionsCurrent() && snapshot.matchSetup().ready() && !model.dirty() && !model.busy());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose()).bounds(width - 60, 3, 56, 18).build());
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (host!=null && host.state()==net.methanium.veiled.client.hosting.HostController.State.RUNNING) {
@@ -111,8 +103,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
                 minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this,host))))
                 .bounds(4,3,Math.min(180,Math.max(80,width/3)),18).build());
         } else admissions=null;
-        if (snapshotError != null) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
-            attempts = 0; snapshotError = null; requestSnapshot(); rebuildWidgets();
+        if (ClientSetupRecovery.error() != null) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
+            ClientSetupRecovery.retry(); rebuildWidgets();
         }).bounds(left(), top(), contentWidth(), 20).build());
         if (snapshot != null && !snapshot.matchSetup().issues().isEmpty()) addRenderableWidget(Button.builder(
             Component.translatable("screen.veiled.setup.issues"), ignored -> minecraft.gui.setScreen(new SetupIssuesScreen(this)))
@@ -200,11 +192,12 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             int line = label.y(); for (var text : font.split(label.text(), contentWidth())) { g.text(font, text, left(), line, label.color(), false); line += font.lineHeight + 2; }
         }
         g.disableScissor();
-        var snapshot = ClientSetupSnapshotState.current();
-        Component reason = snapshotError != null ? snapshotError : model.error() != null ? model.error()
+        if (ClientSetupSnapshotState.available() != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
+        var snapshot = ClientSetupSnapshotState.available();
+        Component reason = ClientSetupRecovery.error() != null ? ClientSetupRecovery.error() : model.error() != null ? model.error()
             : model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
             : model.dirty() ? Component.translatable("screen.veiled.dashboard.apply_before_start")
-            : !loaded || snapshot == null ? Component.translatable("screen.veiled.setup.loading")
+            : snapshot == null || !ClientSetupSnapshotState.revisionsCurrent() ? Component.translatable("screen.veiled.setup.loading")
             : !snapshot.matchSetup().ready() ? snapshot.matchSetup().issues().stream()
                 .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
                 .findFirst().map(MatchSetupIssueText::message).orElse(Component.translatable("error.veiled.match.start_blocked"))

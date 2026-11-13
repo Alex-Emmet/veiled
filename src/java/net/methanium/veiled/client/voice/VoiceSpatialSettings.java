@@ -44,7 +44,9 @@ public record VoiceSpatialSettings(boolean enabled, VoiceDirectionSettings direc
             }
             return java.util.Objects.requireNonNull(gson.fromJson(Files.readString(path), VoiceSpatialSettings.class));
         } catch (IOException | RuntimeException exception) {
-            throw new IllegalStateException("Unable to load spatial voice settings", exception);
+            System.getLogger(VoiceSpatialSettings.class.getName()).log(System.Logger.Level.WARNING,
+                "Unable to load spatial voice settings from " + path + "; using defaults", exception);
+            return defaults();
         }
     }
 }

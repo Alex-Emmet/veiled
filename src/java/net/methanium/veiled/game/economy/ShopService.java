@@ -30,6 +30,9 @@ public final class ShopService {
     private final java.util.Set<Integer> restockedDays = new java.util.HashSet<>();
     private final List<ShopOrderEvent> events = new ArrayList<>();
     private long nextSequence;
+    private final Map<UUID, Long> revisions = new HashMap<>();
+    public long revision(UUID buyer) { return revisions.getOrDefault(buyer, 0L); }
+    private void changed(UUID buyer) { revisions.merge(buyer, 1L, Long::sum); }
     private boolean terminated;
 
     public ShopService(EconomyConfig config, WalletService wallets, int participants, long matchSeed) {
@@ -76,6 +79,7 @@ public final class ShopService {
         storeOrder(order);
         requestHistory.put(key, order.id());
         events.add(event(order));
+        changed(player);
         return receipt(order);
     }
 
@@ -92,6 +96,7 @@ public final class ShopService {
         ShopOrder cancelled = order.withStatus(ShopOrderStatus.CANCELLED);
         ordersById.put(order.id(), cancelled);
         events.add(event(cancelled));
+        changed(buyer);
         return receipt(cancelled);
     }
 
@@ -108,11 +113,13 @@ public final class ShopService {
             if (order.stockReserved()) {
                 ShopOrder ready = order.withStatus(ShopOrderStatus.READY_FOR_FULFILLMENT);
                 ordersById.put(order.id(), ready);
+                changed(order.buyer());
             } else {
                 wallets.credit(order.buyer(), order.price());
                 ShopOrder refunded = order.withStatus(ShopOrderStatus.REFUNDED);
                 ordersById.put(order.id(), refunded);
                 events.add(event(refunded));
+                changed(order.buyer());
             }
         }
         if (!restockedDays.contains(day)) {
@@ -150,6 +157,7 @@ public final class ShopService {
         ShopOrder delivered = order.withStatus(ShopOrderStatus.DELIVERED);
         ordersById.put(orderId, delivered);
         events.add(event(delivered));
+        changed(order.buyer());
     }
 
     public List<ShopOrder> terminate() {
@@ -168,6 +176,7 @@ public final class ShopService {
             ordersById.put(order.id(), updated);
             cancelled.add(updated);
             events.add(event(updated));
+            changed(order.buyer());
         }
         return List.copyOf(cancelled);
     }
@@ -221,6 +230,7 @@ public final class ShopService {
         if (order.status() == next) return;
         if (order.status() != expected) throw new IllegalStateException("Invalid order transition");
         ordersById.put(id, order.withStatus(next));
+        changed(order.buyer());
     }
     private ShopOrder requireOrder(UUID id) {
         ShopOrder order = ordersById.get(id);

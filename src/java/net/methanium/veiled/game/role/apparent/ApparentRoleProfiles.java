@@ -43,7 +43,8 @@ public final class ApparentRoleProfiles {
                     case "hunter_guess" -> {
                         rule = TargetRules.playerRoleGuess(false);
                         targets = context -> excluded(new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
-                            session.players().stream().filter(net.methanium.veiled.game.role.PerceivedTeamPolicy::isRevealedAccomplice)
+                            session.players().stream().filter(player -> session.apparentRoles().state(context.actor().id())
+                                    .perceivedTeam.get(player.id()) == net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE)
                                 .map(GamePlayer::id).collect(java.util.stream.Collectors.toSet()), "tooltip.veiled.target.hunter_ally");
                     }
                     case "devourer_devour" -> {

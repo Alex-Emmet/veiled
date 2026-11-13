@@ -11,7 +11,8 @@ import net.minecraft.network.chat.Component;
 public final class SetupDashboardModel {
     private static SetupDashboardModel instance;
     private final UUID epoch;
-    final GameSettingDraft settings = new GameSettingDraft(this::edited, () -> !busy());
+    final GameSettingDraft settings = new GameSettingDraft(this::edited, () -> authorized() && !busy());
+    private boolean revoked;
     private SetupSnapshotPayload base;
     private long rosterRevision = -1;
     private SetupPatch.MapSelection map;
@@ -31,14 +32,22 @@ public final class SetupDashboardModel {
         if (instance == null || !Objects.equals(instance.epoch, epoch)) instance = new SetupDashboardModel(epoch);
         return instance;
     }
-    public static void clear() { instance = null; }
+    public static void clear() {
+        if (instance != null) { instance.revoked = true; instance.pendingStart = null; instance.previewRequest = null; instance.resetEdits(); instance.preview = null; }
+        instance = null;
+    }
+    private boolean authorized() {
+        var room = ClientRoomState.view();
+        return !revoked && room != null && room.capabilities().editSetup() && Objects.equals(epoch, room.roomEpoch());
+    }
     public static void tick() { if (instance != null) instance.previewIfDue(); }
     public boolean busy() { return pendingStart != null || ClientSetupOperations.pending(); }
     public boolean startPending() { return pendingStart != null; }
     public void start(RoomView reviewed) {
+        if (!authorized()) return;
         if (pendingStart != null) { ClientPlayNetworking.send(pendingStart); return; }
-        var snapshot = ClientSetupSnapshotState.current();
-        if (dirty() || busy() || snapshot == null || !snapshot.matchSetup().ready()) return;
+        var snapshot = ClientSetupSnapshotState.available();
+        if (dirty() || busy() || snapshot == null || !ClientSetupSnapshotState.revisionsCurrent() || !snapshot.matchSetup().ready()) return;
         var unready=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && player.online() && !player.ready())
             .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
         var offline=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && !player.online())
@@ -61,7 +70,7 @@ public final class SetupDashboardModel {
     public GameSettingsView settingsView() {
         var projected = preview();
         return projected != null && projected.settings() != null ? projected.settings()
-            : ClientSetupSnapshotState.current() == null ? null : ClientSetupSnapshotState.current().gameSettings();
+            : ClientSetupSnapshotState.available() == null ? null : ClientSetupSnapshotState.available().gameSettings();
     }
     public RosterSetupView rosterView() {
         var projected = preview();
@@ -84,7 +93,7 @@ public final class SetupDashboardModel {
         var snapshot = ClientSetupSnapshotState.current(); return snapshot == null ? null : snapshot.matchSetup().selectedMapId();
     }
     public void stage(SetupPatch patch) {
-        if (busy()) return;
+        if (!authorized() || busy()) return;
         if (patch.matchPresetId() != null) { resetEdits(); matchPreset = patch.matchPresetId(); }
         if (patch.rosterPresetId() != null) { rosterPreset = patch.rosterPresetId(); counts = null; pool = null; roles.clear(); }
         if (patch.map() != null) { map = patch.map(); if (map.clearOverrides()) settings.clear(); }
@@ -118,7 +127,7 @@ public final class SetupDashboardModel {
             roles.entrySet().stream().map(e -> new SetupPatch.RoleChange(e.getKey(), e.getValue())).toList(), resetAll, settings.changes());
     }
     private void previewIfDue() {
-        if (!dirty() || busy() || base == null || sentGeneration == generation || System.nanoTime() < previewAt || !settings.valid()) return;
+        if (!authorized() || !dirty() || busy() || base == null || sentGeneration == generation || System.nanoTime() < previewAt || !settings.valid()) return;
         previewRequest = UUID.randomUUID(); sentGeneration = generation;
         var current = ClientSetupSnapshotState.current();
         ClientPlayNetworking.send(new SetupPreviewProtocol.Request(new ApplySetupPayload(epoch, previewRequest, base.configRevision(),
@@ -131,7 +140,7 @@ public final class SetupDashboardModel {
         if (room == null || room.rosterRevision() != result.rosterRevision()) { instance.sentGeneration = -1; return; }
         instance.preview = result; instance.error = result.errorKey().isEmpty() ? null : Component.translatable(result.errorKey(),result.errorArguments().toArray()); refreshScreen();
     }
-    public boolean canApply() { return dirty() && !busy() && settings.valid() && error == null && preview() != null && base != null; }
+    public boolean canApply() { return authorized() && dirty() && !busy() && settings.valid() && error == null && preview() != null && base != null; }
     public void apply() {
         if (!canApply()) return;
         var current = ClientSetupSnapshotState.current();

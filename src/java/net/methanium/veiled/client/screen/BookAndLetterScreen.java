@@ -9,14 +9,14 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
-public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecraft.world.inventory.AbstractContainerMenu>
-        implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
+public final class BookAndLetterScreen<M extends net.minecraft.world.inventory.AbstractContainerMenu> extends HotbarInventoryScreen<M>
+        implements LiveVeiledScreen, BookSurface, net.methanium.veiled.client.VeiledScreenInputPolicy {
     private final Screen back;
     final BookAndLettersPanel panel;
-    public BookAndLetterScreen(Player player) { this(player, null, null); }
-    public BookAndLetterScreen(Player player, Screen back) { this(player, back, null); }
-    public BookAndLetterScreen(Player player, Screen back, LetterKind initialLetter) {
-        super(player.containerMenu, player, Component.translatable("screen.veiled.book_and_letter"));
+    public BookAndLetterScreen(M menu, Player player) { this(menu, player, null, null); }
+    public BookAndLetterScreen(M menu, Player player, Screen back) { this(menu, player, back, null); }
+    public BookAndLetterScreen(M menu, Player player, Screen back, LetterKind initialLetter) {
+        super(menu, player, Component.translatable("screen.veiled.book_and_letter"));
         this.back = back;
         panel = new BookAndLettersPanel(this, player::getMainArm, ClientGameState::view, initialLetter);
     }
@@ -47,10 +47,12 @@ public final class BookAndLetterScreen extends HotbarInventoryScreen<net.minecra
     }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) { return panel.mouseScrolled(x, y, h, v); }
     @Override public boolean keyPressed(KeyEvent event) {
-        if (VeiledKeyMappings.matchesBookAndLetter(event) || minecraft.options.keyInventory.matches(event)) { onClose(); return true; }
+        if (!RoomNavigation.editingText(this) && !isInputCaptured()
+                && (VeiledKeyMappings.matchesBookAndLetter(event) || minecraft.options.keyInventory.matches(event))) { onClose(); return true; }
         return panel.keyPressed(event) || super.keyPressed(event);
     }
     @Override public void refreshFromView() { panel.refreshFromView(); }
+    @Override public void refreshFromView(java.util.Set<net.methanium.veiled.client.UiDomain> changes) { panel.refreshFromView(changes); }
     LetterModel letter(String id) { return panel.letter(id); }
     void openTerm(String id) { panel.openTerm(id); }
     @Override public void onClose() {

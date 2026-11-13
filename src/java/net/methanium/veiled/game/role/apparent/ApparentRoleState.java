@@ -2,6 +2,7 @@ package net.methanium.veiled.game.role.apparent;
 
 import java.util.*;
 import net.methanium.veiled.game.core.ScytheRoute;
+import net.methanium.veiled.game.role.RoleArchetype;
 
 /** Only the owner's permitted presentation state, never mechanical role memory. */
 public final class ApparentRoleState {
@@ -18,4 +19,6 @@ public final class ApparentRoleState {
     public boolean perceivedLeader = true;
     public UUID hostage;
     public int hostageOrderRound = -2;
+    public final Map<UUID, RoleArchetype> perceivedTeam = new LinkedHashMap<>();
+    public UUID perceivedInstigator;
 }

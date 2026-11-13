@@ -51,4 +51,12 @@ final class ClosedLetterSelectorScreen extends VeiledSubScreen {
         models = panel.closedModels();
         rebuildWidgets();
     }
+    @Override public void refreshFromView(java.util.Set<net.methanium.veiled.client.UiDomain> changes) {
+        if (changes.contains(net.methanium.veiled.client.UiDomain.LETTERS) || changes.contains(net.methanium.veiled.client.UiDomain.REFERENCE)
+                || changes.contains(net.methanium.veiled.client.UiDomain.CONTEXT)) refreshFromView();
+    }
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (net.methanium.veiled.client.VeiledKeyMappings.matchesBookAndLetter(event)) { goBack(); return true; }
+        return super.keyPressed(event);
+    }
 }

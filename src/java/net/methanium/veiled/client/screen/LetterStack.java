@@ -81,7 +81,7 @@ final class LetterStack {
         for (int index = 0; index < zOrder.size(); index++) {
             var model = models.get(zOrder.get(index));
             boolean front = index == zOrder.size() - 1;
-            var letter = LetterSizing.measure(model, font, limits.maxWidth(), front ? frontHeight : limits.maxHeight());
+            var letter = presentation.layouts.measure(model, font, limits.maxWidth(), front ? frontHeight : limits.maxHeight());
             measured.add(letter);
             if (!front) frontHeight -= LetterStackLayout.previewHeight(letter, lineHeight, limits.preview());
         }
@@ -133,7 +133,7 @@ final class LetterStack {
                 collector.accept(visible.left() + span.x(), y, span.text());
                 renderedText = true;
             }
-            if (placed == placements.getLast() && renderedText) presentation.state(placed.model().id()).markRead();
+            if (placed == placements.getLast() && renderedText) presentation.markRead(placed.model());
             graphics.pose().popMatrix();
         }
     }

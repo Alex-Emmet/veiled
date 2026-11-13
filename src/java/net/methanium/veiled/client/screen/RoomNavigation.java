@@ -119,11 +119,17 @@ public final class RoomNavigation {
             || screen instanceof VeiledSubScreen child && isSetupScreen(child.backScreen());
     }
     public static boolean shortcut(KeyEvent event) {
+        return shortcut(mapping -> mapping.matches(event));
+    }
+    public static boolean shortcut(net.minecraft.client.input.MouseButtonEvent event) {
+        return shortcut(mapping -> mapping.matchesMouse(event));
+    }
+    private static boolean shortcut(java.util.function.Predicate<net.minecraft.client.KeyMapping> matches) {
         if (!required() || ClientRoomState.view() == null) return false;
         var client = Minecraft.getInstance();
         if (client.gui.screen() != null && (client.gui.screen().isInputCaptured() || editingText(client.gui.screen()))) return false;
-        if (VeiledKeyMappings.OPEN_MAP.matches(event)) { reason=NavigationReason.SHORTCUT;root().showMaps(); openRoot(); return true; }
-        if (VeiledKeyMappings.matchesBookAndLetter(event) || client.options.keyInventory.matches(event)) {
+        if (matches.test(VeiledKeyMappings.OPEN_MAP)) { reason=NavigationReason.SHORTCUT;root().showMaps(); openRoot(); return true; }
+        if (matches.test(VeiledKeyMappings.OPEN_BOOK_AND_LETTER) || matches.test(client.options.keyInventory)) {
             reason=NavigationReason.SHORTCUT;root().showBook(); openRoot(); return true;
         }
         return false;

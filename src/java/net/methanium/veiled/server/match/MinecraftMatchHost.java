@@ -34,6 +34,8 @@ import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
     private MatchViewPublisher viewPublisher;
+    private final ShopViewPublisher shopViews = new ShopViewPublisher();
+    public ShopViewPublisher shopViews() { return shopViews; }
     private final MinecraftServer server;
     private final PreparedMatchRuntime runtime;
     private final java.util.function.Consumer<ServerPlayer> lobbyEntry;
@@ -64,6 +66,7 @@ public final class MinecraftMatchHost implements MatchHost {
         publishShopEvents(session);
         retryShopPreparation(session);
         retryItemDeliveries(session);
+        shopViews.tick(session, server);
     }
 
     @Override

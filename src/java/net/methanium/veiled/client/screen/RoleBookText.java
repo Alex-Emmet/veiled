@@ -10,6 +10,10 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 
 final class RoleBookText {
+    sealed interface Target {
+        record Term(String id) implements Target {}
+        record Role(String id) implements Target {}
+    }
     private RoleBookText() {}
 
     static Component translated(String key) {
@@ -17,6 +21,11 @@ final class RoleBookText {
     }
 
     static String termAt(Font font, Component text, int width, double x, double y) {
+        var target = targetAt(font, text, width, x, y);
+        return target instanceof Target.Term term ? term.id() : null;
+    }
+
+    static Target targetAt(Font font, Component text, int width, double x, double y) {
         if (x < 0 || x >= width || y < 0) return null;
         var lines = font.split(text, Math.max(1, width));
         int line = (int) y / font.lineHeight;
@@ -30,7 +39,10 @@ final class RoleBookText {
             return false;
         });
         String target = link[0];
-        return target != null && target.startsWith("term:") ? target.substring(5) : null;
+        if (target == null) return null;
+        if (target.startsWith("term:")) return new Target.Term(target.substring(5));
+        if (target.startsWith("role:")) return new Target.Role(target.substring(5));
+        return null;
     }
 
     static Component parse(String input) {
@@ -59,7 +71,7 @@ final class RoleBookText {
                         .append(Component.literal(" · ")).append(net.methanium.veiled.client.VeiledRoleText.team(role))
                         .append("\n").append(Component.translatable("tooltip.veiled.role.open"));
                     result.append(Component.literal(token.visible()).withStyle(style -> style.withUnderlined(true)
-                        .withInsertion(token.id())
+                        .withInsertion("role:" + token.id())
                         .withHoverEvent(new HoverEvent.ShowText(hover))));
                 }
             }

@@ -13,6 +13,7 @@ final class WaitingRoomCoordinator {
     private final Set<UUID> placed = new HashSet<>();
     private final Set<UUID> transitioning = new HashSet<>();
     private final Map<UUID, RoomView> delivered = new HashMap<>();
+    private final Set<UUID> setupBaselines = new HashSet<>();
     private final Map<UUID, Long> sent = new HashMap<>(), retry = new HashMap<>();
     private List<LobbyParticipantView> roster = List.of();
     private List<net.methanium.veiled.map.MapDefinition> maps = List.of();
@@ -91,7 +92,7 @@ final class WaitingRoomCoordinator {
         }
     }
     void disconnected(UUID player) {
-        activePlayers.remove(player); placed.remove(player); transitioning.remove(player); readiness.remove(player); delivered.remove(player); sent.remove(player); retry.remove(player);
+        activePlayers.remove(player); placed.remove(player); transitioning.remove(player); readiness.remove(player); delivered.remove(player); sent.remove(player); retry.remove(player); setupBaselines.remove(player);
         manager.waitingVoice.refresh();
     }
 
@@ -166,13 +167,19 @@ final class WaitingRoomCoordinator {
         long tick = manager.server.getTickCount(); UUID id = player.getUUID();
         var candidate = view(player);
         var previous = delivered.get(id);
+        if (candidate.capabilities().editSetup() && (previous == null || !previous.capabilities().editSetup())) setupBaselines.add(id);
+        if (!candidate.capabilities().editSetup()) setupBaselines.remove(id);
         boolean changed = previous == null || !withRevision(previous, 0).equals(candidate);
-        if (!changed && tick - sent.getOrDefault(id, Long.MIN_VALUE / 2) < 100) return;
+        if (!changed && !setupBaselines.contains(id) && tick - sent.getOrDefault(id, Long.MIN_VALUE / 2) < 100) return;
         if (tick < retry.getOrDefault(id, Long.MIN_VALUE)) return;
         var outgoing = changed ? withRevision(candidate, ++roomRevision) : previous;
         try {
             manager.packetSender.send(player, new RoomViewPayload(outgoing));
             delivered.put(id, outgoing); sent.put(id, tick); retry.remove(id);
+            if (setupBaselines.contains(id)) {
+                manager.configuration.publishSetupBaseline(player);
+                setupBaselines.remove(id);
+            }
         } catch (RuntimeException failure) {
             retry.put(id, tick + 20);
             net.methanium.veiled.Veiled.LOGGER.warn("Room projection delivery failed for {}", id, failure);

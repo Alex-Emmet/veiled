@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 public final class NotebookScreen extends Screen {
     private DocumentViewPayload page;
     private EditBox text;
+    private Button previous, next, save, tear;
 
     public NotebookScreen(DocumentViewPayload page) {
         super(Component.translatable("screen.veiled.notebook.title"));
@@ -28,16 +29,17 @@ public final class NotebookScreen extends Screen {
         text.setValue(page.text());
         text.setEditable(page.attached());
         addRenderableWidget(text);
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.previous"), ignored -> request(page.page() - 1))
+        previous = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.previous"), ignored -> request(page.page() - 1))
             .bounds(left, 100, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.next"), ignored -> request(page.page() + 1))
+        next = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.next"), ignored -> request(page.page() + 1))
             .bounds(left + 204, 100, 96, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.save"), ignored -> save())
+        save = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.save"), ignored -> save())
             .bounds(left, 130, 300, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.tear"), ignored -> tearOut())
+        tear = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.notebook.tear"), ignored -> tearOut())
             .bounds(left, 160, 300, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
             .bounds(left, height - 30, 300, 20).build());
+        updateAvailability();
     }
 
     public void update(DocumentViewPayload next) {
@@ -46,7 +48,28 @@ public final class NotebookScreen extends Screen {
         if (text != null) {
             text.setValue(next.text());
             text.setEditable(next.attached());
+            updateAvailability();
         }
+    }
+
+    private void updateAvailability() {
+        boolean space = false;
+        if (minecraft.player != null) {
+            for (int slot = 0; slot < 9; slot++) {
+                if (minecraft.player.getInventory().getItem(slot).isEmpty()) { space = true; break; }
+            }
+        }
+        previous.active = page.page() > 0;
+        next.active = page.page() < 19;
+        save.active = page.attached() && ClientGameState.view() != null;
+        tear.active = save.active && space;
+        tear.setTooltip(page.attached() && !space
+            ? net.minecraft.client.gui.components.Tooltip.create(Component.translatable("tooltip.veiled.notebook.hotbar_full")) : null);
+    }
+
+    @Override public void tick() {
+        super.tick();
+        updateAvailability();
     }
 
     private void request(int index) {

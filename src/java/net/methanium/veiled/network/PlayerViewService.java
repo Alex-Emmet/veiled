@@ -213,11 +213,11 @@ public final class PlayerViewService {
     }
 
     private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
-        if (session.selectedRoles().actual(viewer.id(), "lunatic")) return session.playersBySeat().stream()
-            .filter(player -> player.id().equals(viewer.id()) || net.methanium.veiled.game.role.PerceivedTeamPolicy.isRevealedAccomplice(player))
-            .map(GamePlayer::id)
-            .map(id -> new BadTeamMemberView(id, id.equals(viewer.id())
-                ? net.methanium.veiled.game.role.RoleArchetype.INSTIGATOR : net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE)).toList();
+        if (session.selectedRoles().actual(viewer.id(), "lunatic")) {
+            var team = session.apparentRoles().state(viewer.id()).perceivedTeam;
+            return session.playersBySeat().stream().filter(player -> team.containsKey(player.id()))
+                .map(player -> new BadTeamMemberView(player.id(), team.get(player.id()))).toList();
+        }
         if (viewer.effectiveTeam() != Team.BAD) {
             return List.of();
         }

@@ -60,7 +60,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             context.runOnClient(client -> {
                 if (ClientUiState.lastError() != null) throw new AssertionError("Typing H/N dispatched a server action");
                 ClientGameState.update(view(client.player.getUUID()));
-                var book = new BookAndLetterScreen(client.player);
+                var book = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(book);
                 if (!VeiledMenuInput.allowMovement(client, book) || VeiledMenuInput.allowGameplayHotkeys(client, book))
                     throw new AssertionError("Role-book input policy is incorrect");

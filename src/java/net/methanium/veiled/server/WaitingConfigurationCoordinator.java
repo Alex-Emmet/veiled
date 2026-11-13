@@ -88,6 +88,11 @@ final class WaitingConfigurationCoordinator {
             MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
             List<net.methanium.veiled.network.view.MatchPresetOptionView> presets, boolean presetLoadFailed) {}
     private SetupSnapshotInputs cachedSnapshotInputs;
+    private long setupProjectionGeneration;
+    private record PreparedSetupKey(long generation, long editor, long roster, Object availability,
+            List<GameManager.WaitingPlayerStatus> participants, List<?> maps, List<?> presets, boolean presetLoadFailed, List<?> worldStates) {}
+    private PreparedSetupKey preparedSetupKey;
+    private SetupSnapshotPayload preparedSetup;
     private BookInputs cachedBookInputs;
     private record RoleSetupInputs(WaitingRosterConfig roster, int playerCount, RoleRuleValues rules, List<RoleSynergyIssue> synergy) {}
     private RoleSetupInputs cachedRoleSetupInputs;
@@ -297,7 +302,7 @@ final class WaitingConfigurationCoordinator {
     java.util.Set<String> configuredRoleIds() { return waitingConfig.roster().configuration().possibleRoleIds(); }
 
     void publishRoleSetup() {
-        var view = rosterSetupView();
+        var view = setupSnapshot(SetupSnapshotPayload.PUSH).rosterSetup();
         long tick = manager.server.getTickCount();
         if (view == publishedRoleSetup && !refreshDue(tick, lastRolePublicationTick)) return;
         var payload = new net.methanium.veiled.network.payload.setup.RosterSetupPayload(view, false);
@@ -577,13 +582,27 @@ final class WaitingConfigurationCoordinator {
         markBookReferenceDirty();
     }
 
-    void invalidateSetupProjection() { waitingProjectionsDirty = true; }
+    void invalidateSetupProjection() { waitingProjectionsDirty = true; setupProjectionGeneration++; }
 
     boolean bookReferencePublicationDue(long tick) {
         return tick >= referenceRetryAfter && (publishedBookReference == null || refreshDue(tick, lastBookPublicationTick));
     }
 
     SetupSnapshotPayload setupSnapshot(UUID requestId) {
+        var maps = List.copyOf(manager.matchMaps());
+        var key = new PreparedSetupKey(setupProjectionGeneration, manager.roomPresence.editorRevision(), manager.roomPresence.rosterRevision(),
+            manager.administrationAvailability(null), List.copyOf(manager.waitingPlayerStatuses()), maps, List.copyOf(manager.matchPresets.all()),
+            manager.matchPresets.hasLoadError(), maps.stream().map(this::mapWorldState).toList());
+        if (preparedSetup == null || !key.equals(preparedSetupKey)) {
+            preparedSetup = buildSetupSnapshot(SetupSnapshotPayload.PUSH);
+            preparedSetupKey = key;
+        }
+        var source = preparedSetup;
+        return new SetupSnapshotPayload(source.roomEpoch(), source.configRevision(), source.editorContextRevision(), source.rosterRevision(),
+            requestId, source.revision(), source.matchSetup(), source.rosterSetup(), source.gameSettings(), source.matchPresets(), source.matchPresetLoadFailed());
+    }
+
+    private SetupSnapshotPayload buildSetupSnapshot(UUID requestId) {
         var match = matchSetupView();
         var roster = rosterSetupView();
         var settings = waitingConfig.mapId() != null && manager.matchMap(waitingConfig.mapId()) != null
@@ -678,9 +697,14 @@ final class WaitingConfigurationCoordinator {
         lastSnapshotPublicationTick = tick;
     }
 
+    void publishSetupBaseline(net.minecraft.server.level.ServerPlayer player) {
+        if (!manager.canOpenLobbySetup(player)) return;
+        manager.packetSender.send(player, setupSnapshot(SetupSnapshotPayload.PUSH));
+    }
+
     private void publishGameSettings(long tick) {
         if (waitingConfig.mapId() == null || manager.matchMap(waitingConfig.mapId()) == null) return;
-        var view = gameSettingsView();
+        var view = setupSnapshot(SetupSnapshotPayload.PUSH).gameSettings();
         if (view.revision() == publishedSettingsRevision && !refreshDue(tick, lastSettingsPublicationTick)) return;
         if (broadcast(new net.methanium.veiled.network.payload.setup.GameSettingsPayload(view, false), true))
             publishedSettingsRevision = view.revision();
@@ -805,7 +829,7 @@ final class WaitingConfigurationCoordinator {
 
     void publishMatchSetup() {
         if (manager.session() != null) return;
-        var view = matchSetupView();
+        var view = setupSnapshot(SetupSnapshotPayload.PUSH).matchSetup();
         long tick = manager.server.getTickCount();
         if (view == publishedMatchSetup && !refreshDue(tick, lastMatchPublicationTick)) return;
         var payload = new net.methanium.veiled.network.payload.setup.MatchSetupPayload(view, false);

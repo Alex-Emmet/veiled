@@ -153,6 +153,7 @@ public final class LunaticObservationService {
     }
 
     public void refreshIdentities() {
+        session.apparentRoles().refreshTeams();
         for (var viewer : session.playersBySeat()) {
             if (viewer.role() == null) continue;
             var archetype = viewer.role().definition().archetype();

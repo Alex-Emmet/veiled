@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -22,6 +23,10 @@ public final class VeiledMenuInput {
 
     public static void register() {
         ScreenEvents.BEFORE_INIT.register((client, screen, width, height) -> {
+            ScreenKeyboardEvents.allowKeyPress(screen).register((ignored, event) ->
+                !(allowGameplayHotkeys(client, screen)
+                    && screen instanceof net.methanium.veiled.client.screen.VeiledScreen inventory
+                    && VeiledKeyMappings.matchesBookAndLetter(event) && inventory.openBookAndLetters()));
             ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
                 if (!HELD_KEYS.add(InputConstants.getKey(event))) {
                     return;
@@ -30,6 +35,12 @@ public final class VeiledMenuInput {
                 if (allowMovement(client, screen)) setMovementKeyState(client, event, true);
                 else releaseMovement(client);
                 if (allowGameplayHotkeys(client, screen)) VeiledKeyMappings.onScreenKeyPressed(client, event);
+            });
+            ScreenMouseEvents.allowMouseClick(screen).register((ignored, event) -> {
+                if (!allowGameplayHotkeys(client, screen)) return true;
+                if (screen instanceof net.methanium.veiled.client.screen.VeiledScreen inventory
+                        && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters()) return false;
+                return !VeiledKeyMappings.onScreenMousePressed(client, event);
             });
             ScreenKeyboardEvents.beforeKeyRelease(screen).register((ignored, event) -> {
                 HELD_KEYS.remove(InputConstants.getKey(event));

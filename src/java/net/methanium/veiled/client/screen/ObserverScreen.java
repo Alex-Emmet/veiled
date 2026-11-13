@@ -17,6 +17,13 @@ public final class ObserverScreen extends Screen {
     private int offset;
     private int lineCount;
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
+    private PublicMatchView textView;
+    private boolean ordinary;
+    private long seconds = Long.MIN_VALUE, resources = -1;
+    private String language;
+    private int wrapWidth = -1;
+    private List<FormattedCharSequence> lines = List.of();
+    private final java.util.Map<Component, List<FormattedCharSequence>> wrapped = new java.util.HashMap<>();
 
     public ObserverScreen() { super(Component.translatable("hud.veiled.observe.title")); }
 
@@ -34,6 +41,34 @@ public final class ObserverScreen extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         graphics.fill(8, 8, width - 8, height - 36, 0xE0121820);
         var observer = ClientAudienceState.view();
+        int textWidth = width >= 560 ? width / 3 : width - 40;
+        int textTop = width >= 560 ? 18 : height / 2;
+        if (observer != null) diagram.extractPublic(graphics, minecraft, observer.match(),
+            new DiagramViewport(width >= 560 ? width / 3 + 12 : 20, 20, width - 20,
+                width >= 560 ? height - 44 : height / 2 - 8), mouseX, mouseY);
+        prepareText(observer == null ? null : observer.match(), textWidth - 16);
+        lineCount = lines.size();
+        offset = Math.min(offset, Math.max(0, lineCount * 12 - (height - 44 - textTop)));
+        graphics.enableScissor(16, textTop, 20 + textWidth, height - 44);
+        int first = Math.max(0, offset / 12);
+        for (int index = first; index < lines.size(); index++) {
+            int y = textTop - offset + index * 12;
+            if (y >= height - 44) break;
+            graphics.text(font, lines.get(index), 20, y, 0xFFFFFFFF, false);
+        }
+        graphics.disableScissor();
+    }
+
+    private void prepareText(PublicMatchView view, int width) {
+        long currentSeconds = view == null || view.ticksRemaining() < 0 ? -1 : (ClientAudienceState.remainingTicks() + 19) / 20;
+        long generation = net.methanium.veiled.client.recap.ClientMatchRecapStore.resourceGeneration();
+        String currentLanguage = minecraft.options.languageCode;
+        boolean formatChanged = wrapWidth != width || resources != generation || !java.util.Objects.equals(language, currentLanguage);
+        if (!formatChanged && ordinary == ClientAudienceState.isLocalOrdinaryObserver() && seconds == currentSeconds
+                && (view == null ? textView == null : view.sameContent(textView))) return;
+        if (formatChanged) wrapped.clear();
+        wrapWidth = width; resources = generation; language = currentLanguage;
+        ordinary = ClientAudienceState.isLocalOrdinaryObserver(); seconds = currentSeconds; textView = view;
         List<Component> content = new ArrayList<>();
         content.add(Component.translatable(ClientAudienceState.isLocalOrdinaryObserver()
             ? "hud.veiled.observe.title" : "hud.veiled.observe.admin"));
@@ -41,8 +76,7 @@ public final class ObserverScreen extends Screen {
             content.add(Component.translatable("hud.veiled.observe.sneak"));
             content.add(Component.translatable("hud.veiled.observe.voice_disabled"));
         }
-        if (observer != null) {
-            PublicMatchView view = observer.match();
+        if (view != null) {
             content.add(Component.translatable("hud.veiled.observe.phase", Component.translatable(
                 "hud.veiled.phase." + phaseKey(view)), view.round()));
             if (view.ticksRemaining() >= 0) content.add(Component.translatable("hud.veiled.observe.timer",
@@ -58,18 +92,8 @@ public final class ObserverScreen extends Screen {
             }
             if (view.result() != null) content.add(Component.translatable(view.result().descriptionTranslationKey()));
         }
-        int textWidth = width >= 560 ? width / 3 : width - 40;
-        int textTop = width >= 560 ? 18 : height / 2;
-        if (observer != null) diagram.extractPublic(graphics, minecraft, observer.match(),
-            new DiagramViewport(width >= 560 ? width / 3 + 12 : 20, 20, width - 20,
-                width >= 560 ? height - 44 : height / 2 - 8), mouseX, mouseY);
-        List<FormattedCharSequence> lines = content.stream().flatMap(text -> font.split(text, Math.max(1, textWidth - 16)).stream()).toList();
-        lineCount = lines.size();
-        offset = Math.min(offset, Math.max(0, lineCount * 12 - (height - 44 - textTop)));
-        graphics.enableScissor(16, textTop, 20 + textWidth, height - 44);
-        int y = textTop - offset;
-        for (var line : lines) { graphics.text(font, line, 20, y, 0xFFFFFFFF, false); y += 12; }
-        graphics.disableScissor();
+        wrapped.keySet().retainAll(content);
+        lines = content.stream().flatMap(text -> wrapped.computeIfAbsent(text, key -> font.split(key, Math.max(1, width))).stream()).toList();
     }
 
     public static String phaseKey(PublicMatchView view) {

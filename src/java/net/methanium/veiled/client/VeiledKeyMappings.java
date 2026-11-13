@@ -10,7 +10,6 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.meeting.HandState;
 import net.methanium.veiled.network.payload.gameplay.ToggleHandPayload;
-import net.methanium.veiled.client.screen.BookAndLetterScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -77,13 +76,25 @@ public final class VeiledKeyMappings {
         new KeyMapping("key.veiled.open_shop", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
 
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
-        if (net.methanium.veiled.client.screen.RoomNavigation.required()) return;
-        if (TOGGLE_HAND.matches(event)) {
+        onScreenAction(client, mapping -> mapping.matches(event));
+    }
+
+    public static boolean onScreenMousePressed(Minecraft client, net.minecraft.client.input.MouseButtonEvent event) {
+        return onScreenAction(client, mapping -> mapping.matchesMouse(event));
+    }
+
+    private static boolean onScreenAction(Minecraft client, java.util.function.Predicate<KeyMapping> matches) {
+        if (net.methanium.veiled.client.screen.RoomNavigation.required()) return false;
+        boolean handled = false;
+        if (matches.test(TOGGLE_HAND)) {
             toggleHand(client);
+            handled = true;
         }
-        if (NOMINATE.matches(event)) {
+        if (matches.test(NOMINATE)) {
             nominate(client);
+            handled = true;
         }
+        return handled;
     }
 
     private static void toggleHand(Minecraft client) {
@@ -133,11 +144,8 @@ public final class VeiledKeyMappings {
                 }
                 while (OPEN_SHOP.consumeClick()) {
                     if (client.player == null || !ClientGameState.inGame() || client.gui.screen() != null) continue;
-                    var matchId = ClientGameState.view().matchId();
-                    var requestId = java.util.UUID.randomUUID();
-                    net.methanium.veiled.client.ClientShopState.beginOpen(matchId, requestId);
-                    ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.RequestShopViewPayload(
-                        matchId, requestId));
+                    net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("shop", ClientShopState.view() != null);
+                    client.gui.setScreen(new net.methanium.veiled.client.screen.ShopScreen());
                 }
                 while (TOGGLE_HAND
                         .consumeClick()) {
@@ -150,11 +158,11 @@ public final class VeiledKeyMappings {
                     if (ClientAudienceState.observing()) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
                     } else if (!ClientGameState.inGame()) {
-                        client.gui.setScreen(new BookAndLetterScreen(client.player));
-                    } else if (ClientInventoryPolicyState.restricted()) {
-                        ClientVeiledInventory.requestForBook(client);
+                        net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("book", ClientBookReferenceState.view() != null);
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.BookAndLetterScreen<>(client.player.containerMenu, client.player));
                     } else {
-                        client.gui.setScreen(new BookAndLetterScreen(client.player));
+                        net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("book", ClientBookReferenceState.viewForMatch(ClientGameState.view().matchId()) != null);
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.BookAndLetterScreen<>(client.player.containerMenu, client.player));
                     }
                 }
                 while (NOMINATE.consumeClick()) {

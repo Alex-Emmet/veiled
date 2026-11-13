@@ -13,9 +13,15 @@ record GrimoireBadgeProjection(UUID player, UUID sourceAbilityInstanceId, String
         var badges = new ArrayList<GrimoireBadgeProjection>();
         for (var actor : session.playersBySeat()) {
             for (var ability : actor.abilities()) {
-                if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) continue;
                 var target = session.actions().selectedTarget(actor.id(), ability.instanceId());
                 if (target == null) continue;
+                if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) {
+                    for (UUID player : net.methanium.veiled.game.role.apparent.ApparentRoleProfiles.killBadgeTargets(
+                            session, actor, ability.definition().id(), target)) {
+                        badges.add(new GrimoireBadgeProjection(player, ability.instanceId(), "lunatic_kill"));
+                    }
+                    continue;
+                }
                 String id = ability.definition().id();
                 for (UUID player : targets(session, id, target)) {
                     if (id.equals("adder_poison") && !session.player(player).alive()) continue;

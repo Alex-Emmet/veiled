@@ -120,15 +120,19 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         int top = roleSettings().isEmpty() ? 64 : 100;
         if (event.button() == com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT && event.y() >= top && event.y() < height - 44) {
-            String term = RoleBookText.termAt(font, RoleBookText.translated(role.ability()), SetupLayout.contentWidth(width),
+            var target = RoleBookText.targetAt(font, RoleBookText.translated(role.ability()), SetupLayout.contentWidth(width),
                 event.x() - SetupLayout.left(width), event.y() - abilityTop);
-            if (term == null) term = RoleBookText.termAt(font, RoleBookText.translated(role.afterDeath()), SetupLayout.contentWidth(width),
+            if (target == null) target = RoleBookText.targetAt(font, RoleBookText.translated(role.afterDeath()), SetupLayout.contentWidth(width),
                 event.x() - SetupLayout.left(width), event.y() - afterDeathTop);
-            if (term != null && minecraft.player != null) {
-                if (RoomNavigation.required()) { RoomNavigation.openTerm(term); return true; }
-                var book = new BookAndLetterScreen(minecraft.player, this);
+            if (target instanceof RoleBookText.Target.Role link) {
+                var linkedRole = net.methanium.veiled.client.ClientBookReferenceState.role(link.id()).orElse(null);
+                if (linkedRole != null) { minecraft.gui.setScreen(new RoleInfoScreen(this, linkedRole)); return true; }
+            }
+            if (target instanceof RoleBookText.Target.Term term && minecraft.player != null) {
+                if (RoomNavigation.required()) { RoomNavigation.openTerm(term.id()); return true; }
+                var book = new BookAndLetterScreen<>(minecraft.player.containerMenu, minecraft.player, this);
                 minecraft.gui.setScreen(book);
-                book.openTerm(term);
+                book.openTerm(term.id());
                 return true;
             }
         }

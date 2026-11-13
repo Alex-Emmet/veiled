@@ -48,10 +48,20 @@ class ShopPayloadTest {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             buffer.writeUUID(UUID.randomUUID()); buffer.writeUUID(UUID.randomUUID()); buffer.writeVarLong(1);
+            buffer.writeBoolean(true);
             buffer.writeVarInt(0); buffer.writeVarInt(1); buffer.writeVarInt(0); buffer.writeVarInt(1);
             buffer.writeUUID(UUID.randomUUID()); buffer.writeUtf("camera", 128); buffer.writeUtf("veiled:camera", 128);
             buffer.writeVarInt(350); buffer.writeVarInt(2); buffer.writeUtf("UNKNOWN", 64); buffer.writeBoolean(true);
             assertThrows(IllegalArgumentException.class, () -> ShopViewPayload.CODEC.decode(buffer));
+        } finally { buffer.release(); }
+    }
+    @Test void unavailableProjectionRoundTripsWithoutPrivateData() {
+        var payload = new ShopViewPayload(UUID.randomUUID(), UUID.randomUUID(), 2, false, 0, 3, List.of(), List.of());
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            ShopViewPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, ShopViewPayload.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
         } finally { buffer.release(); }
     }
 }

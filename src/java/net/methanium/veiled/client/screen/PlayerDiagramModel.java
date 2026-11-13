@@ -30,7 +30,7 @@ record PlayerDiagramModel(List<DiagramPlayer> players, Map<Integer, DiagramPlaye
             for (UUID id : targetedPlayers(target)) actions.computeIfAbsent(id, ignored -> new ArrayList<>()).add(ability);
         }
         actions.replaceAll((ignored, values) -> List.copyOf(values));
-        return project(view.players(), view.meeting().boardOccupants(), actions);
+        return project(view.players(), view.meeting() == null ? List.of() : view.meeting().boardOccupants(), actions);
     }
 
     static PlayerDiagramModel from(net.methanium.veiled.network.view.PublicMatchView view) {

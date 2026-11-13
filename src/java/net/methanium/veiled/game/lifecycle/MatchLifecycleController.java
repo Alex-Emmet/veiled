@@ -165,6 +165,11 @@ public final class MatchLifecycleController {
         session.host().freezeAtMidnight();
         session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = TickMath.deadline(tick, session.config().nightMinimumTicks());
+        if (round == 0) {
+            session.applyAbilityResolutions(session.events().dispatchAutomatic(
+                new GameEvent.NightStep(round, net.methanium.veiled.game.ability.ResolutionStep.INFORMATION),
+                ability -> ability.definition().id().equals("spy_grimoire")));
+        }
         session.views().publishAll();
     }
 

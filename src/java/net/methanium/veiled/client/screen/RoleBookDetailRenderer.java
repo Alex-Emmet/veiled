@@ -69,6 +69,7 @@ final class RoleBookDetailRenderer {
                 visible.get(line).accept((index, style, codePoint) -> {
                     int charWidth = font.width(FormattedCharSequence.codepoint(codePoint, style));
                     String target = style.getInsertion();
+                    if (target != null && target.startsWith("role:")) target = target.substring(5);
                     if (target != null) links.add(new RoleBookLinkHit(
                         new UiRect(x[0], top, x[0] + charWidth, top + font.lineHeight), target, pageIndex));
                     x[0] += charWidth;

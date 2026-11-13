@@ -30,6 +30,14 @@ public final class ClientDiagnostics {
     private static final int RETAINED_REPORTS = 16;
     private static final int MAX_PENDING_WORK = 4;
     private static volatile ClientDiagnostics instance;
+    private static final Map<String, Set<String>> UI_OPEN_ATTRIBUTES = Map.of(
+        "requested_surface", Set.of("book", "inventory", "shop", "setup"),
+        "content_source", Set.of("cached", "pending"),
+        "background_source", Set.of("fallback", "custom", "paper", "unknown"),
+        "end_reason", Set.of("ready", "user_cancelled", "superseded", "scope_changed", "rejected", "timed_out", "failed"));
+    private static final Set<String> UI_OPEN_METRICS = Set.of("input_to_request_nanos", "input_to_response_nanos",
+        "input_to_screen_nanos", "input_to_background_nanos", "input_to_content_nanos", "input_to_menu_nanos",
+        "request_to_response_nanos", "background_to_content_nanos");
 
     private record Observation(ClientFlightRecorder recorder, UiHistory history) {
         Observation(ClientFlightRecorder recorder) {
@@ -159,9 +167,13 @@ public final class ClientDiagnostics {
         private final Map<String, String> context;
         private WorkToken(Observation observation, net.methanium.veiled.client.ClientRoomSession.Token connection,
                           Map<String, String> context, UUID operationId, UUID parentOperationId) {
+            this(observation, connection, context, operationId, parentOperationId, UiOpenTimings.captureStart());
+        }
+        private WorkToken(Observation observation, net.methanium.veiled.client.ClientRoomSession.Token connection,
+                          Map<String, String> context, UUID operationId, UUID parentOperationId, UiOpenTimings.Start start) {
             this.observation = observation;
-            startedNanos = System.nanoTime();
-            startedUnixMillis = System.currentTimeMillis();
+            startedNanos = start.monotonicNanos();
+            startedUnixMillis = start.unixMillis();
             this.connection = connection;
             this.context = Map.copyOf(context);
             this.operationId = operationId;
@@ -183,12 +195,15 @@ public final class ClientDiagnostics {
         return beginOperation(UUID.randomUUID());
     }
     public static WorkToken beginOperation(UUID operationId) {
+        return beginOperation(operationId, UiOpenTimings.captureStart());
+    }
+    public static WorkToken beginOperation(UUID operationId, UiOpenTimings.Start start) {
         var current = instance;
         if (current == null) return null;
         var observed = current.observation;
         try {
             return current.collecting() ? new WorkToken(observed,
-                net.methanium.veiled.client.ClientRoomSession.token(), current.currentContext(), Objects.requireNonNull(operationId), null) : null;
+                net.methanium.veiled.client.ClientRoomSession.token(), current.currentContext(), Objects.requireNonNull(operationId), null, start) : null;
         } catch (RuntimeException | LinkageError ignored) {
             current.dropped.incrementAndGet();
             return null;
@@ -202,6 +217,10 @@ public final class ClientDiagnostics {
 
     public static void completeWork(DiagnosticStage stage, WorkToken work, long units, WorkOutcome outcome,
             DiagnosticFailurePoint point, Throwable failure) {
+        completeWork(stage, work, units, outcome, point, failure, Map.of(), Map.of());
+    }
+    public static void completeWork(DiagnosticStage stage, WorkToken work, long units, WorkOutcome outcome,
+            DiagnosticFailurePoint point, Throwable failure, Map<String, String> attributes, Map<String, Long> measurements) {
         if (units < 0 || outcome == null || outcome.recordsFailure() && point == null)
             throw new IllegalArgumentException("Invalid work completion");
         var current = instance;
@@ -212,10 +231,19 @@ public final class ClientDiagnostics {
             work.observation.recorder().span(stage, work.startedNanos, duration, units);
             current.stageWindows.record(stage, duration, units);
             var values = new HashMap<>(work.context());
+            attributes.forEach((key, value) -> {
+                if (!UI_OPEN_ATTRIBUTES.getOrDefault(key, Set.of()).contains(value)) throw new IllegalArgumentException("Unknown UI diagnostic attribute");
+                values.put(key, value);
+            });
             values.put("stage", stage.name());
             values.put("outcome", outcome.wireValue());
-            var numbers = new net.methanium.veiled.telemetry.TelemetryNumbers(Map.of(
-                "duration_nanos", duration, "started_unix_ms", work.startedUnixMillis, "units", units), Map.of());
+            var longs = new HashMap<String, Long>();
+            measurements.forEach((key, value) -> {
+                if (!UI_OPEN_METRICS.contains(key) || value == null || value < 0) throw new IllegalArgumentException("Invalid UI diagnostic duration");
+                longs.put(key, value);
+            });
+            longs.put("duration_nanos", duration); longs.put("started_unix_ms", work.startedUnixMillis); longs.put("units", units);
+            var numbers = new net.methanium.veiled.telemetry.TelemetryNumbers(longs, Map.of());
             if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("client.operation", values, numbers)))
                 current.dropped.incrementAndGet();
         }

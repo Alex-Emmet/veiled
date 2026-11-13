@@ -31,10 +31,9 @@ final class LetterReaderScreen extends VeiledSubScreen {
 
     @Override
     protected void init() {
-        text = LetterTextLayout.layout(model.paragraphs(), font, body().width());
+        text = presentation.layouts.reader(model, font, body().width());
         var state = presentation.state(model.id());
         state.scrollLine = Math.clamp(state.scrollLine, 0, maxScroll());
-        if (visibleLines() > 0) state.markRead();
         int buttonWidth = Math.max(1, Math.min(200, width - 8));
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack())
             .bounds((width - buttonWidth) / 2, Math.max(0, height - 24), buttonWidth, Math.min(20, height)).build());
@@ -48,11 +47,16 @@ final class LetterReaderScreen extends VeiledSubScreen {
         graphics.enableScissor(body.left(), body.top(), body.right(), body.bottom());
         var collector = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY);
         int scroll = presentation.state(model.id()).scrollLine;
+        boolean rendered = false;
         for (var span : text.spans()) {
             int line = span.line() - scroll;
-            if (line >= 0 && line < visibleLines()) collector.accept(body.left() + span.x(), body.top() + line * font.lineHeight, span.text());
+            if (line >= 0 && line < visibleLines()) {
+                collector.accept(body.left() + span.x(), body.top() + line * font.lineHeight, span.text());
+                rendered = true;
+            }
         }
         graphics.disableScissor();
+        if (rendered) presentation.markRead(model);
     }
 
     @Override
@@ -92,5 +96,13 @@ final class LetterReaderScreen extends VeiledSubScreen {
         if (updated == null) { goBack(); return; }
         model = updated;
         rebuildWidgets();
+    }
+    @Override public void refreshFromView(java.util.Set<net.methanium.veiled.client.UiDomain> changes) {
+        if (changes.contains(net.methanium.veiled.client.UiDomain.LETTERS) || changes.contains(net.methanium.veiled.client.UiDomain.REFERENCE)
+                || changes.contains(net.methanium.veiled.client.UiDomain.CONTEXT)) refreshFromView();
+    }
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (net.methanium.veiled.client.VeiledKeyMappings.matchesBookAndLetter(event)) { goBack(); return true; }
+        return super.keyPressed(event);
     }
 }

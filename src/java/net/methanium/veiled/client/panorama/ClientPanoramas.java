@@ -177,8 +177,16 @@ public final class ClientPanoramas {
         }if(!view.roomEpoch().equals(info.epoch()))return;
         if(room!=null && room.epoch().equals(info.epoch()) && room.revision()>info.revision())return;
         if(!info.equals(room))failedDigest=null;room=info;
+        selectDemand();
     }
-    public static void roomAccepted(){var pending=pendingRoom;pendingRoom=null;if(pending!=null)info(pending);}
+    public static void roomAccepted(){var pending=pendingRoom;pendingRoom=null;if(pending!=null)info(pending);selectDemand();}
+    private static void selectDemand() {
+        var view = ClientRoomState.view();
+        if (room != null && (view == null || !room.epoch().equals(view.roomEpoch()))) room = null;
+        var screen = Minecraft.getInstance().gui.screen();
+        want(screen instanceof PanoramaPreviewScreen preview ? preview.reference() : roomReference(),
+            screen instanceof PanoramaPreviewScreen preview ? preview.release() : null);
+    }
     public static void tick() {
         var capturePhase=MinecraftPanoramaCapture.phase();
         if(command!=null && capturePhase!=null)status=switch(capturePhase){
@@ -191,13 +199,13 @@ public final class ClientPanoramas {
             if(System.nanoTime()-lastProgress>120_000_000_000L){failCapture("error.veiled.map.panorama.capture_failed");}
             else if(lastUpload!=null)send(lastUpload);else if(upload!=null)send(new Finish(upload,false));else send(command);
         }
-        var screen=Minecraft.getInstance().gui.screen();
-        var desired=screen instanceof PanoramaPreviewScreen preview?preview.reference():net.methanium.veiled.client.screen.RoomNavigation.required()?roomReference():null;
-        want(desired,screen instanceof PanoramaPreviewScreen preview?preview.release():null);
+        selectDemand();
         if(download!=null && System.nanoTime()-download.started>120_000_000_000L)failDownload(download);
     }
     public static void retry() {failedDigest=null;}
     private static void want(MapPanoramaRef reference,MapRelease release) {
+        var currentRoom = ClientRoomState.view();
+        if (download != null && download.release == null && (currentRoom == null || !Objects.equals(download.epoch, currentRoom.roomEpoch()))) cancelDownload(download);
         String digest=reference==null?null:reference.contentDigest();
         if(download!=null && !download.digest.equals(digest))cancelDownload(download);
         if(digest==null || textures.containsKey(digest) || digest.equals(failedDigest) || download!=null)return;
@@ -261,7 +269,7 @@ public final class ClientPanoramas {
             PanoramaTextures ready=null;
             try {
                 if(error!=null){failDownload(d);return;}
-                if(d.cancelled || d!=download || d.generation!=generation)return;
+                if(d.cancelled || d!=download || d.generation!=generation || d.release==null && (ClientRoomState.view()==null || !Objects.equals(d.epoch,ClientRoomState.view().roomEpoch())))return;
                 long started=net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();
                 try{ready=new PanoramaTextures(d.digest,stacked);}
                 finally{net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(net.methanium.veiled.debug.client.DiagnosticStage.PANORAMA_UPLOAD,started,1);}

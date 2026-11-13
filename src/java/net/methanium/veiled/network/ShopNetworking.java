@@ -2,14 +2,12 @@ package net.methanium.veiled.network;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.GameSession;
 import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.game.economy.ShopFailureCode;
 import net.methanium.veiled.game.economy.ShopOrder;
-import net.methanium.veiled.game.economy.ShopOrderStatus;
 import net.methanium.veiled.game.economy.ShopPurchaseException;
 import net.methanium.veiled.game.economy.ShopReceipt;
 import net.methanium.veiled.network.payload.gameplay.CancelShopOrderPayload;
@@ -24,7 +22,6 @@ import net.methanium.veiled.server.ServerRuntime;
 
 public final class ShopNetworking {
     private static final UUID NO_OPEN_REQUEST = new UUID(0, 0);
-    private static final AtomicLong REVISIONS = new AtomicLong();
     private ShopNetworking() {}
 
     public static void registerTypes() {
@@ -45,11 +42,7 @@ public final class ShopNetworking {
                 var manager = ServerRuntime.get(context.server());
                 GameSession session = manager.session();
                 requireParticipant(session, payload.matchId(), player.getUUID());
-                if (!net.methanium.veiled.server.item.MatchPhysicalAccess.canShop(manager, session, player)) {
-                    throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);
-                }
-                requireActiveShop(session);
-                ServerPlayNetworking.send(player, view(session, player.getUUID(), payload.openRequestId()));
+                ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, payload.openRequestId());
             } catch (RuntimeException failure) { reportFailure(player, "request_shop_view", failure); }
         });
         ServerPlayNetworking.registerGlobalReceiver(PlaceShopOrderPayload.TYPE, (payload, context) -> {
@@ -70,7 +63,7 @@ public final class ShopNetworking {
                 sendResult(player, session, payload.requestId(), ShopAction.PURCHASE, outcome,
                     receipt.orderId());
                 session.host().publishShopEvents(session);
-                ServerPlayNetworking.send(player, view(session, player.getUUID(), NO_OPEN_REQUEST));
+                ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, NO_OPEN_REQUEST);
             } catch (ShopPurchaseException rejection) {
                 sendRejection(player, context.server(), payload.matchId(), payload.requestId(), ShopAction.PURCHASE, rejection.code());
                 refreshAfterRejection(player, context.server(), payload.matchId());
@@ -84,7 +77,7 @@ public final class ShopNetworking {
                 ShopReceipt receipt = session.shop().cancelOrder(player.getUUID(), payload.orderId());
                 sendResult(player, session, payload.requestId(), ShopAction.CANCEL, ShopResultCode.CANCELLED, receipt.orderId());
                 session.host().publishShopEvents(session);
-                ServerPlayNetworking.send(player, view(session, player.getUUID(), NO_OPEN_REQUEST));
+                ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, NO_OPEN_REQUEST);
             } catch (ShopPurchaseException rejection) {
                 sendRejection(player, context.server(), payload.matchId(), payload.requestId(), ShopAction.CANCEL, rejection.code());
                 refreshAfterRejection(player, context.server(), payload.matchId());
@@ -96,21 +89,17 @@ public final class ShopNetworking {
         if (session == null || !session.matchId().value().equals(matchId)) throw new IllegalStateException("Match is not active");
         session.requireParticipant(playerId);
     }
-    private static void requireActiveShop(GameSession session) {
-        if (!activeShop(session)) throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);
-    }
     private static boolean activeShop(GameSession session) {
         return session.phase() != MatchPhase.STARTING && session.phase() != MatchPhase.GAME_END;
     }
 
-    private static ShopViewPayload view(GameSession session, UUID playerId, UUID openRequestId) {
+    public static net.methanium.veiled.server.match.ShopViewPublisher.Content project(GameSession session, UUID playerId) {
         var offers = session.shop().offers(playerId, session.round()).stream().map(offer -> {
             var product = session.shop().product(offer.productId());
             return new ShopViewPayload.Offer(offer.productId(), product.definitionId(), offer.kind(), offer.displayedPrice());
         }).toList();
         List<ShopViewPayload.Order> orders = session.shop().pendingOrders(playerId).stream().map(ShopNetworking::publicOrder).toList();
-        return new ShopViewPayload(session.matchId().value(), openRequestId, REVISIONS.incrementAndGet(),
-            session.shop().balance(playerId), session.round(), offers, orders);
+        return new net.methanium.veiled.server.match.ShopViewPublisher.Content(true, session.shop().balance(playerId), session.round(), offers, orders);
     }
     private static ShopViewPayload.Order publicOrder(ShopOrder order) {
         PublicShopOrderStatus status = switch (order.status()) {
@@ -141,7 +130,7 @@ public final class ShopNetworking {
             net.minecraft.server.MinecraftServer server, UUID matchId) {
         GameSession session = ServerRuntime.get(server).session();
         if (session != null && session.matchId().value().equals(matchId)) {
-            ServerPlayNetworking.send(player, view(session, player.getUUID(), NO_OPEN_REQUEST));
+            ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, NO_OPEN_REQUEST);
         }
     }
     private static void reportFailure(net.minecraft.server.level.ServerPlayer player, String action, Throwable failure) {

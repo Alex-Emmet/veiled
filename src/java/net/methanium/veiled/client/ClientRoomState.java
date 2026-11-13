@@ -14,7 +14,21 @@ public final class ClientRoomState {
         view = incoming;
         if (pendingReady != null && !pendingReady.token().equals(incoming.readyToken())) pendingReady = null;
         ClientBookReferenceState.authorize(incoming);
-        if (!incoming.capabilities().editSetup()) ClientSetupSnapshotState.clear();
+        if (net.methanium.veiled.client.screen.ClientLetterInbox.authorizationChanged())
+            ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LETTERS));
+        if (incoming.surface() != net.methanium.veiled.network.view.PlayerSurface.ACTIVE_PARTICIPANT)
+            net.methanium.veiled.client.screen.ClientDiagramModels.clear();
+        if (incoming.surface() != net.methanium.veiled.network.view.PlayerSurface.ACTIVE_PARTICIPANT
+                || ClientShopState.view() != null && !java.util.Objects.equals(incoming.matchId(), ClientShopState.view().matchId())) ClientShopState.clear();
+        if (!incoming.capabilities().editSetup()) {
+            ClientSetupSnapshotState.clear();
+            ClientSetupRecovery.clear();
+            ClientSetupOperations.clear();
+            ClientMatchSetupState.clear();
+            ClientRosterSetupState.clear();
+            ClientGameSettingsState.clear();
+            net.methanium.veiled.client.screen.SetupDashboardModel.clear();
+        }
         return true;
     }
     public static boolean readyPending() { return pendingReady!=null; }

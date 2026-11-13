@@ -129,18 +129,34 @@ final class LetterModelFactory {
     private static void addKnowledgeLetter(List<LetterModel> output, BookReferenceView reference,
             PlayerGameView game, List<KnowledgeView> entries, LetterKind kind, String suffix) {
         if (entries.isEmpty()) return;
-        var bySource = new LinkedHashMap<String, List<KnowledgeView>>();
-        for (var entry : entries) bySource.computeIfAbsent(entry.source(), ignored -> new ArrayList<>()).add(entry);
+        var bySource = readingsBySource(entries);
         bySource.forEach((source, readings) -> {
-            var paragraphs = KnowledgeSentenceFormatter.format(reference, game, readings);
-            String seal = source.startsWith("collector_copy/") ? "collector_copy"
-                : source.equals("hydra_execution_reveal") ? "hydra" : source;
-            var label = Component.translatable(InformationPresentations.require(source).sourceLabelTranslationKey());
-            if (!paragraphs.isEmpty()) output.add(new LetterModel(game.matchId() + ":" + suffix + ":" + source, kind, paragraphs,
-                Veiled.id("textures/gui/sprites/ui/seals/" + seal + ".png"),
-                Component.translatable("letter.veiled.envelope." + kind.name().toLowerCase(java.util.Locale.ROOT))
-                    .append(" · ").append(label)));
+            try {
+                var paragraphs = KnowledgeSentenceFormatter.format(reference, game, readings);
+                String seal = source.startsWith("collector_copy/") ? "collector_copy"
+                    : source.equals("hydra_execution_reveal") ? "hydra"
+                    : source.equals("provocateur_copy_report") ? "provocateur_copy" : source;
+                var label = Component.translatable(InformationPresentations.require(source).sourceLabelTranslationKey());
+                if (!paragraphs.isEmpty()) output.add(new LetterModel(knowledgeId(game, suffix, source), kind, paragraphs,
+                    Veiled.id("textures/gui/sprites/ui/seals/" + seal + ".png"),
+                    Component.translatable("letter.veiled.envelope." + kind.name().toLowerCase(java.util.Locale.ROOT))
+                        .append(" · ").append(label)));
+            } catch (RuntimeException exception) {
+                System.getLogger(LetterModelFactory.class.getName()).log(System.Logger.Level.WARNING,
+                    "Unable to present information from " + source, exception);
+            }
         });
+    }
+
+    static String knowledgeId(PlayerGameView game, String suffix, String source) {
+        return game.matchId() + ":" + suffix + ":" + source;
+    }
+
+    static Map<String, List<KnowledgeView>> readingsBySource(List<KnowledgeView> entries) {
+        var grouped = new LinkedHashMap<String, List<KnowledgeView>>();
+        for (var entry : entries) grouped.computeIfAbsent(entry.source(), ignored -> new ArrayList<>()).add(entry);
+        grouped.replaceAll((source, readings) -> List.copyOf(readings));
+        return java.util.Collections.unmodifiableMap(grouped);
     }
 
     private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
