@@ -27,6 +27,12 @@ public final class CartographyPanel extends ReferencePanel {
     private boolean showPages, showHotspots, rebuildPages;
     private CartographyViewerLayout layout;
     private int connectionOffset;
+    private boolean embedded;
+    private boolean showConnections;
+    void initInBody(int width, int bodyHeight) {
+        embedded = true;
+        init(width, bodyHeight);
+    }
     record Connection(String pageId, MapPoint focus, boolean outgoing, String label) {}
     static List<Connection> connections(CartographyDefinition book, String pageId) {
         var result = new ArrayList<Connection>();
@@ -83,8 +89,8 @@ public final class CartographyPanel extends ReferencePanel {
         }
         boolean multiplePages = book().pages().size() > 1;
         showPages &= multiplePages;
-        layout = CartographyViewerLayout.compute(width, height - 60,
-            page().width(), page().height(), showPages);
+        layout = embedded ? CartographyViewerLayout.computeInBody(width, height, showPages)
+            : CartographyViewerLayout.compute(width, height - 60, page().width(), page().height(), showPages);
         var nextViewport = viewport();
         if (previousViewport != null && !previousViewport.equals(nextViewport)) {
             double dx = (nextViewport.left() + nextViewport.right() - previousViewport.left() - previousViewport.right()) / 2.0;
@@ -111,7 +117,12 @@ public final class CartographyPanel extends ReferencePanel {
         }
         button("screen.veiled.map.locate", window.left() + 8 + (multiplePages ? footerWidth + 4 : 0), window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
         button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> transforms.put(pageId, fit()));
-        if (multiplePages) button("screen.veiled.map.pages", window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> { showPages = !showPages; rebuildWidgets(); });
+        if (multiplePages) button(embedded && showConnections ? "screen.veiled.map.connections" : "screen.veiled.map.pages",
+            window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> {
+                if (embedded && showPages && !showConnections) showConnections = true;
+                else { showPages = !showPages; showConnections = false; }
+                rebuildWidgets();
+            });
         button(showHotspots ? "screen.veiled.map.links_on" : "screen.veiled.map.links_off", window.left() + (multiplePages ? Math.min(132, window.width() - 172) : 8), window.top() + 6, 80,
             () -> { showHotspots = !showHotspots; rebuildWidgets(); });
         if (window.width() >= 430) button(followPlayer ? "screen.veiled.map.follow_on" : "screen.veiled.map.follow_off", window.right() - 88, window.top() + 6, 80,
@@ -122,19 +133,21 @@ public final class CartographyPanel extends ReferencePanel {
         button("screen.veiled.map.zoom_out", paperBounds().right() - 52, window.top() + 34, 20, () -> zoom(1 / 1.25));
         button("screen.veiled.map.zoom_in", paperBounds().right() - 28, window.top() + 34, 20, () -> zoom(1.25));
         if (showPages) {
-            var bounds = pageBounds(); var connections = connectionBounds();
+            var bounds = pageBounds(); var connections = embedded ? bounds : connectionBounds();
             var document = book();
-            pages.build(new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4), font, document, pageId,
+            var pageListBounds = embedded ? bounds : new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4);
+            if (!embedded || !showConnections) pages.build(pageListBounds, font, document, pageId,
                 CartographyValidationCache.invalidPages(identity, System.identityHashCode(document), document),
                 widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null);
             var links = connections(book(), pageId);
-            int visible = Math.max(0, (connections.height() - 20) / 22);
+            int header = embedded ? 0 : 20;
+            int visible = embedded && !showConnections ? 0 : Math.max(0, (connections.height() - header) / 22);
             connectionOffset = Math.clamp(connectionOffset, 0, Math.max(0, links.size() - visible));
             for (int i = connectionOffset; i < Math.min(links.size(), connectionOffset + visible); i++) {
                 var link = links.get(i); var target = book().page(link.pageId());
                 var label = Component.literal((link.outgoing() ? "> " : "< ") + link.label() + " / " + target.displayName());
                 var button = addRenderableWidget(Button.builder(label, ignored -> openPage(link.pageId(), link.focus(), true))
-                    .bounds(connections.left(), connections.top() + 20 + (i - connectionOffset) * 22, connections.width(), 20).build());
+                    .bounds(connections.left(), connections.top() + header + (i - connectionOffset) * 22, connections.width(), 20).build());
                 button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(link.outgoing()
                     ? page().displayName() + " -> " + target.displayName() : target.displayName() + " -> " + page().displayName())));
             }
@@ -213,7 +226,8 @@ public final class CartographyPanel extends ReferencePanel {
         return super.mouseReleased(event);
     }
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (showPages && connectionBounds().contains(x, y)) { connectionOffset = Math.max(0, connectionOffset - (int) vertical); rebuildWidgets(); return true; }
+        if (showPages && (embedded && showConnections ? pageBounds() : connectionBounds()).contains(x, y)
+                && (!embedded || showConnections)) { connectionOffset = Math.max(0, connectionOffset - (int) vertical); rebuildWidgets(); return true; }
         if (showPages && pageBounds().contains(x, y)) { pages.offset = Math.max(0, pages.offset - (int) vertical); rebuildWidgets(); return true; }
         if (page() != null && viewport().contains(x, y)) { followPlayer = false; transforms.put(pageId, transform().zoom(x, y, Math.pow(1.15, vertical))); return true; }
         return super.mouseScrolled(x, y, horizontal, vertical);
@@ -239,11 +253,12 @@ public final class CartographyPanel extends ReferencePanel {
         }
         graphics.disableScissor();
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        if (showPages) pages.extract(graphics, font);
+        if (showPages && (!embedded || !showConnections)) pages.extract(graphics, font);
         String zoom = Math.round(transform().scale() * 100) + "%";
         int zoomX = paperBounds().right() - 58 - font.width(zoom);
         graphics.text(font, zoom, zoomX, layout.window().top() + 38, 0xFF4C3627, false);
-        graphics.text(font, font.plainSubstrByWidth(page.displayName(), Math.max(1, zoomX - paperBounds().left() - 18)), paperBounds().left() + 12, layout.window().top() + 38, 0xFF4C3627, false);
+        int textLeft = embedded && showPages ? viewport().left() + 4 : paperBounds().left() + 12;
+        graphics.text(font, font.plainSubstrByWidth(page.displayName(), Math.max(1, zoomX - textLeft - 6)), textLeft, layout.window().top() + 38, 0xFF4C3627, false);
         String breadcrumb = "";
         if (!history.isEmpty()) {
             var path = new ArrayList<String>();
@@ -253,8 +268,8 @@ public final class CartographyPanel extends ReferencePanel {
         }
         boolean outside = marker != null && marker.presence() == MapPlayerMarker.Presence.OUTSIDE;
         if (outside) breadcrumb = Component.translatable("screen.veiled.map.projected_outside").getString() + (breadcrumb.isEmpty() ? "" : " | " + breadcrumb);
-        if (!breadcrumb.isEmpty()) graphics.text(font, font.plainSubstrByWidth(breadcrumb, Math.max(1, paperBounds().width() - 24)), paperBounds().left() + 12, layout.window().top() + 52, outside ? 0xFFB35424 : 0xFF4C3627, false);
-        if (showPages) graphics.text(font, font.plainSubstrByWidth(Component.translatable("screen.veiled.map.connections").getString(), connectionBounds().width()),
+        if (!breadcrumb.isEmpty()) graphics.text(font, font.plainSubstrByWidth(breadcrumb, Math.max(1, paperBounds().right() - textLeft - 12)), textLeft, layout.window().top() + 52, outside ? 0xFFB35424 : 0xFF4C3627, false);
+        if (showPages && !embedded) graphics.text(font, font.plainSubstrByWidth(Component.translatable("screen.veiled.map.connections").getString(), connectionBounds().width()),
             connectionBounds().left(), connectionBounds().top() + 4, 0xFFDCCDA7, false);
         if (bounds.contains(mouseX, mouseY)) {
             var hotspot = MapPolygons.hit(page.hotspots(), transform().toCanvas(mouseX, mouseY));

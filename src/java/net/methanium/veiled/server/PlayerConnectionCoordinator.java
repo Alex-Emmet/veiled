@@ -136,7 +136,7 @@ final class PlayerConnectionCoordinator {
             var pending = manager.startup.pendingMatchStart;
             if (manager.privateWaitingRestricted(player) && (session == null || session.findPlayer(player.getUUID()) == null)
                     && (pending == null || !pending.participants().contains(player.getUUID()))) {
-                InventoryPolicy.clear(player); continue;
+                InventoryPolicy.enforce(player); continue;
             }
             if (manager.matchMutationsAllowed(session) && session.findPlayer(player.getUUID()) != null) {
                 session.host().reconcileMatchInventory(session, player.getUUID());
@@ -242,7 +242,6 @@ final class PlayerConnectionCoordinator {
         if (!manager.installedSources()) { manager.enterLobby(player); return; }
         manager.leaveScene(player);
         manager.roomPresence.beginWaitingPlacement(player.getUUID());
-        player.closeContainer();
         player.stopRiding();
         player.setInvisible(false);
         player.setGlowingTag(false);

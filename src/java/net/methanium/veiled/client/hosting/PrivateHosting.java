@@ -9,6 +9,8 @@ import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
 import net.fabricmc.fabric.api.client.networking.v1.*;
 import net.methanium.veiled.client.VeiledServerConnection;
+import net.methanium.veiled.client.ClientRoomState;
+import net.methanium.veiled.client.screen.RoomNavigation;
 import net.methanium.veiled.hosting.HostingConfiguration;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
@@ -39,7 +41,7 @@ public final class PrivateHosting {
             HostController active=host;
             if (active==null || active.state()!=HostController.State.RUNNING || client.getSingleplayerServer()!=active.server()) return;
             if (screen instanceof net.minecraft.client.gui.screens.WorldOptionsScreen) {
-                client.gui.setScreen(new HostControlsScreen(new PauseScreen(true),active)); return;
+                openControls(new PauseScreen(true)); return;
             }
             if (!(screen instanceof PauseScreen)) return;
             var widgets=net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen);
@@ -47,7 +49,7 @@ public final class PrivateHosting {
                 && text.getKey().equals("options.worldOptions.button")).findFirst().orElse(null);
             if (replace!=null) {
                 widgets.remove(replace);
-                widgets.add(net.minecraft.client.gui.components.Button.builder(Component.translatable("hosting.veiled.controls"),ignored -> client.gui.setScreen(new HostControlsScreen(screen,active)))
+                widgets.add(net.minecraft.client.gui.components.Button.builder(Component.translatable("hosting.veiled.controls"),ignored -> openControls(screen))
                     .bounds(replace.getX(),replace.getY(),replace.getWidth(),replace.getHeight()).build());
             }
         });
@@ -78,6 +80,20 @@ public final class PrivateHosting {
     public static WorldIoExecutor content() { return CONTENT; }
     public static WorldIoExecutor network() { return NETWORK; }
     public static HostController host() { return host; }
+    public static void openControls(Screen requestedParent) {
+        var client = Minecraft.getInstance();
+        var active = host;
+        var room = ClientRoomState.view();
+        if (active == null || active.state() != HostController.State.RUNNING
+                || client.getSingleplayerServer() != active.server()
+                || room == null || !room.capabilities().manageSharing()) return;
+        Screen parent = requestedParent;
+        if (RoomNavigation.required()) {
+            var roomRoot = RoomNavigation.root();
+            if (parent != roomRoot && !RoomNavigation.permitted(parent)) parent = roomRoot;
+        }
+        client.gui.setScreen(RoomNavigation.child(parent, new HostControlsScreen(parent, active)));
+    }
     public static boolean busy() { return guest!=null && !guest.closed() || host!=null && host.state()!=HostController.State.CLOSED && host.state()!=HostController.State.FAILED; }
     public static void startHost(net.methanium.veiled.hosting.catalogue.MapRelease release,SharingMode mode,AdmissionPolicy policy,Screen parent) {
         startHost(new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),

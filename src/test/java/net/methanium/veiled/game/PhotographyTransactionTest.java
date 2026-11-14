@@ -53,7 +53,7 @@ class PhotographyTransactionTest {
         var filmBefore = items.require(film.id());
         var flashBefore = items.require(flash.id());
         var rejected = assertThrows(CameraRejectedException.class, () -> photography.beginExposure(player, camera.id(),
-            35, true, reason == CameraRejectionReason.PHASE_UNAVAILABLE ? MatchPhase.NIGHT_SELECTION : MatchPhase.FREE_DAY, 3));
+            35, true, MatchPhase.FREE_DAY, 3));
         assertEquals(reason, rejected.reason());
         assertEquals(filmBefore, items.require(film.id()));
         assertEquals(flashBefore, items.require(flash.id()));

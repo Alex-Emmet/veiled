@@ -5,6 +5,5 @@ public enum CameraRejectionReason {
     NO_FILM,
     FILM_EXHAUSTED,
     NO_FLASH,
-    PHASE_UNAVAILABLE,
     EXPOSURE_PENDING
 }

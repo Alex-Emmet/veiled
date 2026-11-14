@@ -177,7 +177,6 @@ public final class PhotographyService {
 
     public PendingExposure beginExposure(UUID player, UUID cameraId, double focalLengthMm,
             boolean flash, MatchPhase phase, long tick) {
-        if (phase != MatchPhase.FREE_DAY) throw new CameraRejectedException(CameraRejectionReason.PHASE_UNAVAILABLE);
         if (!Double.isFinite(focalLengthMm)) throw new IllegalArgumentException("Invalid focal length");
         CameraState camera = requireCamera(cameraId);
         requireHeld(cameraId, player, ItemKind.CAMERA);

@@ -8,7 +8,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.item.CameraController;
 import net.methanium.veiled.client.item.CameraProjection;
-import net.methanium.veiled.game.MatchPhase;
 import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
 import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
 import net.minecraft.client.Minecraft;
@@ -75,7 +74,7 @@ public final class CameraViewfinderState {
     public static boolean shutter(Minecraft client) {
         if (controller == null || !isAiming(client) || controller.exposurePending()) return false;
         var view = ClientGameState.view();
-        if (view == null || view.phase() != MatchPhase.FREE_DAY) {
+        if (view == null) {
             ClientPhotographCapture.viewClientMessage("screen.veiled.camera.unavailable");
             return true;
         }

@@ -45,7 +45,7 @@ final class CoreSupplementalRoles {
                 return true;
             });
         AbilityBuilders.dayAction("suicide_bomber_detonate", ActionWindow.OPEN_DAY, TargetRules.OTHER_LIVING_PLAYER,
-            TargetSpec.player(true, false), AbilityAvailability.ALWAYS, 1, UseResetPolicy.NEVER,
+            TargetSpec.player(true, false), AbilityAvailability.livingAtLeast(6), 1, UseResetPolicy.NEVER,
             ActionVisibility.PUBLIC, (context, intent, out) -> {
                 out.lethal(new LethalAttempt(intent.actorId(), intent.actorId(), "suicide_bomber_detonate",
                     AttackKind.ABILITY_KILL, LethalPolicy.NORMAL));

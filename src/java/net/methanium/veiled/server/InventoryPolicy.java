@@ -25,8 +25,36 @@ public final class InventoryPolicy {
     }
 
     public static boolean enforce(ServerPlayer player) {
-        if (isEmpty(player)) return false;
-        clear(player);
-        return true;
+        boolean changed = false;
+        if (player.containerMenu != player.inventoryMenu) {
+            player.closeContainer();
+            changed = true;
+        }
+
+        // Closing a menu can return items to the player's inventory.
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
+            if (inventory.getItem(slot).isEmpty()) continue;
+            inventory.setItem(slot, ItemStack.EMPTY);
+            changed = true;
+        }
+        for (var slot : player.inventoryMenu.slots) {
+            if (slot.getItem().isEmpty()) continue;
+            slot.container.setItem(slot.getContainerSlot(), ItemStack.EMPTY);
+            changed = true;
+        }
+        if (!player.inventoryMenu.getCarried().isEmpty()) {
+            player.inventoryMenu.setCarried(ItemStack.EMPTY);
+            changed = true;
+        }
+        if (inventory.getSelectedSlot() != 0) {
+            inventory.setSelectedSlot(0);
+            changed = true;
+        }
+        if (changed) {
+            inventory.setChanged();
+            player.inventoryMenu.broadcastChanges();
+        }
+        return changed;
     }
 }

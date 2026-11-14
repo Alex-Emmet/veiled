@@ -24,6 +24,11 @@ import net.methanium.veiled.debug.client.DiagnosticStage;
 
 public final class HostController implements AutoCloseable {
     public enum State { INSTALLING, OPENING_WORLD, PREPARING, RUNNING, STOPPING, CLOSED, FAILED }
+    public enum CodeState { PREPARING, LAN_ONLY, CONFIRMED, UPDATING, UNCONFIRMED, UNAVAILABLE }
+    public record InviteView(JoinCode code, CodeState codeState, boolean lanEnabled,
+            boolean relayConnected, boolean locked, boolean mapListingUpdateFailed) {
+        public boolean copyable() { return codeState==CodeState.CONFIRMED && code!=null; }
+    }
     private volatile MapRelease release;
     private final HostLaunchRequest launch;
     private final SharingMode sharing;
@@ -49,6 +54,7 @@ public final class HostController implements AutoCloseable {
     private boolean publishing;
     private long preparingAt;
     private boolean regenerating;
+    private boolean regenerationUnconfirmed;
     private long regenerateAfter;
     private net.methanium.veiled.client.ClientRoomSession.Token ownerToken;
     private net.methanium.veiled.client.diagnostics.ClientDiagnostics.WorkToken diagnosticWork;
@@ -64,10 +70,29 @@ public final class HostController implements AutoCloseable {
     public IntegratedServer server() { return server; }
     public boolean lanReady() { return lan!=null && server!=null && server.isPublished(); }
     public boolean relayReady() { return relay!=null && relay.available(); }
-    public JoinCode code() { return relayReady()?relay.code():null; }
+    public boolean ownsCurrentClientSession() { return net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this); }
+    public JoinCode code() { return inviteView().code(); }
+    public InviteView inviteView() {
+        var agent=relay;
+        boolean connected=agent!=null && agent.available();
+        return inviteView(state,sharing,connected,connected?agent.code():null,regenerating,
+            regenerationUnconfirmed,lanReady(),locked(),connected && agent.advertisementFailed());
+    }
+    static InviteView inviteView(State state,SharingMode sharing,boolean connected,JoinCode candidate,
+            boolean regenerating,boolean unconfirmed,boolean lanEnabled,boolean locked,boolean mapFailed) {
+        CodeState status;
+        if (state==State.INSTALLING || state==State.OPENING_WORLD || state==State.PREPARING) status=CodeState.PREPARING;
+        else if (state!=State.RUNNING) status=CodeState.UNAVAILABLE;
+        else if (sharing==SharingMode.LAN_ONLY) status=CodeState.LAN_ONLY;
+        else if (!connected) status=CodeState.UNAVAILABLE;
+        else if (regenerating) status=CodeState.UPDATING;
+        else if (unconfirmed) status=CodeState.UNCONFIRMED;
+        else status=candidate==null?CodeState.PREPARING:CodeState.CONFIRMED;
+        return new InviteView(status==CodeState.CONFIRMED?candidate:null,status,lanEnabled,connected,locked,mapFailed);
+    }
     public boolean locked() { return server!=null && HostedAdmissions.locked(server); }
     public boolean canRegenerate() { return relayReady() && !regenerating && System.nanoTime()>=regenerateAfter; }
-    public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && (!relayReady() || relay.advertisementFailed()); }
+    public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && !relayReady(); }
     public void start() {
         ownerToken=net.methanium.veiled.client.ClientRoomSession.begin(this);
         startupWork=ClientDiagnostics.beginWork();
@@ -213,18 +238,28 @@ public final class HostController implements AutoCloseable {
     }
     public void regenerate() {
         if (!canRegenerate()) return;
+        var agent=relay;
+        boolean wasUnconfirmed=regenerationUnconfirmed;
         regenerating=true;
-        PrivateHosting.network().supply(relay::regenerate).whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> {
+        var submission=PrivateHosting.network().submit(agent::regenerate);
+        if (!submission.admitted()) {
             regenerating=false;
-            if (cancelled.get()) return;
-            if (failure==null) { error=null; return; }
-            Throwable cause=failure;
-            while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
-            if (cause instanceof RelayRejectedException rejected) {
-                regenerateAfter=System.nanoTime()+java.time.Duration.ofMillis(rejected.retryAfterMillis()).toNanos();
-                error="hosting.veiled.relay."+rejected.code();
-            } else error="hosting.veiled.relay_outcome_unknown";
-        }));
+            error="hosting.veiled.busy";
+            return;
+        }
+        submission.completion().whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> finishRegeneration(wasUnconfirmed,failure)));
+    }
+    void finishRegeneration(boolean wasUnconfirmed,Throwable failure) {
+        regenerating=false;
+        if (cancelled.get()) return;
+        if (failure==null) { regenerationUnconfirmed=false; error=null; return; }
+        Throwable cause=failure;
+        while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
+        regenerationUnconfirmed=wasUnconfirmed || !(cause instanceof RelayRejectedException);
+        if (cause instanceof RelayRejectedException rejected) {
+            regenerateAfter=System.nanoTime()+java.time.Duration.ofMillis(rejected.retryAfterMillis()).toNanos();
+            error="hosting.veiled.relay."+rejected.code();
+        } else error="hosting.veiled.relay_outcome_unknown";
     }
     private void fail(String key,Throwable failure) {
         ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.of(failure),

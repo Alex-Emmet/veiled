@@ -1,6 +1,15 @@
 package net.methanium.veiled.client.screen;
 
 record CartographyViewerLayout(UiRect window, UiRect paper, UiRect viewport, UiRect pages) {
+    static CartographyViewerLayout computeInBody(int width, int height, boolean showPages) {
+        int left = 8, top = 8;
+        int right = Math.max(left, width - 8), bottom = Math.max(top, height - 8);
+        UiRect window = new UiRect(left, top, right, bottom);
+        int sidebarWidth = Math.min(150, window.width() / 3);
+        UiRect pages = showPages ? new UiRect(left + 8, top + 30, left + 8 + sidebarWidth, bottom - 30) : null;
+        UiRect viewport = showPages ? new UiRect(pages.right() + 4, top, right, bottom) : window;
+        return new CartographyViewerLayout(window, window, viewport, pages);
+    }
     static CartographyViewerLayout compute(int screenWidth, int screenHeight, int pageWidth, int pageHeight, boolean showPages) {
         double scale = Math.min(Math.max(32, screenWidth - 16) / (double) pageWidth,
             Math.max(32, screenHeight - 16) / (double) pageHeight);

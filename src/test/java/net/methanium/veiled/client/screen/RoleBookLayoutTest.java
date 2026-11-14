@@ -19,4 +19,19 @@ class RoleBookLayoutTest {
         assertTrue(layout.letterArea().bottom() <= contentBottom);
         assertTrue(layout.book().bottom() <= contentBottom);
     }
+
+    @Test
+    void embeddedBookHasUsablePagesAndMarkersAtMinimumBodyHeight() {
+        var layout = RoleBookLayout.calculateInBody(320, 120);
+        assertTrue(layout.book().top() - RoleBookMarkerRenderer.TOP_RENDER_OVERHANG >= 0);
+        assertTrue(layout.book().bottom() <= 112);
+        assertTrue(layout.letterArea().bottom() <= 112);
+        for (var page : new UiRect[] {layout.leftPage(), layout.rightPage()}) {
+            assertTrue(page.width() >= 2 * RoleBookLayout.PAGE_BUTTON_SIZE);
+            assertTrue(layout.navigation(page, false).top() >= page.top());
+            assertTrue(layout.navigation(page, true).bottom() <= page.bottom());
+        }
+        assertTrue(layout.leftBody().height() >= 9);
+        assertTrue(layout.rightBody().height() >= 9);
+    }
 }

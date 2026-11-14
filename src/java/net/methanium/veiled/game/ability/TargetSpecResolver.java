@@ -11,11 +11,15 @@ public interface TargetSpecResolver {
                 context.actor().id(), context.ability().instanceId());
             var beforePrevious = session.ledger().selectedAbilityDecision(session.round() - 2,
                 context.actor().id(), context.ability().instanceId());
-            if (previous.isEmpty() || beforePrevious.isEmpty()
-                    || !(previous.get().target() instanceof AbilityTarget.PlayerTarget target)
-                    || !target.equals(beforePrevious.get().target())) return spec;
+            if (previous.isEmpty() || beforePrevious.isEmpty()) return spec;
+            var previousTargets = previous.get().target().explicitPlayers();
+            var beforePreviousTargets = beforePrevious.get().target().explicitPlayers();
             var exclusions = new java.util.ArrayList<>(spec.exclusions());
-            exclusions.add(new TargetExclusion(target.playerId(), "tooltip.veiled.target.third_consecutive"));
+            for (var target : previousTargets) {
+                if (beforePreviousTargets.contains(target)) {
+                    exclusions.add(new TargetExclusion(target, "tooltip.veiled.target.third_consecutive"));
+                }
+            }
             return spec.withExclusions(exclusions);
         };
     }

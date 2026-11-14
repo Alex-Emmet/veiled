@@ -22,7 +22,8 @@ public final class RoomNavigation {
     private static boolean locked;
     private static UUID epoch;
     private static PrivateRoomScreen root;
-    private record Entry(ClientRoomSession.Token owner, UUID epoch, Screen parent, boolean setup) {}
+    private enum Access { ROOM, SETUP, SHARING }
+    private record Entry(ClientRoomSession.Token owner, UUID epoch, Screen parent, Access access) {}
     private static final Map<Screen, Entry> children = new IdentityHashMap<>();
     private static final Screen joining = new RoomJoiningScreen();
     private static NavigationReason reason = NavigationReason.USER_OPEN;
@@ -38,21 +39,29 @@ public final class RoomNavigation {
         return root;
     }
     public static <T extends Screen> T child(T screen) {
-        var room=ClientRoomState.view();
-        if(required() && room!=null && !room.roomEpoch().equals(epoch)) {epoch=room.roomEpoch();children.clear();root=null;}
-        var parent=Minecraft.getInstance().gui.screen();
-        var parentEntry=children.get(parent);
-        if (required() && ClientRoomState.view() != null) children.put(screen,
-            new Entry(ClientRoomSession.token(), ClientRoomState.view().roomEpoch(), parent,
-                isSetupScreen(screen) || parentEntry!=null && parentEntry.setup()));
+        return child(Minecraft.getInstance().gui.screen(), screen);
+    }
+    public static <T extends Screen> T child(Screen parent, T screen) {
+        var room = ClientRoomState.view();
+        if (!required() || room == null) return screen;
+        if (!room.roomEpoch().equals(epoch)) { epoch = room.roomEpoch(); children.clear(); root = null; }
+        var parentEntry = children.get(parent);
+        Access access = screen instanceof net.methanium.veiled.client.hosting.HostControlsScreen ? Access.SHARING
+            : isSetupScreen(screen) ? Access.SETUP : parentEntry == null ? Access.ROOM : parentEntry.access();
+        children.put(screen, new Entry(ClientRoomSession.token(), room.roomEpoch(), parent, access));
         return screen;
     }
     public static void openChild(Screen screen) { Minecraft.getInstance().gui.setScreen(child(screen)); }
     public static boolean permitted(Screen screen) {
         var entry = children.get(screen);
         var room = ClientRoomState.view();
-        return entry != null && entry.owner().equals(ClientRoomSession.token()) && room != null
-            && entry.epoch().equals(room.roomEpoch()) && (!entry.setup() || room.capabilities().editSetup());
+        if (entry == null || room == null || !entry.owner().equals(ClientRoomSession.token())
+                || !entry.epoch().equals(room.roomEpoch())) return false;
+        return switch (entry.access()) {
+            case ROOM -> true;
+            case SETUP -> room.capabilities().editSetup();
+            case SHARING -> room.capabilities().manageSharing();
+        };
     }
     public static Screen route(Screen requested) {
         requested = net.methanium.veiled.client.voice.SvcClientUiAdapter.returning(Minecraft.getInstance().gui.screen(), requested);

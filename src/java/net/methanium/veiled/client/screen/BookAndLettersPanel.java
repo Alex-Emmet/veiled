@@ -48,6 +48,12 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     private int detailPage;
     private String selectedRoleId;
     private Button compactAccess;
+    private boolean embedded;
+
+    public void initInBody(int width, int bodyHeight) {
+        embedded = true;
+        init(width, bodyHeight);
+    }
 
     public BookAndLettersPanel(Screen shell, java.util.function.Supplier<net.minecraft.world.entity.HumanoidArm> dominantArm,
             java.util.function.Supplier<net.methanium.veiled.network.view.PlayerGameView> gameSource, LetterKind initialLetter) {
@@ -87,7 +93,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     protected void init() {
-        bookLayout = RoleBookLayout.calculate(width, height);
+        bookLayout = embedded ? RoleBookLayout.calculateInBody(width, height) : RoleBookLayout.calculate(width, height);
         detailPages = null;
         rolePages = List.of();
         var view = reference();
@@ -97,7 +103,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
             presentation.reconcile(letterModels);
             compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
                 minecraft.gui.setScreen(new ClosedLetterSelectorScreen(shell, this, closedModels(), this::openEnvelope)))
-                .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
+                .bounds(embedded ? Math.max(0, width - 80) : 0, 0, Math.min(width, 80), Math.min(height, 20)).build());
             refreshLetterLayout(null);
             return;
         }
@@ -144,7 +150,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         }
         compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
                 minecraft.gui.setScreen(new ClosedLetterSelectorScreen(shell, this, closedModels(), this::openEnvelope)))
-                .bounds(0, 0, Math.min(width, 80), Math.min(height, 20)).build());
+                .bounds(embedded ? Math.max(0, width - 80) : 0, 0, Math.min(width, 80), Math.min(height, 20)).build());
         refreshLetterLayout(requestedId);
         if (requestedId != null) {
             if (maximumOpenLetters() > 0) {
@@ -406,6 +412,8 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (bookLayout == null) return super.mouseClicked(event, doubleClick);
+        if (embedded && compactAccess != null && compactAccess.visible && compactAccess.isMouseOver(event.x(), event.y()))
+            return super.mouseClicked(event, doubleClick);
         envelopes.updateMainArm(dominantArm.get());
         envelopes.updateHover(event.x(), event.y());
         String envelopeId = envelopes.clickableAt(event.x(), event.y());

@@ -231,7 +231,6 @@ public final class PhotographyNetworking {
                 case NO_FILM -> "screen.veiled.camera.no_film";
                 case FILM_EXHAUSTED -> "screen.veiled.camera.film_exhausted";
                 case NO_FLASH -> "screen.veiled.camera.no_flash";
-                case PHASE_UNAVAILABLE -> "screen.veiled.camera.unavailable";
                 case EXPOSURE_PENDING -> "screen.veiled.camera.pending";
             };
         }

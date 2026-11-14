@@ -19,10 +19,29 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
     private String failure;
     private final CartographyCatalogueModel catalogue=new CartographyCatalogueModel();
     private String selectedVersion="";
+    private boolean embedded;
+    private int warningTop, warningLines, warningOffset, capacity;
+    private List<net.minecraft.util.FormattedCharSequence> warning = List.of();
+    record BodyLayout(int listBottom, int warningTop, int warningLines, int capacity) {}
+    static BodyLayout bodyLayout(int height, int lineHeight, int warningCount) {
+        int warningSpace = Math.max(0, height - 24 - 4 - (40 + 24 + lineHeight) - 4);
+        int lines = Math.min(warningCount, warningSpace / lineHeight);
+        int top = height - 24 - (lines == 0 ? 0 : 4 + lines * lineHeight);
+        int bottom = lines == 0 ? height - 24 : top - 4;
+        int spare = bottom - 40 - 24 - lineHeight;
+        return new BodyLayout(bottom, top, lines, spare < 0 ? 0 : 1 + spare / 42);
+    }
+    public void initInBody(int width, int bodyHeight) {
+        embedded = true;
+        init(width, bodyHeight);
+    }
     public PublishedCartographyBrowser(Screen shell) { super(Component.translatable("screen.veiled.room.maps")); this.shell = shell; }
-    private int pageSize() { return Math.max(1, (height - 72) / 42); }
+    private int pageSize() {
+        if (!embedded) return Math.max(1, (height - 72) / 42);
+        return capacity;
+    }
     @Override protected void init() {
-        if (document != null) { document.init(width, height); addWidget(document); return; }
+        if (document != null) { if (embedded) document.initInBody(width, height); else document.init(width, height); addWidget(document); return; }
         var search = new EditBox(font, 12, 12, Math.max(1, width - 24), 20, Component.translatable("screen.veiled.settings.search"));
         search.setValue(query); addRenderableWidget(search);
         search.setResponder(value -> {
@@ -35,11 +54,19 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
         });
         catalogue.update(ClientCartographyCatalogueState.entries());
         var entries = catalogue.rows(query);
-        page = Math.min(page, Math.max(0, (entries.size() - 1) / pageSize()));
+        warning = selected != null && ClientCartographyCatalogueState.document(selected) == null
+            ? font.split(Component.translatable(ClientCartographyCatalogueState.failure() == null ? "screen.veiled.setup.loading" : ClientCartographyCatalogueState.failure()), Math.max(1, width - 24)) : List.of();
+        var body = bodyLayout(height, font.lineHeight, warning.size());
+        warningLines = embedded ? body.warningLines() : warning.size();
+        warningOffset = Math.clamp(warningOffset, 0, Math.max(0, warning.size() - warningLines));
+        warningTop = body.warningTop();
+        capacity = body.capacity();
+        int pageCapacity = pageSize();
+        page = pageCapacity == 0 ? 0 : Math.min(page, Math.max(0, (entries.size() - 1) / pageCapacity));
         int y = 40;
         for (var entry : entries.stream().skip((long) page * pageSize()).limit(pageSize()).toList()) {
             var button = addRenderableWidget(Button.builder(Component.literal(entry.displayName()+(entry.versionLabel().isEmpty()?"":" · "+entry.versionLabel())), ignored -> {
-                selectedVersion=entry.versionLabel();selected = entry.document(); ClientCartographyCatalogueState.open(selected);
+                selectedVersion=entry.versionLabel();selected = entry.document(); warningOffset = 0; ClientCartographyCatalogueState.open(selected); rebuildWidgets();
             }).bounds(12, y, Math.max(1, width - (entry.family()==null?24:116)), 20).build());
             button.active = entry.document() != null;
             if(entry.family()!=null)addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.versions"),ignored -> {
@@ -58,7 +85,7 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
     @Override public void tick() {
         if (document != null) { document.tick(); return; }
         String nextFailure = ClientCartographyCatalogueState.failure();
-        if (!Objects.equals(failure, nextFailure)) { failure = nextFailure; rebuildWidgets(); }
+        if (!Objects.equals(failure, nextFailure)) { failure = nextFailure; warningOffset = 0; rebuildWidgets(); }
         if (selected != null) {
             var book = ClientCartographyCatalogueState.document(selected);
             if (book != null) { document = new CartographyPanel(
@@ -75,9 +102,17 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
         if (revision != ClientCartographyCatalogueState.revision()) { revision = ClientCartographyCatalogueState.revision(); rebuildWidgets(); }
     }
     @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {}
+    @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (embedded && document == null && warningLines > 0 && warning.size() > warningLines
+                && x >= 12 && x < width - 12 && y >= warningTop && y < height - 24 && vertical != 0) {
+            warningOffset = Math.clamp(warningOffset + (vertical > 0 ? -1 : 1), 0, warning.size() - warningLines);
+            return true;
+        }
+        return super.mouseScrolled(x, y, horizontal, vertical);
+    }
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
         if (document != null) { document.extractRenderState(g, x, y, delta);
-            if(!selectedVersion.isEmpty())g.text(font,Component.literal(selectedVersion),12,12,0xFFFFFFFF,false);return; }
+            if(!embedded && !selectedVersion.isEmpty())g.text(font,Component.literal(selectedVersion),12,12,0xFFFFFFFF,false);return; }
         super.extractRenderState(g, x, y, delta);
         var entries = catalogue.rows(query);
         int top = 64;
@@ -87,7 +122,16 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
                 ? "screen.veiled.catalogue.browse_only" : e.selected() ? "screen.veiled.catalogue.selected" : "screen.veiled.catalogue.published");
             g.text(font, text, 12, top, 0xFFAAAAAA, false); top += 42;
         }
-        if (selected != null && ClientCartographyCatalogueState.document(selected) == null)
+        if (embedded) {
+            int lineY = warningTop;
+            for (var line : warning.subList(warningOffset, warningOffset + warningLines)) {
+                g.text(font, line, 12, lineY, 0xFFFFFFFF, false); lineY += font.lineHeight;
+            }
+            if (warning.size() > warningLines && x >= 12 && x < width - 12 && y >= warningTop && y < height - 24) {
+                g.setTooltipForNextFrame(font, Component.translatable(ClientCartographyCatalogueState.failure() == null
+                    ? "screen.veiled.setup.loading" : ClientCartographyCatalogueState.failure()), x, y);
+            }
+        } else if (selected != null && ClientCartographyCatalogueState.document(selected) == null)
             g.text(font, Component.translatable(ClientCartographyCatalogueState.failure() == null ? "screen.veiled.setup.loading" : ClientCartographyCatalogueState.failure()),
                 12, height - 40, 0xFFFFFFFF, false);
     }

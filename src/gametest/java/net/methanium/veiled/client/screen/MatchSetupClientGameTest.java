@@ -20,6 +20,7 @@ import net.minecraft.network.chat.Component;
 public final class MatchSetupClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
+            try {
             context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
             world.getServer().runOnServer(server -> server.getPlayerList().op(
                 new net.minecraft.server.players.NameAndId(server.getPlayerList().getPlayers().getFirst().getGameProfile()),
@@ -99,10 +100,14 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                             checkLayoutAndNavigation(client, size[0], size[1]);
                     }
                 } finally { net.minecraft.locale.Language.inject(previousLanguage); }
+                checkOwnerPrivateNavigation(client);
                 checkPrivateRoomNavigation(client);
                 checkConnectionOwnership(client);
                 client.gui.setScreen(null);
             });
+            } finally {
+                context.runOnClient(client -> SetupDashboardModel.clear());
+            }
         }
     }
 
@@ -159,6 +164,91 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         if (client.gui.screen() != null) throw new AssertionError("Inventory did not close the setup root");
         client.gui.setScreen(root); root.keyPressed(escape());
         if (client.gui.screen() != null) throw new AssertionError("Escape did not close the setup root");
+    }
+
+    private static RoomView privateProjection(RoomView base, long revision, SetupCapabilities capabilities,
+            RoomStage stage, PlayerSurface surface, List<RoomPlayerView> players) {
+        return new RoomView(base.roomEpoch(), revision, WaitingMode.PRIVATE_ROOM, stage, surface, capabilities,
+            base.configRevision(), base.editorContextRevision(), base.rosterRevision(), base.publicRulesRevision(),
+            players, base.startStatus(), null, base.resultMatchId(), base.waitingCycle(), base.selectionRevision());
+    }
+
+    private static void acceptNavigation(RoomView view) {
+        if (!ClientRoomState.update(view)) throw new AssertionError("Fixture projection rejected");
+        ClientRoomSession.accept(view);
+        RoomNavigation.surfaceChanged();
+    }
+
+    private static void checkOwnerPrivateNavigation(Minecraft client) {
+        var previous = java.util.Objects.requireNonNull(ClientRoomState.view());
+        var owner = new SetupCapabilities(true, true, true, true);
+        try {
+            var view = privateProjection(previous, previous.roomRevision() + 1, owner,
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, previous.players());
+            acceptNavigation(view);
+            var root = RoomNavigation.root();
+            var dashboard = new SetupDashboardScreen();
+            client.gui.setScreen(dashboard);
+            var settings = new SetupGameSettingsScreen(dashboard);
+            client.gui.setScreen(settings);
+            settings.resize(320, 240);
+            var field = settings.children().stream().filter(child -> child instanceof EditBox box && box.getY() > 76)
+                .map(EditBox.class::cast).findFirst().orElseThrow();
+            settings.setFocused(field); field.setValue("6m30s"); field.setCursorPosition(2);
+            var players = new java.util.ArrayList<>(view.players());
+            players.add(new RoomPlayerView(java.util.UUID.randomUUID(), "Routing fixture",
+                net.methanium.veiled.server.JoinState.values()[0], true, false, false, true));
+            var next = privateProjection(view, view.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
+            acceptNavigation(next);
+            if (client.gui.screen() != settings || settings.getFocused() != field || field.getCursorPosition() != 2
+                    || !field.getValue().equals("6m30s")) throw new AssertionError("Room update lost private settings draft");
+            if (ClientRoomState.update(view) || ClientRoomState.update(next)) throw new AssertionError("Stale room projection accepted");
+            settings.onClose();
+            if (client.gui.screen() != dashboard) throw new AssertionError("Settings lost dashboard parent");
+            var roles = new RosterSetupScreen(dashboard);
+            client.gui.setScreen(roles);
+            var afterRoles = privateProjection(next, next.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
+            acceptNavigation(afterRoles);
+            if (client.gui.screen() != roles) throw new AssertionError("Room update replaced private roles");
+            roles.onClose();
+            if (client.gui.screen() != dashboard) throw new AssertionError("Roles lost dashboard parent");
+            var confirmation = new SetupConfirmScreen(dashboard, Component.literal("Confirm fixture"), () -> {});
+            client.gui.setScreen(confirmation);
+            var afterConfirm = privateProjection(afterRoles, afterRoles.roomRevision() + 1, owner, RoomStage.PREPARING,
+                PlayerSurface.PRIVATE_ROOM, players);
+            acceptNavigation(afterConfirm);
+            if (client.gui.screen() != confirmation) throw new AssertionError("Preparation replaced setup confirmation");
+            confirmation.onClose();
+            var release = new net.methanium.veiled.hosting.catalogue.MapRelease("a".repeat(64), "Fixture", "", 4,
+                new net.methanium.veiled.hosting.catalogue.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
+                net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld")), null);
+            var launch = new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
+                net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
+                net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE);
+            var host = new net.methanium.veiled.client.hosting.HostController(launch,
+                net.methanium.veiled.hosting.protocol.SharingMode.LAN_ONLY,
+                net.methanium.veiled.hosting.protocol.AdmissionPolicy.values()[0], dashboard);
+            var sharing = RoomNavigation.child(dashboard, new net.methanium.veiled.client.hosting.HostControlsScreen(dashboard, host));
+            var stop = RoomNavigation.child(sharing, new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {},
+                Component.literal("Stop"), Component.literal("Confirm")));
+            var rootSharing = RoomNavigation.child(root, new net.methanium.veiled.client.hosting.HostControlsScreen(root, host));
+            var sharingOnly = privateProjection(afterConfirm, afterConfirm.roomRevision() + 1,
+                new SetupCapabilities(true, false, false, true), RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
+            if (!ClientRoomState.update(sharingOnly)) throw new AssertionError("Sharing-only projection rejected");
+            ClientRoomSession.accept(sharingOnly);
+            if (!RoomNavigation.permitted(sharing) || !RoomNavigation.permitted(stop) || !RoomNavigation.permitted(rootSharing))
+                throw new AssertionError("Setup revocation removed sharing access");
+            if (RoomNavigation.permitted(dashboard)) throw new AssertionError("Setup revocation retained dashboard lease");
+            var noSharing = privateProjection(sharingOnly, sharingOnly.roomRevision() + 1,
+                new SetupCapabilities(true, false, false, false), RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
+            if (!ClientRoomState.update(noSharing)) throw new AssertionError("Sharing revocation rejected");
+            if (RoomNavigation.permitted(sharing) || RoomNavigation.permitted(stop)) throw new AssertionError("Sharing revocation retained lease");
+            ClientRoomSession.accept(noSharing); RoomNavigation.surfaceChanged();
+            if (client.gui.screen() != root) throw new AssertionError("Setup revocation did not return to room");
+        } finally {
+            RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
+            ClientRoomState.clear(); ClientRoomState.update(previous); ClientRoomSession.accept(previous);
+        }
     }
 
     private static void checkPrivateRoomNavigation(Minecraft client) {

@@ -58,10 +58,11 @@ final class CoreAdditionalRoleAbilities {
 
         AbilityBuilders.requiredNightAction("innkeeper_choose", TargetRules.exactlyLivingPlayers(2, false),
             TargetSpec.exactlyPlayers(2, net.methanium.veiled.game.ability.TargetLifeRequirement.LIVING, false),
+            net.methanium.veiled.game.ability.TargetSpecResolver.excludingThirdConsecutiveSelection(
+                TargetSpec.exactlyPlayers(2, net.methanium.veiled.game.ability.TargetLifeRequirement.LIVING, false)),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT,
             ActionPolicy.deferred(ResolutionStep.PROTECTION_AND_LETHAL).withTargetValidation(
                 net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY),
-            net.methanium.veiled.game.ability.DysfunctionPolicy.NO_EFFECT,
             (context, intent, out) -> {
                 List<UUID> targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 UUID poisoned = context.session().random().choose(targets);

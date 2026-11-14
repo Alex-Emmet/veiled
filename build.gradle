@@ -256,7 +256,7 @@ tasks.withType(JavaCompile).configureEach {
 
 // Development servers use the same required proximity-only configuration as deployment.
 tasks.withType(JavaExec).configureEach {
-	if (name.startsWith("run")) {
+	if (name.startsWith("run") && name != "runClientGameTest") {
 		doFirst {
 			def config = new File(workingDir, "config/voicechat/voicechat-server.properties")
 			config.parentFile.mkdirs()
@@ -269,17 +269,26 @@ tasks.withType(JavaExec).configureEach {
 }
 
 tasks.named("runClientGameTest", JavaExec) {
-	// UI integration tests need neither a physical audio device nor a voice connection.
+	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
 	doFirst {
-		workingDir.mkdirs()
-		new File(workingDir, "eula.txt").text = "eula=true\n"
-		def config = new File(workingDir, "config/voicechat/voicechat-client.properties")
+		def directory = file(loom.runs.named("clientGameTest").get().runDir)
+		directory.mkdirs()
+		new File(directory, "eula.txt").text = "eula=true\n"
+		def serverConfig = new File(directory, "config/voicechat/voicechat-server.properties")
+		serverConfig.parentFile.mkdirs()
+		def serverProperties = new Properties()
+		if (serverConfig.exists()) serverConfig.withInputStream { serverProperties.load(it) }
+		serverProperties.setProperty("enable_groups", "false")
+		serverProperties.setProperty("mtu_size", "1024")
+		serverProperties.setProperty("port", "-1")
+		serverConfig.withOutputStream { serverProperties.store(it, "Veiled hosted GameTest voice configuration") }
+		def config = new File(directory, "config/voicechat/voicechat-client.properties")
 		config.parentFile.mkdirs()
 		def properties = new Properties()
 		if (config.exists()) config.withInputStream { properties.load(it) }
 		properties.setProperty("disabled", "true")
-		properties.setProperty("run_local_server", "false")
+		properties.setProperty("run_local_server", "true")
 		properties.setProperty("onboarding_finished", "true")
 		config.withOutputStream { properties.store(it, "Veiled client GameTest voice configuration") }
 	}

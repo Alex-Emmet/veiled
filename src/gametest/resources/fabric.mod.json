@@ -4,8 +4,12 @@
 	"version": "1.0.0",
 	"name": "Veiled server game tests",
 	"environment": "*",
+	"mixins": ["veiled-gametest.mixins.json"],
 	"entrypoints": {
+		"main": ["net.methanium.veiled.server.InventorySweepBarrier"],
+		"client": ["net.methanium.veiled.client.InventorySweepBarrierClient"],
 		"fabric-gametest": [
+            "net.methanium.veiled.server.WaitingInventoryGameTests",
             "net.methanium.veiled.server.hosting.HostingAdapterGameTests",
             "net.methanium.veiled.map.CartographyEditorGameTests",
             "net.methanium.veiled.server.LocatorBarGameTests",
@@ -40,6 +44,8 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.client.hosting.ManagedHostingClientGameTest",
+            "net.methanium.veiled.client.ClientUiRefreshClientGameTest",
             "net.methanium.veiled.server.SpatialContextClientGameTest",
             "net.methanium.veiled.client.hosting.HostingMenuClientGameTest",
             "net.methanium.veiled.client.screen.CartographyRasterAccuracyGameTest",

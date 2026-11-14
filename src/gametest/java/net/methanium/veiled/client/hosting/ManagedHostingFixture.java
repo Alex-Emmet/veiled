@@ -1,0 +1,111 @@
+package net.methanium.veiled.client.hosting;
+
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.acoustic.*;
+import net.methanium.veiled.config.GameConfigs;
+import net.methanium.veiled.hosting.HostCompatibility;
+import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.map.*;
+import net.methanium.veiled.map.packageio.*;
+import net.methanium.veiled.world.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.block.Blocks;
+
+final class ManagedHostingFixture {
+    private static final java.util.Map<MinecraftServer, MinecraftWorldHost> TICKING = new java.util.concurrent.ConcurrentHashMap<>();
+    static {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            var host = TICKING.get(server);
+            if (host != null) host.tick();
+        });
+    }
+    private final String id = "managed_" + UUID.randomUUID().toString().replace("-", "");
+    private final Path root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest").resolve(id);
+    private final Path worlds = root.resolve("worlds");
+    private final Path maps = root.resolve("maps");
+    private final AcousticArtifactStore artifacts = new AcousticArtifactStore(worlds.resolve("acoustics"));
+    private final MapSaveTransactionStore transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+    private MinecraftWorldHost host;
+    private MinecraftServer server;
+    private RuntimeMap editor;
+
+    CompletableFuture<Void> publish(MinecraftServer server) {
+        this.server = server;
+        var templates = new WorldTemplateStore(worlds.resolve("templates"));
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server), templates, root.resolve("runtime"));
+        host = new MinecraftWorldHost(server, backend,
+            new VeiledWorldConfig("minecraft:overworld", new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld"), artifacts);
+        if (TICKING.putIfAbsent(server, host) != null) throw new IllegalStateException("Fixture host already ticking");
+        return host.createNewEditorWorldAsync(id, UUID.randomUUID(), 3).thenCompose(created -> {
+            editor = created;
+            return host.prepareEditorWorld(created).thenCompose(ignored -> {
+                var spawn = host.finishNewEditorWorld(created);
+                var origin = BlockPos.containing(spawn.x(), spawn.y(), spawn.z());
+                for (var pos : BlockPos.betweenClosed(origin.offset(-4, -1, -4), origin.offset(4, 5, 4))) {
+                    created.level().setBlockAndUpdate(pos, pos.getY() == origin.getY() - 1
+                        ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+                }
+                var publicSpawn = new PositionRegion(spawn.x() - 2, spawn.y(), spawn.z(), 0, 0, .25);
+                var house = new PositionRegion(spawn.x() + 2, spawn.y(), spawn.z(), 0, 0, .25);
+                var houseOrigin = BlockPos.containing(house.x(), house.y(), house.z());
+                for (var pos : BlockPos.betweenClosed(houseOrigin.offset(-1, -1, -1), houseOrigin.offset(1, 2, 1)))
+                    created.level().setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+                created.level().setBlockAndUpdate(houseOrigin, Blocks.AIR.defaultBlockState());
+                created.level().setBlockAndUpdate(houseOrigin.above(), Blocks.AIR.defaultBlockState());
+                var door = Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.DoorBlock.FACING,
+                    net.minecraft.core.Direction.WEST);
+                created.level().setBlock(houseOrigin.west(), door, 18);
+                created.level().setBlock(houseOrigin.west().above(), door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 18);
+                var seat = new PositionRegion(spawn.x(), spawn.y(), spawn.z(), 0, 0, .25);
+                var meeting = new PositionRegion(spawn.x(), spawn.y(), spawn.z(), 0, 0, 1);
+                var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+                    new CircularPlayArea(spawn.x(), spawn.z(), 3),
+                    new VerticalPlayBounds((int) Math.floor(spawn.y()) - 3, (int) Math.floor(spawn.y()) + 5),
+                    publicSpawn, List.of(new PlayerSlot(house, seat)), List.of(seat), GameConfigs.standard(), 1, meeting);
+                return host.compileEditorAcoustics(created, map, AcousticCompilationKey.publication(created.runtimeId(), 0, 0))
+                    .thenCompose(topology -> {
+                        if (topology.navigation() == null) throw new AssertionError("Publication omitted navigation");
+                        var committer = new MapRevisionCommitter(host, artifacts, transactions, server, ignoredId -> {});
+                        return committer.commitPublishedAsync(created, map, topology, () -> {
+                            try { new MapStore(maps).save(map); }
+                            catch (java.io.IOException failure) { throw new UncheckedIOException(failure); }
+                        });
+                    });
+            });
+        });
+    }
+
+    MapRelease install() throws java.io.IOException {
+        var map = new MapStore(maps).loadAll().current().stream().filter(value -> value.id().equals(id)).findFirst().orElseThrow();
+        var compatibility = HostCompatibility.current(List.of("minecraft:overworld"));
+        var config = new PackageExportConfiguration(root.resolve("exports"), compatibility.veiledBuildFingerprint(), compatibility.registryProfileFingerprint());
+        var output = MapPackageExporter.export(map, maps, worlds, new PanoramaStore(root.resolve("panoramas")), transactions,
+            config, compatibility.minecraftVersion(), () -> false);
+        var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(output.resolve("release.json"), 128 * 1024));
+        var expected = HostCompatibility.current(release.compatibility().requiredStemIds());
+        Files.createDirectories(PrivateHosting.packageRoot());
+        var staging = Files.createTempDirectory(PrivateHosting.packageRoot(), ".gametest-");
+        try {
+            PackageArchive.extract(output.resolve("package.zip"), staging, release, PackageLimits.DEFAULT, () -> false);
+            PrivateHosting.packages().commit(staging, release, expected);
+        } finally { FileTreeOps.deleteTree(staging); }
+        return release;
+    }
+
+    void close() {
+        TICKING.remove(server, host);
+        if (host != null) {
+            if (editor != null) host.release(editor);
+            host.shutdown();
+        }
+    }
+}

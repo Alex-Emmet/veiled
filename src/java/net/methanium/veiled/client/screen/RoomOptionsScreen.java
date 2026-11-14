@@ -32,7 +32,7 @@ public final class RoomOptionsScreen extends VeiledSubScreen {
             RoomNavigation.openChild(new RoomDiagnosticsScreen(this))).bounds(x,y,w,20).build());y+=24;
         if (room != null && room.capabilities().manageSharing() && PrivateHosting.host() != null) {
             addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"), ignored ->
-                minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this, PrivateHosting.host()))))
+                PrivateHosting.openControls(this))
                 .bounds(x, y, w, 20).build()); y += 24;
         }
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.exit"), ignored ->

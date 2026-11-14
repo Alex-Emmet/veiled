@@ -12,14 +12,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class PrivateRoomScreenRoutingMixin {
     @ModifyVariable(method = "setScreen", at = @At("HEAD"), argsOnly = true)
     private Screen veiled$routePrivateRoom(Screen requested) { return RoomNavigation.route(requested); }
+    @Inject(method = "extractRenderState", at = @At("HEAD"))
+    private void veiled$refreshBeforeScreenSelection(CallbackInfo ci) {
+        net.methanium.veiled.client.ClientUiRefresh.flush(net.minecraft.client.Minecraft.getInstance());
+    }
     @Redirect(method = "extractRenderState", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"))
     private void veiled$composeRoom(Screen screen, net.minecraft.client.gui.GuiGraphicsExtractor graphics, int x, int y, float delta) {
-        net.methanium.veiled.client.ClientUiRefresh.flush(net.minecraft.client.Minecraft.getInstance());
-        Screen current = net.minecraft.client.Minecraft.getInstance().gui.screen();
-        if (current == null) return;
-        net.methanium.veiled.client.panorama.RoomPresentation.extract(current, graphics);
-        current.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
+        net.methanium.veiled.client.panorama.RoomPresentation.extract(screen, graphics);
+        screen.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
     }
     @Inject(method = "setScreen", at = @At("RETURN"))
     private void veiled$recordScreenChange(Screen requested, CallbackInfo ci) {

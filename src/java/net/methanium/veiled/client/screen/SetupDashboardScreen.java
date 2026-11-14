@@ -3,6 +3,8 @@ package net.methanium.veiled.client.screen;
 import java.util.*;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.*;
+import net.methanium.veiled.client.hosting.HostInvitePanel;
+import net.methanium.veiled.client.hosting.PrivateHosting;
 import net.methanium.veiled.network.payload.setup.*;
 import net.methanium.veiled.network.payload.match.StartMatchPayload;
 import net.methanium.veiled.network.view.*;
@@ -17,9 +19,13 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private final SetupDashboardModel model = SetupDashboardModel.get();
     private final List<Label> labels = new ArrayList<>();
     private final VerticalScrollState scroll = new VerticalScrollState();
+    private final VerticalScrollState pageScroll = new VerticalScrollState();
     private Section section = Section.OVERVIEW;
     private long recoveryRevision, roomRevision = -1;
-    private int y, contentHeight;
+    private int y, contentHeight, bodyBottom, virtualHeight, statusTop, inviteHeight;
+    private boolean measuring;
+    private Component status;
+    private HostInvitePanel invite;
     private long modelRevision;
     private Button admissions;
     public SetupDashboardScreen() {
@@ -31,20 +37,25 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         net.methanium.veiled.client.diagnostics.ClientUiOpening.background(this, "unknown");
     }
     @Override public boolean isPauseScreen() { return false; }
-    private int top() { return width < 600 ? 82 : 56; }
+    private int top() { return (width < 600 ? 82 : 56) - pageScroll.offset(); }
     private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
-    private int bottom() { return height - 104; }
+    private int bottom() { return bodyBottom; }
     private int left() { return SetupLayout.left(width); }
     private int contentWidth() { return SetupLayout.contentWidth(width); }
     @Override public void tick() {
         if(voiceFooter!=null)voiceFooter.tick();
         var room = ClientRoomState.view();
-        if (recoveryRevision != ClientSetupRecovery.revision() || room != null && roomRevision != room.roomRevision()) {
+        boolean rebuild = recoveryRevision != ClientSetupRecovery.revision() || roomRevision != (room == null ? -1 : room.roomRevision());
+        if (rebuild) {
             recoveryRevision = ClientSetupRecovery.revision();
             roomRevision = room == null ? -1 : room.roomRevision();
-            rebuildWidgets();
         }
-        if (modelRevision != model.revision()) { modelRevision = model.revision(); rebuildWidgets(); }
+        if (modelRevision != model.revision()) { modelRevision = model.revision(); rebuild = true; }
+        var nextInvite = HostInvitePanel.forLocalOwner(invite);
+        boolean inviteChanged = nextInvite != invite;
+        invite = nextInvite;
+        if (inviteChanged || invite != null && invite.tick(font)) rebuild = true;
+        if (rebuild) rebuildWidgets();
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (admissions!=null && host!=null && host.server()!=null) {
             int count=net.methanium.veiled.server.hosting.HostedAdmissions.pending(host.server()).size();
@@ -59,31 +70,48 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private void select(Section next) { section = next; scroll.clamp(0, 0); rebuildWidgets(); }
     @Override protected void init() {
         labels.clear();
-        voiceFooter=RoomNavigation.required()?net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,height-78,this::addRenderableWidget):null;
-        int columns = width < 600 ? 3 : 6, w = Math.max(1, (width - 16) / columns);
-        for (var s : Section.values()) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard." + s.name().toLowerCase(Locale.ROOT)),
-            ignored -> select(s)).bounds(8 + s.ordinal() % columns * w, 26 + s.ordinal() / columns * 24, w - 2, 20).build()).active = s != section;
+        invite = HostInvitePanel.forLocalOwner(invite);
         var snapshot = ClientSetupSnapshotState.available();
+        status = status(snapshot);
+        int statusHeight = font.split(status, contentWidth()).size() * (font.lineHeight + 2);
+        boolean voice = RoomNavigation.required();
+        boolean issues = snapshot != null && !snapshot.matchSetup().issues().isEmpty();
+        int footerHeight = 6 + 20 + (issues ? 24 : 0) + (voice ? 24 : 0) + 4 + statusHeight + 4;
+        int headerHeight = width < 600 ? 82 : 56;
+        int minimumInvite = invite == null ? 0 : HostInvitePanel.COMPACT_HEIGHT;
+        virtualHeight = Math.max(height, headerHeight + 24 + minimumInvite + footerHeight);
+        pageScroll.clamp(virtualHeight, height);
+        int offset = pageScroll.offset();
+        int footer = virtualHeight - 26 - offset;
+        int issuesTop = footer - 24;
+        int voiceTop = footer - (issues ? 24 : 0) - 24;
+        statusTop = footer - (issues ? 24 : 0) - (voice ? 24 : 0) - 4 - statusHeight;
+        int footerTop = statusTop - 4;
+        int inviteBudget = footerTop - top() - 24;
+        inviteHeight = invite == null ? 0 : invite.measure(font, contentWidth(), inviteBudget);
+        bodyBottom = footerTop - inviteHeight;
+        if (invite != null) invite.init(font, left(), bodyBottom, this::addPageButton);
+        voiceFooter=voice?net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,voiceTop,this::addPageButton):null;
+        int columns = width < 600 ? 3 : 6, w = Math.max(1, (width - 16) / columns);
+        for (var s : Section.values()) addPageButton(Button.builder(Component.translatable("screen.veiled.dashboard." + s.name().toLowerCase(Locale.ROOT)),
+            ignored -> select(s)).bounds(8 + s.ordinal() % columns * w, 26 + s.ordinal() / columns * 24 - offset, w - 2, 20).build()).active = s != section;
+        measuring = true;
+        y = top();
+        body(snapshot);
+        contentHeight = y - top();
+        scroll.clamp(contentHeight, bottom() - top());
+        measuring = false;
         y = top() - scroll.offset();
-        if (snapshot != null) switch (section) {
-            case OVERVIEW -> overview(snapshot);
-            case PLAYERS -> players(snapshot);
-            case MAP -> maps(snapshot);
-            case ROLES -> roles(snapshot);
-            case RULES -> rules();
-            case PRESETS -> presets(snapshot);
-        }
-        contentHeight = y + scroll.offset() - top();
-        scroll.clamp(contentHeight, Math.max(0, bottom() - top()));
-        int footer = height - 26, part = Math.max(1, (contentWidth() - 12) / 3);
-        var apply = addRenderableWidget(Button.builder(Component.translatable(ClientSetupOperations.awaitingAcknowledgment()
+        body(snapshot);
+        int part = Math.max(1, (contentWidth() - 12) / 3);
+        var apply = addPageButton(Button.builder(Component.translatable(ClientSetupOperations.awaitingAcknowledgment()
             ? "screen.veiled.setup.retry_apply" : "screen.veiled.game_settings.apply"), ignored -> {
                 if (ClientSetupOperations.awaitingAcknowledgment()) ClientSetupOperations.retry(); else model.apply();
             }).bounds(left(), footer, part, 20).build());
         apply.active = model.canApply() || ClientSetupOperations.awaitingAcknowledgment();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard.discard"), ignored -> model.discard())
+        addPageButton(Button.builder(Component.translatable("screen.veiled.dashboard.discard"), ignored -> model.discard())
             .bounds(left() + part + 6, footer, part, 20).build()).active = model.dirty() && !model.busy();
-        addRenderableWidget(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
+        addPageButton(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
             var room = ClientRoomState.view();
             var unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
                 : room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).map(RoomPlayerView::name).toList();
@@ -96,19 +124,32 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             rebuildWidgets();
         }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = snapshot != null && (model.startPending()
             || ClientSetupSnapshotState.revisionsCurrent() && snapshot.matchSetup().ready() && !model.dirty() && !model.busy());
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose()).bounds(width - 60, 3, 56, 18).build());
+        addPageButton(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose()).bounds(width - 60, 3 - offset, 56, 18).build());
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (host!=null && host.state()==net.methanium.veiled.client.hosting.HostController.State.RUNNING) {
-            admissions=addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"),ignored ->
-                minecraft.gui.setScreen(RoomNavigation.child(new net.methanium.veiled.client.hosting.HostControlsScreen(this,host))))
-                .bounds(4,3,Math.min(180,Math.max(80,width/3)),18).build());
+            admissions=addPageButton(Button.builder(Component.translatable("hosting.veiled.controls"),ignored -> PrivateHosting.openControls(this))
+                .bounds(4,3-offset,Math.min(180,Math.max(80,width/3)),18).build());
         } else admissions=null;
-        if (ClientSetupRecovery.error() != null) addRenderableWidget(Button.builder(Component.translatable("screen.veiled.setup.retry"), ignored -> {
-            ClientSetupRecovery.retry(); rebuildWidgets();
-        }).bounds(left(), top(), contentWidth(), 20).build());
-        if (snapshot != null && !snapshot.matchSetup().issues().isEmpty()) addRenderableWidget(Button.builder(
+        if (issues) addPageButton(Button.builder(
             Component.translatable("screen.veiled.setup.issues"), ignored -> minecraft.gui.setScreen(new SetupIssuesScreen(this)))
-            .bounds(left(), height - 54, contentWidth(), 20).build());
+            .bounds(left(), issuesTop, contentWidth(), 20).build());
+    }
+    private Button addPageButton(Button button) {
+        button.visible = button.getY() >= 0 && button.getY() + button.getHeight() <= height;
+        return addRenderableWidget(button);
+    }
+    private void body(SetupSnapshotPayload snapshot) {
+        if (ClientSetupRecovery.error() != null) action(Component.translatable("screen.veiled.setup.retry"), () -> {
+            ClientSetupRecovery.retry(); rebuildWidgets();
+        });
+        if (snapshot != null) switch (section) {
+            case OVERVIEW -> overview(snapshot);
+            case PLAYERS -> players(snapshot);
+            case MAP -> maps(snapshot);
+            case ROLES -> roles(snapshot);
+            case RULES -> rules();
+            case PRESETS -> presets(snapshot);
+        }
     }
     private void overview(SetupSnapshotPayload snapshot) {
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
@@ -176,25 +217,43 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         }
     }
     static Component presetName(String id) { return Component.translatable("preset.veiled." + id + ".name"); }
-    private void label(Component text, int color) { labels.add(new Label(text, y, color)); y += font.split(text, contentWidth()).size() * (font.lineHeight + 2) + 4; }
+    private void label(Component text, int color) { if (!measuring) labels.add(new Label(text, y, color)); y += font.split(text, contentWidth()).size() * (font.lineHeight + 2) + 4; }
     private Button action(Component text, Runnable action) {
-        var button = addRenderableWidget(Button.builder(text, ignored -> action.run()).bounds(left(), y, contentWidth(), 20).build());
-        button.visible = y >= top() && y + 20 <= bottom(); y += 24; return button;
+        var button = Button.builder(text, ignored -> action.run()).bounds(left(), y, contentWidth(), 20).build();
+        if (!measuring) {
+            button.visible = y >= top() && y + 20 <= bottom() && y >= 0 && y + 20 <= height;
+            addRenderableWidget(button);
+        }
+        y += 24; return button;
     }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) {
-        if (scroll.scroll(v, contentHeight, Math.max(0, bottom() - top()))) { rebuildWidgets(); return true; }
+        if (y >= Math.max(0, top()) && y < Math.min(height, bottom())
+                && scroll.scroll(v, contentHeight, bottom() - top())) { rebuildWidgets(); return true; }
+        if (pageScroll.scroll(v, virtualHeight, height)) { rebuildWidgets(); return true; }
         return super.mouseScrolled(x, y, h, v);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
-        super.extractRenderState(g, x, y, delta); VeiledScreenText.title(g, font, title, width);
-        g.enableScissor(0, top(), width, Math.max(top(), bottom()));
+        if (invite != null) invite.extract(g, font);
+        super.extractRenderState(g, x, y, delta);
+        g.pose().pushMatrix();
+        g.pose().translate(0, -pageScroll.offset());
+        VeiledScreenText.title(g, font, title, width);
+        g.pose().popMatrix();
+        int clipTop = Math.clamp(top(), 0, height), clipBottom = Math.clamp(bottom(), clipTop, height);
+        g.enableScissor(0, clipTop, width, clipBottom);
         for (var label : labels) {
             int line = label.y(); for (var text : font.split(label.text(), contentWidth())) { g.text(font, text, left(), line, label.color(), false); line += font.lineHeight + 2; }
         }
         g.disableScissor();
         if (ClientSetupSnapshotState.available() != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
-        var snapshot = ClientSetupSnapshotState.available();
-        Component reason = ClientSetupRecovery.error() != null ? ClientSetupRecovery.error() : model.error() != null ? model.error()
+        int lineY = statusTop;
+        for (var line : font.split(status, contentWidth())) {
+            if (lineY >= 0 && lineY + font.lineHeight <= height) g.text(font, line, left(), lineY, 0xFFFFFF77, false);
+            lineY += font.lineHeight + 2;
+        }
+    }
+    private Component status(SetupSnapshotPayload snapshot) {
+        return ClientSetupRecovery.error() != null ? ClientSetupRecovery.error() : model.error() != null ? model.error()
             : model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
             : model.dirty() ? Component.translatable("screen.veiled.dashboard.apply_before_start")
             : snapshot == null || !ClientSetupSnapshotState.revisionsCurrent() ? Component.translatable("screen.veiled.setup.loading")
@@ -202,11 +261,15 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
                 .filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR)
                 .findFirst().map(MatchSetupIssueText::message).orElse(Component.translatable("error.veiled.match.start_blocked"))
             : Component.translatable("screen.veiled.setup.configuration_ready");
-        int top = height - 94;
-        for (var line : font.split(reason, contentWidth())) { if (top >= height - 56) break; g.text(font, line, left(), top, 0xFFFFFF77, false); top += font.lineHeight + 2; }
     }
     @Override public void onClose() { if (RoomNavigation.required()) RoomNavigation.openRoot(); else minecraft.gui.setScreen(null); }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (virtualHeight > height && (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEUP
+                || event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEDOWN)) {
+            pageScroll.scrollTo(pageScroll.offset() + (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEUP ? -height : height), virtualHeight, height);
+            rebuildWidgets();
+            return true;
+        }
         if (minecraft.options.keyInventory.matches(event)) { onClose(); return true; }
         return super.keyPressed(event);
     }

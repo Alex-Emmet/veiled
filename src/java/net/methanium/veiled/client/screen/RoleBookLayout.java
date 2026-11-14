@@ -18,6 +18,15 @@ final class RoleBookLayout {
     static Layout calculate(int screenWidth, int screenHeight) {
         int contentTop = SCREEN_MARGIN + RoleBookMarkerRenderer.TOP_RENDER_OVERHANG + MARKER_GAP;
         int contentBottom = Math.max(contentTop + 1, HotbarLayout.chromeTop(screenHeight) - HOTBAR_GAP);
+        return calculateWithBottom(screenWidth, contentTop, contentBottom, false);
+    }
+
+    static Layout calculateInBody(int screenWidth, int bodyHeight) {
+        int contentTop = SCREEN_MARGIN + RoleBookMarkerRenderer.TOP_RENDER_OVERHANG + MARKER_GAP;
+        return calculateWithBottom(screenWidth, contentTop, Math.max(contentTop + 1, bodyHeight - SCREEN_MARGIN), true);
+    }
+
+    private static Layout calculateWithBottom(int screenWidth, int contentTop, int contentBottom, boolean embedded) {
         int availableWidth = Math.max(1, screenWidth / 2 - SCREEN_MARGIN * 2);
         int availableHeight = Math.max(1, contentBottom - contentTop);
         int bookWidth = availableWidth;
@@ -35,8 +44,8 @@ final class RoleBookLayout {
         int y = contentTop + (availableHeight - bookHeight) / 2;
         UiRect book = new UiRect(x, y, x + bookWidth, y + bookHeight);
         int center = x + bookWidth / 2;
-        int inset = RoleBookRenderer.PATCH_SIZE + SCREEN_MARGIN / 2;
-        int gutter = RoleBookRenderer.PATCH_SIZE / 2 + SCREEN_MARGIN / 2;
+        int inset = RoleBookRenderer.PATCH_SIZE + (embedded ? 0 : SCREEN_MARGIN / 2);
+        int gutter = RoleBookRenderer.PATCH_SIZE / 2 + (embedded ? 2 : SCREEN_MARGIN / 2);
         UiRect leftPage = new UiRect(x + inset, y + inset, center - gutter, book.bottom() - inset);
         UiRect rightPage = new UiRect(center + gutter, y + inset, book.right() - inset, book.bottom() - inset);
         int bodyTop = y + Math.max(inset, RoleBookMarkerRenderer.SELECTED_OVERLAP + SCREEN_MARGIN / 2);
