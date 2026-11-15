@@ -19,11 +19,15 @@ public final class MatchPhysicalAccess {
     }
 
     public static boolean duringFreeDay(GameManager manager, GameSession session, ServerPlayer player) {
-        return participant(manager, session, player) && session.phase() == MatchPhase.FREE_DAY;
+        return participant(manager, session, player) && manager.playerInputsAllowed(session) && session.phase() == MatchPhase.FREE_DAY;
+    }
+    public static boolean mutation(GameManager manager, GameSession session, ServerPlayer player) {
+        return participant(manager, session, player) && manager.playerInputsAllowed(session);
     }
 
     public static boolean canShop(GameManager manager, GameSession session, ServerPlayer player) {
         return participant(manager, session, player)
+            && manager.playerInputsAllowed(session)
             && session.phase() != MatchPhase.STARTING
             && session.phase() != MatchPhase.GAME_END;
     }

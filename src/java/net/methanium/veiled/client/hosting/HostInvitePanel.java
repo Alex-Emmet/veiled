@@ -172,8 +172,7 @@ public final class HostInvitePanel {
     }
 
     private static Plan choose(Font font, HostController.InviteView view, int x, int y, int width, int maxHeight) {
-        var expanded = layout(font, view, x, y, width, false);
-        return expanded.height() <= maxHeight ? expanded : layout(font, view, x, y, width, true);
+        return layout(font, view, x, y, width, true);
     }
 
     private static Plan layout(Font font, HostController.InviteView view, int x, int y, int width, boolean compact) {
@@ -204,7 +203,7 @@ public final class HostInvitePanel {
         int prefixWidth = maxWidth - font.width(suffix);
         if (prefixWidth >= font.width("…")) return ellipsis(font,
                 Component.translatable("hosting.veiled.invite.title").getString(), prefixWidth) + suffix;
-        return font.width(code) <= maxWidth ? code : ellipsis(font, "…", maxWidth);
+        return code;
     }
 
     private static String ellipsis(Font font, String text, int maxWidth) {
@@ -239,7 +238,16 @@ public final class HostInvitePanel {
         boolean showsDetails() { return isHoveredOrFocused() || pinned.getAsBoolean(); }
         Component description() { return description.get(); }
         @Override public void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
-            super.extractContents(g, mouseX, mouseY, delta);
+            var font = Minecraft.getInstance().font;
+            int textWidth = font.width(getMessage());
+            if (textWidth > getWidth() - TEXT_PAD * 2) {
+                float scale = Math.max(1, getWidth() - TEXT_PAD * 2) / (float) textWidth;
+                g.pose().pushMatrix();
+                g.pose().translate(getX() + TEXT_PAD, getY() + (getHeight() - font.lineHeight * scale) / 2);
+                g.pose().scale(scale, scale);
+                g.text(font, getMessage(), 0, 0, active ? 0xFFFFFFFF : 0xFF909090, false);
+                g.pose().popMatrix();
+            } else super.extractContents(g, mouseX, mouseY, delta);
             if (showsDetails()) g.setTooltipForNextFrame(
                     Minecraft.getInstance().font, description.get(), getX(), getY() + getHeight());
         }

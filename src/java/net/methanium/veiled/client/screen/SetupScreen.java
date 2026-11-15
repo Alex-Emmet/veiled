@@ -3,7 +3,10 @@ package net.methanium.veiled.client.screen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-abstract class SetupScreen extends VeiledSubScreen implements MatchSetupOwnedScreen {
-    protected SetupScreen(Screen back, Component title) { super(back, title); RoomNavigation.child(this); }
+abstract class SetupScreen extends VeiledSubScreen implements MatchSetupOwnedScreen, net.minecraft.client.gui.narration.NarratableEntry {
+    boolean embedded;
+    @Override public NarrationPriority narrationPriority() { return isFocused() ? NarrationPriority.FOCUSED : NarrationPriority.NONE; }
+    @Override public void updateNarration(net.minecraft.client.gui.narration.NarrationElementOutput output) { updateNarrationState(output); }
+    protected SetupScreen(Screen back, Component title) { super(back, title); RoomNavigation.child(back, this); }
     @Override public boolean isPauseScreen() { return false; }
 }

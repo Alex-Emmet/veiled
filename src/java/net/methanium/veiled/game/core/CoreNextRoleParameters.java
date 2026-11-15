@@ -15,6 +15,7 @@ public final class CoreNextRoleParameters {
 
     public static List<RoleDefinition> hitmanEligibleRoles(RoleRoster roster) {
         return roster.selectedRoles().stream()
+            .filter(role -> !role.id().equals("trap_maker"))
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER
                 || role.archetype() == RoleArchetype.BURDENER)
             .distinct().toList();

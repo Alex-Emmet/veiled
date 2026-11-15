@@ -18,7 +18,7 @@ final class LetterReaderScreen extends VeiledSubScreen {
         super(parent, model.title());
         this.parent = parent;
         this.panel = panel;
-        RoomNavigation.child(this);
+        RoomNavigation.child(parent, this);
         this.model = model;
         this.presentation = presentation;
     }

@@ -21,7 +21,6 @@ class TerminalNightInformationTest {
         session.actions().select(demon.id(), kill.instanceId(),
             new AbilityTarget.PlayerTarget(session.players().get(2).id()));
         session.actions().forceResolveNightDecisions();
-        session.nightResponses().forceConfirmAll("test_terminal_night");
 
         for (int tick = 1; tick <= 20 && session.outcome() == null; tick++) session.tick(tick);
 

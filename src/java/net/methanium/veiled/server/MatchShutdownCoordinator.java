@@ -35,6 +35,7 @@ final class MatchShutdownCoordinator {
     }
 
     void requestTermination(GameSession session) {
+        manager.releasePause(session);
         if (manager.session() != session) return;
         if (pendingTermination != null && pendingTermination.session != session)
             throw new IllegalStateException("Another match already owns termination state");

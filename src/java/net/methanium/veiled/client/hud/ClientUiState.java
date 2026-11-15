@@ -23,6 +23,8 @@ import net.methanium.veiled.client.PointingNomination;
 public final class ClientUiState {
 
     private static long clientTick;
+    private static long gameplayClientTick;
+    private static boolean matchPaused;
     private static long phaseRemainingAtSync;
     private static long phaseSyncClientTick;
     private static long voteRemainingAtSync;
@@ -56,17 +58,18 @@ public final class ClientUiState {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
         if (endedMatches.contains(current.matchId())) return;
         acceptMatch(current.matchId());
+        matchPaused = current.paused();
         phaseRemainingAtSync = current.ticksRemaining();
-        phaseSyncClientTick = clientTick;
+        phaseSyncClientTick = gameplayClientTick;
         arrivalRemainingAtSync = current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining();
-        arrivalSyncClientTick = clientTick;
+        arrivalSyncClientTick = gameplayClientTick;
 
         if (current.vote() != null && current.vote().yourTurn()) {
             voteRemainingAtSync = current.vote().ticksRemaining();
-            voteSyncClientTick = clientTick;
+            voteSyncClientTick = gameplayClientTick;
         }
         earlyEndRemainingAtSync = current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0;
-        earlyEndSyncClientTick = clientTick;
+        earlyEndSyncClientTick = gameplayClientTick;
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             if (current.clientTiming().votingPopupTicks() > 0) NOTICES.offer(new UiNotice<>("vote:" + current.selfId(), "vote",
@@ -117,6 +120,8 @@ public final class ClientUiState {
             interactionFeedback = null;
             timedActionBar = null;
             activeNoticeMatch = matchId;
+            gameplayClientTick = 0;
+            matchPaused = false;
         }
         List<SplashPayload> buffered = earlySplashes.remove(matchId);
         earlySplashes.clear();
@@ -174,24 +179,25 @@ public final class ClientUiState {
 
     static void tickNotices() {
         clientTick++;
+        if (!matchPaused) gameplayClientTick++;
         NOTICES.tick();
         if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
     }
 
     public static long remainingTicks() {
-        return Math.max(0, phaseRemainingAtSync - (clientTick - phaseSyncClientTick));
+        return phaseRemainingAtSync < 0 ? phaseRemainingAtSync : Math.max(0, phaseRemainingAtSync - (gameplayClientTick - phaseSyncClientTick));
     }
 
     public static long voteRemainingTicks() {
-        return Math.max(0, voteRemainingAtSync - (clientTick - voteSyncClientTick));
+        return Math.max(0, voteRemainingAtSync - (gameplayClientTick - voteSyncClientTick));
     }
 
     public static long arrivalRemainingTicks() {
-        return Math.max(0, arrivalRemainingAtSync - (clientTick - arrivalSyncClientTick));
+        return Math.max(0, arrivalRemainingAtSync - (gameplayClientTick - arrivalSyncClientTick));
     }
 
     public static long earlyEndRemainingTicks() {
-        return Math.max(0, earlyEndRemainingAtSync - (clientTick - earlyEndSyncClientTick));
+        return Math.max(0, earlyEndRemainingAtSync - (gameplayClientTick - earlyEndSyncClientTick));
     }
 
     public static Component popupText() {
@@ -265,6 +271,10 @@ public final class ClientUiState {
     private static void updateActionBar(Minecraft minecraft) {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
+        if (view != null && view.paused()) {
+            showOwnedActionBar(minecraft, Component.translatable("hud.veiled.match_paused"));
+            return;
+        }
         if (view != null && view.phase() == MatchPhase.MEETING && view.meeting().currentNominee() != null
                 && (view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.NOMINATION_PENDING
                     || view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.VOTING)) {
@@ -369,6 +379,8 @@ public final class ClientUiState {
     }
 
     public static void endMatch(Minecraft minecraft) {
+        gameplayClientTick = 0;
+        matchPaused = false;
         clearActionBar(minecraft);
         phaseRemainingAtSync = 0;
         phaseSyncClientTick = clientTick;

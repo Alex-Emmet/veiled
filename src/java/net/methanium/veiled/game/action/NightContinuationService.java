@@ -90,7 +90,8 @@ public final class NightContinuationService {
         if (!ability.hasUses() || !ability.definition().availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null))
                 || !AbilityTargetValidator.valid(session, player, ability, prompt.targetSpec(), target))
             throw new IllegalArgumentException("Invalid continuation choice");
-        resolver.enqueueContinuation(session.actions().commitContinuationSelection(player, ability, target));
+        var action = session.actions().commitContinuationSelection(player, ability, target, prompt.promptId());
+        resolver.enqueueContinuation(action);
     }
 
     public void clear() { requests.clear(); offered.clear(); }

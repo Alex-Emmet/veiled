@@ -225,6 +225,7 @@ final class PlayerConnectionCoordinator {
         gamePlayer.setConnected(true);
         try {
             active.restoreMatchState(player.getUUID());
+            manager.reanchorPausedParticipant(player.getUUID());
             manager.roomPresence.activated(playerId, active.matchId().value());
         } catch (RuntimeException failure) {
             gamePlayer.setConnected(false);

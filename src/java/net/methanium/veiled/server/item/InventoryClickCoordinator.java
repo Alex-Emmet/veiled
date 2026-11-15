@@ -14,7 +14,7 @@ public final class InventoryClickCoordinator {
                 throw new IllegalArgumentException("Inventory destination is restricted");
             }
         }
-        session.items().apply(proposal.itemMutations(), player.level().getServer().getTickCount());
+        session.items().apply(proposal.itemMutations(), session.currentTick());
         projection.apply(player.getInventory(), menu, session.items(), session.matchId().value(), proposal);
     }
 }

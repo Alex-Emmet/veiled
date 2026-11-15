@@ -10,13 +10,13 @@ final class RoleCommands {
     private RoleCommands() {}
 
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
-        var role = Commands.literal("role").requires(CommandAccess::administrator);
-        role.then(Commands.literal("list").executes(context -> {
+        var role = Commands.literal("role");
+        role.then(Commands.literal("list").requires(CommandAccess::administrator).executes(context -> {
             CommandOutput.send(context.getSource(), RoleRegistry.all().stream()
                 .map(RoleDefinition::id).sorted().toList());
             return 1;
         }));
-        role.then(Commands.literal("show")
+        role.then(Commands.literal("show").requires(CommandAccess::administrator)
             .then(Commands.argument("role", StringArgumentType.word())
                 .suggests((context, builder) -> CommandSuggestions.suggest(builder,
                     RoleRegistry.all().stream().map(RoleDefinition::id)))
@@ -35,6 +35,59 @@ final class RoleCommands {
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.name_key", definition.nameTranslationKey());
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.role.ability_key", definition.abilityTranslationKey());
                 }))));
+        var next = Commands.literal("next").requires(net.methanium.veiled.server.admin.AdminAuthority::mayManageNextAssignments);
+        role.then(Commands.literal("set").requires(CommandAccess::canSetRole)
+            .then(Commands.argument("player", StringArgumentType.word())
+                .then(Commands.argument("role", StringArgumentType.word())
+                    .suggests((context, builder) -> {
+                        var session = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer()).session();
+                        if (session != null) session.possibleRoleIds().stream().filter(session::supportsRoleAcquisition).sorted().forEach(builder::suggest);
+                        return builder.buildFuture();
+                    })
+                    .executes(context -> setRole(context, net.methanium.veiled.game.admin.TeamPolicy.ROLE_DEFAULT))
+                    .then(Commands.literal("keep-team").executes(context -> setRole(context,
+                        net.methanium.veiled.game.admin.TeamPolicy.KEEP_EFFECTIVE))))));
+        next.then(Commands.literal("set").requires(CommandAccess::canEditNextAssignments)
+            .then(Commands.argument("player", StringArgumentType.word())
+                .then(Commands.argument("role", StringArgumentType.word())
+                    .suggests((context, builder) -> CommandSuggestions.suggest(builder,
+                        net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer()).configuredRoleIds().stream()))
+                    .executes(context -> AdminCommandRunner.runAdmin(context, "Reserve next role", () -> {
+                        var manager = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer());
+                        return manager.setNextRoleAssignment(AdminParticipantResolver.resolveKnown(context.getSource(), StringArgumentType.getString(context, "player")),
+                            StringArgumentType.getString(context, "role"));
+                    })))));
+        next.then(Commands.literal("clear").requires(CommandAccess::canEditNextAssignments)
+            .then(Commands.argument("player", StringArgumentType.word())
+                .executes(context -> AdminCommandRunner.runAdmin(context, "Clear next role", () -> {
+                    var manager = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer());
+                    return manager.clearNextRoleAssignment(AdminParticipantResolver.resolveKnown(context.getSource(), StringArgumentType.getString(context, "player")));
+                }))));
+        next.then(Commands.literal("list").executes(context -> CommandRunner.run(context, "List next roles", () -> {
+            var manager = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer());
+            CommandOutput.sendTranslated(context.getSource(), "command.veiled.admin.reservations_session");
+            manager.nextRoleAssignmentsSnapshot().roleIds().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                .forEach(entry -> CommandOutput.sendTranslated(context.getSource(), "command.veiled.admin.reservation",
+                    manager.knownPlayerName(entry.getKey()), entry.getKey(), entry.getValue()));
+        })));
+        next.then(Commands.literal("validate").executes(context -> CommandRunner.run(context, "Validate next roles", () -> {
+            var issues = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer()).validateNextRoleAssignments();
+            if (issues.isEmpty()) CommandOutput.sendTranslated(context.getSource(), "command.veiled.admin.reservations_valid");
+            else issues.forEach(issue -> context.getSource().sendFailure(net.minecraft.network.chat.Component.translatable(
+                issue.translationKey(), issue.arguments().toArray())));
+        })));
+        role.then(next);
         root.then(role);
+    }
+
+    private static int setRole(com.mojang.brigadier.context.CommandContext<CommandSourceStack> context,
+            net.methanium.veiled.game.admin.TeamPolicy policy) {
+        return AdminCommandRunner.runAdmin(context, "Set current role", () -> {
+            var manager = net.methanium.veiled.server.ServerRuntime.get(context.getSource().getServer());
+            var session = manager.session();
+            if (session == null) throw new net.methanium.veiled.server.GameRuleException("NO_ACTIVE_GAME");
+            return manager.setPlayerRole(AdminParticipantResolver.resolve(session, StringArgumentType.getString(context, "player")),
+                StringArgumentType.getString(context, "role"), policy, AdminCommandRunner.actor(context.getSource()), "command");
+        });
     }
 }

@@ -29,7 +29,11 @@ final class MatchCommands {
             })));
         match.then(admin("status").executes(context -> CommandRunner.run(context, "Show status",
             () -> showGameInfo(context.getSource()))));
-        match.then(admin("check").executes(context -> {
+        match.then(admin("check").requires(CommandAccess::canCheckMatch).executes(context -> {
+            if (!CommandAccess.canCheckMatch(context.getSource())) {
+                context.getSource().sendFailure(net.minecraft.network.chat.Component.translatable("command.veiled.unavailable"));
+                return 0;
+            }
             GameStartCheck check = manager(context.getSource()).checkStart();
             if (check.ready()) {
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.ready", check.players().size());
@@ -57,13 +61,13 @@ final class MatchCommands {
                 boolean stopped = manager(context.getSource()).stopGame();
                 CommandOutput.sendTranslated(context.getSource(), stopped ? "command.veiled.match.stopped" : "error.veiled.no_active_game");
             })));
-        match.then(admin("terminate").requires(CommandAccess::canStopMatch)
+        match.then(admin("terminate").requires(CommandAccess::canTerminateFailedMatch)
             .executes(context -> CommandRunner.run(context, "Terminate failed match", () -> {
                 boolean terminated = manager(context.getSource()).terminateFailedResolution();
                 CommandOutput.sendTranslated(context.getSource(), terminated
                     ? "command.veiled.match.failed_resolution_terminated" : "error.veiled.match.no_failed_resolution");
             })));
-        match.then(admin("phase").then(Commands.literal("skip")
+        match.then(admin("phase").then(Commands.literal("skip").requires(CommandAccess::canSkipPhase)
             .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
                 manager(context.getSource()).skipPhase();
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.phase_skipped");
@@ -77,32 +81,34 @@ final class MatchCommands {
         night.then(Commands.literal("status")
                 .executes(context -> CommandRunner.run(context, "Show night status",
                     () -> showNightStatus(context.getSource()))));
-        night.then(Commands.literal("player")
+        night.then(Commands.literal("player").requires(CommandAccess::canSkipNightPlayer)
             .then(Commands.argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
                 .suggests((context, builder) -> {
                     var session = manager(context.getSource()).session();
                     if (session != null) session.players().forEach(player -> builder.suggest(session.playerName(player.id())));
                     return builder.buildFuture();
                 })
-                .executes(context -> CommandRunner.run(context, "Recover player night input", () -> {
+                 .executes(context -> AdminCommandRunner.runAdmin(context, "Skip missing player night input", () -> {
                     var source = context.getSource();
                     var manager = manager(source);
                     var session = manager.session();
                     if (session == null) throw new IllegalArgumentException("No active match");
                     String requested = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "player");
-                    var target = session.players().stream().filter(player -> session.playerName(player.id())
-                        .equalsIgnoreCase(requested)).findFirst().orElse(null);
-                    try {
-                        var requestedId = java.util.UUID.fromString(requested);
-                        if (target == null) target = session.findPlayer(requestedId);
-                    } catch (IllegalArgumentException notUuid) {
-                    }
-                    if (target == null) throw new IllegalArgumentException("Player is not in the active match: " + requested);
-                    manager.forceNightPlayer(target.id());
-                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_player_forced",
-                        session.playerName(target.id()));
+                     return manager.forceNightPlayer(AdminParticipantResolver.resolve(session, requested), AdminCommandRunner.actor(source));
                 }))));
         match.then(night);
+        AdminDecisionCommands.register(match);
+        match.then(Commands.literal("pause").requires(CommandAccess::canPauseMatch)
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Pause match", () ->
+                manager(context.getSource()).pauseMatch(true, AdminCommandRunner.actor(context.getSource())))));
+        match.then(Commands.literal("resume").requires(CommandAccess::canResumeMatch)
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Resume match", () ->
+                manager(context.getSource()).pauseMatch(false, AdminCommandRunner.actor(context.getSource())))));
+        match.then(Commands.literal("time").then(Commands.literal("add").requires(CommandAccess::canExtendDiscussion)
+            .then(Commands.argument("seconds", com.mojang.brigadier.arguments.LongArgumentType.longArg(1))
+                .executes(context -> AdminCommandRunner.runAdmin(context, "Extend discussion", () ->
+                    manager(context.getSource()).addDiscussionTime(com.mojang.brigadier.arguments.LongArgumentType.getLong(context, "seconds"),
+                        AdminCommandRunner.actor(context.getSource())))))));
         root.then(match);
     }
 
@@ -134,6 +140,9 @@ final class MatchCommands {
         GameSession session = manager.session();
         if (session != null) {
             CommandOutput.sendTranslated(source, "command.veiled.match.phase", session.phase());
+            CommandOutput.sendTranslated(source, "command.veiled.admin.health", manager.matchFaulted(),
+                session.resolution().status(), manager.matchTerminating());
+            CommandOutput.sendTranslated(source, "command.veiled.admin.paused", session.paused());
             CommandOutput.sendTranslated(source, "command.veiled.match.round", session.round());
             CommandOutput.sendTranslated(source, "command.veiled.match.tick", session.currentTick());
             CommandOutput.sendTranslated(source, "command.veiled.match.remaining_ticks", session.phaseTicksRemaining());

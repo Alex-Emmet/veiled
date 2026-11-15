@@ -8,6 +8,6 @@ public final class GroundItemInteractionPolicy {
     private GroundItemInteractionPolicy() {}
 
     public static boolean canInteract(GameManager manager, GameSession session, ServerPlayer player) {
-        return MatchPhysicalAccess.participant(manager, session, player);
+        return MatchPhysicalAccess.mutation(manager, session, player);
     }
 }

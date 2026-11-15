@@ -32,6 +32,12 @@ public final class PhaseController {
         return endTick;
     }
 
+    public void extendDeadline(long additionalTicks) {
+        if (additionalTicks <= 0 || endTick == Long.MAX_VALUE)
+            throw new IllegalArgumentException("A positive extension needs a finite deadline");
+        endTick = Math.addExact(endTick, additionalTicks);
+    }
+
     public void beginOpenEnded(MatchPhase phase, long currentTick) {
         MatchPhase previous = this.phase;
         this.phase = phase;

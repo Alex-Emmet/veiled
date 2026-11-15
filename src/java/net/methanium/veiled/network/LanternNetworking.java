@@ -18,7 +18,7 @@ public final class LanternNetworking {
             InteractionHand hand, net.minecraft.world.phys.BlockHitResult hit) {
         var manager = ServerRuntime.get(level.getServer());
         var session = manager.session();
-        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) return InteractionResult.PASS;
+        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(manager, session, player)) return InteractionResult.PASS;
         var clicked = hit.getBlockPos();
         if (level.getBlockState(clicked).is(net.methanium.veiled.block.VeiledBlocks.LANTERN)) {
             return pickUp(player, level, clicked, session);
@@ -40,7 +40,7 @@ public final class LanternNetworking {
         var placed = placed(level, destination);
         try {
             var result = session.itemOperations().placeItem(player.getUUID(), java.util.UUID.randomUUID(), item.id(),
-                (ItemLocation.Placed) placed, level.getServer().getTickCount());
+                (ItemLocation.Placed) placed, session.currentTick());
             if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) {
                 return InteractionResult.FAIL;
             }
@@ -50,7 +50,7 @@ public final class LanternNetworking {
         BlockState lantern = net.methanium.veiled.block.VeiledBlocks.LANTERN.defaultBlockState();
         if (!level.setBlock(destination, lantern, net.minecraft.world.level.block.Block.UPDATE_ALL)) {
             session.items().moveFromSystem(item.id(), new ItemLocation.Held(player.getUUID(), slot),
-                level.getServer().getTickCount());
+                session.currentTick());
             return InteractionResult.FAIL;
         }
         session.host().reconcileMatchInventory(session, player.getUUID());
@@ -75,7 +75,7 @@ public final class LanternNetworking {
             return InteractionResult.FAIL;
         }
         var result = session.itemOperations().retrievePlacedItem(player.getUUID(), java.util.UUID.randomUUID(),
-            item.id(), slot, item.revision(), level.getServer().getTickCount());
+            item.id(), slot, item.revision(), session.currentTick());
         if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) {
             level.setBlock(position, state, net.minecraft.world.level.block.Block.UPDATE_ALL);
             return InteractionResult.FAIL;

@@ -32,7 +32,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 ClientLobbySetupAccessState.update(false);
                 client.gui.setScreen(new InventoryScreen(client.player));
             });
-            context.waitFor(client -> client.gui.screen() == null);
+            context.waitFor(client -> client.gui.screen() instanceof InventoryScreen);
             world.getServer().runOnServer(server -> server.getPlayerList().getPlayers().getFirst()
                 .setGameMode(net.minecraft.world.level.GameType.CREATIVE));
             context.waitFor(client -> client.player.isCreative() && client.player.hasInfiniteMaterials());
@@ -101,7 +101,10 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                     }
                 } finally { net.minecraft.locale.Language.inject(previousLanguage); }
                 checkOwnerPrivateNavigation(client);
+                checkContextualRoomNavigation(client);
+                checkRulesEditorState(client);
                 checkPrivateRoomNavigation(client);
+                checkRoomViewport();
                 checkConnectionOwnership(client);
                 client.gui.setScreen(null);
             });
@@ -265,12 +268,15 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 throw new AssertionError("Private room did not use a container-independent root");
             client.gui.setScreen(null);
             if (client.gui.screen() != root) throw new AssertionError("Null screen escaped the private room guard");
-            click(root, button(root, Component.translatable("screen.veiled.room.presence").getString()));
-            if (!(client.gui.screen() instanceof RoomPresenceScreen)) throw new AssertionError("Book panel swallowed the room navigation click");
-            client.gui.screen().onClose();
-            click(root, button(root, Component.translatable("screen.veiled.room.maps").getString()));
-            if (root.children().stream().noneMatch(PublishedCartographyBrowser.class::isInstance))
-                throw new AssertionError("Room maps navigation did not select the catalogue");
+            var layout = RoomLayout.measure(320, 240);
+            if (layout.header().bottom() != layout.navigation().top() || layout.navigation().bottom() != layout.body().top()
+                    || layout.body().bottom() != layout.status().top() || layout.actions().bottom() != layout.voice().top())
+                throw new AssertionError("Room regions overlap or leave gaps");
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.map").getString()));
+            if (client.gui.screen() != root || button(root, Component.translatable("screen.veiled.dashboard.browse_cartography").getString()) == null)
+                throw new AssertionError("Map navigation did not retain the room shell");
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.players").getString()));
+            if (client.gui.screen() != root) throw new AssertionError("Lobby navigation left the room shell");
             root.keyPressed(escape());
             if (!(client.gui.screen() instanceof RoomOptionsScreen options)) throw new AssertionError("Escape did not open room options");
             options.resize(320, 240); assertBounds(options);
@@ -294,6 +300,130 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             ClientRoomState.clear(); ClientRoomState.update(previous);
             ClientRoomSession.accept(previous);
         }
+    }
+
+    private static void checkContextualRoomNavigation(Minecraft client) {
+        var previous = java.util.Objects.requireNonNull(ClientRoomState.view());
+        try {
+            var view = privateProjection(previous, previous.roomRevision() + 1, new SetupCapabilities(true, true, true, true),
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, previous.players());
+            acceptNavigation(view);
+            var root = RoomNavigation.root();
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.rules").getString()));
+            var editor = findSettingsEditor(root);
+            if (editor == null || !root.ownsEditor(editor)) throw new AssertionError("Rules editor is not embedded in the room");
+            RoomNavigation.openTerm(editor, "fixture");
+            if (!(client.gui.screen() instanceof LocalBookAndLetterScreen reference) || !RoomNavigation.permitted(reference))
+                throw new AssertionError("Embedded editor could not open a glossary reference");
+            reference.onClose();
+            if (client.gui.screen() != root || !root.ownsEditor(editor)) throw new AssertionError("Glossary Back lost its editor");
+            RoomNavigation.openTerm(editor, "fixture");
+            if (!(client.gui.screen() instanceof LocalBookAndLetterScreen book)) throw new AssertionError("Glossary did not reopen");
+            RoomNavigation.shortcut(inventory());
+            if (client.gui.screen() != root || !root.ownsEditor(editor)) throw new AssertionError("Book shortcut lost its editor");
+            RoomNavigation.openTerm(editor, "fixture");
+            var revokedReference = client.gui.screen();
+            var noEdit = privateProjection(view, view.roomRevision() + 1, new SetupCapabilities(true, false, false, true),
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
+            acceptNavigation(noEdit);
+            if (RoomNavigation.permitted(revokedReference) || client.gui.screen() != root)
+                throw new AssertionError("Glossary retained setup access after editing was revoked");
+
+            var restored = privateProjection(noEdit, noEdit.roomRevision() + 1, new SetupCapabilities(true, true, true, true),
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
+            acceptNavigation(restored);
+            var parent = RoomNavigation.setupChild(root, new SetupGameSettingsScreen(root));
+            client.gui.setScreen(parent);
+            net.methanium.veiled.client.voice.SvcClientUiAdapter.open(parent);
+            var voice = client.gui.screen();
+            if (!net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(voice))
+                throw new AssertionError("Voice controls did not open from setup");
+            var revoked = privateProjection(restored, restored.roomRevision() + 1, new SetupCapabilities(true, false, false, true),
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
+            acceptNavigation(revoked);
+            if (client.gui.screen() != voice || !RoomNavigation.permitted(voice))
+                throw new AssertionError("Editing revocation closed room-level voice controls");
+            client.gui.setScreen(null);
+            if (client.gui.screen() != root) throw new AssertionError("Voice controls returned to an unauthorized editor");
+        } finally {
+            RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
+            ClientRoomState.clear(); ClientRoomState.update(previous); ClientRoomSession.accept(previous);
+        }
+    }
+
+    private static void checkRulesEditorState(Minecraft client) {
+        var previous = java.util.Objects.requireNonNull(ClientRoomState.view());
+        try {
+            var owner = new SetupCapabilities(true, true, true, true);
+            var view = privateProjection(previous, previous.roomRevision() + 1, owner,
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, previous.players());
+            acceptNavigation(view);
+            var root = RoomNavigation.root();
+            root.resize(320, 240);
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.rules").getString()));
+            var editor = java.util.Objects.requireNonNull(findSettingsEditor(root));
+            var search = editor.children().stream().filter(child -> child instanceof EditBox box && box.getY() == 56)
+                .map(EditBox.class::cast).findFirst().orElseThrow();
+            var body = RoomLayout.measure(root.width, root.height).body();
+            root.mouseClicked(BookAndLetterClientGameTest.click(body.left() + search.getX() + 2,
+                body.top() + search.getY() + 2), false);
+            search.setValue("timing");
+            search.setCursorPosition(2);
+            search.setHighlightPos(5);
+            var updated = privateProjection(view, view.roomRevision() + 1, owner,
+                RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
+            acceptNavigation(updated);
+            root.tick();
+            if (findSettingsEditor(root) != editor || editor.getFocused() != search || search.getCursorPosition() != 2
+                    || !search.getHighlighted().equals("min"))
+                throw new AssertionError("Room update lost rules search focus or selection");
+            assertBounds(root);
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.players").getString()));
+            click(root, button(root, Component.translatable("screen.veiled.dashboard.rules").getString()));
+            if (findSettingsEditor(root) != editor || editor.getFocused() != search || search.getCursorPosition() != 2
+                    || !search.getHighlighted().equals("min"))
+                throw new AssertionError("Switching sections lost rules search focus or selection");
+            assertBounds(root);
+        } finally {
+            RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
+            ClientRoomState.clear(); ClientRoomState.update(previous); ClientRoomSession.accept(previous);
+        }
+    }
+
+    private static SetupGameSettingsScreen findSettingsEditor(net.minecraft.client.gui.components.events.ContainerEventHandler container) {
+        for (var child : container.children()) {
+            if (child instanceof SetupGameSettingsScreen editor) return editor;
+            if (child instanceof net.minecraft.client.gui.components.events.ContainerEventHandler nested) {
+                var editor = findSettingsEditor(nested);
+                if (editor != null) return editor;
+            }
+        }
+        return null;
+    }
+
+    private static void checkRoomViewport() {
+        class Panel extends ReferencePanel {
+            double pressedX, pressedY, releasedX, releasedY;
+            Panel() { super(Component.empty()); }
+            @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
+                pressedX = event.x(); pressedY = event.y(); return true;
+            }
+            @Override public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
+                releasedX = event.x(); releasedY = event.y(); return true;
+            }
+        }
+        var panel = new Panel();
+        panel.init(100, 80);
+        var viewport = new RoomPanelViewport(new UiRect(20, 30, 120, 110), panel);
+        viewport.init(200, 160);
+        if (!viewport.mouseClicked(BookAndLetterClientGameTest.click(25, 36), false)
+                || panel.pressedX != 5 || panel.pressedY != 6)
+            throw new AssertionError("Viewport did not translate the press");
+        if (!viewport.mouseReleased(BookAndLetterClientGameTest.click(150, 130))
+                || panel.releasedX != 130 || panel.releasedY != 100)
+            throw new AssertionError("Viewport lost the release outside its bounds");
+        if (viewport.mouseClicked(BookAndLetterClientGameTest.click(19, 36), false))
+            throw new AssertionError("Viewport accepted a press outside its bounds");
     }
 
     private static void checkConnectionOwnership(Minecraft client) {

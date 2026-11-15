@@ -54,13 +54,52 @@ public final class CollectiveNightActionService {
     private List<CollectiveDecision> frozen;
     private List<CollectiveDecision> admitted;
 
-    private void capture(UUID participant, UUID source) {
+    private Provenance prepareProvenance(UUID participant, UUID source) {
         var player = session.player(participant);
         var holder = session.player(source);
+        if (!HydraRules.isActiveHolder(session, source)) throw new GameRuleException("ABILITY_UNAVAILABLE");
         var capability = holder.abilities().stream().filter(value -> value.definition().id().equals("hydra_resolve"))
-            .findFirst().orElseThrow();
-        provenance.put(participant, new Provenance(player.roleGeneration(), player.lifeRevision(), capability.instanceId(),
-            holder.roleGeneration(), holder.lifeRevision()));
+            .findFirst().orElseThrow(() -> new GameRuleException("ABILITY_UNAVAILABLE"));
+        return new Provenance(player.roleGeneration(), player.lifeRevision(), capability.instanceId(),
+            holder.roleGeneration(), holder.lifeRevision());
+    }
+
+    private void capture(UUID participant, UUID source) { provenance.put(participant, prepareProvenance(participant, source)); }
+
+    public List<CollectiveDecision> adminSnapshot() { return List.copyOf(decisions.values()); }
+    public NightDecisionState peekDecisionState(UUID participant, UUID instanceId) {
+        var player = session.player(participant);
+        var decision = decisions.get(instanceId);
+        if (decision == null || !decision.participant().equals(participant) || !player.alive())
+            return NightDecisionState.NOT_APPLICABLE;
+        var original = provenance.get(participant);
+        if (frozen == null && original != null && (original.roleGeneration() != player.roleGeneration()
+                || original.lifeRevision() != player.lifeRevision())) return NightDecisionState.UNRESOLVED;
+        return decision.target() != null ? NightDecisionState.SELECTED
+            : decision.forcedSkip() ? NightDecisionState.PASSED : NightDecisionState.UNRESOLVED;
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult selectIfMissing(UUID owner, UUID id,
+            AbilityTarget target, Runnable beforeCommit) {
+        editable(owner, id);
+        if (peekDecisionState(owner, id) != NightDecisionState.UNRESOLVED)
+            return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        select(owner, id, target, beforeCommit);
+        return net.methanium.veiled.game.admin.AdminResult.applied("collective_selected");
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult forceSkipIfMissing(UUID owner, UUID id, Runnable beforeCommit) {
+        var decision = editable(owner, id);
+        if (peekDecisionState(owner, id) != NightDecisionState.UNRESOLVED)
+            return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        var player = session.player(owner);
+        var previous = provenance.get(owner);
+        beforeCommit.run();
+        if (previous != null && (previous.roleGeneration() != player.roleGeneration()
+                || previous.lifeRevision() != player.lifeRevision())) provenance.remove(owner);
+        decisions.put(id, new CollectiveDecision(id, owner, decision.source(), null, true));
+        session.nightResponses().contentChanged(owner);
+        return net.methanium.veiled.game.admin.AdminResult.applied("collective_skipped");
     }
 
     public void freeze() { if (frozen == null) frozen = List.copyOf(decisions.values()); }
@@ -113,17 +152,27 @@ public final class CollectiveNightActionService {
     }
 
     public void select(UUID participant, UUID instanceId, AbilityTarget target) {
+        select(participant, instanceId, target,
+            () -> session.adminDecisionProvenance().playerEdited(participant, instanceId));
+    }
+
+    private void select(UUID participant, UUID instanceId, AbilityTarget target, Runnable beforeCommit) {
         CollectiveDecision decision = editable(participant, instanceId);
         if (!TargetSpecValidator.valid(session, session.player(participant), HYDRA_TARGETS, target))
             throw new GameRuleException("INVALID_TARGET");
+        var prepared = prepareProvenance(participant, decision.source());
+        boolean changed = peekDecisionState(participant, instanceId) != NightDecisionState.SELECTED
+            || !java.util.Objects.equals(decision.target(), target);
+        beforeCommit.run();
         decisions.put(instanceId, new CollectiveDecision(instanceId, participant, decision.source(), target, false));
-        capture(participant, decision.source());
-        if (!java.util.Objects.equals(decision.target(), target)) session.nightResponses().contentChanged(participant);
+        provenance.put(participant, prepared);
+        if (changed) session.nightResponses().contentChanged(participant);
         session.audit("hydra_collective_select", participant + ":" + instanceId + ":" + target);
     }
 
     public void clear(UUID participant, UUID instanceId) {
         CollectiveDecision decision = editable(participant, instanceId);
+        session.adminDecisionProvenance().playerEdited(participant, instanceId);
         decisions.put(instanceId, new CollectiveDecision(instanceId, participant, decision.source(), null, false));
         if (decision.target() != null || decision.forcedSkip()) session.nightResponses().contentChanged(participant);
         session.audit("hydra_collective_clear", participant + ":" + instanceId);

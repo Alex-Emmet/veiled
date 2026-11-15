@@ -16,7 +16,7 @@ public final class FingerprintNetworking {
                 != ItemKind.FINGERPRINT_POWDER || !(target instanceof net.minecraft.world.entity.item.ItemEntity entity)) return false;
         var manager = net.methanium.veiled.server.ServerRuntime.get(player.level().getServer());
         GameSession session = manager.session();
-        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.participant(
+        if (session == null || !net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(
                 manager, session, player)
                 || entity.level() != player.level() || entity.distanceToSqr(player) > 64) return true;
         int slot = hand == net.minecraft.world.InteractionHand.MAIN_HAND
@@ -29,7 +29,7 @@ public final class FingerprintNetworking {
                 || !powder.location().equals(new ItemLocation.Held(player.getUUID(), slot))
                 || targetItem == null || !targetItem.location().equals(new ItemLocation.Ground(entity.getUUID()))) return true;
         var result = session.itemOperations().investigate(player.getUUID(), java.util.UUID.randomUUID(), powder.id(),
-            targetItem.id(), player.level().getServer().getTickCount());
+            targetItem.id(), session.currentTick());
         if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) return true;
         if (session.items().require(powder.id()).location() instanceof ItemLocation.Consumed) {
             session.host().reconcileMatchInventory(session, player.getUUID());

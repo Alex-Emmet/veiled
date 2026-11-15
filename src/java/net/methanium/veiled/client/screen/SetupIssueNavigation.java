@@ -17,6 +17,15 @@ final class SetupIssueNavigation {
     }
     static void open(Screen back, MatchSetupIssueView issue) {
         var client = Minecraft.getInstance();
+        if (RoomNavigation.required() && issue.destination() != net.methanium.veiled.network.view.SetupIssueDestination.PRESET_SELECTION
+                && issue.destination() != net.methanium.veiled.network.view.SetupIssueDestination.NONE
+                && issue.destination() != net.methanium.veiled.network.view.SetupIssueDestination.RUNTIME
+                && issue.destination() != net.methanium.veiled.network.view.SetupIssueDestination.MAP_MAINTENANCE) {
+            var root = RoomNavigation.root();
+            client.gui.setScreen(root);
+            root.showIssue(issue);
+            return;
+        }
         switch (issue.destination()) {
             case ROLES -> client.gui.setScreen(new RosterSetupScreen(back));
             case PARTICIPANTS, MAP_SELECTION, PRESET_SELECTION -> {

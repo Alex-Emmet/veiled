@@ -11,6 +11,8 @@ final class ClientDiagnosticsCommands {
     private ClientDiagnosticsCommands() {}
 
     static void register() {
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isDevelopmentEnvironment()
+                || !Boolean.getBoolean("veiled.developmentControls")) return;
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> {
             var root = ClientCommands.literal("veiled-diagnostics").executes(context -> {
                 context.getSource().sendFeedback(Component.literal(ClientDiagnostics.status()));

@@ -36,7 +36,7 @@ final class CoreExpandedInformationAbilities {
             var good = context.session().playersBySeat().stream().filter(player -> !player.id().equals(intent.actorId()))
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.GOOD).toList();
             if (good.isEmpty()) throw new IllegalStateException("Steward has no valid Good registration");
-            observe(out, intent.actorId(), InformationSubject.none(), InformationValue.player(context.session().random().choose(good).id()),
+            observe(out, intent.actorId(), InformationSubject.none(), InformationValue.player(context.random().choose(good).id()),
                 InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.steward(intent.actorId()));
             return true;
         });
@@ -46,7 +46,7 @@ final class CoreExpandedInformationAbilities {
                 .filter(id -> context.registration().resolve(id).archetype() != RoleArchetype.INSTIGATOR).toList();
             if (candidates.size() < 2) throw new IllegalStateException("Knight has fewer than two valid players");
             observe(out, intent.actorId(), InformationSubject.none(),
-                InformationValue.players(context.session().random().shuffled(candidates).subList(0, 2)),
+                InformationValue.players(context.random().shuffled(candidates).subList(0, 2)),
                 InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.knight(intent.actorId()));
             return true;
         });
@@ -61,9 +61,9 @@ final class CoreExpandedInformationAbilities {
                 }
             }
             if (evil.isEmpty() || good.size() < 2) throw new IllegalStateException("Noble has no valid three-player reading");
-            List<UUID> result = new ArrayList<>(context.session().random().shuffled(good).subList(0, 2));
-            result.add(context.session().random().choose(evil));
-            observe(out, intent.actorId(), InformationSubject.none(), InformationValue.players(context.session().random().shuffled(result)),
+            List<UUID> result = new ArrayList<>(context.random().shuffled(good).subList(0, 2));
+            result.add(context.random().choose(evil));
+            observe(out, intent.actorId(), InformationSubject.none(), InformationValue.players(context.random().shuffled(result)),
                 InformationRecipientPolicy.ALIVE_ONLY, net.methanium.veiled.game.information.PublicInformationDomains.noble(intent.actorId()));
             return true;
         });
@@ -78,7 +78,7 @@ final class CoreExpandedInformationAbilities {
                 anticlockwise = Math.min(anticlockwise, seats - distance);
             }
             if (clockwise == Integer.MAX_VALUE) throw new IllegalStateException("Shugenja has no Evil registration");
-            boolean result = clockwise == anticlockwise ? context.session().random().chance(0.5) : clockwise < anticlockwise;
+            boolean result = clockwise == anticlockwise ? context.random().chance(0.5) : clockwise < anticlockwise;
             var request = net.methanium.veiled.game.action.ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(),
                 ObservationType.BOOLEAN_RESULT, InformationValue.yesNo(result), InformationRecipientPolicy.ALIVE_ONLY,
                 net.methanium.veiled.game.information.PublicBooleanDomains.nearestEvilDirection(intent.actorId()));
@@ -128,7 +128,7 @@ final class CoreExpandedInformationAbilities {
                 }
                 if (archetype != RoleArchetype.ACCOMPLICE) continue;
                 var claims = context.session().roleKnowledge().randomAbsentRoles(CoreRoleParameters.SNITCH_SAFE_CLAIM_COUNT,
-                    role -> role.team() == Team.GOOD, context.session().random());
+                    role -> role.team() == Team.GOOD, context.random());
                 out.knowledge(new KnowledgeGrant(recipient.id(), new KnowledgeEntry(ObservationType.ROLE_ABSENT,
                     InformationSubject.player(intent.actorId()), InformationValue.roles(claims.stream().map(RoleDefinition::id).toList()), "snitch_safe_claims",
                     0, net.methanium.veiled.game.MatchPhase.STARTING)));

@@ -22,7 +22,7 @@ public final class GrimoireScreen extends VeiledSubScreen {
     public GrimoireScreen(Screen back, List<GrimoireEntry> entries) {
         super(back, Component.translatable("ui.veiled.grimoire"));
         this.entries = List.copyOf(entries);
-        RoomNavigation.child(this);
+        RoomNavigation.child(back, this);
     }
 
     private int contentWidth() { return Math.max(1, Math.min(400, width - 40)); }

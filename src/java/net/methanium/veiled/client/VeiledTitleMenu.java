@@ -47,7 +47,7 @@ public final class VeiledTitleMenu {
             code=new EditBox(client.font,0,0,1,20,Component.translatable("menu.veiled.code")); code.setMaxLength(64);
             code.setValue(controller.raw()); code.setResponder(controller::input);
             join=Button.builder(Component.translatable("menu.veiled.join"),ignored -> controller.join()).bounds(0,0,1,20).build();
-            host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> client.gui.setScreen(new HostCatalogueScreen(screen))).bounds(0,0,1,20).build();
+            host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> client.gui.setScreen(new net.methanium.veiled.client.hosting.HostingEntryScreen(screen))).bounds(0,0,1,20).build();
             local=Button.builder(Component.translatable("menu.veiled.join_local"),ignored -> controller.local()).bounds(0,0,1,20).build();
             widgets.add(code); widgets.add(join); widgets.add(host); widgets.add(local);
             controller.renderer(this::refresh); layout();
@@ -60,7 +60,11 @@ public final class VeiledTitleMenu {
             String status=switch(state) {
                 case CHECKING,JOINING -> "menu.veiled.code_checking";
                 case INVALID,INCOMPLETE -> "menu.veiled.code_invalid";
-                case UNAVAILABLE -> "menu.veiled.code_unavailable";
+                case LOOKUP_FAILED -> "menu.veiled.code_lookup_failed";
+                case NOT_FOUND -> "menu.veiled.code_not_found";
+                case INCOMPATIBLE -> "menu.veiled.code_incompatible";
+                case NOT_READY -> "menu.veiled.code_not_ready";
+                case NOT_ACCEPTING -> "menu.veiled.code_not_accepting";
                 default -> "menu.veiled.code";
             };
             code.setTooltip(Tooltip.create(Component.translatable(status))); join.setTooltip(Tooltip.create(Component.translatable(status)));

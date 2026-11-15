@@ -50,7 +50,8 @@ class HitmanTest {
         assertTrue(result.successful());
         assertEquals(1, result.effects().notices().size());
         assertEquals(hitman.id(), result.effects().notices().getFirst().recipient());
-        var completed = result.effects().matchMemoryEffects().getFirst().value();
+        var completed = ((net.methanium.veiled.game.action.MatchMemoryEffect.Merge<?>)
+            result.effects().matchMemoryEffects().getFirst()).value();
         var contract = (net.methanium.veiled.game.core.HitmanContract) completed;
         assertTrue(contract.completedRoleIds().contains("monk"));
     }

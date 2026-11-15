@@ -48,6 +48,6 @@ public record PrivatePlayerView(UUID matchId, long revision, long publicRevision
             earlyEndVote, shared.tableLayout(), meeting, vote, shared.clientTiming(), shared.result(),
             privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies, shared.publicDeclarations(),
             privatePlaguePlayers, privateHostessNeighbours, privateAdderPoisonPlayers, privateAdderKillPlayers,
-            observedLunaticDecisions, knownLunaticPlayers, nightResponse);
+            observedLunaticDecisions, knownLunaticPlayers, nightResponse, shared.paused());
     }
 }

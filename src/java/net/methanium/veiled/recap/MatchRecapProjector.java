@@ -186,6 +186,9 @@ public final class MatchRecapProjector {
     }
 
     private RecapMessage sentence(RecordedFact<?> fact, RecapFactIndex index) {
+        if (fact.value() instanceof net.methanium.veiled.game.history.AdminDecisionAccepted accepted)
+            return RecapMessage.of("result.veiled.history.admin_input", new RecapMessage.Text(accepted.administrator().name()),
+                new RecapMessage.Player(accepted.decision().owner()));
         Object value = fact.value();
         if (value instanceof PlayerInitialState player) {
             if (player.apparentRole() != null && !player.apparentRole().roleId().equals(player.actualRole().roleId()))
@@ -238,9 +241,15 @@ public final class MatchRecapProjector {
                     ? "result.veiled.history.information.generated" : "result.veiled.history.information.generated_undelivered",
                 new RecapMessage.Player(generated.observation().observer()), new RecapMessage.Nested(reading));
         }
-        if (value instanceof RoleChangeRecord change)
+        if (value instanceof RoleChangeRecord change) {
+            var cause = index.adminRoleChange(fact.id());
+            if (cause.isPresent()) return RecapMessage.of("result.veiled.history.role_change.admin",
+                new RecapMessage.Player(change.player()), new RecapMessage.Role(change.previousRole()),
+                new RecapMessage.Role(change.newRole()), new RecapMessage.Text(cause.get().actor().name()));
             return RecapMessage.of("result.veiled.history.role_change", new RecapMessage.Player(change.player()),
                 new RecapMessage.Role(change.previousRole()), new RecapMessage.Role(change.newRole()));
+        }
+        if (value instanceof net.methanium.veiled.game.admin.AdminRoleChangeRecord) return null;
         if (value instanceof AbilityDecisionRecord decision) {
             var actor = new RecapMessage.Player(decision.actor());
             var ability = ability(index, decision.abilityId());
@@ -252,10 +261,14 @@ public final class MatchRecapProjector {
             }
             return RecapMessage.of("result.veiled.history.choice_without_target", actor, ability);
         }
-        if (value instanceof ActionResolutionRecord resolution && resolution.actor() != null && resolution.abilityId() != null)
-            return RecapMessage.of("result.veiled.history.resolution." + resolution.status().name().toLowerCase(java.util.Locale.ROOT),
+        if (value instanceof ActionResolutionRecord resolution && resolution.actor() != null && resolution.abilityId() != null) {
+            var message = RecapMessage.of("result.veiled.history.resolution." + resolution.status().name().toLowerCase(java.util.Locale.ROOT),
                 new RecapMessage.Player(resolution.actor()),
                 ability(index, resolution.abilityId()));
+            var administrative = index.adminExecution(resolution.executionId());
+            return administrative.isEmpty() ? message : RecapMessage.of("result.veiled.history.admin_execution",
+                new RecapMessage.Nested(message), new RecapMessage.Text(administrative.get().administrator().name()));
+        }
         if (value instanceof Observation observation) {
             RecapMessage reading = reading(observation.deliveredValue(), observation.sourceAbilityId(), observation.subject(), observation.sourceRound());
             if (reading == null) return null;

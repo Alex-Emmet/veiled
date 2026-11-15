@@ -39,7 +39,8 @@ public final class CoreNextRoleSetup {
         int length = session.matchParameters().roleRules().get(CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
         if (publicContract) {
             List<String> targets = session.setupPlan().publicHitmanContractRoleIds();
-            if (targets.size() != length || targets.stream().anyMatch(target -> !roster.containsRole(target)))
+            var eligible = CoreNextRoleParameters.hitmanEligibleRoles(roster).stream().map(RoleDefinition::id).toList();
+            if (targets.size() != length || !eligible.containsAll(targets))
                 throw new IllegalStateException("Public Hitman contract does not match the roster");
             session.memory().set(CoreMemoryKeys.HITMAN_CONTRACT, new HitmanContract(targets, Set.of()));
             return;

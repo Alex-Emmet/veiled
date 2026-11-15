@@ -15,6 +15,7 @@ public final class RoleSynergyRules {
     public static List<RoleSynergyRule> basic() {
         var kills = RoleCapabilities.INSTIGATOR_NIGHT_KILL;
         return List.of(
+            new RoleSynergyRule("vigilant", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("sage", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("trap_maker", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("monk", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
@@ -26,6 +27,7 @@ public final class RoleSynergyRules {
 
     public static List<PlayerCountSynergyRule> playerCountRules() {
         return List.of(
+            new PlayerCountSynergyRule("suicide_bomber", "minimum_players", 6),
             new PlayerCountSynergyRule("scarlet_woman", "minimum_players", 5),
             new PlayerCountSynergyRule("zealot", "minimum_players", 5),
             new PlayerCountSynergyRule("witch", "minimum_players", 4),
@@ -56,6 +58,14 @@ public final class RoleSynergyRules {
                 role, context.content(), context.roleRules()))));
         rules.add(new RoleSynergyRule("mourner", "no_accomplice_execution", RoleSynergyKind.UNUSABLE,
             matching(context, role -> role.archetype() == RoleArchetype.ACCOMPLICE)));
+        add(rules, "misdirector", "no_redirectable_night_intent", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.HAS_REDIRECTABLE_NIGHT_INTENT)));
+        add(rules, "collector", "no_copyable_night_observation", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.PRODUCES_COPYABLE_NIGHT_OBSERVATION)));
+        add(rules, "registrar", "no_actual_role_change", RoleSynergyKind.PREDICTABLE_INFORMATION, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.CHANGES_ACTUAL_ROLE)));
+        add(rules, "healer", "no_preventable_night_poison", RoleSynergyKind.UNUSABLE, matching(context,
+            role -> RoleCapabilities.has(role, context.content(), RoleCapability.APPLIES_PREVENTABLE_NIGHT_POISON)));
         var pool = context.publicRolePool();
         add(rules, "town_crier", "no_accomplice_nominator", RoleSynergyKind.PREDICTABLE_INFORMATION, matching(context,
             role -> PublicRegistrations.possibleRegistrations(role, pool).stream().anyMatch(reg -> reg.archetype() == RoleArchetype.ACCOMPLICE)));

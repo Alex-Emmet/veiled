@@ -74,6 +74,7 @@ public final class GamePlayer {
     }
     public net.methanium.veiled.game.role.Team effectiveTeam() { return teamOverride == null ? role.definition().team() : teamOverride; }
     public void setTeamOverride(net.methanium.veiled.game.role.Team team) { teamOverride = team; }
+    public net.methanium.veiled.game.role.Team teamOverride() { return teamOverride; }
 
     public void setRole(RoleInstance role) {
         this.role = role;

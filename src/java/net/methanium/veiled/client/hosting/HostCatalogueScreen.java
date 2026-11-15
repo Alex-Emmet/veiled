@@ -13,14 +13,17 @@ import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class HostCatalogueScreen extends Screen {
+public final class HostCatalogueScreen extends Screen implements net.minecraft.client.gui.narration.NarratableEntry {
+    @Override public NarrationPriority narrationPriority() { return isFocused() ? NarrationPriority.FOCUSED : NarrationPriority.NONE; }
+    @Override public void updateNarration(net.minecraft.client.gui.narration.NarrationElementOutput output) { updateNarrationState(output); }
     private enum Installation { REMOTE, INSTALLED_UNVERIFIED, INSTALLED_VALID, INSTALLED_DAMAGED }
     private record Catalogue(List<MapFamily> families,List<MapRelease> local,Map<String,Installation> installed,String warning,Throwable remoteFailure) {}
     private final MapCatalogueModel catalogueModel=new MapCatalogueModel();
     private final Screen parent;
     private final boolean roomSelection;
     private boolean clearOverrides;
-    private net.methanium.veiled.network.payload.setup.SelectHostedMapPayload pendingSelection;
+    private boolean embedded;
+    public HostCatalogueScreen embedded() { embedded = true; return this; }
     private List<MapRelease> releases=List.of();
     private Map<String,Installation> installed=Map.of();
     private SharingMode sharing=SharingMode.LAN_ONLY;
@@ -43,10 +46,14 @@ public final class HostCatalogueScreen extends Screen {
         super(Component.translatable("screen.veiled.host.select_map")); this.parent=parent; this.roomSelection=roomSelection;
     }
     public boolean roomSelection() { return roomSelection; }
+    private boolean displayed() {
+        return minecraft.gui.screen() == this || embedded
+            && minecraft.gui.screen() instanceof net.methanium.veiled.client.screen.PrivateRoomScreen room && room.ownsEditor(this);
+    }
     @Override public boolean isPauseScreen() { return false; }
     @Override protected void init() {
         if (!requested) { requested=true; load(); }
-        if(roomSelection)voiceFooter=net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,height-64,this::addRenderableWidget);
+        if(roomSelection && !embedded)voiceFooter=net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,height-64,this::addRenderableWidget);
         int x=Math.max(8,width/2-170),w=Math.min(340,width-16);
         var policyText=new MultiLineTextWidget(x,0,Component.translatable(roomSelection ? "hosting.veiled.room_selection_help"
             : "hosting.veiled.policy."+admission.name().toLowerCase(Locale.ROOT)+".description"),font).setMaxWidth(w);
@@ -85,7 +92,8 @@ public final class HostCatalogueScreen extends Screen {
             clearOverrides = !clearOverrides; rebuildWidgets();
         }).bounds(x,bottom+24,w,20).build()).active=!busy;
         start=addRenderableWidget(Button.builder(Component.translatable(roomSelection ? "hosting.veiled.select_installed" : "hosting.veiled.host_this_version"),ignored -> start()).bounds(x,bottom+48,(w-4)/2,20).build());
-        var cancelButton=addRenderableWidget(Button.builder(Component.translatable(roomSelection?"hosting.veiled.keep_current":"gui.cancel"),ignored -> onClose()).bounds(x+(w+4)/2,bottom+48,(w-4)/2,20).build());
+        var cancelButton=addRenderableWidget(Button.builder(Component.translatable(roomSelection?"hosting.veiled.close_map_browser":"gui.cancel"),ignored -> onClose()).bounds(x+(w+4)/2,bottom+48,(w-4)/2,20).build());
+        cancelButton.visible = !embedded;
         if(!roomSelection) {
             start.setWidth((w-8)/3);
             addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.resume_room"),ignored ->
@@ -93,7 +101,7 @@ public final class HostCatalogueScreen extends Screen {
             cancelButton.setX(x+2*((w-8)/3+4));cancelButton.setWidth((w-8)/3);
         }
         repair=addRenderableWidget(Button.builder(Component.translatable(roomSelection?"hosting.veiled.cancel_selection":"hosting.veiled.repair"),ignored -> {
-            if(roomSelection){if(ClientHostedMapProgress.active())ClientHostedMapProgress.cancel();else selectInRoom();}else repair();
+            if(roomSelection){if(ClientHostedMapProgress.active())ClientHostedMapProgress.cancel();}else repair();
         }).bounds(x,bottom+72,(w-4)/2,20).build());
         addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.versions"),ignored -> versions()).bounds(x+(w+4)/2,bottom+72,(w-4)/2,20).build()).active=selected()!=null&&!busy;
         policyText.setY(repair.getY()+repair.getHeight()+8);
@@ -111,18 +119,29 @@ public final class HostCatalogueScreen extends Screen {
             : !compatible?Component.translatable("hosting.veiled.compatibility_mismatch",Component.translatable("hosting.veiled.compatibility."+mismatches.getFirst().category())):null;
         start.active=startBlocker==null;
         if (roomSelection) {
+            var model = net.methanium.veiled.client.screen.SetupDashboardModel.get();
+            var room = net.methanium.veiled.client.ClientRoomState.view();
+            if (room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
+                    || room.stage() != net.methanium.veiled.network.view.RoomStage.WAITING || !room.capabilities().editSetup())
+                startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
+            else if (model.dirty()) startBlocker = Component.translatable("screen.veiled.room.map_draft_blocked");
+            else if (model.busy()) startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
+            else if (!net.methanium.veiled.client.ClientSetupSnapshotState.revisionsCurrent())
+                startBlocker = Component.translatable("screen.veiled.setup.loading");
+            if (ClientHostedMapSelection.busy()) startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
+            start.active = startBlocker == null;
             boolean cached = selected != null && installation(selected)==Installation.INSTALLED_VALID;
-            start.setMessage(Component.translatable(pendingSelection != null ? "hosting.veiled.retry_selection"
+            start.setMessage(Component.translatable(ClientHostedMapSelection.awaitingResult() ? "hosting.veiled.retry_selection"
                 : cached ? "hosting.veiled.select_installed" : "hosting.veiled.download_and_select"));
-            if (pendingSelection != null) start.active = true;
+            if (ClientHostedMapSelection.awaitingResult()) start.active = true;
         }
         preview.active=!busy && selected!=null && selected.preview()!=null;
         panoramaPreview.active=!busy && selected!=null && selected.panorama()!=null;
         repair.active=!busy && compatible && installation(selected)!=Installation.REMOTE && PrivateHosting.configuration().catalogueBaseUri()!=null && !PrivateHosting.busy() && !roomSelection;
         if(roomSelection){
             boolean active=ClientHostedMapProgress.active();
-            repair.setMessage(Component.translatable(active?"hosting.veiled.cancel_selection":"hosting.veiled.repair"));
-            repair.active=active?ClientHostedMapProgress.view().cancellable():compatible&&!busy&&installation(selected)!=Installation.REMOTE;
+            repair.setMessage(Component.translatable("hosting.veiled.cancel_selection"));
+            repair.active=active && ClientHostedMapProgress.view().cancellable();
         }
         var explanation=startBlocker==null?Component.translatable("hosting.veiled.choose_map"):startBlocker.copy();
         for (var mismatch:mismatches) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_detail",
@@ -198,8 +217,16 @@ public final class HostCatalogueScreen extends Screen {
                 catalogueModel.update(catalogue.families(),catalogue.local());
                 if(roomSelection && selectedId==null) {
                     var host=PrivateHosting.host();
-                    var committed=host==null || host.context()==null?null:host.context().advertisement().get();
-                    if(committed!=null) {
+                    var submitted=ClientHostedMapSelection.submitted();
+                    var committed=host==null?null:host.committedAdvertisement();
+                    if(submitted!=null) {
+                        selectedId=submitted.releaseId();
+                        clearOverrides=submitted.clearOverrides();
+                        for(var family:catalogue.families())for(var version:family.releases())
+                            if(version.release().releaseId().equals(selectedId) && version.release().selection().equals(submitted.selection()))
+                                catalogueModel.choose(family,version.release());
+                    }
+                    if(committed!=null && submitted==null) {
                         selectedId=committed.releaseId();
                         for(var family:catalogue.families())for(var version:family.releases())
                             if(version.release().releaseId().equals(selectedId) && version.release().selection().equals(committed.selection()))
@@ -208,7 +235,7 @@ public final class HostCatalogueScreen extends Screen {
                 }
                 releases=catalogueModel.rows(); installed=catalogue.installed(); status=releases.isEmpty()?"hosting.veiled.no_maps":catalogue.warning();
             }
-            if(minecraft.gui.screen()==this)rebuildWidgets();
+            if(embedded || minecraft.gui.screen()==this)rebuildWidgets();
             });
         });
     }
@@ -218,25 +245,20 @@ public final class HostCatalogueScreen extends Screen {
         PrivateHosting.startHost(release,sharing,admission,this); launch=PrivateHosting.host(); busy=launch!=null; update();
     }
     private void selectInRoom() {
-        if (pendingSelection != null) {
-            net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(pendingSelection); return;
+        if (ClientHostedMapSelection.awaitingResult()) {
+            ClientHostedMapSelection.retry();
+            return;
         }
+        update();
+        if (startBlocker != null) return;
         var release = selected();
         var room = net.methanium.veiled.client.ClientRoomState.view();
-        if (release == null || room == null || busy) return;
-        pendingSelection = new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload(room.roomEpoch(), UUID.randomUUID(),
+        if (release == null || room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
+                || room.stage() != net.methanium.veiled.network.view.RoomStage.WAITING || !room.capabilities().editSetup()) return;
+        var request = new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload(room.roomEpoch(), UUID.randomUUID(),
             room.selectionRevision(), room.configRevision(), release.releaseId(), release.selection(), clearOverrides);
-        busy = true; status = "hosting.veiled.selecting";
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(pendingSelection); update();
-    }
-    public void selectionResult(net.methanium.veiled.network.payload.setup.SetupApplyResultPayload result) {
-        if (pendingSelection == null || !pendingSelection.operationId().equals(result.operationId())) return;
-        if(result.errorKey().isEmpty()){
-            var cached=new HashMap<>(installed);cached.put(pendingSelection.selection().archiveSha256(),Installation.INSTALLED_VALID);installed=Map.copyOf(cached);
-        }
-        pendingSelection = null; busy = false;
-        status = result.errorKey().isEmpty() ? "hosting.veiled.selection_committed" : result.errorKey();
-        rebuildWidgets();
+        if (ClientHostedMapSelection.submit(request, release)) status = "hosting.veiled.selecting";
+        update();
     }
     private void preview() {
         MapRelease release=selected(); if (release==null || release.preview()==null) return;
@@ -295,12 +317,18 @@ public final class HostCatalogueScreen extends Screen {
         return contentWork;
     }
     @Override public void tick() {
-        if(previewDocument!=null && minecraft.gui.screen()==this) {
+        if(previewDocument!=null && displayed()) {
             var document=previewDocument;var release=previewRelease;previewDocument=null;previewRelease=null;
             minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(MapViewerScreen.catalogue(document,release.preview().sha256(),this)));
             return;
         }
         if(voiceFooter!=null)voiceFooter.tick();
+        if(roomSelection && ClientHostedMapSelection.result()!=null) {
+            var result=ClientHostedMapSelection.result();
+            status=result.status()==net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.APPLIED
+                ? (ClientHostedMapSelection.busy() ? "hosting.veiled.selecting" : "hosting.veiled.selection_committed")
+                : (result.errorKey().isEmpty() ? "hosting.veiled.selection_failed" : result.errorKey());
+        }
         if (launch!=null) {
             if (launch.state()==HostController.State.FAILED || launch.state()==HostController.State.CLOSED) { status=launch.error()==null?"hosting.veiled.stopped":launch.error(); busy=false; launch=null; }
             else status="hosting.veiled.state."+launch.state().name().toLowerCase(Locale.ROOT);
@@ -316,6 +344,14 @@ public final class HostCatalogueScreen extends Screen {
         super.extractRenderState(graphics,mouseX,mouseY,delta);
         graphics.centeredText(font,title,width/2,12,0xFFFFFFFF);
         int lineY=height-40;
+        if(roomSelection && ClientHostedMapSelection.submitted()!=null) {
+            var request=ClientHostedMapSelection.submitted();
+            var target=releases.stream().filter(r -> r.releaseId().equals(request.releaseId()) && r.selection().equals(request.selection()))
+                .findFirst().map(MapRelease::displayName).orElse(request.releaseId());
+            graphics.text(font,Component.translatable("hosting.veiled.submitted_map",target)
+                .append(" · ").append(Component.translatable(request.clearOverrides() ? "hosting.veiled.clear_overrides" : "hosting.veiled.preserve_overrides")),
+                Math.max(8,width/2-170),lineY-font.lineHeight-2,0xFFFFFFFF,false);
+        }
         if(roomSelection && ClientHostedMapProgress.active()){
             for(var line:font.split(ClientHostedMapProgress.label(),Math.min(340,width-16))){graphics.text(font,line,Math.max(8,width/2-170),lineY,0xFFFFFFFF,false);lineY+=font.lineHeight+2;}
             return;

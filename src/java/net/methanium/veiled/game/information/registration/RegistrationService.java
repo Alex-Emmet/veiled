@@ -26,6 +26,11 @@ public final class RegistrationService {
         return new RegistrationQueryScope(this, observer, purpose);
     }
 
+    public RegistrationQueryScope beginAcquisitionQuery(UUID observer, GamePlayer replacement,
+            net.methanium.veiled.game.GameRandom random) {
+        return new RegistrationQueryScope(this, observer, RegistrationPurpose.INFORMATION, replacement, random);
+    }
+
     public RegistrationEffectService effects() { return effects; }
 
     public RegistrationIdentity resolve(UUID observer, UUID subjectId) {
@@ -33,7 +38,10 @@ public final class RegistrationService {
     }
 
     List<RegistrationIdentity> possibilitiesFresh(UUID observer, UUID subjectId, RegistrationPurpose purpose) {
-        GamePlayer subject = session.player(subjectId);
+        return possibilitiesFresh(observer, session.player(subjectId), purpose);
+    }
+
+    List<RegistrationIdentity> possibilitiesFresh(UUID observer, GamePlayer subject, RegistrationPurpose purpose) {
         RoleDefinition role = subject.role().definition();
         var registeredRole = role.id().equals("mummer") ? subject.role().apparentDefinition() : role;
         List<RegistrationIdentity> identities = List.of(new RegistrationIdentity(registeredRole.id(),
@@ -50,7 +58,7 @@ public final class RegistrationService {
             }
             identities = List.copyOf(next);
         }
-        return effects.override(subjectId, purpose).map(effect -> List.of(effect.identity())).orElse(identities);
+        return effects.override(subject.id(), purpose).map(effect -> List.of(effect.identity())).orElse(identities);
     }
 
     RegistrationIdentity actualIdentity(UUID subjectId) {

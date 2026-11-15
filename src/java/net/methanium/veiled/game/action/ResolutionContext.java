@@ -17,6 +17,8 @@ public final class ResolutionContext {
     private final int selectedRound;
     private final net.methanium.veiled.game.ability.AbilityTarget originalTarget;
     private final net.methanium.veiled.game.history.ActionExecutionId executionId;
+    private GamePlayer replacement;
+    private net.methanium.veiled.game.GameRandom random;
     private java.util.Map<UUID, net.methanium.veiled.game.memory.RuntimeMemory> stageMemory;
 
     void setStageMemory(java.util.Map<UUID, net.methanium.veiled.game.memory.RuntimeMemory> memory) { stageMemory = memory; }
@@ -33,7 +35,7 @@ public final class ResolutionContext {
     public ResolutionContext(
         GameSession session
     ) {
-        this(session, null, null, null, false);
+        this(session, null, (GameEvent) null, null, false);
     }
 
     public ResolutionContext(
@@ -79,6 +81,22 @@ public final class ResolutionContext {
         this.executionId = executionId;
     }
 
+    public ResolutionContext(GameSession session, AbilityInstance ability, GamePlayer replacement,
+            net.methanium.veiled.game.GameRandom random, boolean unreliableInformation) {
+        this.session = session;
+        this.ability = ability;
+        this.event = new GameEvent.GameStarted();
+        this.registration = session.registration().beginAcquisitionQuery(replacement.id(), replacement, random);
+        this.unreliableInformation = unreliableInformation;
+        this.selectedRound = session.round();
+        this.originalTarget = null;
+        this.executionId = null;
+        this.replacement = replacement;
+        this.random = random;
+    }
+
+    public net.methanium.veiled.game.GameRandom random() { return random == null ? session.random() : random; }
+
     public GameSession session() {
         return session;
     }
@@ -98,6 +116,6 @@ public final class ResolutionContext {
     public net.methanium.veiled.game.ability.AbilityTarget originalTarget() { return originalTarget; }
 
     public GamePlayer player(UUID id) {
-        return session.player(id);
+        return replacement != null && replacement.id().equals(id) ? replacement : session.player(id);
     }
 }

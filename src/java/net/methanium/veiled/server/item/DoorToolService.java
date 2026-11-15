@@ -21,7 +21,7 @@ public final class DoorToolService {
         ItemKind kind = net.methanium.veiled.item.VeiledItems.kind(stack.getItem());
         if (kind != ItemKind.CROWBAR && kind != ItemKind.LOCKPICK) return InteractionResult.PASS;
         var manager = net.methanium.veiled.server.ServerRuntime.get(level.getServer());
-        if (!MatchPhysicalAccess.participant(manager, session, player)
+        if (!MatchPhysicalAccess.mutation(manager, session, player)
                 || matchLevel != level || player.level() != level
                 || portalStates == null || portalAccess == null) return InteractionResult.PASS;
         if (session.phase() != MatchPhase.FREE_DAY) return InteractionResult.FAIL;
@@ -57,7 +57,7 @@ public final class DoorToolService {
         UUID requestId = UUID.nameUUIDFromBytes((item.id() + ":" + item.revision())
             .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var result = session.itemOperations().useLimitedTool(player.getUUID(), requestId, item.id(), item.revision(),
-            player.level().getServer().getTickCount());
+            session.currentTick());
         if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) return false;
         session.host().reconcileMatchInventory(session, player.getUUID());
         return true;
@@ -68,7 +68,7 @@ public final class DoorToolService {
         session.items().apply(java.util.List.of(
             new net.methanium.veiled.game.item.ItemMutation.SetUses(before.id(), before.remainingUses()),
             new net.methanium.veiled.game.item.ItemMutation.Move(before.id(), before.location(), current.revision())),
-            player.level().getServer().getTickCount());
+            session.currentTick());
         session.host().reconcileMatchInventory(session, player.getUUID());
     }
 }

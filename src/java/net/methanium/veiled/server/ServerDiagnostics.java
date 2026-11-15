@@ -45,9 +45,12 @@ final class ServerDiagnostics implements AutoCloseable {
     }
 
     Scope enter(PerformanceStage stage) {
-        var previous = progress.get(); long now = System.nanoTime();
-        progress.set(new Progress(previous.lifecycle(), previous.tick(), stage, now, previous.started(), previous.completed()));
-        return new Scope(stage, now, previous);
+        try {
+            var previous = progress.get(); long now = System.nanoTime();
+            var scope = new Scope(stage, now, previous);
+            progress.set(new Progress(previous.lifecycle(), previous.tick(), stage, now, previous.started(), previous.completed()));
+            return scope;
+        } catch (RuntimeException | LinkageError ignored) { return null; }
     }
 
     final class Scope implements AutoCloseable {

@@ -14,7 +14,7 @@ final class ClosedLetterSelectorScreen extends VeiledSubScreen {
     ClosedLetterSelectorScreen(net.minecraft.client.gui.screens.Screen parent, BookAndLettersPanel panel, List<LetterModel> models, Consumer<String> select) {
         super(parent, Component.translatable("ui.veiled.letters"));
         this.panel = panel;
-        RoomNavigation.child(this);
+        RoomNavigation.child(parent, this);
         this.models = List.copyOf(models);
         this.select = select;
     }

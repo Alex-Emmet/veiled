@@ -193,6 +193,7 @@ public final class GameManager {
     private final Map<String, Integer> operationalFailures = new java.util.LinkedHashMap<>();
     private String lastOperationalFailure;
     private UUID faultedMatchId;
+    private net.methanium.veiled.server.match.PausedParticipantGuard pauseGuard;
     private String faultedMatchReason;
     private final CommandVisibilitySynchronizer commandVisibility = new CommandVisibilitySynchronizer();
     private int startCheckTick = Integer.MIN_VALUE;
@@ -204,7 +205,14 @@ public final class GameManager {
         net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING;
     private UUID lifecycleMatchId;
     private boolean startReady;
-    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map) {}
+    final net.methanium.veiled.server.admin.NextMatchRoleAssignments nextMatchRoles =
+        new net.methanium.veiled.server.admin.NextMatchRoleAssignments();
+    private record PinValidationInputs(net.methanium.veiled.game.role.RosterConfiguration configuration,
+        List<UUID> participants, long revision) {}
+    private PinValidationInputs pinValidationInputs;
+    private List<net.methanium.veiled.map.validation.ValidationIssue> pinValidationIssues = List.of();
+    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map,
+        long roleAssignmentRevision) {}
     private StartCheckInputs startCheckInputs;
     private final MapSaveRecovery recovery;
     final net.methanium.veiled.map.MapDeletionTransactionStore deletionTransactions;
@@ -544,39 +552,45 @@ public final class GameManager {
     }
 
     private void tickOperational(long tick) {
-        tickSubsystem("waiting-confinement", roomPresence::enforceWaiting);
-        tickSubsystem("waiting-voice", waitingVoice::refresh);
-        tickSubsystem("item-throws", () -> itemThrows.cleanup(session(), tick));
-        tickSubsystem("lobby-cartography", lobbyCartography::tick);
-        tickSubsystem("world-host", worldHost::tick);
-        tickSubsystem("public-lobby", publicLobby::tick);
-        tickSubsystem("tutorials", () -> publicLobby.readyLobby().ifPresent(tutorials::tick));
-        tickSubsystem("scene-transitions", scenes::tick);
-        tickSubsystem("map-services", () -> tickMapServices(tick));
-        tickSubsystem("match-startup", () -> startup.finishPendingMatchStart(tick));
-        tickSubsystem("previews", this::tickPreviewServices);
-        tickSubsystem("connections", () -> connections.processPendingConnections(tick));
-        tickSubsystem("observer-coordination", observerCoordinator::tick);
-        tickSubsystem("lobby-access-publication", this::publishChangedLobbySetupAccess);
-        tickSubsystem("published-cartography", publishedCartography::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_WAITING_CONFINEMENT, roomPresence::enforceWaiting);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_WAITING_VOICE, waitingVoice::refresh);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_ITEM_THROWS, () -> itemThrows.cleanup(session(), tick));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_LOBBY_CARTOGRAPHY, lobbyCartography::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_WORLD_HOST, worldHost::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_PUBLIC_LOBBY, publicLobby::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TUTORIALS, () -> publicLobby.readyLobby().ifPresent(tutorials::tick));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_SCENE_TRANSITIONS, scenes::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MAP_SERVICES, () -> tickMapServices(tick));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MATCH_STARTUP, () -> startup.finishPendingMatchStart(tick));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_PREVIEWS, this::tickPreviewServices);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_CONNECTIONS, () -> connections.processPendingConnections(tick));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_OBSERVER_COORDINATION, observerCoordinator::tick);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_LOBBY_ACCESS_PUBLICATION, this::publishChangedLobbySetupAccess);
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_PUBLISHED_CARTOGRAPHY, publishedCartography::tick);
         if (tick % INVENTORY_SWEEP_INTERVAL == 0)
-            tickSubsystem("inventory-enforcement", connections::enforceInventories);
+            tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_INVENTORY_ENFORCEMENT, connections::enforceInventories);
         GameSession active = session();
         if (active == null) {
-            tickSubsystem("waiting-configuration", () -> tickWaitingServices(tick));
+            if (pauseGuard != null) pauseGuard.clear();
+            tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_WAITING_CONFIGURATION, () -> tickWaitingServices(tick));
             return;
         }
         tickActiveMatch(active, tick);
+        if (pauseGuard != null) {
+            if (active.paused()) tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_PAUSE_MOVEMENT, () -> pauseGuard.enforce(active));
+            else pauseGuard.clear();
+        }
+        if (tick % 20 == 0) tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MATCH_PUBLICATION_RETRY, () -> active.views().retryPendingPublications());
         if (active.finished() || shutdown.terminationRequested(active) || session() != active) return;
-        tickSubsystem("portals", () -> tickPortalServices(active));
-        tickSubsystem("map-boundary", () -> MapBoundaryController.enforce(server, active,
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_PORTALS, () -> tickPortalServices(active));
+        if (!active.paused()) tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MAP_BOUNDARY, () -> MapBoundaryController.enforce(server, active,
             startup.activeMatch.runtimeMap()));
-        tickSubsystem("acoustics", () -> tickAcousticsFor(active));
-        tickSubsystem("command-visibility", () -> commandVisibility.synchronize(server));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_ACOUSTICS, () -> tickAcousticsFor(active));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_COMMAND_VISIBILITY, () -> commandVisibility.synchronize(server));
     }
 
-    private boolean tickSubsystem(String subsystem, Runnable operation) {
-        var stage = ServerDiagnostics.stage(subsystem);
+    private boolean tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage stage, Runnable operation) {
+        String subsystem = stage.name();
         try (var scope = diagnostics == null ? null : diagnostics.enter(stage)) {
             operation.run();
             return true;
@@ -627,7 +641,7 @@ public final class GameManager {
     private void tickWaitingServices(long tick) {
         if (tick % 200 == 0) verifyWaitingOwnership("waiting");
         configuration.flushRoleSetupChanges();
-        tickSubsystem("waiting-command-visibility", () -> commandVisibility.synchronize(server));
+        tickSubsystem(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_WAITING_COMMAND_VISIBILITY, () -> commandVisibility.synchronize(server));
     }
 
     private void tickPortalServices(GameSession active) {
@@ -743,7 +757,7 @@ public final class GameManager {
         var active = startup.activeMatch;
         if (active == null || active.runtime().world().level() != level || active.portalAccess() == null)
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.UNRESTRICTED;
-        if (!matchMutationsAllowed(active.session()))
+        if (!playerInputsAllowed(active.session()))
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.ACCESS_DENIED;
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos))
             return net.methanium.veiled.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED;
@@ -762,7 +776,7 @@ public final class GameManager {
     public boolean knockOnMatchDoor(ServerPlayer player, net.minecraft.core.BlockPos pos) {
         if (observers.observing(player.getUUID())) return false;
         var active = startup.activeMatch;
-        if (active == null || !matchMutationsAllowed(active.session()) || active.portalAccess() == null
+        if (active == null || !playerInputsAllowed(active.session()) || active.portalAccess() == null
                 || active.runtime().world().level() != player.level()
                 || !player.isWithinBlockInteractionRange(pos, 0.0)) return false;
         return active.portalAccess().knock(player, pos);
@@ -771,7 +785,7 @@ public final class GameManager {
     public net.minecraft.world.InteractionResult operateMatchPortal(ServerPlayer player,
             net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.BlockHitResult hit) {
         var active = startup.activeMatch;
-        if (active == null || !matchMutationsAllowed(active.session()) || active.runtimeMap().level() != level
+        if (active == null || !playerInputsAllowed(active.session()) || active.runtimeMap().level() != level
                 || active.portalStates() == null || active.portalAccess() == null)
             return net.minecraft.world.InteractionResult.PASS;
         return active.portalStates().operate(player, hit, active.portalAccess());
@@ -781,7 +795,7 @@ public final class GameManager {
             net.minecraft.server.level.ServerLevel level, net.minecraft.world.InteractionHand hand,
             net.minecraft.world.phys.BlockHitResult hit) {
         var active = startup.activeMatch;
-        if (active != null && active.runtimeMap().level() == level && !matchMutationsAllowed(active.session()))
+        if (active != null && active.runtimeMap().level() == level && !playerInputsAllowed(active.session()))
             return net.minecraft.world.InteractionResult.FAIL;
         return net.methanium.veiled.server.item.DoorToolService.use(player, level, hand, hit,
             active == null ? null : active.session(), active == null ? null : active.portalStates(),
@@ -864,7 +878,10 @@ public final class GameManager {
     public java.util.Set<String> configuredRoleIds() { return configuration.configuredRoleIds(); }
 
     public void toggleHand(UUID playerId, HandState gesture) {
-        if (session() != null) requireSession();
+        if (session() != null) {
+            requireSession().requirePlayerInputs();
+            if (!healthyMatch(session())) throw new GameRuleException("MATCH_FAULTED");
+        }
         connections.toggleHand(playerId, gesture);
     }
 
@@ -874,12 +891,148 @@ public final class GameManager {
     public GameState state() { return session() == null ? GameState.WAITING : GameState.PLAYING; }
     public GameSession session() { return startup.activeMatch == null ? null : startup.activeMatch.session(); }
     public boolean matchMutationsAllowed(GameSession active) {
-        return active != null && active == session() && !active.finished() && !shutdown.terminationRequested(active);
+        return healthyMatch(active);
+    }
+    public boolean healthyMatch(GameSession active) {
+        return active != null && active == session() && !active.finished() && !shutdown.terminationRequested(active)
+            && !active.matchId().value().equals(faultedMatchId)
+            && active.resolution().status() != net.methanium.veiled.game.resolution.ResolutionStatus.FAILED;
+    }
+    public boolean playerInputsAllowed(GameSession active) { return healthyMatch(active) && !active.paused(); }
+    public boolean pausedParticipant(UUID id) {
+        var active = session();
+        return active != null && active.paused() && active.findPlayer(id) != null;
+    }
+    public void reanchorPausedParticipant(UUID id) { if (pauseGuard != null) pauseGuard.reanchor(id); }
+    void releasePause(GameSession active) {
+        if (active != session()) return;
+        active.leavePauseForGameEnd();
+        if (pauseGuard != null) pauseGuard.clear();
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult pauseMatch(boolean paused,
+            net.methanium.veiled.game.admin.AdminActor actor) {
+        usingServerThread();
+        var active = requireSession();
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "match_faulted");
+        if (paused == active.paused()) return active.setPaused(paused, server.getTickCount(), actor);
+        if (paused && !active.canPause()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "pause_boundary_required");
+        if (pauseGuard == null) pauseGuard = new net.methanium.veiled.server.match.PausedParticipantGuard(server);
+        if (paused) pauseGuard.prepareAnchors(active);
+        var result = active.setPaused(paused, server.getTickCount(), actor);
+        if (paused && result.changed()) {
+            pauseGuard.enterPreparedPause();
+            for (var participant : active.players()) itemThrows.discard(participant.id());
+        } else if (!paused) pauseGuard.clear();
+        return result;
+    }
+    public boolean matchFaulted() {
+        var active = session();
+        return active != null && (active.matchId().value().equals(faultedMatchId)
+            || active.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED);
+    }
+    public net.methanium.veiled.game.admin.AdminResult setPlayerRole(UUID player, String roleId,
+            net.methanium.veiled.game.admin.TeamPolicy policy, net.methanium.veiled.game.admin.AdminActor actor, String reason) {
+        usingServerThread();
+        var active = session();
+        if (active == null) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "ACTIVE_MATCH_REQUIRED");
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "MATCH_UNHEALTHY");
+        return active.adminRoles().set(player, roleId, policy, actor, reason);
+    }
+    public boolean matchTerminating() { return session() != null && shutdown.terminationRequested(session()); }
+
+    public net.methanium.veiled.game.admin.AdminResult chooseAdminDecision(net.methanium.veiled.game.admin.AdminActor actor,
+            UUID owner, UUID token, java.util.function.Supplier<AbilityTarget> parser) {
+        usingServerThread();
+        var active = requireSession();
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "match_faulted");
+        return active.adminDecisions().choose(actor, owner, token, parser);
+    }
+    public net.methanium.veiled.game.admin.AdminResult recoverAdminDecision(net.methanium.veiled.game.admin.AdminActor actor,
+            UUID owner, UUID token) {
+        usingServerThread();
+        var active = requireSession();
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "match_faulted");
+        return active.adminDecisions().recover(actor, owner, token);
     }
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() {
         return session() == null ? List.of() : session().auditEntries();
     }
     public WaitingConfig waitingConfig() { return configuration.waitingConfig(); }
+    public boolean nextRoleAssignmentsLocked() { return startup.pendingMatchStart != null; }
+
+    public net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot nextRoleAssignmentsSnapshot() {
+        return nextMatchRoles.snapshot();
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult setNextRoleAssignment(UUID player, String roleId) {
+        usingServerThread();
+        var code = net.methanium.veiled.game.admin.AdminResult.Code.INVALID;
+        if (nextRoleAssignmentsLocked()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "ALLOCATION_LOCKED");
+        if (waitingRoster.find(player).isEmpty() && server.getPlayerList().getPlayer(player) == null
+                && (session() == null || session().findPlayer(player) == null))
+            return net.methanium.veiled.game.admin.AdminResult.rejected(code, "UNKNOWN_PLAYER");
+        if (!content.roles().containsKey(roleId)) return net.methanium.veiled.game.admin.AdminResult.rejected(code, "UNKNOWN_ROLE");
+        if (!waitingConfig().roster().configuration().possibleRoleIds().contains(roleId))
+            return net.methanium.veiled.game.admin.AdminResult.rejected(code, "RESERVED_ROLE_DISABLED");
+        var identity = net.methanium.veiled.game.role.RoleSamplingIdentity.of(roleId);
+        if (nextMatchRoles.snapshot().entries().entrySet().stream().anyMatch(entry -> !entry.getKey().equals(player)
+                && net.methanium.veiled.game.role.RoleSamplingIdentity.of(entry.getValue().roleId()).equals(identity)))
+            return net.methanium.veiled.game.admin.AdminResult.rejected(code, "DUPLICATE_ROLE_IDENTITY");
+        if (!nextMatchRoles.set(player, roleId)) return net.methanium.veiled.game.admin.AdminResult.unchanged("RESERVATION_UNCHANGED");
+        configuration.invalidateSetupProjection();
+        return net.methanium.veiled.game.admin.AdminResult.applied("RESERVATION_SET");
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult clearNextRoleAssignment(UUID player) {
+        usingServerThread();
+        if (nextRoleAssignmentsLocked()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "ALLOCATION_LOCKED");
+        if (!nextMatchRoles.clear(player)) return net.methanium.veiled.game.admin.AdminResult.unchanged("RESERVATION_ABSENT");
+        configuration.invalidateSetupProjection();
+        return net.methanium.veiled.game.admin.AdminResult.applied("RESERVATION_CLEARED");
+    }
+
+    public List<net.methanium.veiled.map.validation.ValidationIssue> validateNextRoleAssignments() {
+        var pins = nextMatchRoles.snapshot();
+        var participants = List.copyOf(connections.waitingRosterSnapshot().participants());
+        var roster = waitingConfig().roster().configuration();
+        var inputs = new PinValidationInputs(roster, participants, pins.revision());
+        if (inputs.equals(pinValidationInputs)) return pinValidationIssues;
+        var issues = new java.util.ArrayList<net.methanium.veiled.map.validation.ValidationIssue>();
+        var identities = new java.util.HashSet<String>();
+        pins.roleIds().forEach((player, role) -> {
+            String reason = !participants.contains(player) ? "excluded" : !content.roles().containsKey(role)
+                ? "unknown_role" : !roster.possibleRoleIds().contains(role) ? "disabled_role"
+                : !identities.add(net.methanium.veiled.game.role.RoleSamplingIdentity.of(role)) ? "duplicate" : null;
+            if (reason != null) issues.add(new net.methanium.veiled.map.validation.ValidationIssue(
+                net.methanium.veiled.map.validation.IssueSeverity.ERROR, "game.admin_role_assignments." + reason,
+                "adminRoleAssignments", List.of(knownPlayerName(player), role)));
+        });
+        if (issues.isEmpty() && !pins.entries().isEmpty()) {
+            try {
+                var definitions = pins.roleIds().values().stream().sorted().map(content::role).toList();
+                if (rosterPlanner.findWithForcedRoles(roster, participants.size(), definitions).isEmpty())
+                    issues.add(MatchStartupCoordinator.error("game.admin_role_assignments.infeasible", "adminRoleAssignments"));
+            } catch (IllegalArgumentException invalid) {
+                issues.add(MatchStartupCoordinator.error("game.admin_role_assignments.infeasible", "adminRoleAssignments"));
+            }
+        }
+        pinValidationInputs = inputs;
+        pinValidationIssues = List.copyOf(issues);
+        return pinValidationIssues;
+    }
+
+    private void usingServerThread() {
+        if (!server.isSameThread()) throw new IllegalStateException("Administrative mutations require server thread");
+    }
     private final UpcomingMatchCartography lobbyCartography = new UpcomingMatchCartography(this);
 
     boolean isWaitingOperational() {
@@ -956,7 +1109,7 @@ public final class GameManager {
             && !shutdown.hasPendingCleanup();
         if (canStart) {
             var map = waitingConfig().mapId() == null ? null : matchMap(waitingConfig().mapId());
-            var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map);
+            var inputs = new StartCheckInputs(waitingConfig(), connections.waitingRosterSnapshot(), map, nextMatchRoles.revision());
             // Configuration and roster edits invalidate immediately. Refresh external artifacts once a second.
             if (!inputs.equals(startCheckInputs) || server.getTickCount() - startCheckTick >= 20) {
                 boolean templateAvailable = map != null
@@ -1127,9 +1280,9 @@ public final class GameManager {
 
     public boolean canForceNightProgress() {
         GameSession active = session();
-        if (active == null) return false;
+        if (!healthyMatch(active) || active.paused()) return false;
         return switch (active.phase()) {
-            case NIGHT_SELECTION -> true;
+            case NIGHT_SELECTION -> active.resolution().stable() && !active.actions().inputsFrozen();
             case NIGHT_RESOLUTION -> active.prompts().hasPending();
             default -> false;
         };
@@ -1215,11 +1368,17 @@ public final class GameManager {
     public void skipPrompt(UUID matchId, UUID player, UUID prompt) { requireSession(matchId).skipPrompt(player, prompt); }
 
     public void skipPhase() {
-        requireSession().skipPhase();
+        var active = requireSession();
+        if (!healthyMatch(active)) throw new GameRuleException("MATCH_FAULTED");
+        if (active.paused()) throw new GameRuleException("MATCH_PAUSED");
+        if (!active.resolution().stable()) throw new GameRuleException("RESOLUTION_UNSETTLED");
+        active.skipPhase();
     }
 
     public void forceNightProgress() {
         GameSession active = requireSession();
+        if (!healthyMatch(active)) throw new GameRuleException("MATCH_FAULTED");
+        if (active.paused()) throw new GameRuleException("MATCH_PAUSED");
         switch (active.phase()) {
             case NIGHT_SELECTION -> {
                 active.forceCloseNightSelection();
@@ -1237,14 +1396,29 @@ public final class GameManager {
         active.views().publishAll();
     }
 
-    public void forceNightPlayer(UUID playerId) {
+    public net.methanium.veiled.game.admin.AdminResult forceNightPlayer(UUID playerId,
+            net.methanium.veiled.game.admin.AdminActor actor) {
+        usingServerThread();
         GameSession active = requireSession();
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "match_faulted");
         if (active.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION)
             throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
-        int forced = active.actions().forceResolveNightDecisions(playerId);
-        forced += active.collectiveNightActions().forceResolveUnresolved(playerId);
-        active.audit("admin_force_night_player", playerId + ":decisions=" + forced);
-        active.views().publishAll();
+        if (!active.resolution().stable()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "resolution_unsettled");
+        var pending = active.adminDecisions().pending(playerId).stream()
+            .filter(value -> value.descriptor().reference() instanceof net.methanium.veiled.game.admin.AdminDecisionRef.Night).toList();
+        int[] changed = { 0 };
+        active.views().mutate(() -> {
+            for (var decision : pending)
+                if (active.adminDecisions().emergencySkip(actor, playerId, decision.token()).changed()) changed[0]++;
+        });
+        return changed[0] == 0 ? net.methanium.veiled.game.admin.AdminResult.unchanged("no_missing_decisions")
+            : net.methanium.veiled.game.admin.AdminResult.applied("night_skipped");
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult forceNightPlayer(UUID playerId) {
+        return forceNightPlayer(playerId, new net.methanium.veiled.game.admin.AdminActor(null, "server"));
     }
 
     GameSession requireSession() {
@@ -1257,6 +1431,7 @@ public final class GameManager {
     GameSession requireSession(UUID matchId) {
         GameSession active = requireSession();
         if (!active.matchId().value().equals(matchId)) throw new GameRuleException("STALE_MATCH");
+        if (!healthyMatch(active)) throw new GameRuleException("MATCH_FAULTED");
         return active;
     }
 
@@ -1274,6 +1449,34 @@ public final class GameManager {
             if (session().host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
                 host.resynchronizeCartography(playerId);
         }
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult addDiscussionTime(long seconds,
+            net.methanium.veiled.game.admin.AdminActor actor) {
+        usingServerThread();
+        var active = requireSession();
+        if (!healthyMatch(active)) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.FAILED, "match_faulted");
+        final long ticks;
+        try { ticks = Math.multiplyExact(seconds, net.methanium.veiled.config.VeiledTicks.SECOND); }
+        catch (ArithmeticException invalid) { return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.INVALID, "invalid_duration"); }
+        return active.extendDiscussion(ticks, actor);
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult returnPlayer(UUID id) {
+        usingServerThread();
+        var active = session();
+        var player = server.getPlayerList().getPlayer(id);
+        if (active == null || active.finished() || matchTerminating() || player == null
+                || active.findPlayer(id) == null || !active.player(id).connected()
+                || active.positionController().assignment(id) == null || player.level() != startup.activeMatch.runtimeMap().level())
+            return net.methanium.veiled.game.admin.AdminResult.rejected(
+                net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "position_unavailable");
+        active.positionController().forceIntoPosition(List.of(id));
+        reanchorPausedParticipant(id);
+        active.views().publish(id);
+        return net.methanium.veiled.game.admin.AdminResult.applied("player_returned");
     }
 
     public void publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle lifecycle, UUID matchId) {

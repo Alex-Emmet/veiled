@@ -92,17 +92,16 @@ class LunaticObservationTest {
         long revision = session.nightResponses().confirmation(observer.id()).revision();
         select(session, 0, "imp_kill", 4);
         assertEquals(revision, session.nightResponses().confirmation(observer.id()).revision());
-        assertTrue(session.nightResponses().ready(observer.id()));
+        assertTrue(session.actions().nightReady(observer.id()));
         select(session, 0, "imp_kill", 6);
-        assertTrue(session.nightResponses().ready(observer.id()));
+        assertTrue(session.actions().nightReady(observer.id()));
         assertThrows(GameRuleException.class, () -> session.nightResponses().confirm(observer.id(), session.round(), revision));
         assertEquals(target(session, 5), session.actions().selectedTarget(observer.id(), ability(observer, "imp_kill").instanceId()));
         session.actions().forceResolveNightDecisions();
-        session.nightResponses().forceConfirmAll("test");
         long finalRevision = session.nightResponses().confirmation(observer.id()).revision();
         session.actions().lockAllAndSnapshot();
         assertEquals(finalRevision, session.nightResponses().confirmation(observer.id()).revision());
-        assertTrue(session.nightResponses().ready(observer.id()));
+        assertTrue(session.actions().nightReady(observer.id()));
     }
 
     @Test void withheldDeadRecipientChoicesAreNotProjectedUntilExplicitRevivalCatchup() {
@@ -185,7 +184,6 @@ class LunaticObservationTest {
         assertTrue(view(session, 1).observedLunaticDecisions().getFirst().killBadgeTargets().isEmpty());
         assertEquals(-2, session.apparentRoles().state(lunatic.id()).poChargeRound);
         session.actions().forceResolveNightDecisions();
-        session.nightResponses().forceConfirmAll("test");
         session.actions().lockAllAndSnapshot();
         assertEquals(session.round(), session.apparentRoles().state(lunatic.id()).poChargeRound);
         session.beginLaterNightForTesting(1);

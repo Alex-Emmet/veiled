@@ -9,11 +9,15 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, boolean available, int coins, int day,
+public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, boolean available, boolean mutationsAllowed, int coins, int day,
         List<Offer> offers, List<Order> pendingOrders) implements CustomPacketPayload {
     public ShopViewPayload {
         offers = List.copyOf(offers); pendingOrders = List.copyOf(pendingOrders);
         if (!available && (coins != 0 || !offers.isEmpty() || !pendingOrders.isEmpty())) throw new IllegalArgumentException("Unavailable shop contains private data");
+    }
+    public ShopViewPayload(UUID matchId, UUID openRequestId, long revision, boolean available, int coins, int day,
+            List<Offer> offers, List<Order> pendingOrders) {
+        this(matchId, openRequestId, revision, available, available, coins, day, offers, pendingOrders);
     }
     public ShopViewPayload(UUID matchId, UUID openRequestId, long revision, int coins, int day, List<Offer> offers, List<Order> pendingOrders) {
         this(matchId, openRequestId, revision, true, coins, day, offers, pendingOrders);
@@ -26,7 +30,7 @@ public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, b
     public static final StreamCodec<RegistryFriendlyByteBuf, ShopViewPayload> CODEC = StreamCodec.of(
         (buf, value) -> {
             buf.writeUUID(value.matchId()); buf.writeUUID(value.openRequestId()); buf.writeVarLong(value.revision());
-            buf.writeBoolean(value.available());
+            buf.writeBoolean(value.available()); buf.writeBoolean(value.mutationsAllowed());
             buf.writeVarInt(value.coins()); buf.writeVarInt(value.day());
             buf.writeVarInt(value.offers().size());
             value.offers().forEach(offer -> {
@@ -42,7 +46,7 @@ public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, b
             });
         }, buf -> {
             UUID matchId = buf.readUUID(); UUID openId = buf.readUUID(); long revision = buf.readVarLong();
-            boolean available = buf.readBoolean();
+            boolean available = buf.readBoolean(); boolean mutationsAllowed = buf.readBoolean();
             int coins = buf.readVarInt(); int day = buf.readVarInt();
             int offerCount = boundedCount(buf.readVarInt(), 128, "offer");
             List<Offer> offers = new ArrayList<>(offerCount);
@@ -58,7 +62,7 @@ public record ShopViewPayload(UUID matchId, UUID openRequestId, long revision, b
                 catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("Invalid shop order status", invalid); }
                 orders.add(new Order(id, productId, definitionId, charged, deliveryDay, status, buf.readBoolean()));
             }
-            return new ShopViewPayload(matchId, openId, revision, available, coins, day, List.copyOf(offers), List.copyOf(orders));
+            return new ShopViewPayload(matchId, openId, revision, available, mutationsAllowed, coins, day, List.copyOf(offers), List.copyOf(orders));
         });
     private static int boundedCount(int count, int maximum, String name) {
         if (count < 0 || count > maximum) throw new IllegalArgumentException("Invalid " + name + " count");

@@ -131,8 +131,17 @@ public final class HostControlsScreen extends Screen {
         graphics.disableScissor();
     }
     @Override public boolean mouseScrolled(double x,double y,double h,double v) {
-        if(menuHeight>height) { menuScroll=Math.clamp(menuScroll-(int)Math.signum(v)*24,0,menuHeight-height); return true; }
-        if(y>=bodyTop&&y<bodyBottom) { scrollBody(-(int)Math.signum(v)*24); return true; }
+        double localY = y + menuScroll;
+        if (localY >= bodyTop && localY < bodyBottom) {
+            int before = scroll;
+            scrollBody(-(int) Math.signum(v) * 24);
+            if (scroll != before) return true;
+        }
+        if (menuHeight > height) {
+            int before = menuScroll;
+            menuScroll = Math.clamp(menuScroll - (int) Math.signum(v) * 24, 0, menuHeight - height);
+            if (menuScroll != before) return true;
+        }
         return super.mouseScrolled(x,y,h,v);
     }
     @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event,boolean doubleClick) {

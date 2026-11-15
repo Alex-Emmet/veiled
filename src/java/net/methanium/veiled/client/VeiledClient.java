@@ -106,6 +106,7 @@ public final class VeiledClient
             net.methanium.veiled.client.panorama.ClientPanoramas.disconnect();
             net.methanium.veiled.client.panorama.RoomBorderMarkers.clear();
             net.methanium.veiled.client.hosting.ClientHostedMapProgress.clear();
+            net.methanium.veiled.client.hosting.ClientHostedMapSelection.clear();
             ClientSpatialState.disconnected();
             net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
             ClientPhotographCapture.clearPending();

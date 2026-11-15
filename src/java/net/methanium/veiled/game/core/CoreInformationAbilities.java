@@ -85,7 +85,7 @@ final class CoreInformationAbilities {
                 .filter(player -> player.effectiveTeam() == Team.GOOD)
                 .toList();
             if (!good.isEmpty()) effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
-                CoreMemoryKeys.FORTUNE_RED_HERRING, context.session().random().choose(good).id()));
+                CoreMemoryKeys.FORTUNE_RED_HERRING, context.random().choose(good).id()));
             return true;
         });
         AbilityBuilders.startInfo("grandmother_setup", DysfunctionPolicy.UNRELIABLE_INFORMATION, (context, intent, effects) -> {
@@ -94,7 +94,7 @@ final class CoreInformationAbilities {
                 .filter(player -> context.registration().resolve(player.id()).team() == Team.GOOD)
                 .toList();
             if (!good.isEmpty()) {
-                var linked = context.session().random().choose(good);
+                var linked = context.random().choose(good);
                 effects.roleMemory(new RoleMemoryEffect.Set<>(intent.actorId(),
                     CoreMemoryKeys.GRANDMOTHER_LINKED_PLAYER, linked.id()));
                 observe(effects, intent.actorId(), null, ObservationType.CUSTOM,
@@ -266,11 +266,11 @@ final class CoreInformationAbilities {
         if (holders.isEmpty()) {
             return new CandidateReading(InformationValue.candidateNoMatch());
         }
-        var holder = context.session().random().choose(holders);
+        var holder = context.random().choose(holders);
         var decoys = context.session().players().stream()
             .filter(player -> !player.id().equals(observer) && !player.id().equals(holder.id())).toList();
         if (decoys.isEmpty()) throw new IllegalStateException("Candidate information needs a decoy");
-        UUID decoy = context.session().random().choose(decoys).id();
+        UUID decoy = context.random().choose(decoys).id();
         List<UUID> pair = java.util.stream.Stream.of(holder.id(), decoy)
             .sorted(java.util.Comparator.comparingInt(id -> context.session().player(id).seatIndex()))
             .toList();

@@ -5,13 +5,12 @@ import net.methanium.veiled.Veiled;
 import net.methanium.veiled.server.item.VeiledInventoryMenu;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.Registry;
-import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.core.UUIDUtil;
 
 public final class VeiledMenuTypes {
-    public static final ExtendedMenuType<VeiledInventoryMenu, Boolean> INVENTORY =
+    public static final ExtendedMenuType<VeiledInventoryMenu, java.util.UUID> INVENTORY =
         Registry.register(BuiltInRegistries.MENU, Veiled.id("inventory"),
-            new ExtendedMenuType<>((containerId, inventory, ignored) ->
-                new VeiledInventoryMenu(containerId, inventory), ByteBufCodecs.BOOL));
+            new ExtendedMenuType<>(VeiledInventoryMenu::new, UUIDUtil.STREAM_CODEC));
 
     private VeiledMenuTypes() {}
 

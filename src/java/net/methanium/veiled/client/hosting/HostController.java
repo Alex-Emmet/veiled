@@ -68,6 +68,20 @@ public final class HostController implements AutoCloseable {
     public String error() { return error; }
     public HostedServerContext context() { return context; }
     public IntegratedServer server() { return server; }
+    public HostedMapAdvertisement committedAdvertisement() {
+        var client = Minecraft.getInstance();
+        var room = net.methanium.veiled.client.ClientRoomState.view();
+        if (room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
+                || state != State.RUNNING || !ownsCurrentClientSession() || server == null || context == null
+                || client.player == null || client.getSingleplayerServer() != server
+                || HostedServerContexts.get(server) != context || !client.player.getUUID().equals(context.owner())) return null;
+        var manager = net.methanium.veiled.server.ServerRuntime.find(server);
+        var advertisement = context.advertisement().get();
+        return manager != null && room.roomEpoch().equals(manager.roomEpoch()) && advertisement != null
+                && room.roomEpoch().equals(advertisement.roomEpoch())
+                && room.selectionRevision() == advertisement.selectionRevision() ? advertisement : null;
+    }
+
     public boolean lanReady() { return lan!=null && server!=null && server.isPublished(); }
     public boolean relayReady() { return relay!=null && relay.available(); }
     public boolean ownsCurrentClientSession() { return net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this); }

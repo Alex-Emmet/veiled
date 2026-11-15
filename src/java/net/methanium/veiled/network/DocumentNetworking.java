@@ -54,7 +54,7 @@ public final class DocumentNetworking {
                 }
                 var result = session.itemOperations().tearOutPage(player.getUUID(), payload.requestId(),
                     payload.notebookId(), payload.page(), payload.destinationSlot(), payload.revision(),
-                    context.server().getTickCount());
+                    session.currentTick());
                 if (result.status() != net.methanium.veiled.game.item.ItemOperationResult.Status.SUCCEEDED) {
                     throw new IllegalStateException("Notebook tear-out rejected: " + result.error());
                 }
@@ -76,7 +76,7 @@ public final class DocumentNetworking {
     private static GameSession requirePhysicalSession(net.minecraft.server.level.ServerPlayer player, UUID matchId) {
         var manager = ServerRuntime.get(player.level().getServer());
         GameSession session = requireSession(player.level().getServer(), matchId, player.getUUID());
-        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) {
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(manager, session, player)) {
             throw new IllegalStateException("Item interaction unavailable");
         }
         return session;

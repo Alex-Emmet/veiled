@@ -71,6 +71,28 @@ public final class MatchLifecycleController {
         return phase() != MatchPhase.NIGHT_SELECTION ? 0L : Math.max(0L, nightMinimumEndTick - currentTick);
     }
 
+    public net.methanium.veiled.game.admin.AdminResult extendDiscussion(long ticks,
+            net.methanium.veiled.game.admin.AdminActor actor) {
+        if (!session.resolution().stable()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "resolution_unsettled");
+        if (ticks <= 0) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.INVALID, "invalid_duration");
+        long before = phaseTicksRemaining();
+        try {
+            if (phase() == MatchPhase.FREE_DAY) phases.extendDeadline(ticks);
+            else if (phase() == MatchPhase.MEETING && session.meeting().state()
+                    == net.methanium.veiled.game.meeting.MeetingState.DISCUSSION) session.meeting().extendDiscussion(ticks);
+            else return net.methanium.veiled.game.admin.AdminResult.rejected(
+                net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "unsupported_timer");
+        } catch (ArithmeticException | IllegalArgumentException invalid) {
+            return net.methanium.veiled.game.admin.AdminResult.rejected(
+                net.methanium.veiled.game.admin.AdminResult.Code.INVALID, "invalid_duration");
+        }
+        session.audit("admin_time_add", actor + ":" + before + ":" + phaseTicksRemaining());
+        session.views().publishAll();
+        return net.methanium.veiled.game.admin.AdminResult.applied("discussion_extended");
+    }
+
     public void initializeTick(long tick) { currentTick = tick; }
     public void advanceRound() { round++; }
     public void queueMorningObservation(Observation observation) { session.schedule().observe(observation); }
@@ -175,7 +197,6 @@ public final class MatchLifecycleController {
 
     private void tickNightSelection(long tick) {
         session.actions().tickAutoPass();
-        session.nightResponses().tick();
         if (tick < nightMinimumEndTick) return;
         if (!session.actions().allNightPlayersReady()) return;
         closeNight();
@@ -195,7 +216,6 @@ public final class MatchLifecycleController {
         if (phase() != MatchPhase.NIGHT_SELECTION) throw new IllegalStateException("Not during night selection");
         int forcedDecisions = session.actions().forceResolveNightDecisions();
         forcedDecisions += session.collectiveNightActions().forceResolveUnresolved();
-        session.nightResponses().forceConfirmAll("admin_force_night_selection");
         closeNight();
         session.audit("admin_force_night_selection", "decisions=" + forcedDecisions);
     }
@@ -495,6 +515,7 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd() {
+        session.leavePauseForGameEnd();
         if (phase() == MatchPhase.GAME_END) return;
         if (session.resolution().failure() != null)
             session.audit("terminal_resolution_discarded", session.resolution().failure());

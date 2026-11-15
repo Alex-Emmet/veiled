@@ -18,31 +18,56 @@ public final class RoleService {
     public net.methanium.veiled.game.event.GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole,
             RoleDefinition selfAppearance) {
         var player = session.player(playerId);
+        var acquisitions = session.roleAcquisitions();
+        if (selfAppearance == null && acquisitions.supportsNaturalAcquisition(newRole.id())) {
+            var plan = acquisitions.prepare(playerId, newRole, player.teamOverride() == null
+                ? net.methanium.veiled.game.admin.TeamPolicy.ROLE_DEFAULT : net.methanium.veiled.game.admin.TeamPolicy.KEEP_EFFECTIVE, false);
+            var committed = acquisitions.commit(plan);
+            acquisitions.deliverInformation(plan);
+            announce(playerId);
+            return committed.event();
+        }
         var lunaticObserver = newRole.id().equals("lunatic") ? session.playersBySeat().stream()
             .filter(candidate -> !candidate.id().equals(playerId) && candidate.role() != null
                 && candidate.role().definition().archetype() == RoleArchetype.INSTIGATOR)
             .findFirst().orElseThrow(() -> new IllegalArgumentException("Lunatic transformation requires an assigned Instigator observer")) : null;
-        session.lunaticObservations().roleLeaving(playerId, false);
-        for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
         String previous = player.role().definition().id();
-        player.role().setCurrentDefinition(newRole);
-        player.role().setFunctionalDefinition(null);
-        player.role().setApparentDefinition(newRole);
-        player.role().memory().clear();
-        player.nextRoleGeneration();
-        player.abilities().clear();
-        // Committed effects belong to match state and survive role changes.
-        for (String abilityId : newRole.abilityIds()) player.abilities().add(
-            session.newAbilityInstance(player, session.content().ability(abilityId)));
+        var abilities = new java.util.ArrayList<AbilityInstance>();
+        for (String id : newRole.abilityIds()) abilities.add(session.prepareAbilityInstance(playerId,
+            Math.incrementExact(player.roleGeneration()), abilities.size(), session.content().ability(id)));
+        installPrepared(new PreparedRoleChange(playerId, player.roleGeneration(),
+            new RoleInstance(player.role().startingDefinition(), newRole, newRole), abilities), player.teamOverride());
         if (selfAppearance != null && newRole.id().equals("lunatic")) session.selectedRoles().presentLunatic(player, selfAppearance.id());
         else newRole.setupHook().onTransformInto(session, player, player.role());
         if (lunaticObserver != null) session.lunaticObservations().bindDirect(session.lunaticObservations().start(player), lunaticObserver.id());
+        finishPrepared(playerId, previous);
+        announce(playerId);
+        return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
+    }
+
+    private void announce(UUID playerId) {
+        session.presentation().splash(playerId, "feedback.veiled.role_changed", "",
+            session.player(playerId).role().apparentDefinition().nameTranslationKey(),
+            net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
+    }
+
+    public void installPrepared(PreparedRoleChange plan, Team teamOverride) {
+        var player = session.player(plan.player());
+        if (player.roleGeneration() != plan.expectedGeneration()) throw new IllegalStateException("Role generation changed");
+        session.lunaticObservations().roleLeaving(player.id(), false);
+        for (var ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
+        player.setRole(plan.role());
+        player.nextRoleGeneration();
+        player.setTeamOverride(teamOverride);
+        player.abilities().clear();
+        player.abilities().addAll(plan.abilities());
+    }
+
+    public net.methanium.veiled.game.history.RecordedFact<RoleChangeRecord> finishPrepared(UUID id, String previous) {
         session.selectedRoles().expireGrants();
         net.methanium.veiled.game.core.CoreProposedCommitments.refreshPermissions(session);
         session.selectedRoles().refreshIdentityKnowledge();
-        session.ledger().roleChanged(session.factContext(), new RoleChangeRecord(session.round(), playerId, previous, newRole.id()));
-        session.presentation().splash(playerId, "feedback.veiled.role_changed", "", player.role().apparentDefinition().nameTranslationKey(),
-            net.methanium.veiled.network.notice.UiNoticePriority.LIFE_EVENT, "life");
-        return new net.methanium.veiled.game.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
+        return session.ledger().roleChanged(session.factContext(),
+            new RoleChangeRecord(session.round(), id, previous, session.player(id).role().definition().id()));
     }
 }

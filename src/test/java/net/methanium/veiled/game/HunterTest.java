@@ -169,9 +169,10 @@ class HunterTest {
 
         assertTrue(result.successful());
         assertEquals(1, result.effects().matchMemoryEffects().size());
-        var trophy = result.effects().matchMemoryEffects().getFirst();
+        var trophy = (net.methanium.veiled.game.action.MatchMemoryEffect.Increment)
+            result.effects().matchMemoryEffects().getFirst();
         assertEquals(CoreMemoryKeys.HUNTER_TROPHIES, trophy.key());
-        assertEquals(1, trophy.value());
+        assertEquals(1, trophy.amount());
         assertEquals(1, result.effects().lethalAttempts().size());
         assertEquals(session.players().get(1).id(), result.effects().lethalAttempts().getFirst().target());
         assertEquals("hunter_guess", result.effects().lethalAttempts().getFirst().abilityId());

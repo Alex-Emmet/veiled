@@ -51,7 +51,7 @@ class FailedAbilityEffectSemanticsTest {
                     case "roleMemorySet" -> output.setRoleMemory(new RoleMemorySetEffect(actor.id(), key, 9, RoleMemoryEffectPolicy.ALWAYS));
                     case "roleMemoryRemove" -> output.removeRoleMemory(new RoleMemoryRemoveEffect(actor.id(), key, RoleMemoryEffectPolicy.ALWAYS));
                     case "abilityMemory" -> output.abilityMemory(new AbilityMemoryEffect.Set<>(actor.id(), ability.instanceId(), key, 9));
-                    case "matchMemory" -> output.matchMemory(new MatchMemoryEffect<>(key, 9));
+                    case "matchMemory" -> output.matchMemory(new MatchMemoryEffect.Set<>(key, 9));
                     case "transform" -> output.transform(new RoleTransformEffect(actor.id(), target.id(), "imp"));
                     case "revive" -> output.revive(new ReviveEffect(actor.id(), dead.id()));
                     case "execute" -> output.execution(new ExecutionEffect(actor.id(), target.id(), false));

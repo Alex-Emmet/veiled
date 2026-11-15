@@ -11,12 +11,44 @@ public final class NightPreparation {
         COMMIT_SELECTION_EFFECTS, RESOLVE_NIGHT_CONTROLS, START_RESOLVER, DONE
     }
 
+    record PassedDecision(net.methanium.veiled.game.history.AbilityDecisionRecord decision, int round) {}
+
+    static final class DecisionCommit {
+        private final List<PassedDecision> passed;
+        private int cursor;
+        private List<LockedNightAction> selected = List.of();
+        private int selectionCursor;
+
+        void admit(List<LockedNightAction> selected) { this.selected = List.copyOf(selected); }
+        int selectionCursor() { return selectionCursor; }
+
+        DecisionCommit(List<PassedDecision> passed) { this.passed = List.copyOf(passed); }
+
+        void commit(GameSession session) {
+            while (cursor < passed.size()) {
+                var value = passed.get(cursor++);
+                var decision = value.decision();
+                session.adminDecisionProvenance().execution(decision.actor(), decision.abilityInstanceId(), decision.executionId());
+                session.ledger().abilityDecision(session.factContext(), decision);
+                session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.ActionResolutionRecord(
+                    decision.executionId(), decision.actor(), decision.abilityInstanceId(), decision.abilityId(), value.round(),
+                    net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION,
+                    net.methanium.veiled.game.history.ActionResolutionStatus.PASSED, List.of()));
+            }
+            while (selectionCursor < selected.size()) {
+                session.actions().commit(selected.get(selectionCursor++));
+                session.resolution().pump();
+                if (!session.resolution().stable()) return;
+            }
+        }
+    }
+
     private final GameSession session;
     private final NightResolver resolver;
     private PreparationStep step = PreparationStep.FREEZE_INPUTS;
     private List<NightSelection> frozen = List.of();
     private List<LockedNightAction> admitted = List.of();
-    private int commitmentCursor;
+    private DecisionCommit decisions;
     private int controlCursor;
     private boolean collectiveCommitted;
     private boolean resolverStarted;
@@ -30,7 +62,7 @@ public final class NightPreparation {
     public PreparationStep step() { return step; }
     public List<NightSelection> frozen() { return frozen; }
     public List<LockedNightAction> admitted() { return admitted; }
-    public int commitmentCursor() { return commitmentCursor; }
+    public int commitmentCursor() { return decisions == null ? 0 : decisions.selectionCursor(); }
     public boolean resolverStarted() { return resolverStarted; }
     public String failure() { return failure; }
 
@@ -52,6 +84,7 @@ public final class NightPreparation {
             switch (step) {
                 case FREEZE_INPUTS -> {
                     frozen = session.actions().freeze();
+                    decisions = session.actions().decisionCommit();
                     session.collectiveNightActions().freeze();
                     session.choices().closeBoundary();
                     step = PreparationStep.SETTLE_DUE_CHOICES;
@@ -63,6 +96,7 @@ public final class NightPreparation {
                     step = PreparationStep.CHECK_OUTCOME;
                 }
                 case CHECK_OUTCOME -> {
+                    decisions.commit(session);
                     if (session.checkWinConditions()) {
                         admitted = List.of();
                         step = PreparationStep.DONE;
@@ -83,11 +117,8 @@ public final class NightPreparation {
                         session.resolution().pump();
                         if (!session.resolution().stable()) return;
                     }
-                    while (commitmentCursor < admitted.size()) {
-                        session.actions().commit(admitted.get(commitmentCursor++));
-                        session.resolution().pump();
-                        if (!session.resolution().stable()) return;
-                    }
+                    decisions.commit(session);
+                    if (!session.resolution().stable()) return;
                     step = PreparationStep.RESOLVE_NIGHT_CONTROLS;
                 }
                 case RESOLVE_NIGHT_CONTROLS -> {

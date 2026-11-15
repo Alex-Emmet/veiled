@@ -48,7 +48,7 @@ class ShopPayloadTest {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             buffer.writeUUID(UUID.randomUUID()); buffer.writeUUID(UUID.randomUUID()); buffer.writeVarLong(1);
-            buffer.writeBoolean(true);
+            buffer.writeBoolean(true); buffer.writeBoolean(true);
             buffer.writeVarInt(0); buffer.writeVarInt(1); buffer.writeVarInt(0); buffer.writeVarInt(1);
             buffer.writeUUID(UUID.randomUUID()); buffer.writeUtf("camera", 128); buffer.writeUtf("veiled:camera", 128);
             buffer.writeVarInt(350); buffer.writeVarInt(2); buffer.writeUtf("UNKNOWN", 64); buffer.writeBoolean(true);

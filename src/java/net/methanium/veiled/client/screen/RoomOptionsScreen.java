@@ -28,20 +28,20 @@ public final class RoomOptionsScreen extends VeiledSubScreen {
             RoomNavigation.child(new net.minecraft.client.gui.screens.ChatScreen("", false))))
             .bounds(x, y, w, 20).build()); y += 24;
         var room = ClientRoomState.view();
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.diagnostics"),ignored ->
-            RoomNavigation.openChild(new RoomDiagnosticsScreen(this))).bounds(x,y,w,20).build());y+=24;
         if (room != null && room.capabilities().manageSharing() && PrivateHosting.host() != null) {
             addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"), ignored ->
                 PrivateHosting.openControls(this))
                 .bounds(x, y, w, 20).build()); y += 24;
         }
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.room.exit"), ignored ->
+        boolean owner = room != null && room.capabilities().manageSharing() && PrivateHosting.host() != null;
+        var exitLabel = Component.translatable(owner ? "screen.veiled.room.stop_hosting" : "screen.veiled.room.exit");
+        addRenderableWidget(Button.builder(exitLabel, ignored ->
             minecraft.gui.setScreen(RoomNavigation.child(new net.minecraft.client.gui.screens.ConfirmScreen(confirmed -> {
                     if (!confirmed) { minecraft.gui.setScreen(this); return; }
                     RoomNavigation.beginDisconnect();
                     if (room != null && room.capabilities().manageSharing() && PrivateHosting.host() != null) PrivateHosting.host().close();
                     else minecraft.disconnectFromWorld(Component.translatable("screen.veiled.room.exit"));
-                }, Component.translatable("screen.veiled.room.exit"), Component.translatable(
+                }, exitLabel, Component.translatable(
                     room != null && room.capabilities().manageSharing() ? "screen.veiled.room.stop_confirm" : "screen.veiled.room.exit_confirm")))))
             .bounds(x, y, w, 20).build()); y += 24;
         addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> goBack()).bounds(x, y, w, 20).build());

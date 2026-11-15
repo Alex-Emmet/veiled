@@ -34,6 +34,50 @@ public final class PromptService {
     }
     public Collection<PendingAbilityPrompt> pending() { return List.copyOf(prompts.values()); }
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
+    public java.util.Optional<PromptAnswer> answerForAdministration(UUID id) {
+        return java.util.Optional.ofNullable(answers.get(id));
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult answerIfMissing(UUID owner, UUID id,
+            AbilityTarget target, Runnable beforeCommit) {
+        var prompt = prompts.get(id);
+        if (prompt == null) return net.methanium.veiled.game.admin.AdminResult.unchanged("prompt_completed");
+        if (!prompt.player().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (answers.containsKey(id)) return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        requireHealthyResolution();
+        if (!current(prompt)) throw new GameRuleException("STALE_ADMIN_DECISION");
+        var actor = session.player(owner);
+        var ability = session.findAbility(actor, prompt.abilityInstance());
+        boolean valid = prompt.route() == PromptRoute.HYDRA_HOLDER_HANDOFF
+            ? net.methanium.veiled.game.ability.TargetSpecValidator.valid(session, actor, prompt.targetSpec(), target)
+            : AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target);
+        if (!valid) throw new GameRuleException("INVALID_TARGET");
+        beforeCommit.run();
+        answers.put(id, new PromptAnswer.Target(target));
+        return net.methanium.veiled.game.admin.AdminResult.applied("prompt_answered");
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult recoverIfMissing(UUID owner, UUID id, Runnable beforeCommit) {
+        var prompt = prompts.get(id);
+        if (prompt == null) return net.methanium.veiled.game.admin.AdminResult.unchanged("prompt_completed");
+        if (!prompt.player().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (answers.containsKey(id)) return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        requireHealthyResolution();
+        if (!current(prompt)) throw new GameRuleException("STALE_ADMIN_DECISION");
+        var actor = session.player(owner);
+        var ability = session.findAbility(actor, prompt.abilityInstance());
+        beforeCommit.run();
+        var answer = timeoutPolicy(prompt, ability).resolve(new PromptTimeoutContext(session, prompt, actor, ability, true));
+        if (answer.isEmpty()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "recovery_not_configured");
+        answers.put(id, answer.get());
+        return net.methanium.veiled.game.admin.AdminResult.applied("prompt_recovered");
+    }
+
+    public void settleAcceptedAnswers() {
+        requireHealthyResolution();
+        if (!prompts.isEmpty()) completeIfReady();
+    }
     public void openBatch(Collection<PendingAbilityPrompt> batch) {
         if (discarded) return;
         for (PendingAbilityPrompt prompt : batch) validatePromptRecovery(prompt);
@@ -66,6 +110,7 @@ public final class PromptService {
                 : AbilityTargetValidator.valid(session, actor, ability, prompt.targetSpec(), target))) {
             throw new GameRuleException("INVALID_TARGET");
         }
+        session.adminDecisionProvenance().playerEdited(player, promptId);
         answers.put(promptId, new PromptAnswer.Target(target));
         completeIfReady();
     }
@@ -80,6 +125,7 @@ public final class PromptService {
         if (choiceRequirement(prompt, ability) == ChoiceRequirement.REQUIRED) {
             throw new GameRuleException("PROMPT_REQUIRES_CHOICE");
         }
+        session.adminDecisionProvenance().playerEdited(player, promptId);
         answers.put(prompt.promptId(), new PromptAnswer.Skipped());
         completeIfReady();
     }
@@ -125,8 +171,10 @@ public final class PromptService {
                         session.round(), session.currentTick(), prompt.player(),
                         ability.definition().id(), target.value()));
                 }
+                var execution = net.methanium.veiled.game.history.ActionExecutionId.create();
+                session.adminDecisionProvenance().execution(prompt.player(), prompt.promptId(), execution);
                 results.add(session.executeTriggered(
-                    new AbilityIntent(prompt.player(), prompt.abilityInstance(), target.value()), prompt.trigger()));
+                    new AbilityIntent(prompt.player(), prompt.abilityInstance(), target.value()), prompt.trigger(), execution));
             }
         }
         prompts.clear();

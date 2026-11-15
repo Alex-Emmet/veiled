@@ -39,6 +39,17 @@ public final class RecapFactIndex {
     private final List<RecordedFact<net.methanium.veiled.game.history.WinSuppressionRecord>> suppressions = new java.util.ArrayList<>();
     private long outcomeId;
     private Map<String, String> abilityNames = Map.of();
+    private final Map<Long, net.methanium.veiled.game.admin.AdminRoleChangeRecord> adminRoleChanges = new HashMap<>();
+    private final Map<ActionExecutionId, Long> adminExecutions = new HashMap<>();
+    public Optional<net.methanium.veiled.game.history.AdminDecisionAccepted> adminExecution(ActionExecutionId execution) {
+        Long accepted = adminExecutions.get(execution);
+        var fact = accepted == null ? null : byId.get(accepted);
+        return fact != null && fact.value() instanceof net.methanium.veiled.game.history.AdminDecisionAccepted value
+            ? Optional.of(value) : Optional.empty();
+    }
+    public Optional<net.methanium.veiled.game.admin.AdminRoleChangeRecord> adminRoleChange(long factId) {
+        return Optional.ofNullable(adminRoleChanges.get(factId));
+    }
 
     public RecapFactIndex(List<RecordedFact<?>> facts, net.methanium.veiled.game.ContentCatalog content) {
         this(facts);
@@ -51,6 +62,11 @@ public final class RecapFactIndex {
     public RecapFactIndex(List<RecordedFact<?>> facts) {
         this.facts = List.copyOf(facts);
         for (var fact : this.facts) {
+            if (fact.value() instanceof net.methanium.veiled.game.history.AdminDecisionExecution cause)
+                adminExecutions.put(cause.executionId(), cause.acceptedFactId());
+            if (fact.value() instanceof net.methanium.veiled.game.admin.AdminRoleChangeRecord cause
+                    && adminRoleChanges.putIfAbsent(cause.roleChangeFactId(), cause) != null)
+                throw new IllegalArgumentException("Duplicate administrative role cause");
             if (byId.put(fact.id(), fact) != null) throw new IllegalArgumentException("Duplicate fact ID");
             if (fact.value() instanceof net.methanium.veiled.game.history.VictoryClaimEvidence evidence)
                 claims.computeIfAbsent(new ClaimKey(evidence.ruleId(), evidence.owner(), evidence.ownerGeneration()), ignored -> new java.util.ArrayList<>())

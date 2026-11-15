@@ -50,6 +50,8 @@ final class MatchStartupCoordinator {
         private PreparedMatchRuntime prepared;
         private CompletableFuture<Void> ready;
         private List<UUID> participants = List.of();
+        private net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot rolePins =
+            new net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot(0L, Map.of());
         List<UUID> participants() { return participants; }
 
         PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
@@ -167,13 +169,14 @@ final class MatchStartupCoordinator {
             return net.methanium.veiled.game.core.CoreNextRoleParameters.hitmanEligibleRoles(roster).size()
                 >= hitmanTargetCount;
         }, "hitman:" + hitmanPossible + ":" + publicHitmanContract + ":" + hitmanTargetCount);
+        var rolePins = manager.nextMatchRoles.snapshot();
         RoleRoster preparedRoster = manager.rosterAllocator.allocate(
-            participants, rosterConfiguration, List.of(), samplingRules,
+            participants, rosterConfiguration, rolePins.roleIds(), samplingRules,
             new java.util.Random(net.methanium.veiled.game.RandomDomain.ROSTER.seed(matchSeed)));
         var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planForRoster(rosterConfiguration,
             parameters, manager.content, preparedRoster, matchSeed);
-        List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-            rosterConfiguration, preparedRoster, manager.content);
+        List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validateAssignments(
+            rosterConfiguration, preparedRoster, manager.content, participants, rolePins.roleIds());
         if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
         // Selected-roster findings stay in server diagnostics, never in public setup views.
         for (var warning : manager.roleSynergyValidator.analyzeSelected(preparedRoster, rosterConfiguration, parameters.roleRules())) {
@@ -189,6 +192,7 @@ final class MatchStartupCoordinator {
         MatchId matchId = MatchId.create();
         PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
         pending.participants = participants;
+        pending.rolePins = rolePins;
         pending.trace = new StartupTrace(manager.performance(), matchId.value(), map.revision(), participants.size());
         pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
         cancelPendingMatchStart = false;
@@ -303,8 +307,9 @@ final class MatchStartupCoordinator {
                     manager.roomPresence.activated(id, pending.matchId().value());
             }
             pending.trace.complete();
-            pendingMatchStart = null;
             manager.configuration.markBookReferenceDirty();
+            manager.nextMatchRoles.consume(pending.rolePins);
+            pendingMatchStart = null;
         } catch (RuntimeException failure) {
             pending.trace.complete(false);
             pendingMatchStart = null;
@@ -413,6 +418,8 @@ final class MatchStartupCoordinator {
         }
 
         int playerCount = participants.size();
+        if (!manager.validateNextRoleAssignments().isEmpty())
+            issues.add(error("game.admin_role_assignments.invalid", "adminRoleAssignments"));
         RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
         manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
             issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));

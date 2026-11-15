@@ -76,7 +76,9 @@ public final class StatusService {
     public void expireAfterNightStep(int round, net.methanium.veiled.game.ability.ResolutionStep step) {
         for (GamePlayer player : session.players()) {
             boolean removed = player.statuses().removeIf(status -> status.lifetime() instanceof StatusLifetime.AfterNightStep after
-                && after.round() == round && after.step() == step);
+                && session.schedule().isDue(
+                    net.methanium.veiled.game.schedule.PhaseOccurrence.nightStep(after.round(), after.step()),
+                    net.methanium.veiled.game.schedule.PhaseOccurrence.nightStep(round, step)));
             if (removed) session.audit("status_expired", player.id() + ":" + step + ":" + round);
         }
     }

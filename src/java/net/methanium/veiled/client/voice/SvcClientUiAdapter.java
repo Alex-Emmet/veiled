@@ -53,7 +53,7 @@ public final class SvcClientUiAdapter {
         static void open(Screen parent) {
             if (de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.isOnboarding())
                 de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.startOnboarding(parent);
-            else net.methanium.veiled.client.screen.RoomNavigation.openChild(new de.maxhenkel.voicechat.gui.VoiceChatScreen());
+            else Minecraft.getInstance().gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.roomChild(parent, new de.maxhenkel.voicechat.gui.VoiceChatScreen()));
         }
     }
     public static boolean permitted(Screen screen) { return screen != null && SCREENS.contains(screen.getClass().getName()); }

@@ -50,7 +50,8 @@ public record PlayerGameView(
     List<UUID> privateAdderKillPlayers,
     List<LunaticDecisionView> observedLunaticDecisions,
     List<UUID> knownLunaticPlayers,
-    NightResponseView nightResponse
+    NightResponseView nightResponse,
+    boolean paused
 ) {
     public PlayerGameView {
         publicDeclarations = List.copyOf(publicDeclarations);
@@ -76,7 +77,7 @@ public record PlayerGameView(
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players, publicActions,
             publicRoster, publicParameters, requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote,
             clientTiming, result, privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies,
-            publicDeclarations, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), NightResponseView.NONE);
+            publicDeclarations, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), NightResponseView.NONE, false);
     }
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
             RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,

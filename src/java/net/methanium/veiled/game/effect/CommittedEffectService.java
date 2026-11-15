@@ -33,8 +33,9 @@ public final class CommittedEffectService {
     public List<ScheduledLethalEffect> takeDueLethals(int round,
             net.methanium.veiled.game.ability.ResolutionStep step) {
         List<ScheduledLethalEffect> due = scheduledLethals.stream()
-            .filter(effect -> (effect.resolveRound() == round || session.nightDeferrals().wasDeferred(effect.resolveRound())
-                && effect.resolveRound() + 1 == round) && effect.resolveStep() == step).toList();
+            .filter(effect -> session.schedule().isDue(
+                net.methanium.veiled.game.schedule.PhaseOccurrence.nightStep(effect.resolveRound(), effect.resolveStep()),
+                net.methanium.veiled.game.schedule.PhaseOccurrence.nightStep(round, step))).toList();
         scheduledLethals.removeAll(due);
         return due;
     }

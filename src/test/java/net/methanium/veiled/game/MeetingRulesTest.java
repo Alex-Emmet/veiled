@@ -181,6 +181,7 @@ class MeetingRulesTest {
 
     @Test
     void matchShutdownDuringDefenceClearsTheSpeaker() {
+        host.tick = session.currentTick();
         session.start();
         session.beginMeetingForTesting(100);
         session.beginMeetingDiscussion();

@@ -70,6 +70,12 @@ public final class AbilityExecutor {
         return executeInternal(new AbilityIntent(owner, capability.instanceId(), target), event, false,
             capability, null, null, true);
     }
+    public AbilityResolution executeAcquired(java.util.UUID owner, AbilityInstance capability,
+            net.methanium.veiled.game.ability.AbilityTarget target, GameEvent event,
+            net.methanium.veiled.game.history.ActionExecutionId execution) {
+        return executeWithId(new AbilityIntent(owner, capability.instanceId(), target), event, false,
+            capability, null, null, true, execution, session.phase());
+    }
 
     public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
         if (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT) return false;

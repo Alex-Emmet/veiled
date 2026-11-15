@@ -86,7 +86,7 @@ public final class GroundItemInteractionService {
                 new ItemLocation.Ground(replacementId), heldItem.revision()));
         }
         try {
-            if (!moves.isEmpty()) session.items().apply(moves, player.level().getServer().getTickCount());
+            if (!moves.isEmpty()) session.items().apply(moves, session.currentTick());
         } catch (IllegalArgumentException | IllegalStateException rejected) {
             if (replacement != null) replacement.discard();
             return Outcome.NO_CHANGE;
@@ -154,7 +154,7 @@ public final class GroundItemInteractionService {
         if (item != null) {
             try {
                 session.items().apply(List.of(new ItemMutation.Move(item.id(),
-                    new ItemLocation.Ground(entityId), item.revision())), player.level().getServer().getTickCount());
+                    new ItemLocation.Ground(entityId), item.revision())), session.currentTick());
                 entity.setItem(stacks.create(session.items().require(item.id())));
             } catch (IllegalArgumentException | IllegalStateException rejected) {
                 entity.discard();
@@ -189,7 +189,7 @@ public final class GroundItemInteractionService {
         if (item != null) {
             try {
                 session.items().apply(List.of(new ItemMutation.Move(item.id(), new ItemLocation.Ground(entityId), item.revision())),
-                    player.level().getServer().getTickCount());
+                    session.currentTick());
             } catch (IllegalArgumentException | IllegalStateException rejected) {
                 entity.discard();
                 return Outcome.NO_CHANGE;

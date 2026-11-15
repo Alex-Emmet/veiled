@@ -9,6 +9,9 @@ import net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPaylo
 import net.methanium.veiled.network.view.GameSettingEntryView;
 
 final class GameSettingDraft {
+    record Snapshot(Map<String, String> values, Set<String> dirty, Set<String> clear) {
+        Snapshot { values = Map.copyOf(values); dirty = Set.copyOf(dirty); clear = Set.copyOf(clear); }
+    }
     private final Map<String, String> values = new HashMap<>();
     private final Set<String> dirty = new HashSet<>();
     private final Set<String> clear = new HashSet<>();
@@ -27,6 +30,13 @@ final class GameSettingDraft {
         values.remove(id); dirty.remove(id); clear.add(id); sequences.put(id, ++sequence); changed.run();
     }
     void clear() { values.clear(); dirty.clear(); clear.clear(); sequences.clear(); }
+    Snapshot snapshot() { return new Snapshot(values, dirty, clear); }
+    void restore(Snapshot snapshot) {
+        clear();
+        values.putAll(snapshot.values()); dirty.addAll(snapshot.dirty()); clear.addAll(snapshot.clear());
+        dirty.forEach(id -> sequences.put(id, ++sequence));
+        clear.forEach(id -> sequences.put(id, ++sequence));
+    }
     String value(GameSettingEntryView entry) {
         if (clear.contains(entry.id())) return entry.mapDefaultInputValue();
         return values.getOrDefault(entry.id(), entry.inputValue());

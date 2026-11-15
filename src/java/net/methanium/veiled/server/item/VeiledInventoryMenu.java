@@ -35,6 +35,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
     private final PopupSlot[] popupSlots = new PopupSlot[POPUP_CAPACITY];
     private final GameSession session;
     private final UUID ownerId;
+    private final UUID openingRequestId;
     private final ItemStackAdapter stackAdapter = new ItemStackAdapter();
     private final InventoryClickCoordinator clickCoordinator = new InventoryClickCoordinator();
     private PopupSession popup;
@@ -45,11 +46,22 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         this(containerId, inventory, null, null);
     }
 
+    public VeiledInventoryMenu(int containerId, Inventory inventory, UUID openingRequestId) {
+        this(containerId, inventory, null, null, openingRequestId);
+    }
+
+    public UUID openingRequestId() { return openingRequestId; }
+
     public VeiledInventoryMenu(int containerId, Inventory inventory, GameSession session, UUID ownerId) {
+        this(containerId, inventory, session, ownerId, null);
+    }
+
+    public VeiledInventoryMenu(int containerId, Inventory inventory, GameSession session, UUID ownerId, UUID openingRequestId) {
         super(VeiledMenuTypes.INVENTORY, containerId);
         this.inventory = inventory;
         this.session = session;
         this.ownerId = ownerId;
+        this.openingRequestId = openingRequestId;
         for (int i = 0; i < 9; i++) addSlot(new Slot(inventory, i, 0, 0));
         addSlot(new Slot(inventory, Inventory.SLOT_OFFHAND, 0, 0));
         for (int i = 0; i < POPUP_CAPACITY; i++) {
@@ -277,7 +289,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         if (session.findPlayer(player.getUUID()) == null) return false;
         if (player instanceof ServerPlayer serverPlayer) {
             var manager = net.methanium.veiled.server.ServerRuntime.find(serverPlayer.level().getServer());
-            return manager != null && manager.matchMutationsAllowed(session);
+            return manager != null && manager.playerInputsAllowed(session);
         }
         return true;
     }
@@ -575,8 +587,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu {
         }
     }
 
-    private static long currentTick(Player player) {
-        return ((ServerPlayer) player).level().getServer().getTickCount();
+    private long currentTick(Player player) {
+        return session.currentTick();
     }
 
     private void projectContents(MatchItem source) {

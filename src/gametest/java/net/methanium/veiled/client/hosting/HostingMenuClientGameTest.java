@@ -104,7 +104,7 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
         var panel = new HostInvitePanel(snapshot::get, owner::get, clipboard::add, () -> null);
         var widgets = new ArrayList<Button>();
         int expanded = panel.measure(font, 320, 400);
-        if (expanded <= HostInvitePanel.COMPACT_HEIGHT) throw new AssertionError("Expected expanded invitation");
+        if (expanded != HostInvitePanel.COMPACT_HEIGHT) throw new AssertionError("Invitation changed its fixed height with extra space");
         panel.init(font, 10, 15, widgets::add);
         assertInviteBounds(widgets, 10, 15, 320, expanded);
         int compact = panel.measure(font, 320, HostInvitePanel.COMPACT_HEIGHT);
@@ -175,14 +175,14 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
         int shortHeight = panel.measure(font, 140, 1000);
         snapshot.set(invite(HostController.CodeState.UNCONFIRMED, null, true));
         int longHeight = panel.measure(font, 140, 1000);
-        if (longHeight <= shortHeight) throw new AssertionError("Fixture needs a longer status");
-        snapshot.set(invite(HostController.CodeState.CONFIRMED, "H7K2", false));
-        panel.measure(font, 140, shortHeight);
+        if (longHeight != shortHeight) throw new AssertionError("Status changed invitation height");
         widgets.clear();
         panel.init(font, 0, 0, widgets::add);
-        snapshot.set(invite(HostController.CodeState.UNCONFIRMED, null, true));
-        if (!panel.tick(font)) throw new AssertionError("Longer status did not request compact reflow");
-        if (panel.measure(font, 140, shortHeight) != HostInvitePanel.COMPACT_HEIGHT) throw new AssertionError("Longer status did not select compact layout");
+        var before = widgets.stream().map(w -> List.of(w.getX(), w.getY(), w.getWidth(), w.getHeight())).toList();
+        snapshot.set(invite(HostController.CodeState.CONFIRMED, "H7K2", false));
+        if (panel.tick(font)) throw new AssertionError("Status requested a structural rebuild");
+        var after = widgets.stream().map(w -> List.of(w.getX(), w.getY(), w.getWidth(), w.getHeight())).toList();
+        if (!before.equals(after)) throw new AssertionError("Status moved invitation controls");
     }
 
     private static void assertInviteBounds(List<Button> widgets, int x, int y, int width, int height) {

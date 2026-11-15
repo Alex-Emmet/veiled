@@ -12,6 +12,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.ContentCatalog;
 
 public final class RosterAllocator {
+    private final ContentCatalog content;
     private final RosterSampler sampler;
 
     public RosterAllocator() {
@@ -23,7 +24,48 @@ public final class RosterAllocator {
     }
 
     public RosterAllocator(ContentCatalog content, RosterPlanner planner) {
+        this.content = java.util.Objects.requireNonNull(content);
         this.sampler = new RosterSampler(content, planner);
+    }
+
+    public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,
+            Map<UUID, String> pinnedRoles, RosterSamplingRules rules, Random random) {
+        if (pinnedRoles.isEmpty()) return allocate(playerIds, configuration, List.of(), rules, random);
+        var participants = Set.copyOf(playerIds);
+        if (participants.size() != playerIds.size() || !participants.containsAll(pinnedRoles.keySet()))
+            throw new IllegalArgumentException("Reservations require unique participating players");
+        var pins = Map.copyOf(pinnedRoles);
+        var exactIds = pins.values().stream().sorted().toList();
+        if (exactIds.stream().map(RoleSamplingIdentity::of).distinct().count() != exactIds.size())
+            throw new IllegalArgumentException("Reserved role identities must be unique");
+        var forced = exactIds.stream().map(id -> {
+            var role = content.roles().get(id);
+            if (role == null || !configuration.possibleRoleIds().contains(id))
+                throw new IllegalArgumentException("Reserved role unavailable: " + id);
+            return role;
+        }).toList();
+        var base = rules == null ? RosterSamplingRules.unrestricted() : rules;
+        var exact = new RosterSamplingRules(roster -> base.accepts(roster)
+            && exactIds.stream().allMatch(roster::containsRole), base.cacheKey() + "|exact-pins:" + exactIds);
+        sampler.calibrate(configuration, playerIds.size(), forced, exact);
+        var plan = sampler.sample(configuration, playerIds.size(), forced, exact, random);
+        var remainingRoles = new ArrayList<>(plan.selectedRoles());
+        var assignments = new LinkedHashMap<UUID, RoleDefinition>();
+        for (UUID player : pins.keySet().stream().sorted().toList()) {
+            var role = content.role(pins.get(player));
+            if (!remainingRoles.remove(role)) throw new IllegalStateException("Sampler omitted reserved role");
+            assignments.put(player, role);
+        }
+        var remainingPlayers = new ArrayList<>(playerIds.stream().filter(id -> !pins.containsKey(id)).toList());
+        Collections.shuffle(remainingPlayers, random);
+        Collections.shuffle(remainingRoles, random);
+        if (remainingPlayers.size() != remainingRoles.size()) throw new IllegalStateException("Assignment totals differ");
+        for (int index = 0; index < remainingPlayers.size(); index++)
+            assignments.put(remainingPlayers.get(index), remainingRoles.get(index));
+        var result = new RoleRoster(Map.copyOf(assignments), List.copyOf(plan.selectedRoles()), plan.actualCounts());
+        var errors = RosterPreflight.validateAssignments(configuration, result, content, playerIds, pins);
+        if (!errors.isEmpty()) throw new IllegalStateException("Invalid pinned roster: " + errors);
+        return result;
     }
 
     public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,

@@ -203,11 +203,14 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     }
     private void rules() {
         action(Component.translatable("screen.veiled.setup.game_settings"), () -> minecraft.gui.setScreen(new SetupGameSettingsScreen(this)));
-        action(Component.translatable("screen.veiled.dashboard.public_preview"), () -> minecraft.gui.setScreen(new SetupPublicRulesPreviewScreen(this, model.preview())))
-            .active = model.preview() != null && model.preview().book() != null;
+        var document = net.methanium.veiled.client.ClientBookReferenceState.documentForMatch(null);
+        action(Component.translatable("screen.veiled.dashboard.public_preview"), () -> minecraft.gui.setScreen(model.dirty()
+            ? new SetupPublicRulesPreviewScreen(this, model.preview()) : new SetupPublicRulesPreviewScreen(this, document)))
+            .active = model.dirty() ? model.preview() != null && model.preview().book() != null : document != null;
     }
     private void presets(SetupSnapshotPayload snapshot) {
         label(Component.translatable("screen.veiled.setup.match_preset_help"), 0xFFAAAAAA);
+        action(Component.translatable("screen.veiled.room.undo_preset"), model::undoPreset).active = model.canUndoPreset();
         for (var preset : snapshot.matchPresets()) {
             action(Component.literal(preset.id()), () -> ClientSetupOperations.send(new ApplyMatchPresetPayload(preset.id())))
                 .active = preset.applicable() && !model.busy();

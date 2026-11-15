@@ -52,13 +52,13 @@ public final class ShopScreen extends Screen {
             int x = contentLeft + (index % columns) * (iconSize + iconGap);
             int y = pendingTop + (index / columns) * (iconSize + iconGap);
             var button = new PendingShopOrderButton(x, y, order, ignored -> {
-                if (!order.cancellable() || ClientShopState.cancellationPending(order.orderId())) return;
+                if (!view.mutationsAllowed() || !order.cancellable() || ClientShopState.cancellationPending(order.orderId())) return;
                 UUID requestId = UUID.randomUUID();
                 ClientShopState.beginCancellation(order.orderId(), requestId);
                 ClientPlayNetworking.send(new CancelShopOrderPayload(view.matchId(), requestId, order.orderId()));
                 rebuild();
             });
-            button.active = order.cancellable() && !ClientShopState.cancellationPending(order.orderId());
+            button.active = view.mutationsAllowed() && order.cancellable() && !ClientShopState.cancellationPending(order.orderId());
             addRenderableWidget(button);
         }
 
@@ -67,13 +67,13 @@ public final class ShopScreen extends Screen {
             var offer = view.offers().get(index);
             ShopItemButton button = new ShopItemButton(contentLeft, productsTop + (index - offset) * ROW_HEIGHT,
                 contentWidth, 22, offer.definitionId(), offer.price(), ignored -> {
-                    if (ClientShopState.pending(offer.productId()) || ClientGameState.view() == null) return;
+                    if (!view.mutationsAllowed() || ClientShopState.pending(offer.productId()) || ClientGameState.view() == null) return;
                     UUID requestId = UUID.randomUUID();
                     ClientShopState.beginPurchase(offer.productId(), requestId);
                     ClientPlayNetworking.send(new PlaceShopOrderPayload(view.matchId(), requestId, offer.productId(), offer.price()));
                     rebuild();
                 });
-            button.active = !ClientShopState.pending(offer.productId()) && view.coins() >= offer.price();
+            button.active = view.mutationsAllowed() && !ClientShopState.pending(offer.productId()) && view.coins() >= offer.price();
             addRenderableWidget(button);
         }
 

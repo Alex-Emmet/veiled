@@ -190,6 +190,9 @@ public final class RecapPresentationRegistry {
         add(m, "history.information.source_starting history.information.source_night history.information.source_morning history.information.source_free_day history.information.source_meeting history.information.source_return_home history.information.source_match_end", N);
         add(m, "history.information.not_delivered", M, P);
         add(m, "history.board.blocked", M);
+        add(m, "history.admin_input", T, P);
+        add(m, "history.role_change.admin", P, R, R, T);
+        add(m, "history.admin_execution", M, T);
         add(m, "value.player", P); add(m, "value.role", R); add(m, "value.number", N); add(m, "value.text", T);
         add(m, "value.list", S); add(m, "value.player_role", P, R); add(m, "value.candidates", S, R); add(m, "value.received", P, M);
         add(m, "value.team", Type.TEAM); add(m, "value.archetype", Type.ARCHETYPE); add(m, "value.term", Type.TERM);

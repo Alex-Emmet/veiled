@@ -32,7 +32,6 @@ class LunaticDiagramProjectionTest {
             var player = session.players().get(actor);
             session.selectAbility(player.id(), player.abilities().getFirst().instanceId(), new AbilityTarget.PlayerTarget(target.id()));
         }
-        session.nightResponses().forceConfirmAll("test");
         session.actions().lockAllAndSnapshot();
         var view = new PlayerViewService().build(session, session.players().get(1).id());
         var diagramPlayer = PlayerDiagramModel.from(view).players().stream().filter(value -> value.player().id().equals(target.id())).findFirst().orElseThrow();

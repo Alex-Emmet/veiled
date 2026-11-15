@@ -124,6 +124,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void retryItemDeliveries(GameSession session) {
+        if (session.paused()) return;
         long now = server.getTickCount();
         var pending = session.items().pendingDeliveries();
         nextDeliveryAttempt.keySet().removeIf(itemId -> !pending.contains(itemId));
@@ -139,11 +140,12 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void retryShopPreparation(GameSession session) {
+        if (session.paused()) return;
         long now = server.getTickCount();
         if (now < nextPreparationAttempt) return;
         nextPreparationAttempt = now + 20;
         try {
-            session.host().deliverMatchItems(session, session.itemSystems().retryShopPreparation(now));
+            session.host().deliverMatchItems(session, session.itemSystems().retryShopPreparation(session.currentTick()));
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error("Shop order preparation retry failed for match {}",
                 session.matchId().value(), failure);
@@ -151,6 +153,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void deliverMatchItem(GameSession session, MatchItem item) {
+        if (session.paused()) return;
         if (!(item.location() instanceof ItemLocation.Delivery delivery)) return;
         ServerPlayer recipient = player(delivery.recipientId());
         if (recipient != null) {
@@ -158,7 +161,7 @@ public final class MinecraftMatchHost implements MatchHost {
             if (representedSlot >= 0) {
                 MatchItem moved = session.items().moveFromSystem(item.id(),
                     new ItemLocation.Held(recipient.getUUID(), representedSlot),
-                    server.getTickCount());
+                    session.currentTick());
                 recipient.getInventory().setItem(representedSlot, itemStacks.create(moved));
                 recipient.getInventory().setChanged();
                 session.itemSystems().onItemMaterialized(item.id());
@@ -169,7 +172,7 @@ public final class MinecraftMatchHost implements MatchHost {
         int inventorySlot = recipient == null ? -1 : findDeliverySlot(recipient, delivery);
         if (inventorySlot >= 0) {
             MatchItem moved = session.items().moveFromSystem(item.id(),
-                new ItemLocation.Held(recipient.getUUID(), inventorySlot), server.getTickCount());
+                new ItemLocation.Held(recipient.getUUID(), inventorySlot), session.currentTick());
             recipient.getInventory().setItem(inventorySlot, itemStacks.create(moved));
             recipient.getInventory().setChanged();
             session.itemSystems().onItemMaterialized(item.id());
@@ -193,7 +196,7 @@ public final class MinecraftMatchHost implements MatchHost {
                 new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5), itemStacks.create(item));
             if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
         }
-        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), server.getTickCount());
+        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
         ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
         session.itemSystems().onItemMaterialized(item.id());
         publishShopEvents(session);
@@ -226,7 +229,7 @@ public final class MinecraftMatchHost implements MatchHost {
                 new net.minecraft.world.phys.Vec3(player.getX(), player.getY(), player.getZ()), itemStacks.create(item));
             if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
         }
-        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), server.getTickCount());
+        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
         ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
         session.itemSystems().onItemMaterialized(item.id());
         publishShopEvents(session);

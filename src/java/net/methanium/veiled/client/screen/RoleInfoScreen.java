@@ -21,7 +21,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
     public RoleInfoScreen(Screen back, RolePublicView role) {
         super(back, net.methanium.veiled.client.VeiledRoleText.roleName(role));
         this.role = role;
-        RoomNavigation.child(this);
+        RoomNavigation.child(back, this);
     }
     @Override public boolean isPauseScreen() {
         return !(backScreen() instanceof MatchSetupOwnedScreen) && super.isPauseScreen();

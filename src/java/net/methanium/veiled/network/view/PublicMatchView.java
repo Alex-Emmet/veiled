@@ -9,7 +9,7 @@ public record PublicMatchView(UUID matchId, long revision, long sampledTick, Mat
         List<PlayerPublicView> players, List<PublicActionView> publicActions, RosterConfigurationView publicRoster,
         PublicMatchParametersView publicParameters, TableLayoutView tableLayout, MeetingPublicView meeting,
         ClientTimingView clientTiming, GameResultView result,
-        List<net.methanium.veiled.game.presentation.PublicDeclaration> publicDeclarations) {
+        List<net.methanium.veiled.game.presentation.PublicDeclaration> publicDeclarations, boolean paused) {
     public PublicMatchView {
         if (revision < 0) throw new IllegalArgumentException("Negative public revision");
         players = List.copyOf(players);
@@ -18,7 +18,7 @@ public record PublicMatchView(UUID matchId, long revision, long sampledTick, Mat
     }
 
     public boolean sameContent(PublicMatchView other) {
-        return other != null && matchId.equals(other.matchId) && phase == other.phase && round == other.round
+        return other != null && matchId.equals(other.matchId) && phase == other.phase && round == other.round && paused == other.paused
             && players.equals(other.players) && publicActions.equals(other.publicActions)
             && publicRoster.equals(other.publicRoster) && publicParameters.equals(other.publicParameters)
             && tableLayout.equals(other.tableLayout) && clientTiming.equals(other.clientTiming)
@@ -31,6 +31,6 @@ public record PublicMatchView(UUID matchId, long revision, long sampledTick, Mat
 
     public PublicMatchView withRevision(long nextRevision) {
         return new PublicMatchView(matchId, nextRevision, sampledTick, phase, round, ticksRemaining, players,
-            publicActions, publicRoster, publicParameters, tableLayout, meeting, clientTiming, result, publicDeclarations);
+            publicActions, publicRoster, publicParameters, tableLayout, meeting, clientTiming, result, publicDeclarations, paused);
     }
 }

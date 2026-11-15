@@ -29,6 +29,36 @@ import net.methanium.veiled.game.role.RosterPlanner;
 import net.methanium.veiled.game.role.RoleRoster;
 
 class RosterAllocatorTest {
+    @Test void reservationsBindExactOwnersAndEmptyReservationsPreserveSeededAllocation() {
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("monk", "soldier", "chef", "empath", "oracle", "saint", "butler", "imp"));
+        var ids = players(4);
+        var content = ContentCatalog.fromRegistries();
+        var rules = net.methanium.veiled.game.role.RosterSamplingRules.unrestricted();
+        for (int seed = 0; seed < 5; seed++) {
+            var allocator = new RosterAllocator(content);
+            var original = allocator.allocate(ids, configuration, List.of(), rules, new Random(seed));
+            assertEquals(original, allocator.allocate(ids, configuration, Map.of(), rules, new Random(seed)));
+            var pins = Map.of(ids.getFirst(), "monk");
+            var pinned = allocator.allocate(ids, configuration, pins, rules, new Random(seed));
+            assertEquals("monk", pinned.assignments().get(ids.getFirst()).id());
+            assertTrue(RosterPreflight.validateAssignments(configuration, pinned, content, ids, pins).isEmpty());
+        }
+    }
+
+    @Test void reservationKeepsExactPotentialManVariantAndRejectsDuplicateFamily() {
+        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(new RosterCounts(2, 1, 0, 1),
+            Set.of("monk", "soldier", "chef", "empath", "oracle", "saint", "butler", "imp",
+                "potential_man_villager", "potential_man_burdener", "potential_man_accomplice"));
+        var ids = players(4);
+        var allocator = new RosterAllocator(ContentCatalog.fromRegistries());
+        var rules = net.methanium.veiled.game.role.RosterSamplingRules.unrestricted();
+        var roster = allocator.allocate(ids, configuration, Map.of(ids.getFirst(), "potential_man_burdener"), rules, new Random(7));
+        assertEquals("potential_man_burdener", roster.assignments().get(ids.getFirst()).id());
+        assertThrows(IllegalArgumentException.class, () -> allocator.allocate(ids, configuration,
+            Map.of(ids.getFirst(), "potential_man_burdener", ids.get(1), "potential_man_villager"), rules, new Random(7)));
+    }
+
     @BeforeEach
     void setup() {
         AbilityRegistry.initialize();

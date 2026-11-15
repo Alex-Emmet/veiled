@@ -8,7 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 
 public final class TitleJoinController implements AutoCloseable {
-    public enum State { PUBLIC, INCOMPLETE, INVALID, CHECKING, FRIEND, UNAVAILABLE, JOINING }
+    public enum State { PUBLIC, INCOMPLETE, INVALID, CHECKING, FRIEND, LOOKUP_FAILED, NOT_FOUND, INCOMPATIBLE, NOT_READY, NOT_ACCEPTING, JOINING }
     private final TitleScreen screen;
     private final ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Code-Lookup").factory());
     private ScheduledFuture<?> debounce;
@@ -43,8 +43,12 @@ public final class TitleJoinController implements AutoCloseable {
                     if (!current(request,code)) return;
                     resolved=failure==null?result.orElse(null):null;
                     var compatibility=HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name());
-                    state=resolved!=null && resolved.acceptingPlayers() && compatibility.accepts(resolved.compatibility(),JoinRoute.RELAY)
-                        && resolved.readiness().readyFor(JoinRoute.RELAY)?State.FRIEND:State.UNAVAILABLE;
+                    if (failure != null) state=State.LOOKUP_FAILED;
+                    else if (resolved == null) state=State.NOT_FOUND;
+                    else if (!compatibility.accepts(resolved.compatibility(),JoinRoute.RELAY)) state=State.INCOMPATIBLE;
+                    else if (!resolved.readiness().readyFor(JoinRoute.RELAY)) state=State.NOT_READY;
+                    else if (!resolved.acceptingPlayers()) state=State.NOT_ACCEPTING;
+                    else state=State.FRIEND;
                     render.run();
                 }));
             }),250,TimeUnit.MILLISECONDS);

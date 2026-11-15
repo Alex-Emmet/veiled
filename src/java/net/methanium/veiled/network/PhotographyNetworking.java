@@ -87,7 +87,7 @@ public final class PhotographyNetworking {
                 requireAimingCamera(player, payload.cameraId());
                 var exposure = session.itemOperations().beginExposure(player.getUUID(), payload.requestId(),
                     payload.cameraId(), payload.focalLengthMm(), payload.flash(), session.phase(),
-                    context.server().getTickCount());
+                    session.currentTick());
                 var target = player.pick(128.0, 1.0F, false);
                 java.util.UUID targetEntityId = target instanceof net.minecraft.world.phys.EntityHitResult entityHit
                     ? entityHit.getEntity().getUUID() : null;
@@ -114,7 +114,7 @@ public final class PhotographyNetworking {
             try {
                 session = requireSession(context.server(), payload.matchId(), player.getUUID());
                 var preparation = session.itemOperations().prepareUpload(player.getUUID(), payload.exposureId(),
-                    context.server().getTickCount());
+                    session.currentTick());
                 if (preparation instanceof net.methanium.veiled.game.photography.UploadPreparation.Start start) {
                     var prepared = start.reservation();
                     var lease = (net.methanium.veiled.server.photography.PhotoStorageLease) session.photography().repository();
@@ -138,10 +138,10 @@ public final class PhotographyNetworking {
                                         expected.itemOperations().cancelExposure(prepared.photographer(), prepared.exposureId());
                                     }
                                 } else if (expected.photography().acceptStoredImage(prepared, stored,
-                                        context.server().getTickCount())) {
+                                        expected.currentTick())) {
                                     try {
-                                        expected.itemOperations().commitStoredExposure(prepared.photographer(),
-                                            prepared.exposureId(), context.server().getTickCount());
+                                        if (ServerRuntime.get(context.server()).playerInputsAllowed(expected)) expected.itemOperations().commitStoredExposure(prepared.photographer(),
+                                            prepared.exposureId(), expected.currentTick());
                                     } catch (RuntimeException commitFailure) {
                                         net.methanium.veiled.Veiled.LOGGER.error("Photograph commit failed", commitFailure);
                                     }
@@ -153,9 +153,10 @@ public final class PhotographyNetworking {
                     } catch (RuntimeException rejected) {
                         session.photography().releaseUploadReservation(prepared);
                     }
-                } else if (preparation instanceof net.methanium.veiled.game.photography.UploadPreparation.Stored) {
+                } else if (preparation instanceof net.methanium.veiled.game.photography.UploadPreparation.Stored
+                        && ServerRuntime.get(context.server()).playerInputsAllowed(session)) {
                     session.itemOperations().commitStoredExposure(player.getUUID(), payload.exposureId(),
-                        context.server().getTickCount());
+                        session.currentTick());
                 }
                 reconcileExposure(player, session, payload.exposureId(), false);
             } catch (RuntimeException failure) {
@@ -243,7 +244,7 @@ public final class PhotographyNetworking {
         if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.CAMERA) return false;
         GameSession session = ServerRuntime.get(player.level().getServer()).session();
         var manager = ServerRuntime.get(player.level().getServer());
-        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) return false;
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(manager, session, player)) return false;
         try {
             var item = new net.methanium.veiled.server.item.ItemStackAdapter()
                 .validate(stack, session.matchId().value(), session.items());
@@ -392,7 +393,7 @@ public final class PhotographyNetworking {
     private static GameSession requirePhysicalSession(net.minecraft.server.level.ServerPlayer player, java.util.UUID matchId) {
         var manager = ServerRuntime.get(player.level().getServer());
         GameSession session = requireSession(player.level().getServer(), matchId, player.getUUID());
-        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(manager, session, player)) {
+        if (!net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(manager, session, player)) {
             throw new IllegalStateException("Item interaction unavailable");
         }
         return session;

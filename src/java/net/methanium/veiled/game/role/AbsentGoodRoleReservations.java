@@ -9,6 +9,61 @@ import net.methanium.veiled.game.GameSession;
 public final class AbsentGoodRoleReservations {
     private final GameSession session;
     private final Map<String, String> reservations = new HashMap<>();
+    private long revision;
+    public record ReservationPlan(String key, RoleDefinition role, long revision) {}
+
+    public ReservationPlan prepare(String key, RoleDefinition owner, net.methanium.veiled.game.GameRandom random) {
+        if (reservations.containsKey(key)) return new ReservationPlan(key, session.content().role(reservations.get(key)), revision);
+        var context = new RoleSetupConstraintContext(owner, session.rosterConfiguration(), session.roster(), session.content());
+        var eligible = session.possibleRoleIds().stream().sorted().map(session.content()::role)
+            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
+            .filter(role -> !session.roster().containsRole(role.id()) && !reservations.containsValue(role.id()))
+            .filter(role -> RoleSetupConstraints.canAppearAs(context, role)).toList();
+        if (eligible.isEmpty()) throw new RoleAcquisitionService.AcquisitionRejected("APPARENT_IDENTITY_UNAVAILABLE");
+        return new ReservationPlan(key, random.choose(eligible), revision);
+    }
+
+    public boolean current(ReservationPlan plan) {
+        return plan.revision() == revision && (!reservations.containsKey(plan.key())
+            || reservations.get(plan.key()).equals(plan.role().id()));
+    }
+
+    public void commit(ReservationPlan plan) {
+        commitAll(List.of(plan));
+    }
+
+    public void commitAll(List<ReservationPlan> plans) {
+        if (plans.stream().anyMatch(plan -> !current(plan))) throw new IllegalStateException("Absent identity reservation changed");
+        if (plans.stream().allMatch(plan -> reservations.containsKey(plan.key()))) return;
+        long next = Math.incrementExact(revision);
+        for (var plan : plans) reservations.put(plan.key(), plan.role().id());
+        revision = next;
+    }
+
+    public List<ReservationPlan> prepareSafeClaims(net.methanium.veiled.game.GameRandom random, ReservationPlan appearance) {
+        var used = new java.util.HashSet<>(reservations.values());
+        if (appearance != null) used.add(appearance.role().id());
+        var result = new java.util.ArrayList<ReservationPlan>();
+        for (int index = 0; index < net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT; index++) {
+            String key = "safe_claim:" + index;
+            var role = reservations.containsKey(key) ? session.content().role(reservations.get(key)) : null;
+            if (role == null) {
+                var eligible = session.possibleRoleIds().stream().sorted().map(session.content()::role)
+                    .filter(candidate -> candidate.team() == Team.GOOD && candidate.archetype() == RoleArchetype.VILLAGER)
+                    .filter(candidate -> !session.roster().containsRole(candidate.id()) && !used.contains(candidate.id())).toList();
+                if (eligible.isEmpty()) throw new RoleAcquisitionService.AcquisitionRejected("SAFE_CLAIMS_UNAVAILABLE");
+                role = random.choose(eligible);
+            }
+            used.add(role.id());
+            result.add(new ReservationPlan(key, role, revision));
+        }
+        return List.copyOf(result);
+    }
+
+    public List<String> existingSafeClaims() {
+        return java.util.stream.IntStream.range(0, net.methanium.veiled.game.core.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT)
+            .mapToObj(index -> reservations.get("safe_claim:" + index)).filter(java.util.Objects::nonNull).toList();
+    }
 
     public AbsentGoodRoleReservations(GameSession session) { this.session = session; }
 
@@ -26,6 +81,7 @@ public final class AbsentGoodRoleReservations {
         if (eligible.isEmpty()) throw new IllegalStateException("No unreserved absent Good Villager identity for " + key);
         var role = session.random(net.methanium.veiled.game.RandomDomain.SETUP_INFORMATION).choose(eligible);
         reservations.put(key, role.id());
+        revision = Math.incrementExact(revision);
         return role;
     }
 

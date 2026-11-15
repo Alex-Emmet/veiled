@@ -38,6 +38,22 @@ public final class RoomProfileRepository {
             return profile;
         }
     }
+    public Profile rename(UUID id, String name) throws IOException {
+        Files.createDirectories(root);
+        try (var lock = lock(root.resolve(".index.lock"))) {
+            var profiles = new ArrayList<>(migrate());
+            for (int i = 0; i < profiles.size(); i++) {
+                var old = profiles.get(i);
+                if (old.id().equals(id)) {
+                    var renamed = new Profile(old.id(), old.directory(), name);
+                    profiles.set(i, renamed);
+                    write(profiles);
+                    return renamed;
+                }
+            }
+            throw new IOException("Room profile not found");
+        }
+    }
     public Path path(Profile profile) throws IOException {
         Path path = root.resolve(profile.directory()).normalize();
         if (!path.getParent().equals(root) || Files.isSymbolicLink(root) || Files.isSymbolicLink(path))

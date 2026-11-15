@@ -87,6 +87,61 @@ public final class CommandAccess {
         return manager != null && manager.canForceNightProgress();
     }
 
+    public static boolean canEditNextAssignments(CommandSourceStack source) {
+        return net.methanium.veiled.server.admin.AdminAuthority.mayManageNextAssignments(source)
+            && !ServerRuntime.get(source.getServer()).nextRoleAssignmentsLocked();
+    }
+
+    public static boolean canMutateMatch(CommandSourceStack source) {
+        var manager = ServerRuntime.find(source.getServer());
+        return administrator(source) && manager != null && manager.healthyMatch(manager.session());
+    }
+
+    public static boolean canSkipPhase(CommandSourceStack source) {
+        return canMutateMatch(source) && !ServerRuntime.get(source.getServer()).session().paused()
+            && ServerRuntime.get(source.getServer()).session().resolution().stable();
+    }
+
+    public static boolean canSkipNightPlayer(CommandSourceStack source) {
+        if (!canMutateMatch(source)) return false;
+        var active = ServerRuntime.get(source.getServer()).session();
+        return active.resolution().stable() && active.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION && !active.actions().inputsFrozen();
+    }
+
+    public static boolean canExtendDiscussion(CommandSourceStack source) {
+        if (!canMutateMatch(source)) return false;
+        var active = ServerRuntime.get(source.getServer()).session();
+        return active.resolution().stable() && (active.phase() == net.methanium.veiled.game.MatchPhase.FREE_DAY
+            || active.phase() == net.methanium.veiled.game.MatchPhase.MEETING
+                && active.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.DISCUSSION);
+    }
+    public static boolean canReturnPlayer(CommandSourceStack source) {
+        var manager = ServerRuntime.find(source.getServer());
+        return administrator(source) && manager != null && manager.session() != null
+            && !manager.session().finished() && !manager.matchTerminating();
+    }
+    public static boolean canTerminateFailedMatch(CommandSourceStack source) {
+        var manager = ServerRuntime.find(source.getServer());
+        return administrator(source) && manager != null && manager.session() != null
+            && manager.session().resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED;
+    }
+    public static boolean canSetRole(CommandSourceStack source) {
+        return canMutateMatch(source) && net.methanium.veiled.game.admin.AdminRoleBoundary.rejection(
+            ServerRuntime.get(source.getServer()).session()).isEmpty();
+    }
+    public static boolean canPauseMatch(CommandSourceStack source) {
+        return canMutateMatch(source) && (ServerRuntime.get(source.getServer()).session().paused()
+            || ServerRuntime.get(source.getServer()).session().canPause());
+    }
+    public static boolean canResumeMatch(CommandSourceStack source) {
+        return canMutateMatch(source) && ServerRuntime.get(source.getServer()).session().phase()
+            != net.methanium.veiled.game.MatchPhase.STARTING;
+    }
+    public static boolean canCheckMatch(CommandSourceStack source) {
+        var manager = ServerRuntime.find(source.getServer());
+        return administrator(source) && manager != null && manager.session() == null;
+    }
+
     public static boolean canReloadMaps(CommandSourceStack source) {
         if (!administrator(source)) return false;
         var manager = ServerRuntime.find(source.getServer());

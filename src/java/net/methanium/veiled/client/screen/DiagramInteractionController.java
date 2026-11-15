@@ -298,6 +298,10 @@ final class DiagramInteractionController {
         if (targetSpec == null) return;
         if (targetSpec.kind() == TargetInputKind.NONE) submit(new AbilityTarget.NoTarget());
         else if (targetSpec.kind() == TargetInputKind.ROLE) rolePickerOpen = true;
+        else if ("councillor_veto".equals(abilityId) && targetSpec.kind() == TargetInputKind.PLAYER
+                && view != null && view.meeting().boardOccupants().size() == 1) {
+            submit(new AbilityTarget.PlayerTarget(view.meeting().boardOccupants().getFirst()));
+        }
     }
     private void submit(AbilityTarget target) {
         if (pendingSubmission()) return;

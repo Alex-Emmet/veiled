@@ -78,9 +78,7 @@ public final class CoreNextRoleAbilities {
                     correct = context.session().random().chance(0.5);
                 }
                 if (!correct) return true;
-                int count = context.session().memory().getOrDefault(CoreMemoryKeys.HUNTER_TROPHIES, 0);
-                effects.matchMemory(new net.methanium.veiled.game.action.MatchMemoryEffect<>(
-                    CoreMemoryKeys.HUNTER_TROPHIES, count + 1));
+                effects.matchMemory(new MatchMemoryEffect.Increment(CoreMemoryKeys.HUNTER_TROPHIES, 1));
                 effects.lethal(new LethalAttempt(intent.actorId(), guess.player(), "hunter_guess",
                     AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
@@ -176,13 +174,17 @@ public final class CoreNextRoleAbilities {
     private static void registerProsecutorInfo() {
         AbilityBuilders.startInfo("prosecutor_target", (context, intent, effects) -> {
             UUID target = context.session().memory().get(CoreMemoryKeys.PROSECUTOR_TARGET).orElseThrow();
-            effects.observe(net.methanium.veiled.game.action.ObservationRequest.fixed(intent.actorId(),
-                net.methanium.veiled.game.information.InformationSubject.none(),
-                net.methanium.veiled.game.information.ObservationType.CUSTOM,
-                net.methanium.veiled.game.information.InformationValue.player(target),
-                net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY));
+            effects.observe(prosecutorObservation(intent.actorId(), target));
             return true;
         });
+    }
+
+    public static net.methanium.veiled.game.action.ObservationRequest prosecutorObservation(UUID owner, UUID target) {
+        return net.methanium.veiled.game.action.ObservationRequest.fixed(owner,
+            net.methanium.veiled.game.information.InformationSubject.none(),
+            net.methanium.veiled.game.information.ObservationType.CUSTOM,
+            net.methanium.veiled.game.information.InformationValue.player(target),
+            net.methanium.veiled.game.information.InformationRecipientPolicy.ALIVE_ONLY);
     }
 
     private static void registerProvocateur() {
@@ -362,9 +364,10 @@ public final class CoreNextRoleAbilities {
                     return true;
                 }
 
-                effects.matchMemory(new MatchMemoryEffect<>(
+                effects.matchMemory(new MatchMemoryEffect.Merge<>(
                     CoreMemoryKeys.HITMAN_CONTRACT,
-                    new HitmanContract(contract.targetRoleIds(), completed)
+                    new HitmanContract(contract.targetRoleIds(), completed),
+                    HitmanContract::mergeProgress
                 ));
 
                 if (context.session().matchParameters().roleRules()

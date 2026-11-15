@@ -10,6 +10,10 @@ final class ClientPresentation {
         if (previous == null || !previous.matchId().equals(current.matchId()) || !previous.selfId().equals(current.selfId()))
             return EnumSet.of(UiDomain.CONTEXT, UiDomain.CLOCK, UiDomain.LETTERS, UiDomain.DIAGRAM, UiDomain.ACTIONS);
         var changes = EnumSet.noneOf(UiDomain.class);
+        if (previous.paused() != current.paused()) {
+            changes.add(UiDomain.CLOCK);
+            changes.add(UiDomain.ACTIONS);
+        }
         if (lettersChanged) changes.add(UiDomain.LETTERS);
         if (previous.ticksRemaining() != current.ticksRemaining() || !Objects.equals(previous.clientTiming(), current.clientTiming())
                 || previous.meeting() != null && current.meeting() != null

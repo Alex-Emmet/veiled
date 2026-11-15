@@ -56,6 +56,47 @@ import net.methanium.veiled.server.HandStateService;
 
 public final class GameSession {
     private final MatchId matchId;
+    private final net.methanium.veiled.game.admin.MatchClock clock = new net.methanium.veiled.game.admin.MatchClock();
+    private long sampledServerTick;
+    public boolean paused() { return clock.paused(); }
+    public void initializeClock(long tick) {
+        if (!clock.initialized()) clock.initialize(tick);
+        lifecycle.initializeTick(clock.sample(tick));
+        sampledServerTick = tick;
+    }
+    public boolean canPause() {
+        return !finished() && resolution().stable()
+            && resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.STABLE && (phase() == MatchPhase.FREE_DAY
+            || phase() == MatchPhase.NIGHT_SELECTION && !actions.inputsFrozen()
+            || phase() == MatchPhase.MEETING && meeting.state() == MeetingState.DISCUSSION);
+    }
+    public net.methanium.veiled.game.admin.AdminResult setPaused(boolean paused, long tick,
+            net.methanium.veiled.game.admin.AdminActor actor) {
+        if (paused == paused()) {
+            initializeClock(tick);
+            return net.methanium.veiled.game.admin.AdminResult.unchanged("pause_unchanged");
+        }
+        if (paused && !canPause()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.LOCKED, "pause_boundary_required");
+        if (paused) clock.pause(tick);
+        else clock.resume(tick);
+        sampledServerTick = tick;
+        lifecycle.initializeTick(clock.now());
+        audit(paused ? "admin_pause" : "admin_resume", actor.toString());
+        views.publishAll();
+        return net.methanium.veiled.game.admin.AdminResult.applied(paused ? "match_paused" : "match_resumed");
+    }
+    public void leavePauseForGameEnd() {
+        if (clock.initialized() && paused()) {
+            clock.resume(sampledServerTick);
+            lifecycle.initializeTick(clock.now());
+        }
+    }
+    public void requirePlayerInputs() {
+        if (paused()) throw new GameRuleException("MATCH_PAUSED");
+        if (resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
+            throw new GameRuleException("RESOLUTION_FAILED");
+    }
     private final ContentCatalog content;
     private final RosterConfiguration rosterConfiguration;
     private final MatchParameters matchParameters;
@@ -82,6 +123,19 @@ public final class GameSession {
     private final MatchAuditStore auditStore;
     private MatchJournal journal;
     private final MatchLedger ledger = new MatchLedger();
+    private final net.methanium.veiled.game.admin.AdminDecisionProvenance adminDecisionProvenance =
+        new net.methanium.veiled.game.admin.AdminDecisionProvenance(this);
+    private final net.methanium.veiled.game.admin.AdminDecisionService adminDecisions =
+        new net.methanium.veiled.game.admin.AdminDecisionService(this);
+    public net.methanium.veiled.game.admin.AdminDecisionProvenance adminDecisionProvenance() { return adminDecisionProvenance; }
+    public net.methanium.veiled.game.admin.AdminDecisionService adminDecisions() { return adminDecisions; }
+    private final net.methanium.veiled.game.role.RoleAcquisitionService acquisitions =
+        new net.methanium.veiled.game.role.RoleAcquisitionService(this);
+    private final net.methanium.veiled.game.admin.AdminRoleService adminRoles =
+        new net.methanium.veiled.game.admin.AdminRoleService(this, acquisitions);
+    public net.methanium.veiled.game.admin.AdminRoleService adminRoles() { return adminRoles; }
+    public boolean supportsRoleAcquisition(String roleId) { return acquisitions.supports(roleId); }
+    public net.methanium.veiled.game.role.RoleAcquisitionService roleAcquisitions() { return acquisitions; }
     private final net.methanium.veiled.game.history.HouseEntryService houseEntries = new net.methanium.veiled.game.history.HouseEntryService(this);
     public net.methanium.veiled.game.history.HouseEntryService houseEntries() { return houseEntries; }
     private final net.methanium.veiled.game.core.SelectedRoleState selectedRoles = new net.methanium.veiled.game.core.SelectedRoleState(this);
@@ -315,6 +369,9 @@ public final class GameSession {
     public long phaseTicksRemaining() {
         return lifecycle.phaseTicksRemaining();
     }
+    public net.methanium.veiled.game.admin.AdminResult extendDiscussion(long ticks, net.methanium.veiled.game.admin.AdminActor actor) {
+        return lifecycle.extendDiscussion(ticks, actor);
+    }
 
     public long nightMinimumTicksRemaining() { return lifecycle.nightMinimumTicksRemaining(); }
     public net.methanium.veiled.game.action.NightPreparation nightPreparation() { return lifecycle.nightPreparation(); }
@@ -414,15 +471,20 @@ public final class GameSession {
 
     public void tick(long currentTick) {
         if (participants.awaitingActivation()) return;
+        initializeClock(currentTick);
+        long matchTick = clock.now();
         if (phase() == MatchPhase.GAME_END) {
-            lifecycle.tick(currentTick);
+            clock.resume(currentTick);
+            lifecycle.tick(matchTick);
             return;
         }
-        photography().expireExposures(currentTick);
+        if (paused()) return;
+        photography().commitStoredExposures(matchTick);
+        photography().expireExposures(matchTick);
         photography().acknowledgeExposureCompletions(
             host.deliverExposureCompletions(this, photography().pendingExposureCompletions()));
         views.mutate(() -> {
-            lifecycle.tick(currentTick);
+            lifecycle.tick(matchTick);
             host.tickNavigation(this);
         });
         photography().acknowledgeChangedPhotographItems(
@@ -463,18 +525,21 @@ public final class GameSession {
     }
 
     public void nominate(UUID nominator, UUID nominee) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(nominator);
         meeting.nominate(nominator, nominee);
     }
 
     public void callEarlyEnd(UUID caller) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(caller);
         meeting.callEarlyEnd(caller);
     }
 
     public void selectAbility(UUID actor, UUID abilityInstance, AbilityTarget target) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(actor);
         views.mutate(() -> {
@@ -490,6 +555,7 @@ public final class GameSession {
     }
 
     public void clearNightDecision(UUID actor, UUID abilityInstance) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(actor);
         views.mutate(() -> {
@@ -509,6 +575,7 @@ public final class GameSession {
     }
 
     public void passAbility(UUID actor, UUID abilityInstance) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(actor);
         if (collectiveNightActions.handles(abilityInstance)) throw new GameRuleException("ABILITY_REQUIRES_CHOICE");
@@ -519,12 +586,14 @@ public final class GameSession {
     }
 
     public void confirmNightResponse(UUID actor, int round, long revision) {
+        requirePlayerInputs();
         requireStableResolution();
         requireParticipant(actor);
         views.mutate(() -> nightResponses.confirm(actor, round, revision));
     }
 
     public void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {
+        requirePlayerInputs();
         requireParticipant(playerId);
         views.mutate(() -> {
             if (choices.contains(promptId)) {
@@ -536,6 +605,7 @@ public final class GameSession {
     }
 
     public void skipPrompt(UUID playerId, UUID promptId) {
+        requirePlayerInputs();
         requireParticipant(playerId);
         views.mutate(() -> {
             promptService.skip(playerId, promptId);
@@ -554,14 +624,14 @@ public final class GameSession {
     public void activate() { participants.activate(); }
 
     void beginInitialNightForTesting(long tick) {
-        lifecycle.initializeTick(tick);
+        initializeClock(tick);
         if (journal != null) journal.close();
         journal = MatchJournal.inMemory(this);
         lifecycle.beginInitialNight();
     }
 
     void beginLaterNightForTesting(long tick) {
-        lifecycle.initializeTick(tick);
+        initializeClock(tick);
         lifecycle.advanceRound();
         if (journal != null) journal.close();
         journal = MatchJournal.inMemory(this);
@@ -569,12 +639,14 @@ public final class GameSession {
     }
 
     void beginFreeDayForTesting(long tick) {
+        initializeClock(tick);
         if (journal != null) journal.close();
         journal = MatchJournal.inMemory(this);
         lifecycle.beginFreeDayForTesting(tick);
     }
 
     void beginMeetingForTesting(long tick) {
+        initializeClock(tick);
         if (journal != null) journal.close();
         journal = MatchJournal.inMemory(this);
         lifecycle.beginMeetingForTesting(tick);
@@ -594,6 +666,10 @@ public final class GameSession {
     public AbilityResolution executeTriggered(AbilityIntent intent, GameEvent event) {
         return abilityExecutor.execute(intent, event);
     }
+    public AbilityResolution executeTriggered(AbilityIntent intent, GameEvent event,
+            net.methanium.veiled.game.history.ActionExecutionId execution) {
+        return abilityExecutor.execute(intent, event, execution);
+    }
 
     public void applyAbilityResolutions(List<AbilityResolution> results) {
         applyAbilityResolutions(results, DeathCause.ABILITY);
@@ -604,15 +680,28 @@ public final class GameSession {
             throw new GameRuleException("RESOLUTION_FAILED");
         }
         views.mutate(() -> {
-            if (!resolutionCoordinator.stable()) {
-                resolutionCoordinator.enqueueResolutions(results, cause);
-                resolutionCoordinator.pump();
-                return;
-            }
-            var applied = effectResolver.apply(results, cause);
-            resolutionCoordinator.enqueueBatch(applied.producedEvents());
+            resolutionCoordinator.enqueueResolutions(results, cause);
             resolutionCoordinator.pump();
         });
+    }
+
+    public boolean shopMutationsAllowed(UUID playerId, boolean physicalAccess) {
+        return physicalAccess && findPlayer(playerId) != null && !paused() && !finished()
+            && resolution().status() != net.methanium.veiled.game.resolution.ResolutionStatus.FAILED
+            && phase() != MatchPhase.STARTING && phase() != MatchPhase.GAME_END;
+    }
+
+    public net.methanium.veiled.game.economy.ShopReceipt placeShopOrder(UUID playerId, UUID requestId,
+            String productId, int expectedPrice, boolean physicalAccess) {
+        if (!shopMutationsAllowed(playerId, physicalAccess)) throw new net.methanium.veiled.game.economy.ShopPurchaseException(
+            net.methanium.veiled.game.economy.ShopFailureCode.SHOP_UNAVAILABLE);
+        return shop().placeOrder(playerId, requestId, productId, round(), true, expectedPrice);
+    }
+
+    public net.methanium.veiled.game.economy.ShopReceipt cancelShopOrder(UUID playerId, UUID orderId, boolean physicalAccess) {
+        if (!shopMutationsAllowed(playerId, physicalAccess)) throw new net.methanium.veiled.game.economy.ShopPurchaseException(
+            net.methanium.veiled.game.economy.ShopFailureCode.SHOP_UNAVAILABLE);
+        return shop().cancelOrder(playerId, orderId);
     }
 
     public void resetAbilityUses(UseResetPolicy policy) {

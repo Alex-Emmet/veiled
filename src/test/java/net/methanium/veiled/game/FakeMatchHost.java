@@ -40,7 +40,8 @@ final class FakeMatchHost implements MatchHost {
         for (int i = 0; i < 20; i++) rooms.put(i, new net.methanium.veiled.acoustic.AcousticRoomId(i));
         return new net.methanium.veiled.position.RuntimePositionPlan(rooms);
     }
-    public long currentTick() { return 0; }
+    long tick;
+    public long currentTick() { return tick; }
     public String playerName(UUID playerId) { return playerId.toString(); }
     public void beginEvening() {}
     public void pauseWorldTime() {}

@@ -22,8 +22,8 @@ public final class RoomNavigation {
     private static boolean locked;
     private static UUID epoch;
     private static PrivateRoomScreen root;
-    private enum Access { ROOM, SETUP, SHARING }
-    private record Entry(ClientRoomSession.Token owner, UUID epoch, Screen parent, Access access) {}
+    private enum Access { SETUP, SHARING, REFERENCES }
+    private record Entry(ClientRoomSession.Token owner, UUID epoch, Screen parent, Set<Access> access) {}
     private static final Map<Screen, Entry> children = new IdentityHashMap<>();
     private static final Screen joining = new RoomJoiningScreen();
     private static NavigationReason reason = NavigationReason.USER_OPEN;
@@ -45,11 +45,36 @@ public final class RoomNavigation {
         var room = ClientRoomState.view();
         if (!required() || room == null) return screen;
         if (!room.roomEpoch().equals(epoch)) { epoch = room.roomEpoch(); children.clear(); root = null; }
-        var parentEntry = children.get(parent);
-        Access access = screen instanceof net.methanium.veiled.client.hosting.HostControlsScreen ? Access.SHARING
-            : isSetupScreen(screen) ? Access.SETUP : parentEntry == null ? Access.ROOM : parentEntry.access();
-        children.put(screen, new Entry(ClientRoomSession.token(), room.roomEpoch(), parent, access));
+        if (root != null && root.ownsEditor(parent)) register(root, parent, Set.of(Access.SETUP));
+        if (screen instanceof net.methanium.veiled.client.hosting.HostControlsScreen) return sharingChild(parent, screen);
+        if (isSetupScreen(screen)) return setupChild(parent, screen);
+        return register(parent, screen, inheritedAccess(parent));
+    }
+    private static Set<Access> inheritedAccess(Screen parent) {
+        if (root != null && root.ownsEditor(parent)) return Set.of(Access.SETUP);
+        var entry = children.get(parent);
+        return entry == null ? Set.of() : entry.access();
+    }
+    private static <T extends Screen> T register(Screen parent, T screen, Set<Access> access) {
+        var room = ClientRoomState.view();
+        if (required() && room != null)
+            children.put(screen, new Entry(ClientRoomSession.token(), room.roomEpoch(), parent, Set.copyOf(access)));
         return screen;
+    }
+    public static <T extends Screen> T roomChild(Screen parent, T screen) {
+        return register(parent, screen, Set.of());
+    }
+    public static <T extends Screen> T setupChild(Screen parent, T screen) {
+        return register(parent, screen, Set.of(Access.SETUP));
+    }
+    public static <T extends Screen> T sharingChild(Screen parent, T screen) {
+        return register(parent, screen, Set.of(Access.SHARING));
+    }
+    public static <T extends Screen> T referenceChild(Screen parent, T screen) {
+        var access = EnumSet.noneOf(Access.class);
+        access.addAll(inheritedAccess(parent));
+        access.add(Access.REFERENCES);
+        return register(parent, screen, access);
     }
     public static void openChild(Screen screen) { Minecraft.getInstance().gui.setScreen(child(screen)); }
     public static boolean permitted(Screen screen) {
@@ -57,11 +82,9 @@ public final class RoomNavigation {
         var room = ClientRoomState.view();
         if (entry == null || room == null || !entry.owner().equals(ClientRoomSession.token())
                 || !entry.epoch().equals(room.roomEpoch())) return false;
-        return switch (entry.access()) {
-            case ROOM -> true;
-            case SETUP -> room.capabilities().editSetup();
-            case SHARING -> room.capabilities().manageSharing();
-        };
+        return (!entry.access().contains(Access.SETUP) || room.capabilities().editSetup())
+            && (!entry.access().contains(Access.SHARING) || room.capabilities().manageSharing())
+            && (!entry.access().contains(Access.REFERENCES) || room.capabilities().viewReferences());
     }
     public static Screen route(Screen requested) {
         requested = net.methanium.veiled.client.voice.SvcClientUiAdapter.returning(Minecraft.getInstance().gui.screen(), requested);
@@ -71,6 +94,7 @@ public final class RoomNavigation {
                 || requested instanceof net.minecraft.client.gui.screens.ConnectScreen) return requested;
         if (requested instanceof RecapOwnedSurface recap && recap.allowedInCurrentRoom()) return requested;
         var current = Minecraft.getInstance().gui.screen();
+        if (root != null && root.ownsEditor(requested)) return root;
         if (current instanceof RecapOwnedSurface recap && recap.allowedInCurrentRoom() && isSetupScreen(requested)) return current;
         if (ClientRoomState.view() == null) return joining;
         if (isSetupScreen(requested)
@@ -78,7 +102,7 @@ public final class RoomNavigation {
         if ((permitted(current) || current==root || current instanceof RecapOwnedSurface) && requested!=null && !children.containsKey(requested)
                 && (requested instanceof net.minecraft.client.gui.screens.options.controls.KeyBindsScreen
                     || requested instanceof net.minecraft.client.gui.screens.options.MouseSettingsScreen
-                    || net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(requested))) child(requested);
+                    || net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(requested))) roomChild(current, requested);
         if (requested != null && (requested == root || permitted(requested))) return requested;
         return root();
     }
@@ -139,7 +163,10 @@ public final class RoomNavigation {
         if (client.gui.screen() != null && (client.gui.screen().isInputCaptured() || editingText(client.gui.screen()))) return false;
         if (matches.test(VeiledKeyMappings.OPEN_MAP)) { reason=NavigationReason.SHORTCUT;root().showMaps(); openRoot(); return true; }
         if (matches.test(VeiledKeyMappings.OPEN_BOOK_AND_LETTER) || matches.test(client.options.keyInventory)) {
-            reason=NavigationReason.SHORTCUT;root().showBook(); openRoot(); return true;
+            if (client.gui.screen() instanceof LocalBookAndLetterScreen reference && children.containsKey(reference)) {
+                reason = NavigationReason.SHORTCUT; reference.onClose(); return true;
+            }
+            reason=NavigationReason.SHORTCUT; var roomRoot = root(); openRoot(); roomRoot.showBook(); return true;
         }
         return false;
     }
@@ -159,7 +186,19 @@ public final class RoomNavigation {
         return focused instanceof net.minecraft.client.gui.components.EditBox
             || focused instanceof net.minecraft.client.gui.components.events.ContainerEventHandler child && editingText(child);
     }
-    public static void openTerm(String id) { root().openTerm(id); openRoot(); }
+    public static void openTerm(String id) {
+        openTerm(Minecraft.getInstance().gui.screen(), id);
+    }
+    public static void openTerm(Screen parent, String id) {
+        var client = Minecraft.getInstance();
+        var room = ClientRoomState.view();
+        if (!required() || room == null || !room.capabilities().viewReferences() || client.player == null) return;
+        if (root != null && root.ownsEditor(parent)) register(root, parent, Set.of(Access.SETUP));
+        if (parent != root() && !permitted(parent)) return;
+        var reference = referenceChild(parent, LocalBookAndLetterScreen.waitingRoom(client.player, parent));
+        client.gui.setScreen(reference);
+        if (client.gui.screen() == reference) reference.openTerm(id);
+    }
     public static void beginDisconnect() {
         var listener=Minecraft.getInstance().getConnection();
         if(listener==null)return;

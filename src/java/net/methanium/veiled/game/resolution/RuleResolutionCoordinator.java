@@ -185,7 +185,7 @@ public final class RuleResolutionCoordinator {
                 }
                 if (!pendingEffects.isEmpty()) {
                     var pending = pendingEffects.getFirst();
-                    enqueueBatch(session.effects().apply(pending.results(), pending.cause()).producedEvents());
+                    applyCommitted(pending.results(), pending.cause());
                     pending.committed().run();
                     pendingEffects.removeFirst();
                     continue;
@@ -203,7 +203,7 @@ public final class RuleResolutionCoordinator {
                 break;
             }
         } catch (RuntimeException exception) {
-            fail("DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
+            if (status != ResolutionStatus.FAILED) fail("DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
         } finally {
             pumping = false;
             try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - observedStart,
@@ -220,6 +220,8 @@ public final class RuleResolutionCoordinator {
             }
         }
     }
+
+    public void failAdministrativeMutation(RuntimeException failure) { fail("ADMIN_MUTATION_FAILED", failure); }
 
     private void fail(String reason) {
         fail(reason, null);
@@ -247,7 +249,15 @@ public final class RuleResolutionCoordinator {
 
     public void apply(List<AbilityResolution> results) {
         if (abandoned || status == ResolutionStatus.FAILED) return;
-        var applied = session.effects().apply(results, DeathCause.ABILITY);
-        enqueueBatch(applied.producedEvents());
+        applyCommitted(results, DeathCause.ABILITY);
     }
+    private void applyCommitted(List<AbilityResolution> results, DeathCause cause) {
+        try {
+            enqueueBatch(session.effects().apply(results, cause).producedEvents());
+        } catch (RuntimeException exception) {
+            fail("EFFECT_APPLICATION_FAILED:" + results.stream().map(result -> result.executionId().toString()).toList(), exception);
+            throw exception;
+        }
+    }
+
 }

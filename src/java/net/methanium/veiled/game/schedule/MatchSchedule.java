@@ -83,16 +83,31 @@ public final class MatchSchedule {
         commitments.removeIf(item -> item instanceof ScheduledDeath death && death.request().victim().equals(player));
     }
 
+    // Committed night effects, including postponed deaths, follow every skipped night boundary.
+    public PhaseOccurrence effectiveDue(PhaseOccurrence due) {
+        if (due.phase() != MatchPhase.NIGHT_RESOLUTION) return due;
+        while (session.nightDeferrals().wasDeferred(due.round())) due = due.nextDay();
+        return due;
+    }
+
+    public boolean isDue(PhaseOccurrence due, PhaseOccurrence boundary) {
+        var effective = effectiveDue(due);
+        return effective.phase() == boundary.phase() && effective.segment().equals(boundary.segment())
+            && (effective.round() < boundary.round()
+                || effective.round() == boundary.round() && effective.ordinal() <= boundary.ordinal());
+    }
+
     public void settleDeaths(PhaseOccurrence occurrence) {
         var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
-            .filter(item -> item.due().equals(occurrence)).toList();
+            .filter(item -> isDue(item.due(), occurrence)).toList();
         finalizeDeaths(due);
     }
 
     /** A skipped subphase cannot postpone an already committed death indefinitely. */
     public boolean endPhase() {
         var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
-            .filter(item -> item.due().round() == session.round() && item.due().phase() == session.phase()).toList();
+            .filter(item -> effectiveDue(item.due()).round() <= session.round()
+                && item.due().phase() == session.phase()).toList();
         finalizeDeaths(due);
         return !due.isEmpty();
     }

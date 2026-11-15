@@ -441,6 +441,21 @@ public final class PhotographyService {
             .map(PendingExposure::exposureId).toList().forEach(this::removeExposure);
     }
 
+    public void commitStoredExposures(long tick) {
+        exposures.values().stream()
+            .filter(exposure -> exposureRecords.get(exposure.exposureId()).status() == ExposureStatus.IMAGE_STORED)
+            .filter(exposure -> tick - recoveryAttemptedAt.getOrDefault(exposure.exposureId(), tick - 20) >= 20)
+            .toList().forEach(exposure -> {
+                recoveryAttemptedAt.put(exposure.exposureId(), tick);
+                try {
+                    commitStoredExposure(exposure.playerId(), exposure.exposureId(), tick, true);
+                } catch (RuntimeException failure) {
+                    System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
+                        "Stored photograph commit failed for " + exposure.exposureId(), failure);
+                }
+            });
+    }
+
     private void removeExposure(UUID exposureId) {
         uploads.remove(exposureId);
         PendingExposure pending = exposures.remove(exposureId);

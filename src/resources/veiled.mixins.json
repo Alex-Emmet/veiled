@@ -3,6 +3,7 @@
   "package": "net.methanium.veiled.mixin",
   "mixins": [
     "PrivateWaitingPacketMixin",
+    "PausedParticipantPacketMixin",
     "PrivateWaitingMenuMixin",
     "HostingLoginAccess",
     "HostingCommonConnectionAccess",

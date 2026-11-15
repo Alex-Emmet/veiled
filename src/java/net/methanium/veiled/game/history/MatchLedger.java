@@ -73,7 +73,10 @@ public final class MatchLedger {
     public void death(DeathRecord record) { death(new FactContext(record.round(), record.phase(), 0), record); }
     public void meeting(FactContext context, MeetingRecord record) { meetings.add(record); append(context, record); }
     public void meeting(MeetingRecord record) { meeting(unspecified(), record); }
-    public void roleChanged(FactContext context, RoleChangeRecord record) { roleChanges.add(record); append(context, record); }
+    public RecordedFact<RoleChangeRecord> roleChanged(FactContext context, RoleChangeRecord record) {
+        roleChanges.add(record);
+        return append(context, record);
+    }
     public void roleChanged(RoleChangeRecord record) { roleChanged(unspecified(), record); }
     public void publicAction(FactContext context, PublicActionRecord record) { publicActions.add(record); append(context, record); }
     public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }

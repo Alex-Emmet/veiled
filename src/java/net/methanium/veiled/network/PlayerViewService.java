@@ -73,7 +73,7 @@ public final class PlayerViewService {
             new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
             new net.methanium.veiled.network.view.ClientTimingView(session.config().eventSplashTicks(),
-                session.config().votingPopupTicks()), result(session), session.publicDeclarations());
+                session.config().votingPopupTicks()), result(session), session.publicDeclarations(), session.paused());
     }
 
     public net.methanium.veiled.network.view.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
@@ -253,7 +253,7 @@ public final class PlayerViewService {
         boolean selectionLocked = ability.definition().actionWindow() == ActionWindow.NIGHT
             && session.actions().nightSelectionLocked(viewer.id());
         boolean editingExisting = selected != null && !selectionLocked;
-        boolean available = manual && (ability.hasUses() || editingExisting)
+        boolean available = !session.paused() && manual && (ability.hasUses() || editingExisting)
             && (ability.nature() == net.methanium.veiled.game.ability.AbilityNature.APPARENT
                 || net.methanium.veiled.game.role.synergy.RoleCapabilities.teamAllows(viewer, ability))
             && session.selectedRoles().grantAvailable(ability)

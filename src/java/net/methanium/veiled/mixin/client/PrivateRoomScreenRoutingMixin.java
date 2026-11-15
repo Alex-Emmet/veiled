@@ -10,6 +10,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(Gui.class)
 public abstract class PrivateRoomScreenRoutingMixin {
+    @Inject(method = "setScreen", at = @At("HEAD"), cancellable = true, order = 900)
+    private void veiled$acceptInventoryResponse(Screen requested, CallbackInfo ci) {
+        if (!net.methanium.veiled.client.ClientVeiledInventory.acceptScreen(net.minecraft.client.Minecraft.getInstance(), requested)) ci.cancel();
+    }
     @ModifyVariable(method = "setScreen", at = @At("HEAD"), argsOnly = true)
     private Screen veiled$routePrivateRoom(Screen requested) { return RoomNavigation.route(requested); }
     @Inject(method = "extractRenderState", at = @At("HEAD"))
@@ -24,6 +28,7 @@ public abstract class PrivateRoomScreenRoutingMixin {
     }
     @Inject(method = "setScreen", at = @At("RETURN"))
     private void veiled$recordScreenChange(Screen requested, CallbackInfo ci) {
+        net.methanium.veiled.client.ClientVeiledInventory.screenChanged(((Gui)(Object)this).screen());
         RoomNavigation.screenChanged(((Gui)(Object)this).screen());
         net.methanium.veiled.client.diagnostics.ClientUiOpening.installed(((Gui)(Object)this).screen());
     }

@@ -11,4 +11,5 @@ public interface MatchViews {
     default String diagnostics() { return "unavailable"; }
     default void mutate(Runnable mutation) { mutation.run(); }
     default void refreshActionBindings(java.util.Set<UUID> players) {}
+    default void retryPendingPublications() {}
 }

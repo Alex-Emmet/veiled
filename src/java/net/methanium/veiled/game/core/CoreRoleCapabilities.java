@@ -50,5 +50,19 @@ final class CoreRoleCapabilities {
         for (String id : new String[] {"fortune_teller_setup", "grandmother_setup"})
             RoleCapabilities.declare(id, PRODUCES_MORNING_INFORMATION);
         RoleCapabilities.declare("bellkeeper_info", PRODUCES_MORNING_INFORMATION);
+        // Poison immunity is committed before other statuses in the same resolution step.
+        for (String id : new String[] {"poisoner_poison", "taster_choose", "innkeeper_choose",
+                "hydra_resolve", "adder_poison", "potential_man_attempt", "beloved_poison", "vigilant_guard"})
+            RoleCapabilities.declare(id, APPLIES_PREVENTABLE_NIGHT_POISON);
+        for (String id : new String[] {"snake_charmer_choose", "farmer_succession", "scarlet_woman_change",
+                "imp_succession", "greater_imp_succession", "hydra_execution_succession", "fang_gu_kill"})
+            RoleCapabilities.declare(id, CHANGES_ACTUAL_ROLE);
+        // Grimoire snapshots, setup knowledge and Collector copies are not copyable night observations.
+        for (String id : new String[] {"empath_info", "bellkeeper_info", "undertaker_info", "oracle_info",
+                "town_crier_info", "flowergirl_info", "coroner_info", "juggler_result", "fortune_teller_info",
+                "dreamer_info", "seamstress_info", "chambermaid_info", "nightwatchman_info", "ravenkeeper_info",
+                "sage_info", "registrar_info", "tracker_info", "auditor_info", "apothecary_info", "infiltrator_info",
+                "sentinel_info", "cartographer_info", "potential_man_info", "lookout_info"})
+            RoleCapabilities.declare(id, PRODUCES_COPYABLE_NIGHT_OBSERVATION);
     }
 }

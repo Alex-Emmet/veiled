@@ -400,6 +400,7 @@ public final class PlayerGameViewCodec {
         list(buffer, view.observedLunaticDecisions(), PlayerGameViewCodec::lunaticDecision);
         list(buffer, view.knownLunaticPlayers(), PlayerGameViewCodec::uuid);
         nightResponse(buffer, view.nightResponse());
+        buffer.writeBoolean(view.paused());
     }
 
     private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
@@ -416,7 +417,7 @@ public final class PlayerGameViewCodec {
             list(buffer, PlayerGameViewCodec::string), buffer.readVarInt(), list(buffer, PlayerGameViewCodec::publicDeclaration),
             list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
             list(buffer, PlayerGameViewCodec::uuid), list(buffer, PlayerGameViewCodec::uuid),
-            list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, PlayerGameViewCodec::uuid), nightResponse(buffer));
+            list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, PlayerGameViewCodec::uuid), nightResponse(buffer), buffer.readBoolean());
     }
 
     private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {
@@ -435,6 +436,7 @@ public final class PlayerGameViewCodec {
         clientTiming(buffer, view.clientTiming());
         optional(buffer, view.result(), PlayerGameViewCodec::result);
         list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
+        buffer.writeBoolean(view.paused());
     }
 
     private static PublicMatchView readPublic(RegistryFriendlyByteBuf buffer) {
@@ -442,7 +444,7 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(), buffer.readLong(), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer), tableLayout(buffer),
             meeting(buffer), clientTiming(buffer), optional(buffer, PlayerGameViewCodec::result),
-            list(buffer, PlayerGameViewCodec::publicDeclaration));
+            list(buffer, PlayerGameViewCodec::publicDeclaration), buffer.readBoolean());
     }
 
     private static void writePrivate(RegistryFriendlyByteBuf buffer, PrivatePlayerView view) {

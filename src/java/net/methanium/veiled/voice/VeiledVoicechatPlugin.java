@@ -72,7 +72,9 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
                 } else if (member.managed() && !member.mayTransmit()) {
                     event.cancel(); decision = VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING;
                 } else {
-                    var contribution = snapshot.contributions().get(member.contextId());
+                    var contribution = member.contextId() == null
+                        ? null
+                        : snapshot.contributions().get(member.contextId());
                     decision = !member.managed() ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED
                         : contribution == null ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_MISSING_CONTRIBUTION
                         : !contribution.current(member) ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_STALE_CONTRIBUTION

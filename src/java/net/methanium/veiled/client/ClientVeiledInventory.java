@@ -2,29 +2,59 @@ package net.methanium.veiled.client;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload;
-import net.methanium.veiled.server.item.VeiledInventoryMenu;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.methanium.veiled.client.screen.InventoryOpeningScreen;
+import net.methanium.veiled.client.screen.VeiledScreen;
+import java.util.UUID;
 
 public final class ClientVeiledInventory {
     private static int requestTicks;
+    private static UUID requestId;
+    private static InventoryOpeningScreen opening;
 
     private ClientVeiledInventory() {}
 
     public static boolean request(Minecraft client) {
         var view = ClientGameState.view();
-        if (view == null || client.player == null || requestTicks > 0) return false;
+        if (view == null || client.player == null || opening != null
+                || net.methanium.veiled.client.screen.RoomNavigation.required()) return false;
+        requestId = UUID.randomUUID();
+        opening = new InventoryOpeningScreen(view);
         requestTicks = 40;
-        ClientPlayNetworking.send(new RequestVeiledInventoryPayload(view.matchId()));
+        client.gui.setScreen(opening);
+        ClientPlayNetworking.send(new RequestVeiledInventoryPayload(view.matchId(), requestId));
         return true;
     }
 
     public static void tick(Minecraft client) {
-        if (client.player != null && client.player.containerMenu instanceof VeiledInventoryMenu) {
-            requestTicks = 0;
-        } else if (requestTicks > 0) {
-            requestTicks--;
+        if (opening != null && --requestTicks <= 0) {
+            if (client.gui.screen() == opening) client.gui.setScreen(null);
+            clear();
         }
     }
 
-    public static void clear() { requestTicks = 0; }
+    public static void screenChanged(Screen screen) {
+        if (opening != null && screen != opening) clear();
+    }
+
+    public static boolean acceptScreen(Minecraft client, Screen screen) {
+        if (!(screen instanceof VeiledScreen inventory)) return true;
+        if (inventory.getMenu().openingRequestId() == null) return true;
+        if (opening != null && client.gui.screen() == opening
+                && requestId.equals(inventory.getMenu().openingRequestId())) {
+            clear();
+            return true;
+        }
+        // Reject only this response, without closing or replacing the player's newer screen.
+        if (client.player != null) {
+            ClientPlayNetworking.send(new net.methanium.veiled.network.payload.inventory.CancelInventoryOpeningPayload(
+                inventory.getMenu().containerId, inventory.getMenu().openingRequestId()));
+            client.player.containerMenu = client.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.MenuAccess<?> current
+                ? current.getMenu() : client.player.inventoryMenu;
+        }
+        return false;
+    }
+
+    public static void clear() { requestTicks = 0; requestId = null; opening = null; }
 }

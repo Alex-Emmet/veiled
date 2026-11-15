@@ -10,6 +10,30 @@ import net.methanium.veiled.game.core.CoreRoleParameters;
 public final class RosterPreflight {
     private RosterPreflight() {}
 
+    public static List<String> validateAssignments(RosterConfiguration configuration, RoleRoster roster,
+            ContentCatalog content, List<java.util.UUID> participants, java.util.Map<java.util.UUID, String> pins) {
+        var errors = new ArrayList<>(validate(configuration, roster, content));
+        var expected = new HashSet<>(participants);
+        if (expected.size() != participants.size()) errors.add("Participant IDs are duplicated.");
+        if (!roster.assignments().keySet().equals(expected)) errors.add("Assignments do not cover exactly the participants.");
+        var assigned = new java.util.HashMap<String, Integer>();
+        for (var role : roster.assignments().values()) {
+            if (role == null || !role.equals(content.roles().get(role.id()))) {
+                errors.add("Invalid assigned role definition.");
+                continue;
+            }
+            assigned.merge(role.id(), 1, Integer::sum);
+        }
+        var selected = new java.util.HashMap<String, Integer>();
+        roster.selectedRoles().forEach(role -> selected.merge(role.id(), 1, Integer::sum));
+        if (!assigned.equals(selected)) errors.add("Assigned roles differ from selected roster.");
+        pins.forEach((player, id) -> {
+            var role = roster.assignments().get(player);
+            if (role == null || !role.id().equals(id)) errors.add("Reserved role not assigned to " + player);
+        });
+        return List.copyOf(errors);
+    }
+
     public static List<String> validate(RosterConfiguration configuration, RoleRoster roster, ContentCatalog content) {
         List<String> errors = new ArrayList<>();
         if (!RoleFamilies.completeValid(roster.selectedRoles())) errors.add("Role family or Twin pairing constraint is not satisfied.");

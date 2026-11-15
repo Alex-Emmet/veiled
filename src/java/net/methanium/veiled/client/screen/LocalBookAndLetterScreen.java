@@ -16,9 +16,15 @@ public final class LocalBookAndLetterScreen extends Screen
 
     public LocalBookAndLetterScreen(Player player, Screen back) { this(player, back, null); }
     public LocalBookAndLetterScreen(Player player, Screen back, LetterKind initialLetter) {
+        this(player, back, initialLetter, false);
+    }
+    private LocalBookAndLetterScreen(Player player, Screen back, LetterKind initialLetter, boolean waitingRoom) {
         super(Component.translatable("screen.veiled.book_and_letter"));
         this.back = back;
-        panel = new BookAndLettersPanel(this, player::getMainArm, ClientGameState::view, initialLetter);
+        panel = new BookAndLettersPanel(this, player::getMainArm, waitingRoom ? () -> null : ClientGameState::view, initialLetter);
+    }
+    static LocalBookAndLetterScreen waitingRoom(Player player, Screen back) {
+        return new LocalBookAndLetterScreen(player, back, null, true);
     }
     @Override protected void init() {
         net.methanium.veiled.client.ClientTutorialState.observedScreen("book_and_letter");

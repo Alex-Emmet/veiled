@@ -541,6 +541,11 @@ public final class MeetingController {
         return voting.currentVote == null ? null : voting.currentVote.lockedIntents().get(voter);
     }
     public long discussionRemainingTicks() { return discussionRemainingTicks; }
+    public void extendDiscussion(long additionalTicks) {
+        if (state != MeetingState.DISCUSSION || additionalTicks <= 0)
+            throw new IllegalArgumentException("Meeting discussion is not active");
+        discussionRemainingTicks = Math.addExact(discussionRemainingTicks, additionalTicks);
+    }
     public long nominationEndTick() { return state == MeetingState.NOMINATION_PENDING ? nominationEndTick : 0; }
     public List<UUID> boardOccupants() { return executionBoard.executionOrder().stream().map(BoardEntry::nominee).toList(); }
     public BoardEntry boardEntry(UUID player) {

@@ -19,6 +19,10 @@ final class RecapLinkLayout {
     List<RecapLink> links() { return hits.stream().map(Hit::link).distinct().toList(); }
     RecapLink at(double x, double y) { return hits.stream().filter(hit -> hit.rect().contains(x, y)).map(Hit::link).findFirst().orElse(null); }
     void line(Font font, FormattedCharSequence text, int x, int y, Rect clip, RecapTextRenderer renderer) {
+        if (renderer == null) {
+            return;
+        }
+
         int[] cursor = {x};
         text.accept((index, style, codePoint) -> {
             int advance = font.width(FormattedCharSequence.codepoint(codePoint, style));

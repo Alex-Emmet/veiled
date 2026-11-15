@@ -62,6 +62,7 @@ public final class ClientAudienceState {
     public static ClientObserverView view() { return view == null || localMode == null ? null : new ClientObserverView(view, localMode); }
     public static long remainingTicks() {
         return view == null || view.ticksRemaining() < 0 ? -1
+            : view.paused() ? view.ticksRemaining()
             : Math.max(0, view.ticksRemaining() - (System.nanoTime() - sampledAt) / 50_000_000L);
     }
     public static boolean inObservedMatch() {

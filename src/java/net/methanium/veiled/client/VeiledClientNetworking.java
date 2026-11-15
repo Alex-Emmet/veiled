@@ -32,14 +32,7 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Info.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.info(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.PanoramaProtocol.Chunk.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.chunk(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.SelectHostedMapPayload.Result.TYPE,
-            (p, c) -> c.client().execute(() -> {
-                var room = ClientRoomState.view();
-                if (room == null || !room.roomEpoch().equals(p.result().roomEpoch())) return;
-                if (c.client().gui.screen() instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen screen)
-                    screen.selectionResult(p.result());
-                else if (!p.result().errorKey().isEmpty()) net.methanium.veiled.client.hud.ClientUiState.showPopup(
-                    Component.translatable(p.result().errorKey()), 100);
-            }));
+            (p, c) -> net.methanium.veiled.client.hosting.ClientHostedMapSelection.receive(p.result()));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.RoomReadyResultPayload.TYPE,
             (p,c) -> c.client().execute(() -> {
                 ClientRoomState.readyResult(p);
@@ -67,6 +60,8 @@ public final class VeiledClientNetworking {
                     if (generation != ClientRoomState.generation()) return;
                     if (ClientRoomState.update(payload.view())) {
                         ClientRoomSession.accept(payload.view());
+                        net.methanium.veiled.client.hosting.ClientHostedMapSelection.reconcile();
+                        net.methanium.veiled.client.hosting.ClientHostedMapProgress.reconcile();
                         net.methanium.veiled.client.panorama.ClientPanoramas.roomAccepted();
                         net.methanium.veiled.client.screen.RoomNavigation.surfaceChanged();
                         if (ClientBookReferenceState.missingDocuments()) ClientPlayNetworking.send(

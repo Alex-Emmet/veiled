@@ -99,6 +99,9 @@ public final class VeiledNetworking {
             net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.TYPE,
             net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
+            net.methanium.veiled.network.payload.inventory.CancelInventoryOpeningPayload.TYPE,
+            net.methanium.veiled.network.payload.inventory.CancelInventoryOpeningPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.TYPE,
             net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
@@ -311,12 +314,12 @@ public final class VeiledNetworking {
                 var player = context.player();
                 var manager = ServerRuntime.get(context.server());
                 var session = manager.session();
-                if (!manager.matchMutationsAllowed(session) || !session.matchId().value().equals(payload.matchId())) return;
+                if (!manager.playerInputsAllowed(session) || !session.matchId().value().equals(payload.matchId())) return;
                 try {
                     session.requireParticipant(player.getUUID());
-                    player.openMenu(new net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider<Boolean>() {
-                        @Override public Boolean getScreenOpeningData(net.minecraft.server.level.ServerPlayer owner) {
-                            return Boolean.TRUE;
+                    player.openMenu(new net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider<java.util.UUID>() {
+                        @Override public java.util.UUID getScreenOpeningData(net.minecraft.server.level.ServerPlayer owner) {
+                            return payload.requestId();
                         }
 
                         @Override public net.minecraft.network.chat.Component getDisplayName() {
@@ -327,11 +330,20 @@ public final class VeiledNetworking {
                                 int containerId, net.minecraft.world.entity.player.Inventory inventory,
                                 net.minecraft.world.entity.player.Player owner) {
                             return new net.methanium.veiled.server.item.VeiledInventoryMenu(
-                                containerId, inventory, session, owner.getUUID());
+                                containerId, inventory, session, owner.getUUID(), payload.requestId());
                         }
                     });
                 } catch (RuntimeException rejected) {
                     sendFailure(player, "request_inventory", rejected);
+                }
+            });
+        ServerPlayNetworking.registerGlobalReceiver(
+            net.methanium.veiled.network.payload.inventory.CancelInventoryOpeningPayload.TYPE,
+            (payload, context) -> {
+                var player = context.player();
+                if (player.containerMenu instanceof net.methanium.veiled.server.item.VeiledInventoryMenu menu
+                        && menu.containerId == payload.containerId() && payload.requestId().equals(menu.openingRequestId())) {
+                    player.doCloseContainer();
                 }
             });
         ServerPlayNetworking.registerGlobalReceiver(
@@ -381,7 +393,7 @@ public final class VeiledNetworking {
                 try {
                     var manager = ServerRuntime.get(context.server());
                     var session = manager.session();
-                    if (!net.methanium.veiled.server.item.MatchPhysicalAccess.participant(
+                    if (!net.methanium.veiled.server.item.MatchPhysicalAccess.mutation(
                             manager, session, player)) {
                         throw new IllegalStateException("Match is not active");
                     }
@@ -404,7 +416,7 @@ public final class VeiledNetworking {
                             }
                             var seal = findPopupSeal(player, session);
                             var result = session.itemOperations().sealDocument(player.getUUID(), payload.requestId(),
-                                source.id(), seal.id(), kind, payload.targetPlayer(), context.server().getTickCount());
+                                source.id(), seal.id(), kind, payload.targetPlayer(), session.currentTick());
                             requirePopupSuccess(result);
                         }
                         case "send_letter" -> {
@@ -415,7 +427,7 @@ public final class VeiledNetworking {
                                 throw new IllegalArgumentException("Choose another living letter recipient");
                             }
                             var result = session.itemOperations().sendLetter(player.getUUID(), payload.requestId(),
-                                source.id(), payload.targetPlayer(), session.phase(), session.round(), context.server().getTickCount());
+                                source.id(), payload.targetPlayer(), session.phase(), session.round(), session.currentTick());
                             requirePopupSuccess(result);
                         }
                         case "sign_contract" -> {
@@ -424,7 +436,7 @@ public final class VeiledNetworking {
                             }
                             var seal = findPopupSeal(player, session);
                             var result = session.itemOperations().signContract(player.getUUID(), payload.requestId(),
-                                source.id(), seal.id(), context.server().getTickCount());
+                                source.id(), seal.id(), session.currentTick());
                             requirePopupSuccess(result);
                         }
                         case "register_will" -> {
@@ -434,7 +446,7 @@ public final class VeiledNetworking {
                             UUID documentId = session.documents().documentForItem(source.id());
                             UUID recipient = session.documents().require(documentId).recipient();
                             var result = session.itemOperations().registerWill(player.getUUID(), payload.requestId(),
-                                source.id(), recipient, session.phase(), context.server().getTickCount());
+                                source.id(), recipient, session.phase(), session.currentTick());
                             requirePopupSuccess(result);
                         }
                         case "open_notebook" -> {
@@ -450,7 +462,7 @@ public final class VeiledNetworking {
                                 throw new IllegalArgumentException("Choose an accessible Veiled item to inspect");
                             }
                             var result = session.itemOperations().investigate(player.getUUID(), payload.requestId(),
-                                source.id(), payload.targetItemId(), context.server().getTickCount());
+                                source.id(), payload.targetItemId(), session.currentTick());
                             requirePopupSuccess(result);
                             ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.FingerprintResultPayload(
                                 session.matchId().value(), payload.targetItemId(), result.affectedItems()));

@@ -18,9 +18,28 @@ final class PlayerAdminCommands {
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         var player = Commands.literal("player").requires(CommandAccess::administrator)
             .then(Commands.literal("show")
-                .then(Commands.argument("player", EntityArgument.player())
-                    .executes(context -> CommandRunner.run(context, "Show player", () ->
-                        showPlayerInfo(context.getSource(), EntityArgument.getPlayer(context, "player"))))));
+                 .then(Commands.argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
+                     .executes(context -> CommandRunner.run(context, "Show player", () ->
+                         showPlayerInfo(context.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(context, "player"))))));
+        player.then(Commands.literal("resync").then(Commands.argument("player", EntityArgument.player())
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Resynchronize player", () -> {
+                var manager = ServerRuntime.get(context.getSource().getServer());
+                try {
+                    manager.resynchronize(EntityArgument.getPlayer(context, "player").getUUID());
+                } catch (com.mojang.brigadier.exceptions.CommandSyntaxException unavailable) {
+                    return net.methanium.veiled.game.admin.AdminResult.rejected(
+                        net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "recipient_offline");
+                }
+                return net.methanium.veiled.game.admin.AdminResult.applied("views_resynchronized");
+            }))));
+        player.then(Commands.literal("return").requires(CommandAccess::canReturnPlayer).then(Commands.argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Return player", () -> {
+                var manager = ServerRuntime.get(context.getSource().getServer());
+                var session = manager.session();
+                if (session == null) throw new net.methanium.veiled.server.GameRuleException("NO_ACTIVE_GAME");
+                return manager.returnPlayer(AdminParticipantResolver.resolve(session,
+                    com.mojang.brigadier.arguments.StringArgumentType.getString(context, "player")));
+            }))));
         var voice = Commands.literal("voice");
         voice.then(Commands.literal("mute")
             .then(Commands.argument("player", EntityArgument.player())
@@ -82,13 +101,16 @@ final class PlayerAdminCommands {
         lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.voice.effective_gain", voice.effectiveGain(id)));
     }
 
-    private static int showPlayerInfo(CommandSourceStack source, ServerPlayer target) {
+    private static int showPlayerInfo(CommandSourceStack source, String requested) {
         GameManager manager = ServerRuntime.get(source.getServer());
-        UUID id = target.getUUID();
+        UUID id = AdminParticipantResolver.resolveKnown(source, requested);
+        var target = source.getServer().getPlayerList().getPlayer(id);
         var lines = new ArrayList<net.minecraft.network.chat.Component>();
-        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.name", target.getName()));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.name",
+            manager.session() != null && manager.session().findPlayer(id) != null ? manager.session().playerName(id) : manager.knownPlayerName(id)));
         lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.uuid", id));
-        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.game_mode", target.gameMode()));
+        lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.admin.server_online", target != null));
+        if (target != null) lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.game_mode", target.gameMode()));
         lines.add(net.minecraft.network.chat.Component.translatable("command.veiled.player.info.lobby_eligible", manager.lobbyPlayers().contains(id)));
         addVoiceInfo(lines, manager, id);
         GameSession session = manager.session();

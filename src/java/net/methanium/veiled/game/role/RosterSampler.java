@@ -203,7 +203,7 @@ public final class RosterSampler {
             List<List<RoleDefinition>> pools, int archetypeIndex, RosterCounts actual,
             List<RoleDefinition> selected, Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
         if (++visited[0] > EXACT_SEARCH_BUDGET)
-            throw new IllegalStateException("Roster exact search exceeded its work budget.");
+            throw new RosterSearchBudgetExceededException();
         if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, 0, selected)) return;
         if (archetypeIndex == pools.size()) {
             RoleRoster roster = new RoleRoster(java.util.Map.of(), selected, actual);
@@ -230,7 +230,7 @@ public final class RosterSampler {
             List<RoleDefinition> selected, int index, int remaining,
             Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
         if (++visited[0] > EXACT_SEARCH_BUDGET)
-            throw new IllegalStateException("Roster exact search exceeded its work budget.");
+            throw new RosterSearchBudgetExceededException();
         if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, index, selected)) return;
         List<RoleDefinition> pool = pools.get(archetypeIndex);
         if (remaining == 0) {

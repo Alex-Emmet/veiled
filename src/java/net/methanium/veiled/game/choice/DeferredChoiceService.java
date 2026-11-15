@@ -138,6 +138,10 @@ public final class DeferredChoiceService {
     }
 
     public void confirm(UUID owner, UUID id, AbilityTarget target) {
+        confirm(owner, id, target, () -> session.adminDecisionProvenance().playerEdited(owner, id));
+    }
+
+    private void confirm(UUID owner, UUID id, AbilityTarget target, Runnable beforeCommit) {
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
             throw new GameRuleException("RESOLUTION_FAILED");
         var choice = obligations.get(id);
@@ -151,12 +155,53 @@ public final class DeferredChoiceService {
             throw new GameRuleException("UNKNOWN_PROMPT");
         if (!AbilityTargetValidator.valid(session, session.player(owner), choice.capability, choice.input.targetSpec(), target))
             throw new GameRuleException("INVALID_TARGET");
+        beforeCommit.run();
         choice.answer = new PromptAnswer.Target(target);
         choice.state = State.READY;
         requestSettlement();
     }
 
     public void requestSettlement() { session.resolution().requestSettlement(); }
+    public net.methanium.veiled.game.admin.AdminResult confirmIfMissing(UUID owner, UUID id,
+            AbilityTarget target, Runnable beforeCommit) {
+        var choice = obligations.get(id);
+        if (choice == null) throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!choice.owner().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (choice.state != State.OPEN) return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        confirm(owner, id, target, beforeCommit);
+        return net.methanium.veiled.game.admin.AdminResult.applied("deferred_answered");
+    }
+
+    public net.methanium.veiled.game.admin.AdminResult recoverIfMissing(UUID owner, UUID id, Runnable beforeCommit) {
+        var choice = obligations.get(id);
+        if (choice == null) throw new GameRuleException("UNKNOWN_PROMPT");
+        if (!choice.owner().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
+        if (choice.state != State.OPEN) return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
+            throw new GameRuleException("RESOLUTION_FAILED");
+        if (boundaryClosed || session.phase() == net.methanium.veiled.game.MatchPhase.GAME_END)
+            throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+        if (choice.rolePolicy == RolePolicy.REQUIRE_ORIGINAL_ROLE
+                && session.player(owner).roleGeneration() != choice.input.ownerRoleGeneration())
+            throw new GameRuleException("STALE_ADMIN_DECISION");
+        beforeCommit.run();
+        var answer = fallbackAnswer(choice);
+        if (answer.isEmpty()) return net.methanium.veiled.game.admin.AdminResult.rejected(
+            net.methanium.veiled.game.admin.AdminResult.Code.UNAVAILABLE, "recovery_not_configured");
+        choice.answer = answer.get();
+        choice.fallbackSelected = true;
+        choice.state = State.READY;
+        requestSettlement();
+        return net.methanium.veiled.game.admin.AdminResult.applied("deferred_recovered");
+    }
+
+    private java.util.Optional<PromptAnswer> fallbackAnswer(Obligation choice) {
+        if (choice.contingency != null && AbilityTargetValidator.valid(session, session.player(choice.owner()),
+                choice.capability, choice.input.targetSpec(), choice.contingency))
+            return java.util.Optional.of(new PromptAnswer.Target(choice.contingency));
+        return choice.fallbackPolicy.resolve(new PromptTimeoutContext(session, choice.input,
+            session.player(choice.owner()), choice.capability, true));
+    }
     public void closeBoundary() { boundaryClosed = true; requestSettlement(); }
     public void failed(String reason) {
         obligations.values().stream().filter(value -> value.state == State.RESOLVING).forEach(value -> value.failure = reason);
@@ -173,11 +218,7 @@ public final class DeferredChoiceService {
             }
             if (choice.state == State.OPEN && boundaryClosed) {
                 try {
-                    choice.answer = choice.contingency != null && AbilityTargetValidator.valid(session,
-                        session.player(choice.owner()), choice.capability, choice.input.targetSpec(), choice.contingency)
-                        ? new PromptAnswer.Target(choice.contingency)
-                        : choice.fallbackPolicy.resolve(new PromptTimeoutContext(session, choice.input,
-                            session.player(choice.owner()), choice.capability, true)).orElseThrow(
+                    choice.answer = fallbackAnswer(choice).orElseThrow(
                                 () -> new IllegalStateException("Due choice has no automatic fallback: " + choice.id()));
                 } catch (RuntimeException exception) {
                     choice.failure = exception.toString();
@@ -199,7 +240,9 @@ public final class DeferredChoiceService {
         try {
             for (var choice : group) {
                 if (choice.answer instanceof PromptAnswer.Target target) {
-                    choice.result = executor.executeAcquired(choice.owner(), choice.capability, target.value(), choice.input.trigger());
+                    var execution = net.methanium.veiled.game.history.ActionExecutionId.create();
+                    session.adminDecisionProvenance().execution(choice.owner(), choice.id(), execution);
+                    choice.result = executor.executeAcquired(choice.owner(), choice.capability, target.value(), choice.input.trigger(), execution);
                     choice.result.effects().captureSourceRole(choice.owner(), choice.sourceRole);
                     results.add(choice.result);
                 }

@@ -42,6 +42,10 @@ public final class RoleCapabilities {
             case SELECTS_NIGHT_TARGETS -> role.abilityIds().stream().map(content::ability)
                 .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
                     && ability.targetSpec().maximumPlayers() > 0) || declared(role, capability);
+            case HAS_REDIRECTABLE_NIGHT_INTENT -> role.abilityIds().stream().map(content::ability)
+                .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
+                    && ability.targetSpec().minimumPlayers() <= 1
+                    && ability.targetSpec().maximumPlayers() >= 1);
             case HAS_ACTIVE_NIGHT_SELECTION -> role.abilityIds().stream().map(content::ability)
                 .anyMatch(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT
                     && (ability.targetSpec().maximumPlayers() > 0

@@ -53,8 +53,8 @@ public final class ShopNetworking {
                 requireParticipant(session, payload.matchId(), player.getUUID());
                 boolean eligibleToBuy = net.methanium.veiled.server.item.MatchPhysicalAccess.canShop(manager, session, player)
                     && activeShop(session);
-                ShopReceipt receipt = session.shop().placeOrder(player.getUUID(), payload.requestId(), payload.productId(),
-                    session.round(), eligibleToBuy, payload.expectedPrice());
+                ShopReceipt receipt = session.placeShopOrder(player.getUUID(), payload.requestId(), payload.productId(),
+                    payload.expectedPrice(), eligibleToBuy);
                 ShopResultCode outcome = switch (receipt.status()) {
                     case CANCELLED -> ShopResultCode.CANCELLED;
                     case REFUNDED -> ShopResultCode.REFUNDED;
@@ -74,7 +74,8 @@ public final class ShopNetworking {
             try {
                 GameSession session = ServerRuntime.get(context.server()).session();
                 requireParticipant(session, payload.matchId(), player.getUUID());
-                ShopReceipt receipt = session.shop().cancelOrder(player.getUUID(), payload.orderId());
+                ShopReceipt receipt = session.cancelShopOrder(player.getUUID(), payload.orderId(),
+                    net.methanium.veiled.server.item.MatchPhysicalAccess.canShop(ServerRuntime.get(context.server()), session, player));
                 sendResult(player, session, payload.requestId(), ShopAction.CANCEL, ShopResultCode.CANCELLED, receipt.orderId());
                 session.host().publishShopEvents(session);
                 ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, NO_OPEN_REQUEST);

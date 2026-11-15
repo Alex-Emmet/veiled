@@ -83,7 +83,7 @@ public final class RosterSetupScreen extends SetupScreen {
         searchBox.setMaxLength(80); searchBox.setValue(query);
         addRenderableWidget(searchBox);
         searchBox.setResponder(value -> { query = value; page = 0; rebuildRoleList(); });
-        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
+        if (!embedded) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
             .bounds(x, SetupLayout.footerY(height), w, 20).build());
         rebuildRoleList();
     }

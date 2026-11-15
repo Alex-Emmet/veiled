@@ -56,6 +56,13 @@ public final class CommandVisibilityScenarios {
             absent(waiting, "match", "stop");
             absent(waiting, "map", "editor");
             absent(waiting, "editor", "save");
+            present(waiting, "role", "next", "set");
+            present(waiting, "role", "next", "list");
+            absent(waiting, "role", "set");
+            absent(waiting, "match", "pause");
+            absent(waiting, "match", "resume");
+            absent(waiting, "match", "phase", "skip");
+            absent(waiting, "match", "time", "add");
             int sent = packets.size();
             synchronizer.synchronize(player);
             helper.assertTrue(packets.size() == sent, "Unchanged capabilities must not resend the tree");
@@ -107,6 +114,7 @@ public final class CommandVisibilityScenarios {
             manager.mapAdmin.cancel(player);
             manager.editorRuntimes.remove(player.getUUID());
 
+            var staleReservation = dispatcher.parse("veiled role next set CommandAdmin soldier", source);
             manager.startup.pendingMatchStart = new MatchStartupCoordinator.PendingMatchStart(
                 net.methanium.veiled.game.MatchId.create());
             synchronizer.synchronize(player);
@@ -114,6 +122,16 @@ public final class CommandVisibilityScenarios {
             present(preparing, "match", "stop");
             absent(preparing, "map", "create");
             absent(preparing, "settings", "set");
+            absent(preparing, "role", "next", "set");
+            absent(preparing, "role", "next", "clear");
+            present(preparing, "role", "next", "list");
+            present(preparing, "role", "next", "validate");
+            try {
+                helper.assertTrue(dispatcher.execute(staleReservation) == 0,
+                    "A reservation parsed before startup must recheck the allocation lock");
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) {
+                throw new AssertionError(failure);
+            }
             manager.startup.pendingMatchStart = originalPending;
 
             var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
@@ -139,6 +157,9 @@ public final class CommandVisibilityScenarios {
             absent(playing, "config", "reload");
             present(playing, "match", "status");
             present(playing, "map", "list");
+            present(playing, "role", "next", "set");
+            absent(playing, "role", "set");
+            absent(playing, "match", "pause");
             manager.startup.activeMatch = originalActive;
 
             manager.previews.deferredPreviewCleanup.put(id, runtime);

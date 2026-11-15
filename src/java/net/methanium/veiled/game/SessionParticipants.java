@@ -51,7 +51,7 @@ final class SessionParticipants {
     void activate() {
         if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
         if (initialized.size() != session.players().size()) throw new IllegalStateException("Participants are not initialized");
-        lifecycle.initializeTick(session.host().currentTick());
+        session.initializeClock(session.host().currentTick());
         shutdown.presentationStarted = true;
         session.presentation().beginMatch();
         session.audit("match_seed", Long.toString(session.seed()));

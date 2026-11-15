@@ -7,6 +7,10 @@ import net.methanium.veiled.client.ClientGameState;
 import net.methanium.veiled.client.ClientMatchLifecycleState;
 import net.methanium.veiled.client.ClientRoomState;
 import net.methanium.veiled.client.screen.*;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.client.diagnostics.WorkOutcome;
+import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.network.payload.match.*;
 import net.methanium.veiled.network.recap.*;
 import net.methanium.veiled.recap.model.*;
@@ -156,17 +160,41 @@ public final class ClientMatchRecapStore {
                     if (!decoded.matchId().equals(payload.key().matchId()) || decoded.revision() != payload.revision())
                         throw new IllegalArgumentException("Recap identity mismatch");
                 } catch (RuntimeException invalid) { failure = invalid; }
-                net.methanium.veiled.client.diagnostics.ClientDiagnostics.completeWork(net.methanium.veiled.debug.client.DiagnosticStage.RECAP_DECODE,
-                    work, data.length, failure == null ? net.methanium.veiled.client.diagnostics.WorkOutcome.COMPLETED
-                        : net.methanium.veiled.client.diagnostics.WorkOutcome.FAILED, null, null);
-                var result = decoded; var error = failure;
-                client.execute(() -> {
-                    if (connection != generation || get(payload.key()) != e || e.decodeToken != token
-                            || !matches(e, payload.revision(), payload.requestId())) return;
-                    if (error != null) { fail(e, RecapUnavailableReason.FAILED, true); return; }
-                    e.recap = result; e.loadState = RecapLoadState.READY; e.requestId = null;
-                    if (e.automaticPresentation != null) e.automaticPresentation.contentReady();
-                });
+                var result = decoded;
+                var error = failure;
+
+                try {
+                    ClientDiagnostics.completeWork(
+                        DiagnosticStage.RECAP_DECODE,
+                        work,
+                        data.length,
+                        error == null ? WorkOutcome.COMPLETED : WorkOutcome.FAILED,
+                        error == null ? null : DiagnosticFailurePoint.RECAP_DECODE,
+                        error
+                    );
+                } finally {
+                    client.execute(() -> {
+                        if (connection != generation
+                                || get(payload.key()) != e
+                                || e.decodeToken != token
+                                || !matches(e, payload.revision(), payload.requestId())) {
+                            return;
+                        }
+
+                        if (error != null) {
+                            fail(e, RecapUnavailableReason.FAILED, true);
+                            return;
+                        }
+
+                        e.recap = result;
+                        e.loadState = RecapLoadState.READY;
+                        e.requestId = null;
+
+                        if (e.automaticPresentation != null) {
+                            e.automaticPresentation.contentReady();
+                        }
+                    });
+                }
             });
         } catch (RuntimeException ex) { fail(e, RecapUnavailableReason.FAILED, true); }
     }

@@ -45,6 +45,7 @@ public final class RoleSynergyValidator {
             }
             addThresholds(issues, playerCount,
                 role -> planner.findIncluding(configuration, playerCount, role).isPresent());
+            addRoleInteraction(issues, configuration, playerCount, "hunter", "spy", "hunter_spy");
             addRoleInteraction(issues, configuration, playerCount, "hunter", "snitch", "hunter_snitch");
             addRoleInteraction(issues, configuration, playerCount, "hunter", "hostage", "hunter_hostage");
             addEvilInformationWarnings(issues, context,
@@ -80,7 +81,7 @@ public final class RoleSynergyValidator {
             return candidates.stream().anyMatch(first -> subjects.getFirst().test(first)
                 && candidates.stream().anyMatch(second -> !second.id().equals(first.id()) && subjects.getLast().test(second)));
         });
-        for (String second : List.of("snitch", "hostage")) if (roster.containsRole("hunter") && roster.containsRole(second))
+        for (String second : List.of("snitch", "hostage", "spy")) if (roster.containsRole("hunter") && roster.containsRole(second))
             issues.add(new RoleSynergyIssue("hunter", "hunter_" + second, RoleSynergyKind.INTERACTION_RISK,
                 SynergyCertainty.GUARANTEED, List.of("hunter", second)));
         return sorted(issues);

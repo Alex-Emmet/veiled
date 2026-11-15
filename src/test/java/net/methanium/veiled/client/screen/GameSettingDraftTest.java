@@ -51,6 +51,18 @@ class GameSettingDraftTest {
         assertEquals(List.of(new ApplyGameSettingOverridesPayload.Change(entry.id(), false, "8m")), draft.changes());
     }
 
+    @Test void snapshotRestoresInvalidTextAndInvalidatesOldAcknowledgments() {
+        var draft = new GameSettingDraft();
+        draft.edit(entry.id(), "bad duration");
+        var submitted = draft.submittedSequences();
+        var snapshot = draft.snapshot();
+        draft.clear();
+        draft.restore(snapshot);
+        draft.acknowledge(submitted);
+        assertEquals("bad duration", draft.value(entry));
+        assertFalse(draft.valid());
+    }
+
     @Test void matchingAuthoritativeValuesDoNotAcknowledgeAnOperation() {
         var draft = new GameSettingDraft();
         draft.edit(entry.id(), "6m30s");

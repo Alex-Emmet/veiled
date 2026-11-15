@@ -77,6 +77,7 @@ public final class ObserverScreen extends Screen {
             content.add(Component.translatable("hud.veiled.observe.voice_disabled"));
         }
         if (view != null) {
+            if (view.paused()) content.add(Component.translatable("hud.veiled.match_paused"));
             content.add(Component.translatable("hud.veiled.observe.phase", Component.translatable(
                 "hud.veiled.phase." + phaseKey(view)), view.round()));
             if (view.ticksRemaining() >= 0) content.add(Component.translatable("hud.veiled.observe.timer",

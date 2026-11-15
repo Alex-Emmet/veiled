@@ -34,7 +34,7 @@ public final class CoreProposedRoleAbilities {
         AbilityBuilders.startInfo("twin_pair", DysfunctionPolicy.UNAFFECTED, (context, intent, out) -> {
             var actor = context.player(intent.actorId());
             boolean good = actor.role().definition().id().equals("good_twin");
-            var other = context.session().playersBySeat().stream().filter(player -> player.role().definition().id()
+            var other = context.session().playersBySeat().stream().filter(player -> !player.id().equals(actor.id()) && player.role().definition().id()
                 .equals(good ? "evil_twin" : "good_twin")).findFirst().orElseThrow();
             if (good) out.causalFact(new CoreProposedRoleRules.TwinPair(actor.id(), other.id()));
             out.knowledge(new net.methanium.veiled.game.action.KnowledgeGrant(actor.id(),
