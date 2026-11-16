@@ -26,6 +26,7 @@ public final class MinecraftWorldHost implements WorldHost {
         return net.methanium.veiled.server.hosting.HostedServerContexts.get(server) == null ? lobby()
             : new WorldLocation(server.overworld(), net.methanium.veiled.server.hosting.ManagedHostBootstrap.ANCHOR);
     }
+    private final WorldIoExecutor geometryTasks;
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;
@@ -154,6 +155,7 @@ public final class MinecraftWorldHost implements WorldHost {
         this.preparation = preparation;
         acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,
             config.preparationLimits().geometryWorkers(), config.preparationLimits().geometryQueueCapacity());
+        geometryTasks = new WorldIoExecutor((java.util.concurrent.ThreadPoolExecutor) acousticWorkers);
         acousticArtifacts = artifacts;
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode());
     }
@@ -211,14 +213,21 @@ public final class MinecraftWorldHost implements WorldHost {
         backend.shutdown();
         for (var source : matchSources.values()) source.close();
         matchSources.clear();
-        acousticWorkers.shutdownNow();
+        geometryTasks.terminate();
         acousticRuntimeWorkers.shutdownNow();
     }
 
     @Override
     public <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
             java.util.concurrent.Callable<T> operation) {
-        return artifactIo.supplyTimed(stage, operation);
+        long submitted = System.nanoTime();
+        var work = artifactIo.submit(() -> {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
+            return net.methanium.veiled.debug.performance.PerformanceTimer.measure(stage, operation);
+        });
+        var owned = work.workerFinished().thenCompose(ignored -> work.completion());
+        owned.whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - submitted));
+        return owned.copy();
     }
 
     @Override
@@ -458,6 +467,18 @@ public final class MinecraftWorldHost implements WorldHost {
                 loading.whenCompleteAsync((topology, failure) -> artifactLoads.remove(key, loading), server);
                 return loading;
             }, server).thenComposeAsync(loaded -> {
+                requireMatchPreparation(runtime);
+                var definition = runtime.definition();
+                progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
+                var planning = geometryTasks.submit(() -> {
+                    var positions = net.methanium.veiled.debug.performance.PerformanceTimer.measure(
+                        net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD,
+                        () -> new net.methanium.veiled.position.RuntimePositionPlanBuilder().build(definition, loaded.topology()));
+                    return new PlannedArtifacts(loaded, positions);
+                });
+                return planning.workerFinished().thenCompose(nothing -> planning.completion());
+            }, server).thenComposeAsync(planned -> {
+                var loaded = planned.loaded();
                 var topology = loaded.topology();
                 requireMatchPreparation(runtime);
                 if (topology.requiresMatchTemplate() && !loaded.matchTemplate())
@@ -470,11 +491,7 @@ public final class MinecraftWorldHost implements WorldHost {
                     while (publishedNavigation.size() > 4) publishedNavigation.remove(publishedNavigation.keySet().iterator().next());
                 }
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
-                final net.methanium.veiled.position.RuntimePositionPlan positions;
-                try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                        net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD)) {
-                    positions = new net.methanium.veiled.position.RuntimePositionPlanBuilder().build(runtime.definition(), topology);
-                }
+                var positions = planned.positions();
                 var ownedRooms = new java.util.HashSet<>(positions.houseRooms().values());
                 var portalRooms = new net.methanium.veiled.acoustic.access.PortalRoomIndex(topology);
                 var requiredEntrances = new java.util.HashSet<Long>();
@@ -501,6 +518,8 @@ public final class MinecraftWorldHost implements WorldHost {
                 }, server);
             }, server).whenCompleteAsync((ignored, failure) -> progressListeners.remove(runtime.runtimeId()), server);
     }
+
+    private record PlannedArtifacts(LoadedArtifacts loaded, net.methanium.veiled.position.RuntimePositionPlan positions) {}
 
     private void requireMatchPreparation(RuntimeMap runtime) {
         requireLease(runtime, WorldPurpose.MATCH);

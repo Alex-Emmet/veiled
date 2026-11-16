@@ -106,7 +106,7 @@ public final class MapPublicationGameTests {
                 .setValue(net.minecraft.world.level.block.DoorBlock.HINGE,
                     net.minecraft.world.level.block.state.properties.DoorHingeSide.RIGHT), 18);
         }
-        var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true);
+        var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true).validateForPublication(true);
         while (!compiler.future().isDone()) compiler.step(new AcousticCompilationBudget(1000, 1_000_000_000));
         var controller = new MapEditorWorldController(helper.getLevel().getServer(), new ServerNextTickQueue(), admin,
             repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions"))), runtimes);
@@ -190,7 +190,7 @@ public final class MapPublicationGameTests {
                 helper.assertFalse(admin.status(player.getUUID()).validation().issues().contains(issue), "Old diagnostic survived a world revision change");
                 compiled.set(new CompletableFuture<>());
                 var retry = controller.checkpoint(player, definition);
-                var corrected = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true);
+                var corrected = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true).validateForPublication(true);
                 while (!corrected.future().isDone()) corrected.step(new AcousticCompilationBudget(1000, 1_000_000_000));
                 compiled.get().complete(corrected.future().join());
                 retry.whenComplete((result, retryFailure) -> helper.runAfterDelay(1, () -> {

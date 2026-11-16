@@ -469,11 +469,7 @@ public final class MapEditorWorldController {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
-                    long start = System.nanoTime();
-                    var report = new net.methanium.veiled.acoustic.AcousticMapValidator().validate(definition, topology);
-                    if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
                     workspace.clearCompilationIssues();
-                    net.methanium.veiled.Veiled.LOGGER.info("Map {} validation completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
                 }
                 if (!metadataOnly) workspace.saveStage(EditorSaveState.FLUSHING);
                 Runnable commit = () -> {

@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class AcousticCompilationJob {
     public enum Phase { SCANNING, BUILDING_ROOMS, COMPLETE, FAILED, CANCELLED }
     private final MapDefinition map;
+    private boolean validateForPublication;
     private final java.util.function.Function<BlockPos, BlockState> blockState;
     private final AcousticGrid grid;
     private AcousticSnapshotCapture capture;
@@ -68,6 +69,11 @@ public final class AcousticCompilationJob {
         grid = new AcousticGrid(Mth.floor(area.bounds().minX()), Mth.floor(area.bounds().maxX()),
             bounds.minY(), bounds.maxY(), Mth.floor(area.bounds().minZ()), Mth.floor(area.bounds().maxZ()));
         cells = captureCells ? new BlockState[grid.cellCount()] : null;
+    }
+
+    public AcousticCompilationJob validateForPublication(boolean value) {
+        if (phase != Phase.SCANNING) throw new IllegalStateException("Compilation already started");
+        validateForPublication = value; return this;
     }
 
     public CompletableFuture<AcousticTopology> future() { return future; }
@@ -143,6 +149,7 @@ public final class AcousticCompilationJob {
         MapDefinition definition = map;
         AcousticGrid bounds = grid;
         var policy = navigationMode;
+        boolean validatePublication = validateForPublication;
         long captureWall = System.nanoTime() - captureStarted;
         int copied = capture == null ? 0 : capture.copiedSections(), reused = capture == null ? 0 : capture.reusedSections();
         long submitted = System.nanoTime();
@@ -158,6 +165,10 @@ public final class AcousticCompilationJob {
                     : net.methanium.veiled.navigation.NavigationPublicationMode.DISABLED,
                     () -> net.methanium.veiled.navigation.NavigationGraphCompiler.compileWithStats(
                         new net.methanium.veiled.navigation.CapturedMapGeometry(definition, sections)));
+                if (validatePublication) {
+                    var validation = new AcousticMapValidator().validate(definition, result.topology());
+                    if (!validation.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(validation.issues());
+                }
                 var report = new net.methanium.veiled.debug.performance.PublicationReport(definition.id(), definition.revision(),
                     captureWall, workerStarted - submitted, acousticFinished - workerStarted, System.nanoTime() - acousticFinished,
                     copied, reused, result.navigation() == null ? null : result.navigation().stats(), 0,
