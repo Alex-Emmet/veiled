@@ -104,30 +104,30 @@ public final class MatchJournal implements AutoCloseable {
 
     public void writeIntroduction(GameSession session) {
         batch(() -> {
-        line("# Veiled Match Journal");
-        blank();
-        line("Veiled is: A werewolf like social-deduction game with hidden roles, unreliable information, nominations, voting, executions, night actions, and team-based victory conditions.");
-        blank();
-        writeTeamReference();
-        writePublicKnowledge(session);
-        writeMatchRules(session);
-        section("Possible Roles");
-        session.possibleRoleIds().stream()
-            .map(session.content()::role)
-            .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
-            .forEach(role -> line(format.roleIdentity(role) + " - "
-                + EnglishCatalog.text(role.abilityTranslationKey())));
-        section("Players");
-        for (var player : session.playersBySeat()) {
-            var actual = player.role().startingDefinition();
-            var apparent = player.role().apparentDefinition();
-            String name = format.player(player.id());
-            line(name + " is the " + format.roleIdentity(actual) + ".");
-            if (!actual.id().equals(apparent.id())) {
-                line(name + " is shown " + format.roleIdentity(apparent) + " as their role.");
+            line("# Veiled Match Journal");
+            blank();
+            line("Veiled is: A werewolf like social-deduction game with hidden roles, unreliable information, nominations, voting, executions, night actions, and team-based victory conditions.");
+            blank();
+            writeTeamReference();
+            writePublicKnowledge(session);
+            writeMatchRules(session);
+            section("Possible Roles");
+            session.possibleRoleIds().stream()
+                .map(session.content()::role)
+                .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
+                .forEach(role -> line(format.roleIdentity(role) + " - "
+                    + EnglishCatalog.text(role.abilityTranslationKey())));
+            section("Players");
+            for (var player : session.playersBySeat()) {
+                var actual = player.role().startingDefinition();
+                var apparent = player.role().apparentDefinition();
+                String name = format.player(player.id());
+                line(name + " is the " + format.roleIdentity(actual) + ".");
+                if (!actual.id().equals(apparent.id())) {
+                    line(name + " is shown " + format.roleIdentity(apparent) + " as their role.");
+                }
             }
-        }
-        writeSeating(session);
+            writeSeating(session);
 
         });
     }
@@ -202,21 +202,21 @@ public final class MatchJournal implements AutoCloseable {
 
     public void informationDelivered(Observation observation) {
         batch(() -> {
-        String recipient = format.player(observation.observer());
-        if (!observation.subject().players().isEmpty()) {
-            line("Information subject: " + format.players(observation.subject().players()) + ".");
-        }
-        String ability = observation.sourceAbilityId() == null ? "" : EnglishCatalog.abilityName(observation.sourceAbilityId()) + " information: ";
-        line(recipient + (ability.isEmpty() ? " is told: " : "'s " + ability)
-            + information.render(observation, observation.deliveredValue()) + ".");
-        if (observation.unreliable()) {
-            if (observation.mechanicalValue().equals(observation.deliveredValue())) {
-                line("This information was generated unreliably, but the delivered result happened to match the undistorted mechanical result.");
-            } else {
-            line("The undistorted mechanical result was: " + information.render(observation, observation.mechanicalValue())
-                + ". The delivered information was unreliable.");
+            String recipient = format.player(observation.observer());
+            if (!observation.subject().players().isEmpty()) {
+                line("Information subject: " + format.players(observation.subject().players()) + ".");
             }
-        }
+            String ability = observation.sourceAbilityId() == null ? "" : EnglishCatalog.abilityName(observation.sourceAbilityId()) + " information: ";
+            line(recipient + (ability.isEmpty() ? " is told: " : "'s " + ability)
+                + information.render(observation, observation.deliveredValue()) + ".");
+            if (observation.unreliable()) {
+                if (observation.mechanicalValue().equals(observation.deliveredValue())) {
+                    line("This information was generated unreliably, but the delivered result happened to match the undistorted mechanical result.");
+                } else {
+                line("The undistorted mechanical result was: " + information.render(observation, observation.mechanicalValue())
+                    + ". The delivered information was unreliable.");
+                }
+            }
 
         });
     }
@@ -232,32 +232,32 @@ public final class MatchJournal implements AutoCloseable {
 
     public void voteResolved(VoteOutcomeRecord vote, BoardUpdate update) {
         batch(() -> {
-        line(vote.shownYes().isEmpty() ? "Nobody votes YES." : format.players(vote.shownYes()) + " vote YES.");
-        if (!vote.shownYes().equals(vote.effectiveYes())) {
-            line("Effective YES votes: " + format.players(vote.effectiveYes()) + ".");
-        }
-        line(vote.yesVotes() + " YES votes are counted. " + vote.requiredVotes() + " are required.");
-        if (vote.thresholdBypassed()) line("The ordinary vote threshold is bypassed.");
-        if (vote.placementScore() != vote.yesVotes()) {
-            line("The nomination has " + vote.yesVotes() + " actual effective YES votes and a placement score of " + vote.placementScore() + ".");
-        }
-        for (var block : vote.qualificationBlocks()) {
-            line(QualificationNarrativeFormatter.describeBlock(format, block, vote.nominee()));
-        }
-        switch (update) {
-            case BoardUpdate.Rejected rejected -> line(format.player(vote.nominee()) + " does not enter the execution board: "
-                + switch (rejected.reason()) {
-                    case NOMINEE_NOT_LIVING -> "the nominee is no longer living.";
-                    case PASSING_THRESHOLD_NOT_MET -> "the passing threshold was not met.";
-                    case QUALIFICATION_BLOCKED -> "a recorded qualification rule blocked the nomination.";
-                    case ALREADY_ON_BOARD -> "the nominee is already on the board.";
-                    case PLACEMENT_SCORE_TOO_LOW -> "the placement score was not high enough.";
-                });
-            case BoardUpdate.Added added -> line(format.player(vote.nominee()) + " is added to the execution board with "
-                + added.entry().placementScore() + " placement score.");
-            case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "
-                + format.player(replaced.removed().nominee()) + " on the execution board.");
-        }
+            line(vote.shownYes().isEmpty() ? "Nobody votes YES." : format.players(vote.shownYes()) + " vote YES.");
+            if (!vote.shownYes().equals(vote.effectiveYes())) {
+                line("Effective YES votes: " + format.players(vote.effectiveYes()) + ".");
+            }
+            line(vote.yesVotes() + " YES votes are counted. " + vote.requiredVotes() + " are required.");
+            if (vote.thresholdBypassed()) line("The ordinary vote threshold is bypassed.");
+            if (vote.placementScore() != vote.yesVotes()) {
+                line("The nomination has " + vote.yesVotes() + " actual effective YES votes and a placement score of " + vote.placementScore() + ".");
+            }
+            for (var block : vote.qualificationBlocks()) {
+                line(QualificationNarrativeFormatter.describeBlock(format, block, vote.nominee()));
+            }
+            switch (update) {
+                case BoardUpdate.Rejected rejected -> line(format.player(vote.nominee()) + " does not enter the execution board: "
+                    + switch (rejected.reason()) {
+                        case NOMINEE_NOT_LIVING -> "the nominee is no longer living.";
+                        case PASSING_THRESHOLD_NOT_MET -> "the passing threshold was not met.";
+                        case QUALIFICATION_BLOCKED -> "a recorded qualification rule blocked the nomination.";
+                        case ALREADY_ON_BOARD -> "the nominee is already on the board.";
+                        case PLACEMENT_SCORE_TOO_LOW -> "the placement score was not high enough.";
+                    });
+                case BoardUpdate.Added added -> line(format.player(vote.nominee()) + " is added to the execution board with "
+                    + added.entry().placementScore() + " placement score.");
+                case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "
+                    + format.player(replaced.removed().nominee()) + " on the execution board.");
+            }
 
         });
     }
@@ -288,51 +288,51 @@ public final class MatchJournal implements AutoCloseable {
 
     public void nightResolutionFacts(MatchLedger ledger, int round) {
         batch(() -> {
-        section("Night resolution facts");
-        for (NightStatusApplicationRecord status : ledger.statusApplicationsTonight(round)) {
-            line(format.player(status.actor()) + "'s " + EnglishCatalog.abilityName(status.abilityId())
-                + " applies " + status.statusId() + " to " + format.player(status.target()) + ".");
-        }
-        for (NightProtectionRecord protection : ledger.protectionsTonight(round)) {
-            line(format.player(protection.target()) + " is protected by " + format.player(protection.actor())
-                + "'s " + EnglishCatalog.abilityName(protection.abilityId()) + ".");
-        }
-        for (NightLethalAttemptRecord lethal : ledger.lethalAttemptsTonight(round)) {
-            line(format.player(lethal.target()) + " is targeted by " + format.player(lethal.actor())
-                + "'s " + EnglishCatalog.abilityName(lethal.abilityId()) + ".");
-        }
+            section("Night resolution facts");
+            for (NightStatusApplicationRecord status : ledger.statusApplicationsTonight(round)) {
+                line(format.player(status.actor()) + "'s " + EnglishCatalog.abilityName(status.abilityId())
+                    + " applies " + status.statusId() + " to " + format.player(status.target()) + ".");
+            }
+            for (NightProtectionRecord protection : ledger.protectionsTonight(round)) {
+                line(format.player(protection.target()) + " is protected by " + format.player(protection.actor())
+                    + "'s " + EnglishCatalog.abilityName(protection.abilityId()) + ".");
+            }
+            for (NightLethalAttemptRecord lethal : ledger.lethalAttemptsTonight(round)) {
+                line(format.player(lethal.target()) + " is targeted by " + format.player(lethal.actor())
+                    + "'s " + EnglishCatalog.abilityName(lethal.abilityId()) + ".");
+            }
 
         });
     }
 
     public void death(DeathRecord death) {
         batch(() -> {
-        String role = death.victimRole() == null ? "unknown role" : format.role(death.victimRole().roleId());
-        String verb = switch (death.cause()) {
-            case EXECUTION -> "is executed and dies";
-            case NIGHT_KILL -> "dies from a night attack";
-            default -> "dies";
-        };
-        line(format.player(death.victim()) + ", the " + role + ", " + verb + ".");
-        for (var source : death.sources()) {
-            line("The death was caused by " + format.player(source.actor()) + " using "
-                + EnglishCatalog.abilityName(source.abilityId()) + ".");
-        }
+            String role = death.victimRole() == null ? "unknown role" : format.role(death.victimRole().roleId());
+            String verb = switch (death.cause()) {
+                case EXECUTION -> "is executed and dies";
+                case NIGHT_KILL -> "dies from a night attack";
+                default -> "dies";
+            };
+            line(format.player(death.victim()) + ", the " + role + ", " + verb + ".");
+            for (var source : death.sources()) {
+                line("The death was caused by " + format.player(source.actor()) + " using "
+                    + EnglishCatalog.abilityName(source.abilityId()) + ".");
+            }
 
         });
     }
 
     public void gameEnded(GameOutcome outcome) {
         batch(() -> {
-        section("Result");
-        String team = switch (outcome.winningTeam()) {
-            case GOOD -> "Good";
-            case BAD -> "Bad";
-            case NEUTRAL -> "Neutral";
-        };
-        line("The " + team + " team wins.");
-        line("Winning rule: " + outcome.ruleId() + ".");
-        if (outcome.reasonTranslationKey() != null) line("Reason: " + EnglishCatalog.text(outcome.reasonTranslationKey()) + ".");
+            section("Result");
+            String team = switch (outcome.winningTeam()) {
+                case GOOD -> "Good";
+                case BAD -> "Bad";
+                case NEUTRAL -> "Neutral";
+            };
+            line("The " + team + " team wins.");
+            line("Winning rule: " + outcome.ruleId() + ".");
+            if (outcome.reasonTranslationKey() != null) line("Reason: " + EnglishCatalog.text(outcome.reasonTranslationKey()) + ".");
 
         });
     }
