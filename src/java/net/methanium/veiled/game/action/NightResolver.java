@@ -85,7 +85,8 @@ public final class NightResolver {
         if (work == null) return;
         if (!session.resolution().owns(work.token)) return;
         try {
-            boolean done = work.stage == null ? work.slice(tick) : executor.inStage(work.stage, () -> work.slice(tick));
+            boolean done = session.resolution().observeExternalEvaluation(work.token,
+                () -> work.stage == null ? work.slice(tick) : executor.inStage(work.stage, () -> work.slice(tick)));
             if (!done) return;
             pending = null;
             if (work.terminal) { finishTerminalInformation(work); return; }

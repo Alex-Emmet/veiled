@@ -63,12 +63,17 @@ public final class RuleResolutionCoordinator {
     public boolean owns(ExternalEvaluation token) { return external == token && !abandoned && status != ResolutionStatus.FAILED; }
     public boolean claimExternalCandidate(ExternalEvaluation token, long tick, String position) {
         if (!owns(token)) return false;
-        long started = System.nanoTime();
-        boolean claimed = claimCandidate(tick, position);
-        try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - started,
-            claimed ? 1 : 0, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
-        catch (RuntimeException | LinkageError ignored) { }
-        return claimed;
+        return claimCandidate(tick, position);
+    }
+    public <T> T observeExternalEvaluation(ExternalEvaluation token, java.util.function.Supplier<T> evaluation) {
+        if (!owns(token)) throw new IllegalStateException("Stale evaluation");
+        long started = System.nanoTime(), before = observedCandidates;
+        try { return evaluation.get(); }
+        finally {
+            try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - started,
+                observedCandidates - before, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
+            catch (RuntimeException | LinkageError ignored) { }
+        }
     }
     public void commitExternalEvaluation(ExternalEvaluation token, List<AbilityResolution> results, DeathCause cause) {
         if (!owns(token)) throw new IllegalStateException("Stale evaluation");
