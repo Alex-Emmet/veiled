@@ -30,6 +30,9 @@ public final class MatchJournal implements AutoCloseable {
     private final java.util.Set<Integer> morningDeathRounds = new java.util.HashSet<>();
     private final Path path;
     private final BufferedWriter writer;
+    private AsyncJournalSink sink;
+    private AsyncJournalSink.Drain drain;
+    private java.util.ArrayList<String> batch;
     private final StringWriter memory;
     private final JournalFormatter format;
     private final JournalInformationRenderer information;
@@ -48,14 +51,42 @@ public final class MatchJournal implements AutoCloseable {
 
     public static MatchJournal open(GameSession session) {
         Path path = JournalPaths.newMatch(session.matchId(), session.seed());
-        try {
-            Files.createDirectories(path.getParent());
-            BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            return new MatchJournal(path, writer, null, playerNames(session));
-        } catch (IOException exception) {
-            throw new IllegalStateException("Could not create Veiled journal " + path, exception);
+        var journal = new MatchJournal(path, null, null, playerNames(session));
+        journal.sink = new AsyncJournalSink(path);
+        return journal;
+    }
+
+    public void startOpening() { if (sink != null) sink.start(); }
+    public java.util.concurrent.CompletableFuture<Void> ready() {
+        return sink == null ? java.util.concurrent.CompletableFuture.completedFuture(null) : sink.ready();
+    }
+    public AsyncJournalSink.Drain finishAsync() {
+        if (drain != null) return drain;
+        closed = true;
+        if (sink != null) {
+            drain = sink.finish();
+            var outputPath = path;
+            drain.completion().whenComplete((ignored, failure) -> {
+                if (failure != null) Veiled.LOGGER.error("Live journal output incomplete: {}", outputPath, failure);
+            });
+            return drain;
         }
+        try { writer.close(); } catch (IOException failure) { throw new IllegalStateException(failure); }
+        var done = java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+        drain = new AsyncJournalSink.Drain(done, done);
+        return drain;
+    }
+    private void submit(List<String> lines) {
+        if (sink.append(lines) == AsyncJournalSink.AppendResult.FAILED && !failed) {
+            failed = true;
+            Veiled.LOGGER.error("Veiled match journal incomplete: {} after sequence {}", path, sink.status().flushed(), sink.status().failure());
+        }
+    }
+    private void batch(Runnable operation) {
+        if (batch != null) { operation.run(); return; }
+        batch = new java.util.ArrayList<>();
+        try { operation.run(); if (sink != null && !batch.isEmpty()) submit(batch); }
+        finally { batch = null; }
     }
 
     public static MatchJournal inMemory(GameSession session) {
@@ -72,6 +103,7 @@ public final class MatchJournal implements AutoCloseable {
     public Path path() { return path; }
 
     public void writeIntroduction(GameSession session) {
+        batch(() -> {
         line("# Veiled Match Journal");
         blank();
         line("Veiled is: A werewolf like social-deduction game with hidden roles, unreliable information, nominations, voting, executions, night actions, and team-based victory conditions.");
@@ -96,6 +128,8 @@ public final class MatchJournal implements AutoCloseable {
             }
         }
         writeSeating(session);
+
+        });
     }
 
     private static Map<UUID, String> playerNames(GameSession session) {
@@ -167,6 +201,7 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public void informationDelivered(Observation observation) {
+        batch(() -> {
         String recipient = format.player(observation.observer());
         if (!observation.subject().players().isEmpty()) {
             line("Information subject: " + format.players(observation.subject().players()) + ".");
@@ -182,6 +217,8 @@ public final class MatchJournal implements AutoCloseable {
                 + ". The delivered information was unreliable.");
             }
         }
+
+        });
     }
 
     public void informationDeliveredOnce(java.util.UUID deliveryId, Observation observation) {
@@ -194,6 +231,7 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public void voteResolved(VoteOutcomeRecord vote, BoardUpdate update) {
+        batch(() -> {
         line(vote.shownYes().isEmpty() ? "Nobody votes YES." : format.players(vote.shownYes()) + " vote YES.");
         if (!vote.shownYes().equals(vote.effectiveYes())) {
             line("Effective YES votes: " + format.players(vote.effectiveYes()) + ".");
@@ -220,6 +258,8 @@ public final class MatchJournal implements AutoCloseable {
             case BoardUpdate.Replaced replaced -> line(format.player(replaced.added().nominee()) + " replaces "
                 + format.player(replaced.removed().nominee()) + " on the execution board.");
         }
+
+        });
     }
 
     public void nominationPlacementEffectActivated(net.methanium.veiled.game.meeting.NominationSession nomination,
@@ -247,6 +287,7 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     public void nightResolutionFacts(MatchLedger ledger, int round) {
+        batch(() -> {
         section("Night resolution facts");
         for (NightStatusApplicationRecord status : ledger.statusApplicationsTonight(round)) {
             line(format.player(status.actor()) + "'s " + EnglishCatalog.abilityName(status.abilityId())
@@ -260,9 +301,12 @@ public final class MatchJournal implements AutoCloseable {
             line(format.player(lethal.target()) + " is targeted by " + format.player(lethal.actor())
                 + "'s " + EnglishCatalog.abilityName(lethal.abilityId()) + ".");
         }
+
+        });
     }
 
     public void death(DeathRecord death) {
+        batch(() -> {
         String role = death.victimRole() == null ? "unknown role" : format.role(death.victimRole().roleId());
         String verb = switch (death.cause()) {
             case EXECUTION -> "is executed and dies";
@@ -274,9 +318,12 @@ public final class MatchJournal implements AutoCloseable {
             line("The death was caused by " + format.player(source.actor()) + " using "
                 + EnglishCatalog.abilityName(source.abilityId()) + ".");
         }
+
+        });
     }
 
     public void gameEnded(GameOutcome outcome) {
+        batch(() -> {
         section("Result");
         String team = switch (outcome.winningTeam()) {
             case GOOD -> "Good";
@@ -286,14 +333,24 @@ public final class MatchJournal implements AutoCloseable {
         line("The " + team + " team wins.");
         line("Winning rule: " + outcome.ruleId() + ".");
         if (outcome.reasonTranslationKey() != null) line("Reason: " + EnglishCatalog.text(outcome.reasonTranslationKey()) + ".");
+
+        });
     }
 
-    public void section(String name) { blank(); line("## " + name); blank(); }
+    public void section(String name) {
+        batch(() -> { blank(); line("## " + name); blank(); });
+        if (sink != null) sink.checkpoint();
+    }
     public void line(String text) { write(text); }
     public void blank() { write(""); }
 
     private void write(String text) {
         if (failed || closed) return;
+        if (sink != null) {
+            if (batch != null) batch.add(text);
+            else submit(List.of(text));
+            return;
+        }
         try {
             writer.write(text);
             writer.newLine();
@@ -326,12 +383,6 @@ public final class MatchJournal implements AutoCloseable {
     }
 
     @Override public void close() {
-        if (closed) return;
-        closed = true;
-        try {
-            writer.close();
-        } catch (IOException exception) {
-            Veiled.LOGGER.error("Could not close Veiled journal {}", path, exception);
-        }
+        if (!closed) finishAsync();
     }
 }

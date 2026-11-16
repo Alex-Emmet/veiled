@@ -12,6 +12,7 @@ import net.methanium.veiled.journal.PendingNarrativeWrite;
 /** Retryable file writes that must never own a session or runtime world. */
 public final class DetachedMatchCleanup {
     private final MatchId matchId;
+    private final net.methanium.veiled.journal.AsyncJournalSink.Drain journal;
     private final MatchAuditStore.PreparedWrite audit;
     private final PendingNarrativeWrite narrative;
     private final PhotographRepository photography;
@@ -27,8 +28,9 @@ public final class DetachedMatchCleanup {
         }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     DetachedMatchCleanup(MatchId matchId, long seed, MatchAuditStore auditStore,
-            MatchAuditLog auditLog, PendingNarrativeWrite narrative, PhotographRepository photography) {
+            MatchAuditLog auditLog, PendingNarrativeWrite narrative, PhotographRepository photography, net.methanium.veiled.journal.AsyncJournalSink.Drain journal) {
         this.matchId = matchId;
+        this.journal = journal;
         this.audit = auditStore.prepare(matchId, seed, auditLog);
         this.narrative = narrative;
         this.photography = photography;
@@ -39,13 +41,13 @@ public final class DetachedMatchCleanup {
 
     public synchronized java.util.concurrent.CompletableFuture<?> start() {
         poll();
-        if (pending != null) return pending;
+        if (pending != null) return journal == null ? pending : java.util.concurrent.CompletableFuture.allOf(pending, journal.workerFinished());
         if (complete()) return java.util.concurrent.CompletableFuture.completedFuture(null);
         var work = new Work(matchId, audit, narrative, photography, state);
         lastFailure = null;
         try { pending = java.util.concurrent.CompletableFuture.supplyAsync(work::run, WORKERS); }
         catch (java.util.concurrent.RejectedExecutionException rejected) { pending = java.util.concurrent.CompletableFuture.failedFuture(rejected); }
-        return pending;
+        return journal == null ? pending : java.util.concurrent.CompletableFuture.allOf(pending, journal.workerFinished());
     }
 
     public synchronized boolean inFlight() { return pending != null; }
@@ -97,11 +99,13 @@ public final class DetachedMatchCleanup {
     }
     }
 
-    public synchronized boolean complete() { poll(); return state.auditSaved() && state.narrativeSaved() && state.photographsRemoved(); }
+    public synchronized boolean complete() { poll(); return state.auditSaved() && state.narrativeSaved() && state.photographsRemoved()
+        && (journal == null || journal.workerFinished().isDone()); }
 
     public synchronized List<String> pendingSteps() {
         poll();
         List<String> result = new ArrayList<>();
+        if (journal != null && !journal.workerFinished().isDone()) result.add("journal");
         if (!state.auditSaved()) result.add("audit");
         if (!state.narrativeSaved()) result.add("narrative");
         if (!state.photographsRemoved()) result.add("photographs");

@@ -43,6 +43,7 @@ final class SessionParticipants {
 
     void initializeParticipant(UUID id) {
         if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
+        requireJournalReady();
         GamePlayer player = session.requireParticipant(id);
         session.host().initializeParticipant(id, session.slot(player).house());
         initialized.add(id);
@@ -50,6 +51,7 @@ final class SessionParticipants {
 
     void activate() {
         if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
+        requireJournalReady();
         if (initialized.size() != session.players().size()) throw new IllegalStateException("Participants are not initialized");
         session.initializeClock(session.host().currentTick());
         shutdown.presentationStarted = true;
@@ -65,6 +67,11 @@ final class SessionParticipants {
                 net.methanium.veiled.network.notice.UiNoticePriority.ROLE_ASSIGNMENT, "role_assignment");
         }
         state = StartupState.ACTIVE;
+    }
+
+    private void requireJournalReady() {
+        if (!session.journal().ready().isDone()) throw new IllegalStateException("Journal is opening");
+        session.journal().ready().join();
     }
 
     boolean awaitingActivation() { return state == StartupState.PREPARED; }

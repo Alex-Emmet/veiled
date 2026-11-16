@@ -33,6 +33,9 @@ import net.minecraft.world.item.Items;
 import net.methanium.veiled.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
+    @Override public net.methanium.veiled.journal.MatchJournal createJournal(GameSession session) {
+        return net.methanium.veiled.journal.MatchJournal.open(session);
+    }
     private MatchViewPublisher viewPublisher;
     private final ShopViewPublisher shopViews = new ShopViewPublisher();
     public ShopViewPublisher shopViews() { return shopViews; }

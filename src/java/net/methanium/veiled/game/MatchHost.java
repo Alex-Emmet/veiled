@@ -8,6 +8,9 @@ import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.game.photography.PhotographRepository;
 
 public interface MatchHost {
+    default net.methanium.veiled.journal.MatchJournal createJournal(GameSession session) {
+        return net.methanium.veiled.journal.MatchJournal.inMemory(session);
+    }
     default net.methanium.veiled.game.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
         return net.methanium.veiled.game.resolution.ResolutionObserver.NONE;
     }

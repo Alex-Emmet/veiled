@@ -43,6 +43,7 @@ final class MatchStartupCoordinator {
         private long stageStartedNanos;
         private StartupTrace trace;
         private ParticipantInitializationQueue initialization;
+        private boolean rulesPrepared;
         private ClientReadinessTracker readiness;
         private boolean stopped;
         private GameSession session;
@@ -238,6 +239,7 @@ final class MatchStartupCoordinator {
                     pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.HANDING_OFF_VOICE),tick);
                     return;
                 }
+                if (!pending.rulesPrepared) {
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
                 var routing = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server);
                 for (var participant : pending.session().players()) {
@@ -250,6 +252,10 @@ final class MatchStartupCoordinator {
                     }
                 }
                 pending.session().prepareRules();
+                pending.rulesPrepared = true;
+                }
+                if (!pending.session().journal().ready().isDone()) return;
+                pending.session().journal().ready().join();
                 pending.readiness = new ClientReadinessTracker(pending.matchId().value(),
                     pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList());
                 pending.initialization = new ParticipantInitializationQueue(

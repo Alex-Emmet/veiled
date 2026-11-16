@@ -615,7 +615,8 @@ public final class GameSession {
     }
 
     void openJournal() {
-        journal = MatchJournal.open(this);
+        journal = host().createJournal(this);
+        journal.startOpening();
         journal.writeIntroduction(this);
     }
 

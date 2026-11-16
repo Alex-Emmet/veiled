@@ -17,6 +17,7 @@ final class SessionShutdown {
     private boolean closed;
     boolean presentationStarted;
     private boolean journalClosed;
+    private net.methanium.veiled.journal.AsyncJournalSink.Drain journalDrain;
     private DetachedMatchCleanup detachedCleanup;
     private boolean transientStateCleared;
     private boolean presentationEnded;
@@ -45,7 +46,7 @@ final class SessionShutdown {
                         session.journal().section("Match End");
                         session.journal().line("The match ended without a resolved winner.");
                     }
-                    session.journal().close();
+                    journalDrain = session.journal().finishAsync();
                 }
                 journalClosed = true;
             } catch (RuntimeException exception) {
@@ -108,7 +109,7 @@ final class SessionShutdown {
         if (releaseCriticalComplete() && itemSystemsClosed && detachedCleanup == null) {
             try {
                 detachedCleanup = new DetachedMatchCleanup(session.matchId(), session.seed(), auditStore,
-                    auditLog, session.detachNarrativeWrite(), session.photography().detachCleanup());
+                    auditLog, session.detachNarrativeWrite(), session.photography().detachCleanup(), journalDrain);
             } catch (RuntimeException exception) {
                 worldFailure = appendFailure(worldFailure, exception);
             }
