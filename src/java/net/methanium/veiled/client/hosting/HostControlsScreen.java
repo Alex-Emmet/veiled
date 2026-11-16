@@ -48,8 +48,8 @@ public final class HostControlsScreen extends Screen {
         scroll=Math.clamp(scroll,0,Math.max(0,bodyHeight-(bodyBottom-bodyTop)));
         rowStarts.clear();
         int y=bodyTop-scroll;
-        regenerate=bodyButton(Component.translatable(regenerateKey()),x,y,w,() -> host.regenerate());
-        regenerate.active=host.canRegenerate();
+        regenerate=bodyButton(Component.translatable(regenerateKey()),x,y,w,() -> { if (host.internetDisconnected()) host.reconnectInternetSharing(); else host.regenerate(); });
+        regenerate.active=host.canRegenerate() || host.canReconnect();
         y+=24;
         bodyButton(Component.translatable(host.locked()?"hosting.veiled.unlock":"hosting.veiled.lock"),x,y,w,() -> {
             host.lock(!host.locked()); rebuildWidgets();
@@ -86,7 +86,7 @@ public final class HostControlsScreen extends Screen {
         return button;
     }
     private String statusKey() { return result!=null?result:host.error()!=null?host.error():locked?"hosting.veiled.unlock_to_approve":null; }
-    private String regenerateKey() { return host.inviteView().codeState()==HostController.CodeState.UNCONFIRMED
+    private String regenerateKey() { if (host.internetDisconnected()) return "hosting.veiled.reconnect_internet"; return host.inviteView().codeState()==HostController.CodeState.UNCONFIRMED
         ?"hosting.veiled.invite.retry_code":"hosting.veiled.regenerate"; }
     private void scrollBody(int amount) {
         int next=amount>0?rowStarts.stream().filter(y -> y>scroll).mapToInt(Integer::intValue).min().orElse(bodyHeight)
@@ -97,7 +97,7 @@ public final class HostControlsScreen extends Screen {
     @Override public void tick() {
         if (host.state()!=HostController.State.RUNNING || HostInvitePanel.forLocalOwner(invite)!=invite) { onClose(); return; }
         boolean resized=invite.tick(font);
-        regenerate.active=host.canRegenerate();
+        regenerate.active=host.canRegenerate() || host.canReconnect();
         regenerate.setMessage(Component.translatable(regenerateKey()));
         var next=HostedAdmissions.pending(host.server());
         if (resized || !Objects.equals(displayedStatus,statusKey()) || !next.equals(pending) || locked!=host.locked()

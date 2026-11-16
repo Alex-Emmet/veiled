@@ -35,7 +35,9 @@ Open **Private host** in the pause menu, room, or setup dashboard to review admi
 
 Locking rejects new transports, including reconnects, without removing admitted players. Pending requests keep their deadline. Approval is unavailable until the room is unlocked, but rejection remains available.
 
-Code regeneration uses a correlated, idempotent request. Rate-limit rejection leaves the owner control and existing game streams connected. The button observes the returned cooldown. If the result times out, retry checks the same operation rather than generating another code. Internet-sharing loss appears in the room and setup overview while the local room remains open.
+Code regeneration uses a correlated, idempotent request. Rate-limit rejection leaves the owner control and existing game streams connected. The button observes the returned cooldown. If the result times out, retry checks the same operation rather than generating another code. Internet-sharing loss appears in the room and setup overview while the local room remains open. Use "Reconnect internet sharing" in the host controls to replace the relay association. The hosted server, match, LAN identity, and account approval decisions remain in place. The candidate code stays hidden until the server installs its relay binding and confirms game and voice readiness.
+
+Guests use the newly confirmed code for a fresh lookup and join. The new relay association issues fresh attach tickets and voice credentials. Old TCP streams do not survive relay loss. Lookup cancellation closes owned sockets and removes queued work; it does not forcibly terminate an operating-system DNS lookup. Lookup, guest join, and host-control queues have separate limits.
 
 Readiness acknowledges the current waiting cycle, exact selected release, public rules, and included roster. An accepted start consumes those acknowledgements. Returning from a failed start or match requires a fresh acknowledgement even when the map and roster are unchanged. Only an included, connected player safely waiting can acknowledge readiness; a stale request receives an explicit result.
 

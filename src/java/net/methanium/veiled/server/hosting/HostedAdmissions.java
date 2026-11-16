@@ -36,10 +36,11 @@ public final class HostedAdmissions {
         final long started = System.nanoTime();
         final long sequence = arrivalSequence++;
         final PeerBindingRegistry.Binding binding;
+        final SessionKey challengeKey;
         GameProfile verified;
         ServerConfigurationPacketListenerImpl listener;
         boolean acknowledged, approved, completed;
-        Entry(PeerBindingRegistry.Binding binding) { this.binding = binding; }
+        Entry(PeerBindingRegistry.Binding binding, SessionKey challengeKey) { this.binding = binding; this.challengeKey = challengeKey; }
     }
     private HostedAdmissions() {}
 
@@ -74,7 +75,8 @@ public final class HostedAdmissions {
         if (entries.containsKey(connection) || entries.size() >= 32 || LOCKED.contains(server)) return false;
         var binding = PeerBindingRegistry.consume(server, connection.getRemoteAddress());
         if (context.sharingMode() == SharingMode.INTERNET_ONLY && binding == null) return false;
-        entries.put(connection, new Entry(binding));
+        if (binding != null && (binding.revoked().get() || !RelayBindings.current(server, context, binding.epoch()))) return false;
+        entries.put(connection, new Entry(binding, binding == null ? context.session() : binding.session()));
         return true;
     }
 
@@ -92,7 +94,7 @@ public final class HostedAdmissions {
     private static synchronized void configure(MinecraftServer server, Connection connection, ServerConfigurationPacketListenerImpl listener) {
         Entry entry = entry(server, connection);
         var context = HostedServerContexts.get(server);
-        if (context == null || entry == null || entry.verified == null || !connection.isConnected()
+        if (context == null || entry == null || !current(server, entry) || entry.verified == null || !connection.isConnected()
                 || !ServerConfigurationNetworking.canSend(listener, HostingChallengePayload.TYPE)) {
             listener.disconnect(Component.translatable("hosting.veiled.admission_failed"));
             return;
@@ -107,7 +109,7 @@ public final class HostedAdmissions {
         }
         try {
             byte[] challenge = HostingProtocol.encode(out -> {
-                HostingProtocol.session(out, context.session());
+                HostingProtocol.session(out, entry.challengeKey);
                 HostingProtocol.uuid(out, entry.id);
                 HostingProtocol.compatibility(out, HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()));
             });
@@ -121,13 +123,13 @@ public final class HostedAdmissions {
         var context = HostedServerContexts.get(server);
         if (entry == null || context == null || entry.listener != listener || entry.completed) return;
         try (var in = new DataInputStream(new ByteArrayInputStream(response))) {
-            if (!HostingProtocol.session(in).equals(context.session())
+            if (!current(server, entry) || !HostingProtocol.session(in).equals(entry.challengeKey)
                     || !HostingProtocol.uuid(in).equals(entry.id)
                     || !HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()).accepts(HostingProtocol.compatibility(in),
                         entry.binding == null ? JoinRoute.DIRECT_LAN : JoinRoute.RELAY)) throw new IOException("Incompatible session");
             HostingProtocol.end(in);
             entry.acknowledged = true;
-            if (!LOCKED.contains(server)) complete(entry, connection);
+            if (!LOCKED.contains(server)) complete(server, entry, connection);
         } catch (IOException | IllegalArgumentException invalid) { listener.disconnect(Component.translatable("hosting.veiled.incompatible")); }
     }
 
@@ -170,7 +172,7 @@ public final class HostedAdmissions {
                         }
                         entry.approved = true;
                         ADMITTED.computeIfAbsent(server, ignored -> new HashSet<>()).add(entry.verified.id());
-                        complete(entry, item.getKey());
+                        complete(server, entry, item.getKey());
                         if (decision == Decision.APPROVE_FOR_ROOM) result.complete(DecisionResult.APPROVED_FOR_ROOM);
                         else {
                             accounts.add(entry.verified.id());
@@ -217,15 +219,34 @@ public final class HostedAdmissions {
         return state!=null && state.failed;
     }
 
-    private static void complete(Entry entry, Connection connection) {
-        if (!entry.completed && entry.approved && entry.acknowledged && connection.isConnected()) {
+    private static void complete(MinecraftServer server, Entry entry, Connection connection) {
+        if (current(server, entry) && !entry.completed && entry.approved && entry.acknowledged && connection.isConnected()) {
             entry.completed = true;
             entry.listener.completeTask(TASK);
         }
     }
     private static synchronized void playing(MinecraftServer server, Connection connection) {
         Entry entry = entry(server, connection);
-        if (entry != null && entry.completed && entry.binding != null) entry.binding.changed().accept(PeerStage.PLAYING);
+        if (entry != null && current(server, entry) && entry.completed && entry.binding != null) entry.binding.changed().accept(PeerStage.PLAYING);
+    }
+    private static boolean current(MinecraftServer server, Entry entry) {
+        var context = HostedServerContexts.get(server);
+        return context != null && (entry.binding == null ? entry.challengeKey.equals(context.session())
+            : !entry.binding.revoked().get() && RelayBindings.current(server, context, entry.binding.epoch()));
+    }
+    public static void revokeRelay(MinecraftServer server, RelayEpoch epoch) {
+        java.util.List<java.util.Map.Entry<Connection, Entry>> revoked = new java.util.ArrayList<>();
+        synchronized (HostedAdmissions.class) {
+            var entries = ENTRIES.get(server);
+            if (entries != null) entries.entrySet().removeIf(item -> {
+                if (item.getValue().binding == null || !item.getValue().binding.epoch().equals(epoch)) return false;
+                revoked.add(java.util.Map.entry(item.getKey(), item.getValue())); return true;
+            });
+        }
+        for (var item : revoked) {
+            item.getKey().disconnect(Component.translatable("hosting.veiled.admission_failed"));
+            item.getValue().binding.changed().accept(PeerStage.CLOSED);
+        }
     }
     public static synchronized void disconnected(MinecraftServer server, Connection connection) {
         var entries = ENTRIES.get(server);
@@ -251,7 +272,7 @@ public final class HostedAdmissions {
                 synchronized (HostedAdmissions.class) {
                     if (LOCKED.contains(server)) return;
                     var entries=ENTRIES.get(server);
-                    if (entries!=null) for (var item:entries.entrySet()) complete(item.getValue(),item.getKey());
+                    if (entries!=null) for (var item:entries.entrySet()) complete(server, item.getValue(),item.getKey());
                 }
             });
         }
@@ -277,6 +298,7 @@ public final class HostedAdmissions {
             LOCKED.remove(server);
             saves=SAVES.remove(server);
         }
+        RelayBindings.release(server);
         if (saves!=null) saves.drain().handle((ignored,failure) -> null).join();
     }
     private static Entry entry(MinecraftServer server, Connection connection) {

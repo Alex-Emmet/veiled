@@ -46,6 +46,12 @@ public final class HostController implements AutoCloseable {
     private RelayHostAgent relay;
     private RelayReservation reservation;
     private int publishedPort;
+    public enum InternetState { LOST, CONNECTING, CONNECTED }
+    private InternetState internetState = InternetState.LOST;
+    private long sharingGeneration;
+    private net.methanium.veiled.world.WorldIoExecutor.CancellableSubmission<RelayHostAgent> recovery;
+    private net.methanium.veiled.hosting.transport.OwnedResources recoveryResources;
+    public boolean canReconnect() { return internetDisconnected() && internetState != InternetState.CONNECTING; }
     private record Prepared(HostedServerContext context,RelayReservation reservation,String warning) {}
     private static final class PreparationFailure extends RuntimeException {
         final String key;
@@ -218,21 +224,92 @@ public final class HostController implements AutoCloseable {
             publishedPort=game.getPort();
             if (sharing!=SharingMode.INTERNET_ONLY) lan=new LanPublisher(snapshot(),game.getPort());
             if (sharing==SharingMode.LAN_ONLY || reservation==null) running();
-            else {
-                var expectedContext=context; var expectedServer=server; var expectedReservation=reservation;
-                var voice=HostedVoiceEndpoints.get(context.session());
-                PrivateHosting.network().supply(() -> new RelayHostAgent(expectedContext,expectedServer,PrivateHosting.configuration(),game,voice,expectedReservation))
-                .whenComplete((agent,failure) -> Minecraft.getInstance().execute(() -> {
-                    if (cancelled.get()) { if (agent!=null) agent.close(); return; }
-                    if (failure!=null) {
-                        if (sharing==SharingMode.INTERNET_ONLY) { fail("hosting.veiled.relay_failed",failure); return; }
-                        error="hosting.veiled.relay_lan_running";
-                    } else relay=agent;
-                    running();
-                }));
-            }
+            else connectSharing(reservation, true);
+
         } catch (Exception failure) { fail("hosting.veiled.publish_failed",failure); }
     }
+    public void reconnectInternetSharing() {
+        if (canReconnect()) connectSharing(null, false);
+    }
+    private boolean currentSharing(long generation, HostedServerContext expectedContext, IntegratedServer expectedServer, boolean initial) {
+        return !cancelled.get() && sharingGeneration == generation && context == expectedContext && server == expectedServer
+            && state == (initial ? State.PREPARING : State.RUNNING) && ownsCurrentClientSession()
+            && Minecraft.getInstance().getSingleplayerServer() == expectedServer && HostedServerContexts.get(expectedServer) == expectedContext;
+    }
+    private static java.util.concurrent.CompletableFuture<Void> onServer(IntegratedServer server, Runnable operation) {
+        var result = new java.util.concurrent.CompletableFuture<Void>();
+        server.execute(() -> {
+            try { operation.run(); result.complete(null); }
+            catch (Throwable failure) { result.completeExceptionally(failure); }
+        });
+        return result;
+    }
+    private void connectSharing(RelayReservation existing, boolean initial) {
+        long generation = ++sharingGeneration;
+        if (recovery != null) recovery.cancel();
+        if (recoveryResources != null) recoveryResources.close();
+        var resources = new net.methanium.veiled.hosting.transport.OwnedResources();
+        recoveryResources = resources;
+        internetState = InternetState.CONNECTING;
+        regenerating = false; regenerationUnconfirmed = false;
+        var expectedContext = context; var expectedServer = server;
+        var oldAgent = relay; relay = null;
+        var voice = HostedVoiceEndpoints.get(expectedContext.session());
+        var game = new InetSocketAddress(InetAddress.getLoopbackAddress(), publishedPort);
+        String ownerName = Minecraft.getInstance().getUser().getName();
+        var config = PrivateHosting.configuration();
+        onServer(expectedServer, () -> {
+            var old = RelayBindings.get(expectedServer);
+            if (old != null) RelayBindings.revoke(expectedServer, expectedContext, old.epoch());
+            if (oldAgent != null) oldAgent.close();
+        }).whenComplete((ignored, revocationFailure) -> Minecraft.getInstance().execute(() -> {
+            if (!currentSharing(generation, expectedContext, expectedServer, initial)) { resources.close(); return; }
+            if (revocationFailure != null) { sharingFailed(generation, initial, resources, revocationFailure); return; }
+            recovery = PrivateHosting.network().submitCancellable(() -> {
+                var advertisement = Objects.requireNonNull(expectedContext.advertisement().get());
+                var reserved = resources.own(existing == null ? new RelayReservation(config, ownerName,
+                    advertisement.displayName(), advertisement.selection().archiveSha256(), resources) : existing);
+                var response = reserved.control().request(net.methanium.veiled.hosting.protocol.RelayMessages.LOCK,
+                    net.methanium.veiled.hosting.protocol.RelayMessages.LOCKED, out -> {
+                        HostingProtocol.session(out, reserved.session()); out.writeBoolean(false);
+                    });
+                try (var in = response.input()) { if (in.readBoolean()) throw new java.io.IOException("Candidate relay is accepting players"); HostingProtocol.end(in); }
+                return resources.own(new RelayHostAgent(expectedContext, expectedServer, config, game, voice, reserved,
+                    new RelayEpoch(generation, reserved.session())));
+            }, resources::close);
+            recovery.completion().thenCompose(agent -> onServer(expectedServer, () -> {
+                if (resources.closed() || HostedServerContexts.get(expectedServer) != expectedContext
+                        || !expectedServer.isPublished() || expectedServer.getPort() != publishedPort
+                        || voice == null || HostedVoiceEndpoints.get(expectedContext.session()) != voice)
+                    throw new IllegalStateException("Hosting endpoints changed");
+                RelayBindings.install(expectedServer, expectedContext, agent.epoch());
+            }).thenCompose(nothing -> PrivateHosting.network().supply(() -> {
+                if (resources.closed() || HostedVoiceEndpoints.get(expectedContext.session()) != voice)
+                    throw new IllegalStateException("Hosting voice endpoint changed");
+                agent.activate(Objects.requireNonNull(expectedContext.advertisement().get()));
+                agent.accepting(!HostedAdmissions.locked(expectedServer));
+                return agent;
+            }))).whenComplete((agent, failure) -> Minecraft.getInstance().execute(() -> {
+                if (!currentSharing(generation, expectedContext, expectedServer, initial)) { resources.close(); return; }
+                if (failure != null || agent == null || !agent.available() || !expectedServer.isPublished()
+                        || expectedServer.getPort() != publishedPort || HostedVoiceEndpoints.get(expectedContext.session()) != voice) {
+                    sharingFailed(generation, initial, resources, failure == null ? new IllegalStateException("Relay readiness lost") : failure); return;
+                }
+                relay = agent; reservation = null; recovery = null; internetState = InternetState.CONNECTED; error = null;
+                if (initial) running();
+            }));
+        }));
+    }
+    private void sharingFailed(long generation, boolean initial, net.methanium.veiled.hosting.transport.OwnedResources resources, Throwable failure) {
+        resources.close();
+        if (sharingGeneration != generation || cancelled.get()) return;
+        recovery = null; internetState = InternetState.LOST;
+        error = "hosting.veiled.relay_lan_running";
+        if (initial && sharing == SharingMode.INTERNET_ONLY) fail("hosting.veiled.relay_failed", failure);
+        else if (initial) running();
+        net.methanium.veiled.Veiled.LOGGER.warn("Internet sharing unavailable; hosted world retained", failure);
+    }
+
     private void running() {
         if (cancelled.get() || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this)) return;
         state=State.RUNNING;
@@ -242,13 +319,14 @@ public final class HostController implements AutoCloseable {
     }
     public void lock(boolean locked) {
         if (server==null) return;
-        HostedAdmissions.locked(server,locked);
-        if (relayReady()) {
-            var agent=relay;
-            PrivateHosting.network().run(() -> agent.accepting(!locked)).whenComplete((ignored,failure) -> Minecraft.getInstance().execute(() -> {
-                if (!cancelled.get() && failure!=null) error="hosting.veiled.relay_failed";
-            }));
-        }
+        var expectedServer = server;
+        var agent = relay;
+        onServer(expectedServer, () -> HostedAdmissions.locked(expectedServer, locked)).thenCompose(ignored -> {
+            if (agent == null || !agent.available()) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            return PrivateHosting.network().run(() -> agent.accepting(!HostedAdmissions.locked(expectedServer)));
+        }).whenComplete((ignored, failure) -> Minecraft.getInstance().execute(() -> {
+            if (!cancelled.get() && relay == agent && failure != null) error = "hosting.veiled.relay_failed";
+        }));
     }
     public void regenerate() {
         if (!canRegenerate()) return;
@@ -261,7 +339,7 @@ public final class HostController implements AutoCloseable {
             error="hosting.veiled.busy";
             return;
         }
-        submission.completion().whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> finishRegeneration(wasUnconfirmed,failure)));
+        submission.completion().whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> { if (relay == agent) finishRegeneration(wasUnconfirmed,failure); }));
     }
     void finishRegeneration(boolean wasUnconfirmed,Throwable failure) {
         regenerating=false;
@@ -292,6 +370,9 @@ public final class HostController implements AutoCloseable {
         ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.CANCELLED,null,null);
         if(net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this))
             net.methanium.veiled.client.ClientRoomSession.beginClosing(ownerToken);
+        sharingGeneration++;
+        if (recovery != null) recovery.cancel();
+        if (recoveryResources != null) recoveryResources.close();
         state=State.STOPPING;
         RuntimeException aggregate=null;
         for (Runnable step : List.<Runnable>of(

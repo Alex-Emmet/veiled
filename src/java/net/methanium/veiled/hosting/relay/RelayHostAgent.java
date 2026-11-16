@@ -14,6 +14,9 @@ import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
 
 public final class RelayHostAgent implements AutoCloseable {
     private final HostedServerContext context;
+    private final RelayEpoch epoch;
+    private volatile boolean activated;
+    public RelayEpoch epoch() { return epoch; }
     private final MinecraftServer server;
     private final HostingConfiguration config;
     private final InetSocketAddress game,svc,relayVoice;
@@ -31,14 +34,14 @@ public final class RelayHostAgent implements AutoCloseable {
     private volatile boolean advertisementFailed;
     public boolean advertisementFailed(){return advertisementFailed;}
     public void advertise(HostedMapAdvertisement advertisement) {
-        if(closed.get() || advertisement.selectionRevision()<=advertisedRevision)return;
+        if(!available() || advertisement.selectionRevision()<=advertisedRevision)return;
         pendingMap.accumulateAndGet(advertisement,(old,next) -> old==null || next.selectionRevision()>old.selectionRevision()?next:old);
         if(System.nanoTime()<mapRetry || !advertising.compareAndSet(false,true))return;
         workers.execute(() -> {
             try {
                 var latest=pendingMap.get();
                 var response=control.request(UPDATE_ROOM_MAP,ROOM_MAP_UPDATED,out -> {
-                    HostingProtocol.session(out,context.session());out.writeLong(latest.selectionRevision());
+                    HostingProtocol.session(out,epoch.remoteSession());out.writeLong(latest.selectionRevision());
                     HostingProtocol.text(out,latest.displayName(),128);HostingProtocol.text(out,latest.selection().archiveSha256(),64);
                 });
                 try(var in=response.input()) {advertisedRevision=in.readLong();HostingProtocol.end(in);}
@@ -64,49 +67,74 @@ public final class RelayHostAgent implements AutoCloseable {
         }
     }
     public RelayHostAgent(HostedServerContext context,MinecraftServer server,HostingConfiguration config,InetSocketAddress game,
-            InetSocketAddress svc,RelayReservation reservation) throws IOException,InterruptedException {
+            InetSocketAddress svc,RelayReservation reservation, RelayEpoch epoch) throws IOException,InterruptedException {
+        this.epoch=epoch;
         this.context=context; this.server=server; this.config=config; this.game=game; this.svc=svc;
         this.reservation=reservation;
         relayVoice=new InetSocketAddress(config.relayHost(),config.relayVoicePort());
         control=reservation.control();
         reservation.handlers(frame -> workers.execute(() -> open(frame)),this::close);
-        try {
-            if (!reservation.session().equals(context.session()) || reservation.closed()) throw new IOException("Relay reservation expired");
-            var response=control.request(CREATE,CREATED,out -> HostingProtocol.session(out,context.session()));
-            var in=response.input(); if (!HostingProtocol.session(in).equals(context.session())) throw new IOException("Relay session mismatch");
-            code=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
-        } catch (IOException | InterruptedException | RuntimeException failure) { close(); throw failure; }
+        if (!reservation.session().equals(epoch.remoteSession()) || reservation.closed()) {
+            close(); throw new IOException("Relay reservation expired");
+        }
+    }
+    public void activate(HostedMapAdvertisement advertisement) throws IOException, InterruptedException {
+        requireCurrent();
+        var updated = control.request(UPDATE_ROOM_MAP, ROOM_MAP_UPDATED, out -> {
+            HostingProtocol.session(out, epoch.remoteSession()); out.writeLong(advertisement.selectionRevision());
+            HostingProtocol.text(out, advertisement.displayName(), 128);
+            HostingProtocol.text(out, advertisement.selection().archiveSha256(), 64);
+        });
+        try (var in = updated.input()) { advertisedRevision = in.readLong(); HostingProtocol.end(in); }
+        requireCurrent();
+        var response = control.request(CREATE, CREATED, out -> HostingProtocol.session(out, epoch.remoteSession()));
+        try (var in = response.input()) {
+            if (!HostingProtocol.session(in).equals(epoch.remoteSession())) throw new IOException("Relay session mismatch");
+            code = JoinCode.parse(HostingProtocol.text(in, 4)); HostingProtocol.end(in);
+        }
+        requireCurrent(); activated = true;
+    }
+    private void requireCurrent() throws IOException {
+        if (closed.get() || !RelayBindings.current(server, context, epoch) || !endpointsReady())
+            throw new IOException("Obsolete relay epoch or unavailable hosting endpoints");
+    }
+    private boolean endpointsReady() {
+        return svc != null && server.isPublished() && server.getPort() == game.getPort()
+            && net.methanium.veiled.voice.hosting.HostedVoiceEndpoints.get(context.session()) == svc;
     }
     public JoinCode code() { return code; }
-    public boolean available() { return !closed.get() && !control.isClosed(); }
+    public boolean available() { return activated && !closed.get() && !control.isClosed() && endpointsReady() && RelayBindings.current(server, context, epoch); }
     public synchronized JoinCode regenerate() throws IOException,InterruptedException {
+        requireCurrent();
         if (regeneration==null) regeneration=UUID.randomUUID();
         try {
-            var reply=control.request(regeneration,REGENERATE,CODE,out -> HostingProtocol.session(out,context.session()));
+            var reply=control.request(regeneration,REGENERATE,CODE,out -> HostingProtocol.session(out,epoch.remoteSession()));
             var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
             code=next; regeneration=null; return next;
         } catch (RelayRejectedException rejected) { regeneration=null; throw rejected; }
     }
     public void accepting(boolean accepting) throws IOException,InterruptedException {
-        var response=control.request(LOCK,LOCKED,out -> { HostingProtocol.session(out,context.session()); out.writeBoolean(accepting); });
+        requireCurrent();
+        var response=control.request(LOCK,LOCKED,out -> { HostingProtocol.session(out,epoch.remoteSession()); out.writeBoolean(accepting); });
         var in=response.input();
         if (in.readBoolean()!=accepting) throw new IOException("Relay lock state mismatch");
         HostingProtocol.end(in);
     }
     private void state(PeerId peer,PeerStage stage) {
-        try { control.send(PEER_STATE,out -> { HostingProtocol.session(out,context.session()); HostingProtocol.uuid(out,peer.value()); out.writeByte(stage.ordinal()); }); }
+        try { control.send(PEER_STATE,out -> { HostingProtocol.session(out,epoch.remoteSession()); HostingProtocol.uuid(out,peer.value()); out.writeByte(stage.ordinal()); }); }
         catch (IOException failure) { close(); }
         if (stage==PeerStage.CLOSED) { Resources owned=peers.remove(peer); if (owned!=null) owned.close(); }
     }
     private void open(RelayFrame frame) {
         Resources owned=new Resources(); PeerId peer=null;
+        if (!available()) { owned.close(); return; }
         try {
-            var in=frame.input(); if (!HostingProtocol.session(in).equals(context.session())) throw new IOException("Relay generation mismatch");
+            var in=frame.input(); if (!HostingProtocol.session(in).equals(epoch.remoteSession())) throw new IOException("Relay generation mismatch");
             peer=new PeerId(HostingProtocol.uuid(in)); SecretToken ticket=new SecretToken(HostingProtocol.text(in,43)); var grant=VoiceGrant.read(in); HostingProtocol.end(in);
-            if (!grant.session().equals(context.session()) || !grant.peer().equals(peer) || closed.get() || peers.size()>=16 || peers.putIfAbsent(peer,owned)!=null) throw new IOException("Host peer capacity reached");
+            if (!grant.session().equals(epoch.remoteSession()) || !grant.peer().equals(peer) || closed.get() || peers.size()>=16 || peers.putIfAbsent(peer,owned)!=null) throw new IOException("Host peer capacity reached");
             PeerId boundPeer=peer;
             owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
-            owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),peer,stage -> state(boundPeer,stage)));
+            owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),epoch,peer,stage -> state(boundPeer,stage)));
             owned.voice=owned.resources.own(new PeerVoiceEndpoint(grant,relayVoice,svc));
             owned.data=TcpClient.connect(config.relayHost(),config.relayDataPort(),config.relayTls(),owned.resources);
             HostingProtocol.writeFrame(owned.data.getOutputStream(),ATTACH,HostingProtocol.encode(out -> {
@@ -114,7 +142,7 @@ public final class RelayHostAgent implements AutoCloseable {
             }));
             var ready=HostingProtocol.readFrame(owned.data.getInputStream());
             if (ready.kind()!=STREAM_READY) throw new IOException("Relay data pairing failed"); HostingProtocol.end(ready.input());
-            if (closed.get() || owned.ended.get() || HostedServerContexts.get(server)!=context) throw new IOException("Obsolete host attachment");
+            if (!available() || owned.ended.get() || HostedServerContexts.get(server)!=context) throw new IOException("Obsolete host attachment");
             owned.pipe=owned.resources.own(new SocketPipe(owned.backend,owned.data,() -> state(boundPeer,PeerStage.CLOSED),deadlines,workers,
                 net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.HOST_PIPE))); owned.pipe.start();
         } catch (Exception failure) {
@@ -123,6 +151,8 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     @Override public void close() {
         if (!closed.compareAndSet(false,true)) return;
+        activated=false;
+        server.execute(() -> RelayBindings.revoke(server, context, epoch));
         if (reservation!=null) reservation.close(); peers.values().forEach(Resources::close); peers.clear(); deadlines.shutdownNow(); workers.shutdownNow();
     }
 }
