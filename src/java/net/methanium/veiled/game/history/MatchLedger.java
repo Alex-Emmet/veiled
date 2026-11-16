@@ -11,7 +11,59 @@ import net.methanium.veiled.game.information.Observation;
 
 public final class MatchLedger {
     private final List<RecordedFact<?>> timeline = new ArrayList<>();
+    private List<RecordedFact<?>> timelineSnapshot = List.of();
+    private long timelineSnapshotRevision;
+    private final java.util.Map<Class<?>, FactProjection<?>> projections = new java.util.HashMap<>();
+    private final java.util.Map<UUID, List<RecordedFact<RoleChangeRecord>>> changesByPlayer = new java.util.HashMap<>();
+    private final java.util.Map<Integer, List<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
+    private long firstDeath = Long.MAX_VALUE;
     private long nextFactId = 1;
+
+    private static final class FactProjection<T> {
+        private final Class<T> type;
+        private final List<RecordedFact<T>> entries = new ArrayList<>();
+        private List<RecordedFact<T>> snapshot = List.of();
+        private List<T> values = List.of();
+        private boolean dirty;
+        FactProjection(Class<T> type) { this.type = type; }
+        void append(RecordedFact<?> fact) {
+            if (!type.isInstance(fact.value())) return;
+            entries.add(new RecordedFact<>(fact.id(), fact.context(), type.cast(fact.value())));
+            dirty = true;
+        }
+        void refresh() {
+            if (!dirty) return;
+            snapshot = List.copyOf(entries);
+            values = entries.stream().map(RecordedFact::value).toList();
+            dirty = false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> FactProjection<T> projection(Class<T> type) {
+        return (FactProjection<T>) projections.computeIfAbsent(type, ignored -> {
+            var projection = new FactProjection<>(type);
+            timeline.forEach(projection::append);
+            return projection;
+        });
+    }
+
+    public <T> List<RecordedFact<T>> facts(Class<T> type) {
+        var projection = projection(type); projection.refresh(); return projection.snapshot;
+    }
+    public <T> List<T> factValues(Class<T> type) {
+        var projection = projection(type); projection.refresh(); return projection.values;
+    }
+    public Optional<RecordedFact<?>> fact(long id) {
+        return id < 1 || id > timeline.size() ? Optional.empty() : Optional.of(timeline.get((int)(id - 1)));
+    }
+    public List<RecordedFact<RoleChangeRecord>> roleChangesFor(UUID player) {
+        return List.copyOf(changesByPlayer.getOrDefault(player, List.of()));
+    }
+    public List<RecordedFact<AbilityDecisionRecord>> decisionsInContextRound(int round) {
+        return List.copyOf(decisionsByRound.getOrDefault(round, List.of()));
+    }
+    public boolean anyDeathBefore(long exclusiveFactId) { return firstDeath < exclusiveFactId; }
     private java.util.function.LongConsumer factCapture;
     private final java.util.Set<ActionExecutionId> resolvedActions = new java.util.HashSet<>();
 
@@ -48,13 +100,25 @@ public final class MatchLedger {
     private <T> RecordedFact<T> append(FactContext context, T value) {
         RecordedFact<T> fact = new RecordedFact<>(nextFactId++, context, value);
         timeline.add(fact);
+        projections.values().forEach(projection -> projection.append(fact));
+        if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
+            .add(new RecordedFact<>(fact.id(), context, change));
+        if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new ArrayList<>())
+            .add(new RecordedFact<>(fact.id(), context, decision));
+        if (value instanceof DeathRecord) firstDeath = Math.min(firstDeath, fact.id());
         if (factCapture != null) factCapture.accept(fact.id());
         return fact;
     }
 
     private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
 
-    public List<RecordedFact<?>> timeline() { return List.copyOf(timeline); }
+    public List<RecordedFact<?>> timeline() {
+        if (timelineSnapshotRevision != latestFactId()) {
+            timelineSnapshot = List.copyOf(timeline);
+            timelineSnapshotRevision = latestFactId();
+        }
+        return timelineSnapshot;
+    }
 
     public boolean diedAfter(java.util.UUID playerId, long tick) {
         return timeline.stream().filter(record -> record.context().tick() > tick)
@@ -107,9 +171,7 @@ public final class MatchLedger {
     public List<KnowledgeGrantRecord> knowledgeGrants() { return List.copyOf(knowledgeGrants); }
     public List<AbilityDecisionRecord> abilityDecisions() { return List.copyOf(abilityDecisions); }
     public List<AbilityDecisionRecord> abilityDecisionsInRound(int round) {
-        return timeline.stream().filter(fact -> fact.context().round() == round)
-            .map(RecordedFact::value).filter(AbilityDecisionRecord.class::isInstance)
-            .map(AbilityDecisionRecord.class::cast).toList();
+        return decisionsInContextRound(round).stream().map(RecordedFact::value).toList();
     }
     public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, UUID abilityInstance) {
         return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
@@ -130,9 +192,8 @@ public final class MatchLedger {
     public <T> RecordedFact<T> recordFact(FactContext context, T record) { return append(context, record); }
     public void causalFact(FactContext context, Object record) { recordFact(context, record); }
     public boolean madeActiveNightDecision(UUID player, int round) {
-        return timeline.stream().anyMatch(fact -> fact.context().round() == round
-            && fact.value() instanceof AbilityDecisionRecord decision && decision.actor().equals(player)
-            && decision.kind() == AbilityDecisionRecord.DecisionKind.SELECTED);
+        return decisionsInContextRound(round).stream().anyMatch(fact -> fact.value().actor().equals(player)
+            && fact.value().kind() == AbilityDecisionRecord.DecisionKind.SELECTED);
     }
     public void initialPlayer(FactContext context, PlayerInitialState player) { initialPlayers.add(player); append(context, player); }
     public void initialPlayer(PlayerInitialState player) { initialPlayer(unspecified(), player); }

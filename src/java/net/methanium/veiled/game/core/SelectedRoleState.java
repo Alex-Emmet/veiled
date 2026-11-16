@@ -43,8 +43,7 @@ public final class SelectedRoleState {
     public SelectedRoleState(GameSession session) { this.session = session; }
 
     public <T> List<T> facts(Class<T> type) {
-        return session.ledger().timeline().stream().map(RecordedFact::value)
-            .filter(type::isInstance).map(type::cast).toList();
+        return session.ledger().factValues(type);
     }
 
     public boolean actual(UUID player, String role) {

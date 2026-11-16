@@ -59,11 +59,11 @@ public final class PublicWorldQuery {
 
     private RoleDefinition roleAt(UUID player, RoleDefinition starting, int selectedRound) {
         var role = starting;
-        for (var fact : session.ledger().timeline()) {
+        for (var fact : session.ledger().roleChangesFor(player)) {
             if (fact.context().round() > selectedRound || fact.context().round() == selectedRound
                     && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
-            if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
-                    && change.player().equals(player) && change.previousRole().equals(role.id())) {
+            var change = fact.value();
+            if (change.previousRole().equals(role.id())) {
                 role = session.content().role(change.newRole());
             }
         }
@@ -196,23 +196,21 @@ public final class PublicWorldQuery {
                 && candidate.archetype() == net.methanium.veiled.game.role.RoleArchetype.VILLAGER)
                 .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
         }
-        var phase = factId == Long.MAX_VALUE ? session.phase() : session.ledger().timeline().stream()
-            .filter(fact -> fact.id() == factId).findFirst().orElseThrow().context().phase();
+        var phase = factId == Long.MAX_VALUE ? session.phase() : session.ledger().fact(factId).orElseThrow().context().phase();
         if (phase == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION && session.possibleRoleIds().contains("forger"))
             pool.stream().filter(candidate -> candidate.team() == net.methanium.veiled.game.role.Team.GOOD)
                 .forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
-        if (role.id().equals("mimic") && session.ledger().timeline().stream().anyMatch(fact -> fact.id() < factId
-                && fact.value() instanceof net.methanium.veiled.game.death.DeathRecord))
+        if (role.id().equals("mimic") && session.ledger().anyDeathBefore(factId))
             pool.forEach(candidate -> expanded.add(new RegistrationIdentity(candidate.id(), candidate.team(), candidate.archetype())));
         return List.copyOf(expanded);
     }
 
     private RoleDefinition roleAtFact(UUID player, RoleDefinition starting, long factId) {
         var role = starting;
-        for (var fact : session.ledger().timeline()) {
+        for (var fact : session.ledger().roleChangesFor(player)) {
             if (fact.id() >= factId) break;
-            if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
-                    && change.player().equals(player) && change.previousRole().equals(role.id()))
+            var change = fact.value();
+            if (change.previousRole().equals(role.id()))
                 role = session.content().role(change.newRole());
         }
         return role;
