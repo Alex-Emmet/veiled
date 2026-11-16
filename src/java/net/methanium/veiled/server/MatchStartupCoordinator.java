@@ -143,6 +143,7 @@ final class MatchStartupCoordinator {
     void startGame() { startGame(null); }
 
     void startGame(UUID initiatedBy) {
+        if (manager.mapStorage.busy()) throw new IllegalStateException("Map storage is busy");
         manager.requireWaiting();
         if (manager.configuration.saving() || manager.hostedMaps != null && manager.hostedMaps.startBlocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         GameStartCheck check = checkStart();

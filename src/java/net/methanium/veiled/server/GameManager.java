@@ -134,6 +134,7 @@ public final class GameManager {
     }
     public java.util.concurrent.CompletableFuture<net.methanium.veiled.server.lobby.LobbyRelease> sealLobbyRelease(String mapId, long revision, String releaseId) {
         requireWaiting();
+        if (mapStorage.busy()) throw new IllegalStateException("Map storage is busy");
         var definition = maps.require(mapId);
         if (definition.revision() != revision || definition.kind() != net.methanium.veiled.map.MapKind.LOBBY
                 || mapAdmin.hasActiveSessionFor(mapId) || mapSaveTransactions.hasTransactionForMap(mapId))
@@ -215,6 +216,7 @@ public final class GameManager {
         long roleAssignmentRevision) {}
     private StartCheckInputs startCheckInputs;
     private final MapSaveRecovery recovery;
+    final net.methanium.veiled.map.MapStorageCoordinator mapStorage = new net.methanium.veiled.map.MapStorageCoordinator();
     final net.methanium.veiled.map.MapDeletionTransactionStore deletionTransactions;
     final MapSaveTransactionStore mapSaveTransactions;
 
@@ -367,7 +369,7 @@ public final class GameManager {
             new net.methanium.veiled.tutorial.TutorialProgressStore(configDir.resolve("veiled/tutorial-progress")), spatialContexts,
             player -> startup.pendingMatchStart == null && (session() == null || session().findPlayer(player) == null),
             configuration::markRoleSetupDirty);
-        if (context == null) recoverMapDeletions(mapSaveTransactions);
+        if (context == null) recoverMapDeletions();
         var playerStorage = ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.PlayerDataStorageAccess)
@@ -388,105 +390,32 @@ public final class GameManager {
         editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, server,
                 recovery::recover,
-                definition -> definition.equals(maps.getEditable(definition.id()))), editorRuntimes, panoramas);
+                definition -> definition.equals(maps.getEditable(definition.id()))).storage(mapStorage).reconciliation(this::recoverReserved), editorRuntimes, panoramas);
         assetSendScheduler = new AssetSendScheduler(server);
         panoramaService = new PanoramaService(this,mapEditor,panoramas,
             (context == null ? (storageRoot == null ? gameDir : storageRoot) : context.storage().profileRoot())
                 .resolve("media/panorama-uploads"));
     }
 
-    private void recoverMapDeletions(MapSaveTransactionStore saveTransactions) {
-        java.util.List<net.methanium.veiled.map.MapDeletionTransaction> deletions;
-        try { deletions = deletionTransactions.loadAll(); }
-        catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Map deletion recovery is blocked. Tombstones and artifacts were retained", failure);
-            return;
-        }
-        MapSaveTransactionStore.LoadReport saveJournal;
-        try { saveJournal = saveTransactions.loadReport(); }
-        catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Map deletion cleanup is blocked because the save journal cannot be inspected; tombstones were retained",
-                failure);
-            return;
-        }
-        for (var deletion : deletions) {
-            boolean quarantined = deletion.quarantineId() != null
-                && maps.deletionQuarantineExists(deletion.mapId(), deletion.quarantineId());
-            if (deletion.stage() == net.methanium.veiled.map.MapDeletionTransaction.Stage.PREPARED) {
-                boolean metadataPresent = maps.metadataDirectoryExists(deletion.mapId());
-                if (deletion.quarantineId() == null) {
-                    if (metadataPresent) {
-                        deletionTransactions.delete(deletion.mapId());
-                        continue;
-                    }
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Legacy map deletion {} has no recovery identity and missing metadata; retaining its tombstone",
-                        deletion.mapId());
-                    continue;
-                }
-                if (metadataPresent && !quarantined) {
-                    deletionTransactions.delete(deletion.mapId());
-                    continue;
-                }
-                if (metadataPresent || !quarantined) {
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Map deletion {} has an ambiguous metadata move; retaining its tombstone",
-                        deletion.mapId());
-                    continue;
-                }
-                deletion = new net.methanium.veiled.map.MapDeletionTransaction(deletion.mapId(),
-                    deletion.templateId(), deletion.artifactRevisions(),
-                    net.methanium.veiled.map.MapDeletionTransaction.Stage.METADATA_REMOVED,
-                    deletion.quarantineId());
-                deletionTransactions.save(deletion);
-            }
-            if (!maps.loadProblems().isEmpty()) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} while map-loading problems remain", deletion.mapId());
-                continue;
-            }
-            if (!saveJournal.problems().isEmpty()) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} while the save transaction journal has unreadable entries",
-                    deletion.mapId());
-                continue;
-            }
-            String deletionTemplateId = deletion.templateId();
-            boolean referenced = worldHost.artifactPins().references(deletion.templateId()) || maps.referencesTemplate(deletion.templateId())
-                || saveJournal.transactions().stream().anyMatch(transaction -> transaction.templateId().equals(deletionTemplateId));
-            if (referenced) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} because template {} remains referenced", deletion.mapId(), deletion.templateId());
-                continue;
-            }
-            boolean cleanupFailed = false;
-            for (long revision : deletion.artifactRevisions()) {
-                try {
-                    templateStore.delete(deletion.templateId(), revision);
-                    templateStore.matchVariants().delete(deletion.templateId(), revision);
-                    acousticArtifacts.delete(deletion.templateId(), revision);
-                    acousticArtifacts.navigationArtifacts().delete(deletion.templateId(), revision);
-                    worldHost.invalidatePublishedAcoustics(deletion.templateId(), revision);
-                } catch (RuntimeException failure) {
-                    net.methanium.veiled.Veiled.LOGGER.error("Could not finish map deletion cleanup for {}@{}",
-                        deletion.templateId(), revision, failure);
-                    cleanupFailed = true;
-                    break;
-                }
-            }
-            if (!cleanupFailed) {
-                try {
-                    if (deletion.quarantineId() != null)
-                        maps.removeDeletionQuarantine(deletion.mapId(), deletion.quarantineId());
-                    deletionTransactions.delete(deletion.mapId());
-                } catch (RuntimeException failure) {
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Could not remove quarantined metadata for deleted map {}", deletion.mapId(), failure);
-                }
-            }
-        }
+    private record DeletionRecoveryResult(net.methanium.veiled.map.MapStore.LoadedMaps metadata,
+            java.util.List<net.methanium.veiled.map.MapDeletionRecovery.Artifact> invalidated) {}
+    private DeletionRecoveryResult recoverDeletionsDetached() throws java.io.IOException {
+        var detached = maps.detachedCopy();
+        var invalidated = new net.methanium.veiled.map.MapDeletionRecovery(detached, templateStore,
+            acousticArtifacts, deletionTransactions, mapSaveTransactions, worldHost.artifactPins()).recover();
+        return new DeletionRecoveryResult(detached.loadDetached(), invalidated);
+    }
+    private void installDeletionRecovery(DeletionRecoveryResult result) {
+        maps.installLoaded(result.metadata());
+        for (var artifact : result.invalidated()) worldHost.invalidatePublishedAcoustics(artifact.templateId(), artifact.revision());
+    }
+    private void recoverMapDeletions() {
+        var reservation = mapStorage.reserve();
+        try {
+            var result = mapStorage.submit(reservation, this::recoverDeletionsDetached);
+            server.managedBlock(result::isDone);
+            installDeletionRecovery(result.join());
+        } finally { reservation.close(); }
     }
 
     public void tick() {
@@ -1270,7 +1199,21 @@ public final class GameManager {
         return templateStore.validate(map.worldTemplateId(), map.artifactRevision(), true);
     }
 
-    void retryMapRecovery() { recovery.recover(); }
+    java.util.concurrent.CompletableFuture<Void> recoverReserved(net.methanium.veiled.map.MapStorageCoordinator.Reservation reservation, String mapId) {
+        var work = recovery.detached(mapId);
+        record Result(net.methanium.veiled.map.MapSaveRecovery.DetachedResult recovery, DeletionRecoveryResult deletions) {}
+        return mapStorage.submit(reservation, () -> {
+            var recovered = work.call();
+            return new Result(recovered, mapId == null ? recoverDeletionsDetached() : null);
+        }).thenAcceptAsync(result -> {
+            recovery.install(result.recovery());
+            if (result.deletions() != null) installDeletionRecovery(result.deletions());
+        }, server);
+    }
+    java.util.concurrent.CompletableFuture<Void> retryMapRecovery() {
+        var reservation = mapStorage.reserve();
+        return recoverReserved(reservation, null).whenCompleteAsync((ignored, failure) -> reservation.close(), server);
+    }
 
     public String mapRecoveryProblem(String mapId) {
         return recovery.problemForMap(mapId);
@@ -1340,11 +1283,11 @@ public final class GameManager {
 
     public boolean restrictedPlayer(ServerPlayer player) { return connections.restrictedPlayer(player); }
 
-    public void reloadMaps() { mapOperations.reloadMaps(); }
+    public java.util.concurrent.CompletableFuture<Void> reloadMaps() { return mapOperations.reloadMaps(); }
 
     public boolean canDeleteMapNow() { return mapOperations.canDeleteMapNow(); }
 
-    public void deleteMap(String id) { mapOperations.deleteMap(id); }
+    public java.util.concurrent.CompletableFuture<Void> deleteMap(String id) { return mapOperations.deleteMap(id); }
 
     public void gotoMap(UUID playerId, String id) { previews.gotoMap(playerId, id); }
 
@@ -1583,6 +1526,7 @@ public final class GameManager {
             publicLobby::finishShutdown,
             locatorPolicy::restore,
             voice::shutdown,
+            () -> { server.managedBlock(() -> !mapStorage.busy()); mapStorage.close(); },
             worldHost::shutdown,
             () -> { if (hostedMaps != null) hostedMaps.close(); },
             configuration::closeStorage,

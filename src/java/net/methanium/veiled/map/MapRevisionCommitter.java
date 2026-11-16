@@ -5,6 +5,15 @@ import net.methanium.veiled.world.WorldHost;
 
 public final class MapRevisionCommitter {
     private final WorldHost worlds;
+    private MapStorageCoordinator storage = new MapStorageCoordinator();
+    public MapRevisionCommitter storage(MapStorageCoordinator storage) { this.storage.close(); this.storage = storage; return this; }
+    private java.util.function.BiFunction<MapStorageCoordinator.Reservation, String, java.util.concurrent.CompletableFuture<Void>> reconcile;
+    public MapRevisionCommitter reconciliation(java.util.function.BiFunction<MapStorageCoordinator.Reservation, String,
+            java.util.concurrent.CompletableFuture<Void>> reconcile) { this.reconcile = reconcile; return this; }
+    public record MetadataCommit(Runnable validate, java.util.concurrent.Callable<MapRepository.PersistedDefinition> persist,
+            java.util.function.Consumer<MapRepository.PersistedDefinition> install) implements Runnable {
+        @Override public void run() { throw new IllegalStateException("Metadata commitment requires storage worker"); }
+    }
     private final MapSaveTransactionStore transactions;
     private final net.methanium.veiled.acoustic.AcousticArtifactStore acoustics;
     private final java.util.concurrent.Executor server;
@@ -78,23 +87,21 @@ public final class MapRevisionCommitter {
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
             PublicationProfile.forKind(definition.kind()).requirements(topology != null && topology.navigation() != null);
         }
-        if (transactions.hasTransactionForMap(definition.id())) recover.accept(definition.id());
-        if (transactions.hasTransactionForMap(definition.id()))
-            throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
+        var reservation = storage.reserve(definition.id(), definition.worldTemplateId());
         boolean published = kind == MapSaveTransaction.SaveKind.PUBLISHED;
         boolean lobbyPublication = published && definition.kind() == MapKind.LOBBY;
         boolean navigationRequired = topology != null && topology.navigation() != null || lobbyPublication;
         var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
             MapSaveTransaction.Stage.PREPARED, navigationRequired,
             new PublicationRequirements(published, navigationRequired, published && (!metadataOnly || lobbyPublication)));
-        transactions.write(tx);
-        faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
-        java.util.concurrent.CompletableFuture<Void> template;
-        try { template = metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null) : worlds.publishEditorWorldAsync(runtime, definition); }
-        catch (RuntimeException failure) { template = java.util.concurrent.CompletableFuture.failedFuture(failure); }
-        return template.thenComposeAsync(ignored -> {
-            transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
-            faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
+        var workflow = storage.submit(reservation, () -> {
+            if (transactions.hasTransactionForMap(definition.id())) throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
+            transactions.write(tx); faults.after(PublicationCheckpoint.TRANSACTION_PREPARED); return null;
+        }).thenComposeAsync(ignored -> metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null)
+            : worlds.publishEditorWorldAsync(runtime, definition), server).thenCompose(ignored -> storage.submit(reservation, () -> {
+                transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+                faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED); return null;
+            })).thenComposeAsync(ignored -> {
             if (kind != MapSaveTransaction.SaveKind.PUBLISHED || metadataOnly) return java.util.concurrent.CompletableFuture.completedFuture(null);
             var matchTemplate = worlds.publishMatchTemplateAsync(definition, topology);
             return matchTemplate.thenComposeAsync(nothing -> worlds.submitArtifact(
@@ -102,45 +109,59 @@ public final class MapRevisionCommitter {
                 acoustics.save(definition.worldTemplateId(), definition.artifactRevision(), topology.requiringMatchTemplate());
                 return null;
             }), server);
-        }, server).thenComposeAsync(ignored -> {
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                 transactions.write(tx.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
                 faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
             }
+            return null;
+        })).thenComposeAsync(ignored -> {
             if (topology == null || topology.navigation() == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
             return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
                 long bytes = acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.artifactRevision(), topology.navigation());
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.navigationArtifactBytes(definition.id(), definition.revision(), bytes);
                 return null;
             });
-        }, server).thenRunAsync(() -> {
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                 if (topology != null && topology.navigation() != null) transactions.write(tx.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
                 faults.after(PublicationCheckpoint.NAVIGATION_PUBLISHED);
             }
-            long start = System.nanoTime();
+            return null;
+        })).thenComposeAsync(ignored -> {
+            if (mapCommit instanceof MetadataCommit metadata) {
+                metadata.validate().run();
+                return storage.submit(reservation, () -> {
+                    var receipt = metadata.persist().call();
+                    faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
+                    return receipt;
+                }).thenAcceptAsync(metadata.install(), server);
+            }
             mapCommit.run();
-            faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
-            Veiled.LOGGER.info("Map {} metadata commitment completed in {} ms", definition.id(), (System.nanoTime() - start) / 1_000_000.0);
+            return storage.submit(reservation, () -> { faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED); return null; });
+        }, server).thenRunAsync(() -> {
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) worlds.publishCompiledAcoustics(definition, topology.requiringMatchTemplate());
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(definition.id(), definition.revision(), System.nanoTime() - publicationStarted);
-            try { transactions.delete(definition.id()); }
-            catch (RuntimeException cleanup) { Veiled.LOGGER.error("Map {} committed but transaction cleanup failed", definition.id(), cleanup); }
-            faults.after(PublicationCheckpoint.TRANSACTION_REMOVED);
-        }, server).handleAsync((ignored, failure) -> {
-            if (failure != null) {
-                try { recover.accept(definition.id()); }
-                catch (RuntimeException recoveryFailure) { failure.addSuppressed(recoveryFailure); }
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
+            transactions.delete(definition.id()); faults.after(PublicationCheckpoint.TRANSACTION_REMOVED); return null;
+        })).handleAsync((ignored, failure) -> {
+            if (failure == null) return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+            java.util.concurrent.CompletableFuture<Void> recovery;
+            if (reconcile != null) recovery = reconcile.apply(reservation, definition.id());
+            else {
+                try { recover.accept(definition.id()); recovery = java.util.concurrent.CompletableFuture.completedFuture(null); }
+                catch (RuntimeException recoveryFailure) { recovery = java.util.concurrent.CompletableFuture.failedFuture(recoveryFailure); }
+            }
+            return recovery.<Void>handleAsync((nothing, recoveryFailure) -> {
+                if (recoveryFailure != null) failure.addSuppressed(recoveryFailure);
                 if (isCommitted.test(definition)) {
-                    Veiled.LOGGER.error("Map {} checkpoint committed, but post-save processing failed", definition.id(), failure);
                     var committed = net.methanium.veiled.server.VeiledOperationException.translated("error.veiled.map.checkpoint_committed_cleanup_failed");
-                    committed.addSuppressed(failure);
-                    throw committed;
+                    committed.addSuppressed(failure); throw committed;
                 }
                 throw new java.util.concurrent.CompletionException(failure);
-            }
-            return null;
-        }, server);
+            }, server);
+        }, server).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> reservation.close(), server);
+        return workflow.copy();
     }
 
     public void commitPublished(RuntimeMap runtime, MapDefinition definition,
@@ -158,27 +179,8 @@ public final class MapRevisionCommitter {
     }
 
     public void commitDraft(RuntimeMap runtime, MapDefinition definition, Runnable mapCommit) {
-        if (transactions.hasTransactionForMap(definition.id())) {
-            throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
-        }
-        MapSaveTransaction transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(),
-            definition.revision(), definition, MapSaveTransaction.SaveKind.DRAFT, MapSaveTransaction.Stage.PREPARED);
-        transactions.write(transaction);
-        faults.after(PublicationCheckpoint.TRANSACTION_PREPARED);
-
-        // A failed publication may have reached its final directory. Recovery inspects the filesystem.
-        worlds.publishEditorWorld(runtime, definition);
-        transactions.write(transaction.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
-        faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED);
-        // Once the map write begins, only recovery may decide which artifact won the race.
-        mapCommit.run();
-        faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
-        try {
-            transactions.delete(definition.id());
-        } catch (RuntimeException cleanup) {
-            Veiled.LOGGER.error("Map {} was committed but its completed save transaction could not be removed",
-                definition.id(), cleanup);
-        }
-        faults.after(PublicationCheckpoint.TRANSACTION_REMOVED);
+        var result = commitDraftAsync(runtime, definition, mapCommit);
+        if (runtime != null && runtime.level() != null) runtime.level().getServer().managedBlock(result::isDone);
+        result.join();
     }
 }

@@ -437,6 +437,7 @@ final class WaitingConfigurationCoordinator {
         manager.requireWaiting();
         if (manager.mapAdmin.hasActiveSessionFor(id)) throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
         MapDefinition map = manager.requireMatchMap(id);
+        if (manager.mapStorage.conflicts(id, map.worldTemplateId())) throw new IllegalStateException("Map storage is busy");
         GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig.gameOverrides();
         resolveGameConfig(map, next);
         WaitingConfig candidate = new WaitingConfig(id, waitingConfig.roster(), next);

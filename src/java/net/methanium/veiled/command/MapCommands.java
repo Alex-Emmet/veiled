@@ -27,8 +27,11 @@ final class MapCommands {
                     }))))
             .then(Commands.literal("reload").requires(CommandAccess::canReloadMaps)
                 .executes(context -> CommandRunner.run(context, "Reload maps", () -> {
-                    CommandManagers.require(context.getSource()).reloadMaps();
-                    CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.reloaded");
+                    var source = context.getSource();
+                    CommandManagers.require(source).reloadMaps().whenCompleteAsync((ignored, failure) -> {
+                        if (failure == null) CommandOutput.sendTranslated(source, "command.veiled.maps.reloaded");
+                        else source.sendFailure(net.minecraft.network.chat.Component.literal("Map reload failed: " + failure.getMessage()));
+                    }, source.getServer());
                 })))
             .then(Commands.literal("select").requires(CommandAccess::canConfigureWaiting)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapsToSelect)
@@ -101,8 +104,11 @@ final class MapCommands {
                         .filter(map -> !manager.maps().templateUsedByOtherMap(map.worldTemplateId(), map.id())).map(MapDefinition::id));
                 })
                     .then(Commands.literal("confirm").executes(context -> CommandRunner.run(context, "Delete map", () -> {
-                        CommandManagers.require(context.getSource()).deleteMap(StringArgumentType.getString(context, "id"));
-                        CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.deleted");
+                        var source = context.getSource();
+                        CommandManagers.require(source).deleteMap(StringArgumentType.getString(context, "id")).whenCompleteAsync((ignored, failure) -> {
+                            if (failure == null) CommandOutput.sendTranslated(source, "command.veiled.maps.deleted");
+                            else source.sendFailure(net.minecraft.network.chat.Component.literal("Map deletion failed: " + failure.getMessage()));
+                        }, source.getServer());
                     })))))
             .then(MapEditorOpenCommand.tree()));
     }

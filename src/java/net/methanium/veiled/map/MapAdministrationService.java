@@ -46,6 +46,9 @@ public final class MapAdministrationService {
     public MapEditorWorkspace workspace(UUID id) { return editor.workspace(id); }
     public MapEditorWorkspace workspaceFor(UUID administrator) { return editor.workspaceFor(administrator); }
     public void publishWorkspaceChanged(MapEditorWorkspace workspace) { editor.publishWorkspaceChanged(workspace); }
+    public void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt) {
+        editor().acknowledgeCheckpoint(workspaceId, receipt);
+    }
     public void commitCheckpoint(UUID workspaceId, MapDefinition definition, boolean draft) {
         editor().commitCheckpoint(workspaceId, definition, draft);
     }

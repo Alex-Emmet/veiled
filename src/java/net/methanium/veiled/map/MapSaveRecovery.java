@@ -69,6 +69,38 @@ public final class MapSaveRecovery {
         }
     }
 
+    public record DetachedResult(MapSaveRecovery diagnostics, MapStore.LoadedMaps metadata, String mapId) {}
+    public java.util.concurrent.Callable<DetachedResult> detached(String mapId) {
+        var scan = journalProblems; var directory = directoryFailure;
+        var blocks = java.util.Map.copyOf(transactionBlocks);
+        var previousRecovered = java.util.Set.copyOf(recovered); var previousAbandoned = java.util.Set.copyOf(abandoned);
+        return () -> {
+            var detachedMaps = maps.detachedCopy();
+            var worker = new MapSaveRecovery(detachedMaps, templates, acoustics, transactions, pins);
+            worker.journalProblems = scan; worker.directoryFailure = directory;
+            worker.transactionBlocks.putAll(blocks); worker.recovered.addAll(previousRecovered); worker.abandoned.addAll(previousAbandoned);
+            if (mapId == null) worker.recover(); else worker.recover(mapId);
+            return new DetachedResult(worker, detachedMaps.loadDetached(), mapId);
+        };
+    }
+    public void install(DetachedResult result) {
+        var diagnostics = result.diagnostics();
+        journalProblems = diagnostics.journalProblems; directoryFailure = diagnostics.directoryFailure;
+        if (result.mapId() == null) {
+            transactionBlocks.clear(); transactionBlocks.putAll(diagnostics.transactionBlocks);
+            maps.installLoaded(result.metadata());
+        } else {
+            var id = result.mapId();
+            transactionBlocks.remove(id);
+            if (diagnostics.transactionBlocks.containsKey(id)) transactionBlocks.put(id, diagnostics.transactionBlocks.get(id));
+            diagnostics.transactionBlocks.forEach((key, reason) -> { if (!key.equals(id) && !recovered.contains(key)) transactionBlocks.putIfAbsent(key, reason); });
+            maps.installScoped(result.metadata(), id);
+        }
+        recovered.addAll(diagnostics.recovered); abandoned.addAll(diagnostics.abandoned);
+        transactionJournalReadable = diagnostics.transactionJournalReadable;
+    }
+
+
     private void acceptCompleteScan(MapSaveTransactionStore.LoadReport loaded) {
         var nextProblems = new java.util.LinkedHashMap<String, String>();
         for (var problem : loaded.problems()) {

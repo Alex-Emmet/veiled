@@ -138,6 +138,14 @@ public final class MapRepository {
         } catch (IOException exception) {
             throw new IllegalStateException("Unable to load Veiled maps", exception);
         }
+        installLoaded(loaded);
+    }
+
+    public MapRepository detachedCopy() { return new MapRepository(store, validation); }
+
+    public MapStore.LoadedMaps loadDetached() throws IOException { return store.loadAll(); }
+
+    public void installLoaded(MapStore.LoadedMaps loaded) {
         Map<String, MapDefinition> nextMaps = new LinkedHashMap<>();
         Map<String, MapDefinition> nextLegacy = new LinkedHashMap<>();
         Map<String, MapDefinition> nextRepairable = new LinkedHashMap<>();
@@ -171,18 +179,40 @@ public final class MapRepository {
         loadProblems = List.copyOf(loaded.problems());
     }
 
-    public void save(MapDefinition map) {
-        try {
-            store.save(map);
-            maps.put(map.id(), map);
-            legacyMaps.remove(map.id());
-            drafts.remove(map.id());
-            repairableMaps.remove(map.id());
-            clearProblemsFor(map.id(), "map.json");
-            clearProblemsFor(map.id(), "draft.json");
-        } catch (IOException exception) {
-            throw new IllegalStateException("Unable to save map " + map.id(), exception);
+    public void installScoped(MapStore.LoadedMaps loaded, String id) {
+        maps.remove(id); legacyMaps.remove(id); drafts.remove(id); repairableMaps.remove(id);
+        loaded.current().stream().filter(map -> map.id().equals(id)).forEach(map -> maps.put(id, map));
+        loaded.legacy().stream().filter(map -> map.id().equals(id)).forEach(map -> legacyMaps.put(id, map));
+        loaded.drafts().stream().filter(map -> map.id().equals(id))
+            .filter(map -> !maps.containsKey(id) || map.revision() > maps.get(id).revision()).forEach(map -> drafts.put(id, map));
+        var problems = loaded.problems().stream().filter(problem -> problem.id().equals(id)).toList();
+        for (var problem : problems) {
+            var parsed = problem.parsed();
+            if (structurallyEditable(parsed)) repairableMaps.compute(id, (key, old) ->
+                old == null || parsed.revision() > old.revision() ? parsed : old);
         }
+        loadProblems = java.util.stream.Stream.concat(loadProblems.stream().filter(problem -> !problem.id().equals(id)), problems.stream()).toList();
+    }
+
+    public record PersistedDefinition(MapDefinition definition, boolean draft) {}
+    public PersistedDefinition persistDefinition(MapDefinition map, boolean draft) throws IOException {
+        if (draft) store.saveDraft(map); else store.save(map);
+        return new PersistedDefinition(map, draft);
+    }
+    public void installPersisted(PersistedDefinition receipt) {
+        var map = receipt.definition();
+        if (receipt.draft()) {
+            drafts.put(map.id(), map);
+            repairableMaps.compute(map.id(), (id, previous) -> previous == null || map.revision() >= previous.revision() ? map : previous);
+            clearProblemsFor(map.id(), "draft.json");
+        } else {
+            maps.put(map.id(), map); legacyMaps.remove(map.id()); drafts.remove(map.id()); repairableMaps.remove(map.id());
+            clearProblemsFor(map.id(), "map.json"); clearProblemsFor(map.id(), "draft.json");
+        }
+    }
+    public void save(MapDefinition map) {
+        try { installPersisted(persistDefinition(map, false)); }
+        catch (IOException failure) { throw new IllegalStateException("Unable to save map " + map.id(), failure); }
     }
 
     public void delete(String id) {
@@ -191,11 +221,19 @@ public final class MapRepository {
 
     public void delete(String id, String quarantineId) {
         requireEditable(id);
+        persistDelete(id, quarantineId);
+        installDeleted(id);
+    }
+
+    public void persistDelete(String id, String quarantineId) {
         try {
             if (quarantineId == null) store.delete(id);
             else store.quarantineDelete(id, quarantineId);
         }
         catch (IOException failure) { throw new IllegalStateException("Unable to delete map " + id, failure); }
+    }
+
+    public void installDeleted(String id) {
         maps.remove(id);
         drafts.remove(id);
         legacyMaps.remove(id);
@@ -215,14 +253,8 @@ public final class MapRepository {
     }
 
     public void saveDraft(MapDefinition map) {
-        try {
-            store.saveDraft(map);
-            drafts.put(map.id(), map);
-            repairableMaps.compute(map.id(), (id, previous) -> previous == null || map.revision() >= previous.revision() ? map : previous);
-            clearProblemsFor(map.id(), "draft.json");
-        } catch (IOException exception) {
-            throw new IllegalStateException("Unable to save draft " + map.id(), exception);
-        }
+        try { installPersisted(persistDefinition(map, true)); }
+        catch (IOException failure) { throw new IllegalStateException("Unable to save draft " + map.id(), failure); }
     }
 
     private void clearProblemsFor(String id, String filename) {

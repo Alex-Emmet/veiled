@@ -159,7 +159,8 @@ public final class MapEditorWorldController {
             Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
-                revisionCommitter.commitDraft(runtime, migrated, () -> repository.save(migrated));
+                revisionCommitter.commitDraft(runtime, migrated, new MapRevisionCommitter.MetadataCommit(
+                    () -> {}, () -> repository.persistDefinition(migrated, true), repository::installPersisted));
                 administrator.sendSystemMessage(Component.translatable("command.veiled.map.migrated", mapId));
             }, false);
     }
@@ -472,11 +473,11 @@ public final class MapEditorWorldController {
                     workspace.clearCompilationIssues();
                 }
                 if (!metadataOnly) workspace.saveStage(EditorSaveState.FLUSHING);
-                Runnable commit = () -> {
+                Runnable commit = new MapRevisionCommitter.MetadataCommit(() -> {
                     workspace.saveStage(EditorSaveState.COMMITTING);
                     requireSaveStillCurrent(request);
-                    maps.commitCheckpoint(workspace.id(), definition, kind == MapSaveTransaction.SaveKind.DRAFT);
-                };
+                }, () -> repository.persistDefinition(definition, kind == MapSaveTransaction.SaveKind.DRAFT),
+                    receipt -> maps.acknowledgeCheckpoint(workspace.id(), receipt));
                 var result = metadataOnly ? revisionCommitter.commitMetadataAsync(definition, kind, commit)
                     : kind == MapSaveTransaction.SaveKind.PUBLISHED
                     ? revisionCommitter.commitPublishedAsync(runtime, definition, topology, commit)
@@ -520,7 +521,7 @@ public final class MapEditorWorldController {
                     }
                 }
             }, server);
-            return save.result;
+            return save.result.copy();
         } catch (RuntimeException failure) {
             pendingSaves.remove(id, save);
             if (net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure)

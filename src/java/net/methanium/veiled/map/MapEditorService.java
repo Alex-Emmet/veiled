@@ -219,6 +219,14 @@ public final class MapEditorService {
         publishWorkspaceChanged(workspace);
     }
 
+    public synchronized void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt) {
+        maps.installPersisted(receipt);
+        MapEditorWorkspace workspace = workspace(workspaceId);
+        if (!workspace.mapId().equals(receipt.definition().id())) throw new IllegalStateException("Checkpoint owner changed");
+        workspace.markSaved(receipt.definition().revision(), editorWorlds.worldRevision(workspace.runtime()));
+        publishWorkspaceChanged(workspace);
+    }
+
     public synchronized void save(ServerPlayer admin) {
         commitSave(admin, prepareSave(admin));
     }

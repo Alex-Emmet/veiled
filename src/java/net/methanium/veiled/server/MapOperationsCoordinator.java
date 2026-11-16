@@ -173,13 +173,12 @@ final class MapOperationsCoordinator {
         return manager.editorWorlds.retryDeferredCleanup();
     }
 
-    void reloadMaps() {
+    java.util.concurrent.CompletableFuture<Void> reloadMaps() {
         manager.requireWaiting();
         if (!canReloadMaps()) {
             throw VeiledOperationException.translated("error.veiled.map.reload_blocked_while_editing");
         }
-        manager.retryMapRecovery();
-        manager.maps.reload();
+        return manager.retryMapRecovery().thenRunAsync(() -> {
         String selectedId = manager.configuration.waitingConfig.mapId();
         if (selectedId != null) {
             MapDefinition selected = manager.maps.get(selectedId);
@@ -194,24 +193,25 @@ final class MapOperationsCoordinator {
             }
         }
         manager.configuration.gameSettingsChanged();
+        }, manager.server).copy();
     }
 
     boolean canReloadMaps() {
-        return manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions()
+        return !manager.mapStorage.busy() && manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions()
             && !manager.editorWorlds.hasPendingPreparation() && !manager.editorWorlds.hasRegisteredRuntimes()
             && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty()
             && manager.previews.deferredPreviewCleanup.isEmpty() && !manager.shutdown.hasPendingCleanup();
     }
 
     boolean canDeleteMapNow() {
-        return manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions() && !manager.editorWorlds.hasPendingPreparation()
+        return !manager.mapStorage.busy() && manager.isWaitingOperational() && !manager.mapAdmin.hasActiveSessions() && !manager.editorWorlds.hasPendingPreparation()
             && !manager.editorWorlds.hasRegisteredRuntimes() && !manager.editorWorlds.hasDeferredCleanup()
             && manager.previews.mapPreviews.isEmpty() && manager.previews.pendingPreviews.isEmpty() && manager.previews.deferredPreviewCleanup.isEmpty()
             && !manager.shutdown.hasPendingCleanup() && manager.maps.editableMaps().stream().anyMatch(map -> !map.id().equals(manager.configuration.waitingConfig.mapId())
                 && !manager.maps.templateUsedByOtherMap(map.worldTemplateId(), map.id()));
     }
 
-    void deleteMap(String id) {
+    java.util.concurrent.CompletableFuture<Void> deleteMap(String id) {
         manager.requireEditableSources();
         manager.requireWaiting();
         MapDefinition map = manager.maps.requireEditable(id);
@@ -225,42 +225,41 @@ final class MapOperationsCoordinator {
             throw new IllegalStateException("Resolve map-loading problems before deleting artifacts");
         }
         String templateId = map.worldTemplateId();
-        if (manager.mapSaveTransactions.hasTransactionForTemplate(templateId)) {
-            throw new IllegalStateException("Resolve map-save transactions before deleting artifacts");
-        }
-        var revisionSet = new java.util.TreeSet<Long>(manager.templateStore.revisions(templateId));
-        revisionSet.addAll(manager.templateStore.matchVariants().revisions(templateId));
-        revisionSet.addAll(manager.acousticArtifacts.revisions(templateId));
-        revisionSet.addAll(manager.acousticArtifacts.navigationArtifacts().revisions(templateId));
-        var revisions = java.util.Set.copyOf(revisionSet);
-        String quarantineId = java.util.UUID.randomUUID().toString();
-        var deletion = new net.methanium.veiled.map.MapDeletionTransaction(id, templateId,
-            revisions.stream().sorted().toList(), net.methanium.veiled.map.MapDeletionTransaction.Stage.PREPARED,
-            quarantineId);
-        manager.deletionTransactions.save(deletion);
-        manager.maps.delete(id, quarantineId);
-        deletion = new net.methanium.veiled.map.MapDeletionTransaction(id, templateId,
-            revisions.stream().sorted().toList(), net.methanium.veiled.map.MapDeletionTransaction.Stage.METADATA_REMOVED,
-            quarantineId);
-        manager.deletionTransactions.save(deletion);
-        boolean cleanupFailed = false;
-        for (long revision : revisions) {
-            try {
-                manager.templateStore.delete(templateId, revision);
-                manager.templateStore.matchVariants().delete(templateId, revision);
-                manager.acousticArtifacts.delete(templateId, revision);
-                manager.acousticArtifacts.navigationArtifacts().delete(templateId, revision);
-                manager.worldHost.invalidatePublishedAcoustics(templateId, revision);
-            } catch (RuntimeException failure) {
-                cleanupFailed = true;
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Map {} was deleted, but artifact cleanup failed for {}@{}", id, templateId, revision, failure);
-            }
-        }
-        if (!cleanupFailed) {
-            manager.maps.removeDeletionQuarantine(id, quarantineId);
-            manager.deletionTransactions.delete(id);
-        }
+        var reservation = manager.mapStorage.reserve();
+        return manager.mapStorage.submit(reservation, () -> {
+            if (manager.worldHost.artifactPins().references(templateId)) throw new IllegalStateException("Map artifacts are retained by a lobby release");
+            if (manager.mapSaveTransactions.hasTransactionForTemplate(templateId)) throw new IllegalStateException("Resolve map-save transactions before deleting artifacts");
+            var revisions = new java.util.TreeSet<Long>(manager.templateStore.revisions(templateId));
+            revisions.addAll(manager.templateStore.matchVariants().revisions(templateId));
+            revisions.addAll(manager.acousticArtifacts.revisions(templateId));
+            revisions.addAll(manager.acousticArtifacts.navigationArtifacts().revisions(templateId));
+            String quarantineId = java.util.UUID.randomUUID().toString();
+            var deletion = new net.methanium.veiled.map.MapDeletionTransaction(id, templateId, revisions.stream().toList(),
+                net.methanium.veiled.map.MapDeletionTransaction.Stage.PREPARED, quarantineId);
+            manager.deletionTransactions.save(deletion);
+            manager.maps.persistDelete(id, quarantineId);
+            manager.deletionTransactions.save(new net.methanium.veiled.map.MapDeletionTransaction(id, templateId, revisions.stream().toList(),
+                net.methanium.veiled.map.MapDeletionTransaction.Stage.METADATA_REMOVED, quarantineId));
+            return deletion;
+        }).thenComposeAsync(deletion -> {
+            manager.maps.installDeleted(id);
+            for (long revision : deletion.artifactRevisions()) manager.worldHost.invalidatePublishedAcoustics(templateId, revision);
+            return manager.mapStorage.submit(reservation, () -> {
+                if (manager.worldHost.artifactPins().references(templateId)) throw new IllegalStateException("Deleted map artifacts acquired a retention pin");
+                for (long revision : deletion.artifactRevisions()) {
+                    manager.templateStore.delete(templateId, revision); manager.templateStore.matchVariants().delete(templateId, revision);
+                    manager.acousticArtifacts.delete(templateId, revision); manager.acousticArtifacts.navigationArtifacts().delete(templateId, revision);
+                }
+                manager.maps.removeDeletionQuarantine(id, deletion.quarantineId());
+                manager.deletionTransactions.delete(id); return null;
+            });
+        }, manager.server).handleAsync((ignored, failure) -> {
+            if (failure == null) return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+            return manager.recoverReserved(reservation, id).<Void>handle((nothing, recoveryFailure) -> {
+                if (recoveryFailure != null) failure.addSuppressed(recoveryFailure);
+                throw new java.util.concurrent.CompletionException(failure);
+            });
+        }, manager.server).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> reservation.close(), manager.server).copy();
     }
 
     boolean canMigrateMapWorldNow() {
