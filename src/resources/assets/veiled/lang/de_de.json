@@ -1,4 +1,5 @@
 {
+  "validation.veiled.map.capacity.execution_clamped": "Konfigurierte Hinrichtungsplätze: %s. Diese Karte hat %s Hinrichtungspositionen, daher beträgt die effektive Kapazität %s.",
   "command.veiled.admin.result.applied": "Administrativer Eingriff angewendet.",
   "command.veiled.admin.result.unchanged": "Nichts geändert. Die Anfrage war bereits erfüllt oder es fehlte keine übermittelte Eingabe.",
   "command.veiled.admin.result.stale": "Dieses Spiel oder diese Entscheidung ist nicht mehr aktuell. Prüfe die offenen Eingaben erneut.",

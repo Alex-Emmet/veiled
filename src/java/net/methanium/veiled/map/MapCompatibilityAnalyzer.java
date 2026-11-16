@@ -14,7 +14,7 @@ public final class MapCompatibilityAnalyzer {
     public MapCompatibilityReport analyze(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         ValidationReport report = validation.validateMatch(map, playerCount, config, worldState);
         MapStats stats = map == null ? null : new MapStats(map.playerSlots().size(),
-            Math.min(config.configuredExecutionSlots(), map.executionPositions().size()),
+            MapCapacity.executionSlots(map, config),
             map.revision(), map.worldTemplateId(), worldState);
         return new MapCompatibilityReport(map, stats, report);
     }

@@ -642,6 +642,15 @@ public final class MapEditorScreen extends Screen {
     }
 
     private void focusIssue(net.methanium.veiled.network.view.MapEditorIssueView issue) {
+        String prefix = "gameDefaults.";
+        if (issue.path().startsWith(prefix)) {
+            String settingId = issue.path().substring(prefix.length());
+            if (net.methanium.veiled.config.GameSettingCatalog.all().stream()
+                    .anyMatch(setting -> setting.id().equals(settingId))) {
+                showPendingField("setting:" + settingId);
+                return;
+            }
+        }
         var spatial = net.methanium.veiled.map.spatial.SpatialEditorTarget.fromPath(issue.path());
         if (spatial != null) { minecraft.gui.setScreen(new MapEditorSpatialScreen(this, spatial)); return; }
         if (issue.category().equals("cartography")) {

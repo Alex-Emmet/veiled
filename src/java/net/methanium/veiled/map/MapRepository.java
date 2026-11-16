@@ -34,6 +34,10 @@ public final class MapRepository {
         return compatibility.analyze(map, playerCount, config, worldState);
     }
 
+    public ValidationReport validateDefinition(MapDefinition map, boolean includeCartography) {
+        return validation.validateDefinition(map, includeCartography);
+    }
+
     public ValidationReport validateDefinition(MapDefinition map) {
         return validation.validateDefinition(map);
     }

@@ -517,9 +517,7 @@ public final class MapEditorService {
                 && tick - previous.checkedTick() < 200) return previous.report();
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE)) {
-            var issues = new java.util.ArrayList<>(full ? maps.validateDefinition(definition).issues()
-                : new net.methanium.veiled.map.validation.MapDefinitionValidator().validate(definition, false).issues());
-            if (!full) issues.addAll(new net.methanium.veiled.map.validation.MapGeometryValidator().validate(definition).issues());
+            var issues = new java.util.ArrayList<>(maps.validateDefinition(definition, full).issues());
             if (!full && previous != null && previous.definition().cartography() == definition.cartography())
                 issues.addAll(previous.report().issues().stream().filter(issue -> issue.code().startsWith("cartography.")).toList());
             if (runtime != null) issues.addAll(new net.methanium.veiled.map.validation.MapWorldValidator().validate(definition, runtime.level()).issues());

@@ -1,4 +1,5 @@
 {
+  "validation.veiled.map.capacity.execution_clamped": "Configured execution slots: %s. This map has %s execution positions, so the effective capacity is %s.",
   "command.veiled.admin.result.applied": "Administrative change applied.",
   "command.veiled.admin.result.unchanged": "Nothing changed. The request was already satisfied or no submitted input was missing.",
   "command.veiled.admin.result.stale": "This match or decision is no longer current. Inspect pending inputs again.",

@@ -17,16 +17,40 @@ public final class MapValidationService {
     private final MapGeometryValidator geometry = new MapGeometryValidator();
 
     public ValidationReport validateDefinition(MapDefinition map) {
-        List<ValidationIssue> issues = new ArrayList<>(definitions.validate(map).issues());
-        issues.addAll(geometry.validate(map).issues());
+        return validateDefinition(map, true);
+    }
+
+    public ValidationReport validateDefinition(MapDefinition map, boolean includeCartography) {
+        var issues = definitionIssues(map, includeCartography);
+        addExecutionCapacityWarning(issues, map, map == null ? null : map.gameDefaults(),
+            "gameDefaults.configuredExecutionSlots");
         return new ValidationReport(issues);
+    }
+
+    private List<ValidationIssue> definitionIssues(MapDefinition map, boolean includeCartography) {
+        var issues = new ArrayList<>(definitions.validate(map, includeCartography).issues());
+        issues.addAll(geometry.validate(map).issues());
+        return issues;
+    }
+
+    private static void addExecutionCapacityWarning(List<ValidationIssue> issues, MapDefinition map,
+            GameConfig config, String path) {
+        if (map == null || map.kind() != MapKind.MATCH || config == null
+                || !GameConfigValidator.issues(config).isEmpty() || map.executionPositions().isEmpty()) return;
+        int effective = MapCapacity.executionSlots(map, config);
+        if (config.configuredExecutionSlots() > effective) {
+            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.capacity.execution_clamped", path,
+                List.of(Integer.toString(config.configuredExecutionSlots()),
+                    Integer.toString(map.executionPositions().size()), Integer.toString(effective))));
+        }
     }
 
     public ValidationReport validateMatch(MapDefinition map, int playerCount, GameConfig config, WorldState worldState) {
         if (map != null && map.kind() != MapKind.MATCH) {
             return new ValidationReport(List.of(new ValidationIssue(IssueSeverity.ERROR, "map.kind.match_required", "kind")));
         }
-        List<ValidationIssue> issues = new ArrayList<>(validateDefinition(map).issues());
+        List<ValidationIssue> issues = definitionIssues(map, true);
+        addExecutionCapacityWarning(issues, map, config, "configuredExecutionSlots");
         if (config == null) error(issues, "game.config.missing", "gameConfig");
         else if (!GameConfigValidator.issues(config).isEmpty()) error(issues, "game.config.invalid", "gameConfig");
         if (map != null && map.playerSlots().size() < playerCount) {
