@@ -11,7 +11,8 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.ContentCatalog;
 
-public final class RosterAllocator {
+public final class RosterAllocator implements AutoCloseable {
+    private final RosterCalibrationCache calibrationCache;
     private final ContentCatalog content;
     private final RosterSampler sampler;
 
@@ -25,7 +26,8 @@ public final class RosterAllocator {
 
     public RosterAllocator(ContentCatalog content, RosterPlanner planner) {
         this.content = java.util.Objects.requireNonNull(content);
-        this.sampler = new RosterSampler(content, planner);
+        this.calibrationCache = new RosterCalibrationCache(content, 64);
+        this.sampler = new RosterSampler(content, planner, calibrationCache);
     }
 
     public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,
@@ -46,7 +48,7 @@ public final class RosterAllocator {
         }).toList();
         var base = rules == null ? RosterSamplingRules.unrestricted() : rules;
         var exact = new RosterSamplingRules(roster -> base.accepts(roster)
-            && exactIds.stream().allMatch(roster::containsRole), base.cacheKey() + "|exact-pins:" + exactIds);
+            && exactIds.stream().allMatch(roster::containsRole), base.cacheKey().isEmpty() ? "" : base.cacheKey() + "|exact-pins:" + exactIds);
         sampler.calibrate(configuration, playerIds.size(), forced, exact);
         var plan = sampler.sample(configuration, playerIds.size(), forced, exact, random);
         var remainingRoles = new ArrayList<>(plan.selectedRoles());
@@ -89,4 +91,5 @@ public final class RosterAllocator {
         for (int i = 0; i < shuffledPlayers.size(); i++) assignments.put(shuffledPlayers.get(i), selected.get(i));
         return new RoleRoster(Map.copyOf(assignments), List.copyOf(selected), plan.actualCounts());
     }
+    @Override public void close() { calibrationCache.close(); }
 }

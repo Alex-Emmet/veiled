@@ -1568,6 +1568,7 @@ public final class GameManager {
         RuntimeException aggregate = null;
         for (Runnable step : List.<Runnable>of(
             tutorials::shutdown,
+            rosterAllocator::close,
             publicLobby::beginShutdown,
             publishedCartography::close,
             panoramaService::close,

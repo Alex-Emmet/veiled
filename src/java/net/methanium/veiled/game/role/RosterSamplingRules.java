@@ -8,7 +8,7 @@ public final class RosterSamplingRules {
     private final String cacheKey;
 
     public RosterSamplingRules(Predicate<RoleRoster> predicate) {
-        this(predicate, predicate == null ? "unrestricted" : predicate.getClass().getName());
+        this(predicate, predicate == null ? "unrestricted" : "");
     }
 
     public RosterSamplingRules(Predicate<RoleRoster> predicate, String cacheKey) {

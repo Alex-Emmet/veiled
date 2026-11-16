@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.LinkedHashMap;
-import java.util.concurrent.ConcurrentHashMap;
 
 import net.methanium.veiled.game.ContentCatalog;
 
@@ -19,9 +18,8 @@ public final class RosterSampler {
     private final ContentCatalog content;
     private final RosterPlanner planner;
     private final RosterRoleWeights weights = new RosterRoleWeights();
-    private final Map<String, List<Scenario>> scenarioCache = new LinkedHashMap<>();
-    private record CachedCalibration(Map<String, Double> weights, RosterWeightCalibrator.Result result) {}
-    private static final Map<String, CachedCalibration> CALIBRATION_CACHE = new ConcurrentHashMap<>();
+    private final Map<String, List<Scenario>> scenarioCache = new LinkedHashMap<>(16, 0.75f, true);
+    private final RosterCalibrationCache calibrationCache;
     private record Scenario(List<RoleDefinition> modifiers, RosterCounts actual, double weight) {}
     private record CanonicalPlan(String key, List<RoleDefinition> roles, RosterCounts counts, double weight) {}
     public record Diagnostics(long proposals, long accepted, long rejected, long exactFallbacks,
@@ -42,13 +40,17 @@ public final class RosterSampler {
 
     public RosterWeightCalibrator.Result calibrate(RosterConfiguration configuration, int playerCount,
             List<RoleDefinition> forcedRoles, RosterSamplingRules rules) {
-        String key = configuration.publicCounts() + "|" + configuration.possibleRoleIds().stream().sorted().toList()
+        String key = rules.cacheKey().isEmpty() ? null : configuration.publicCounts() + "|" + configuration.possibleRoleIds().stream().sorted().toList()
             + "|" + playerCount + "|" + forcedRoles.stream().map(RoleDefinition::id).sorted().toList()
             + "|" + rules.cacheKey();
-        CachedCalibration cached = CALIBRATION_CACHE.computeIfAbsent(key, ignored -> {
-            var result = new RosterWeightCalibrator(content, planner)
-                .calibrate(this, configuration, playerCount, forcedRoles, rules, 0x6A09E667F3BCC909L);
-            return new CachedCalibration(weights.snapshot(), result);
+        var cached = calibrationCache.getOrCompute(content, key, () -> {
+            var workPlanner = new RosterPlanner(content);
+            var work = new RosterSampler(content, workPlanner);
+            var result = new RosterWeightCalibrator(content, workPlanner)
+                .calibrate(work, configuration, playerCount, forcedRoles, rules, 0x6A09E667F3BCC909L);
+            proposals += work.proposals; accepted += work.accepted;
+            rejected += work.rejected; exactFallbacks += work.exactFallbacks;
+            return new RosterCalibrationCache.Calibration(work.weights.snapshot(), result);
         });
         weights.replaceWith(cached.weights());
         calibrationIterations = cached.result().iterations();
@@ -58,8 +60,13 @@ public final class RosterSampler {
     }
 
     public RosterSampler(ContentCatalog content, RosterPlanner planner) {
+        this(content, planner, new RosterCalibrationCache(content, 64));
+    }
+
+    public RosterSampler(ContentCatalog content, RosterPlanner planner, RosterCalibrationCache cache) {
         this.content = content;
         this.planner = planner;
+        this.calibrationCache = cache;
     }
 
     public RosterPlan sample(RosterConfiguration configuration, int playerCount,
@@ -89,6 +96,7 @@ public final class RosterSampler {
             collectScenarios(configuration, playerCount, roles, modifiers, exactForced, 0, new ArrayList<>(), compiled);
             return List.copyOf(compiled);
         });
+        while (scenarioCache.size() > 64) scenarioCache.remove(scenarioCache.keySet().iterator().next());
         if (scenarios.isEmpty()) throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
         List<Scenario> weightedScenarios = scenarios.stream().map(candidate -> new Scenario(
             candidate.modifiers(), candidate.actual(), scenarioWeight(candidate, roles, exactForced)))

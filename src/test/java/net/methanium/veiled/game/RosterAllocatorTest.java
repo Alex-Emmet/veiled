@@ -133,12 +133,13 @@ class RosterAllocatorTest {
     @Test
     void everyPresetSizeAllocatesAcrossSeeds() {
         var content = ContentCatalog.fromRegistries();
+        var allocator = new RosterAllocator(content);
         for (var preset : PresetRegistry.all()) {
             for (int count : preset.countsByPlayerCount().keySet()) {
                 for (int seed = 0; seed < 100; seed++) {
                     int currentSeed = seed;
                     assertDoesNotThrow(
-                        () -> new RosterAllocator().allocate(
+                        () -> allocator.allocate(
                             players(count), content.resolvePreset(preset, count), List.of(), new Random(currentSeed)
                         ),
                         preset.id() + " " + count + " players seed " + seed
