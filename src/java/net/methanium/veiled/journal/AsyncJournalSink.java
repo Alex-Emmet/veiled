@@ -31,6 +31,7 @@ public final class AsyncJournalSink {
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
     private final Drain drain = new Drain(new CompletableFuture<>(), new CompletableFuture<>());
     private CompletableFuture<Void> checkpoint;
+    private long checkpointSequence;
     private long retainedBytes, accepted, written, flushed;
     private int retainedBatches;
     private boolean finishing;
@@ -73,6 +74,7 @@ public final class AsyncJournalSink {
         if (finishing) return drain.completion();
         if (failure != null) return CompletableFuture.failedFuture(failure);
         if (checkpoint == null) checkpoint = new CompletableFuture<>();
+        checkpointSequence = accepted;
         notifyAll(); return checkpoint;
     }
 
@@ -81,30 +83,38 @@ public final class AsyncJournalSink {
     private void run() {
         try (var writer = opener.open()) {
             ready.complete(null);
+            long lastFlush = System.nanoTime();
             while (true) {
                 Batch batch;
-                CompletableFuture<Void> flushRequest;
                 synchronized (this) {
                     if (queue.isEmpty() && !finishing && checkpoint == null) wait(policy.idleMillis());
                     batch = queue.pollFirst();
-                    flushRequest = batch == null ? checkpoint : null;
-                    if (batch == null) checkpoint = null;
                 }
                 if (batch != null) {
                     for (String line : batch.lines()) { writer.write(line); writer.newLine(); }
                     synchronized (this) {
                         written = batch.sequence(); retainedBatches--; retainedBytes -= batch.bytes();
                     }
-                } else {
+                }
+                CompletableFuture<Void> flushRequest;
+                boolean finished;
+                synchronized (this) {
+                    flushRequest = checkpoint != null && written >= checkpointSequence ? checkpoint : null;
+                    if (flushRequest != null) checkpoint = null;
+                    finished = finishing && queue.isEmpty();
+                }
+                if (batch == null || flushRequest != null || finished
+                        || System.nanoTime() - lastFlush >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(policy.idleMillis())) {
                     try {
-                        writer.flush();
+                        writer.flush(); lastFlush = System.nanoTime();
                         synchronized (this) { flushed = written; }
                         if (flushRequest != null) flushRequest.complete(null);
                     } catch (Throwable failed) {
-                        if (flushRequest != null) flushRequest.completeExceptionally(failed); throw failed;
+                        if (flushRequest != null) flushRequest.completeExceptionally(failed);
+                        throw failed;
                     }
-                    synchronized (this) { if (finishing && queue.isEmpty()) break; }
                 }
+                if (finished) break;
             }
         } catch (Throwable failed) {
             if (failed instanceof InterruptedException) Thread.currentThread().interrupt();

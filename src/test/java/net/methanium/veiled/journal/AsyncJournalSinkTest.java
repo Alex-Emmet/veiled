@@ -9,6 +9,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AsyncJournalSinkTest {
+    @Test void checkpointFlushesItsPrefixBeforeLaterBatchesFinish() throws Exception {
+        var blocked = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var output = new StringWriter();
+        var sink = new AsyncJournalSink(() -> new BufferedWriter(output) {
+            @Override public void write(String value, int offset, int count) throws java.io.IOException {
+                if (value.equals("later")) {
+                    blocked.countDown();
+                    try { release.await(); } catch (InterruptedException failure) { throw new java.io.IOException(failure); }
+                }
+                super.write(value, offset, count);
+            }
+        }, new AsyncJournalSink.Policy(4, 1024, 1000));
+        sink.append(List.of("first"));
+        var checkpoint = sink.checkpoint();
+        sink.append(List.of("later")); sink.start();
+        try {
+            assertTrue(blocked.await(2, TimeUnit.SECONDS));
+            checkpoint.get(2, TimeUnit.SECONDS);
+            assertEquals("first\n", output.toString());
+            assertFalse(sink.finish().workerFinished().isDone());
+        } finally { release.countDown(); sink.finish(); }
+        sink.finish().completion().get(2, TimeUnit.SECONDS);
+        assertEquals("first\nlater\n", output.toString());
+    }
+
     @Test void finishHasReservedAdmissionAndDrainsAcceptedBatches() throws Exception {
         var opening = new CountDownLatch(1);
         var output = new StringWriter();
