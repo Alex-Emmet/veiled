@@ -178,6 +178,7 @@ final class MapOperationsCoordinator {
         if (!canReloadMaps()) {
             throw VeiledOperationException.translated("error.veiled.map.reload_blocked_while_editing");
         }
+        manager.retryMapRecovery();
         manager.maps.reload();
         String selectedId = manager.configuration.waitingConfig.mapId();
         if (selectedId != null) {

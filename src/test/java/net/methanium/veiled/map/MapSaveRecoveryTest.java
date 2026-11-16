@@ -15,6 +15,79 @@ import net.methanium.veiled.world.WorldTemplateStore;
 class MapSaveRecoveryTest {
     @TempDir Path root;
 
+    @Test
+    void scopedRecoveryKeepsOtherParsedTransactionsBlocked() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+        recovery.recover("other-map");
+        assertTrue(recovery.blocksMap("village"));
+        assertFalse(fixture.transactions.loadAll().isEmpty());
+        recovery.recover("village");
+        assertFalse(recovery.blocksMap("village"));
+    }
+
+    @Test
+    void repairedMapParseProblemClearsOnSameInstance() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        Path journal = root.resolve("transactions/village.json");
+        String original = Files.readString(journal);
+        Files.writeString(journal, "{");
+        var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+        recovery.recover();
+        assertTrue(recovery.blocksMap("village"));
+        assertFalse(recovery.blocksMap("other-map"));
+        Files.writeString(journal, original);
+        recovery.recover();
+        assertFalse(recovery.blocksMap("village"));
+    }
+
+    @Test
+    void repairedGlobalJournalProblemClearsOnSameInstance() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        Path journal = root.resolve("transactions/village.json");
+        Path invalid = journal.resolveSibling("invalid!.json");
+        Files.move(journal, invalid);
+        var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+        recovery.recover();
+        assertTrue(recovery.blocksMap("other-map"));
+        assertTrue(recovery.problemForMap("other-map").contains("Unreadable save transaction"));
+        Files.move(invalid, journal);
+        recovery.recover();
+        assertFalse(recovery.blocksMap("other-map"));
+        assertFalse(recovery.blocksMap("village"));
+        assertTrue(fixture.transactions.loadAll().isEmpty());
+    }
+
+    @Test
+    void nonDirectoryJournalBlocksUntilRepaired() throws Exception {
+        var fixture = new Fixture(root);
+        Path journalRoot = root.resolve("transactions");
+        Files.createDirectories(root);
+        Files.writeString(journalRoot, "not a directory");
+        var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+        recovery.recover();
+        assertTrue(recovery.blocksMap("village"));
+        Files.delete(journalRoot);
+        recovery.recover();
+        assertFalse(recovery.blocksMap("village"));
+    }
+
+    @Test
+    void missingUnresolvedTransactionDoesNotClearBlocker() throws Exception {
+        var fixture = new Fixture(root);
+        fixture.prepare(1);
+        fixture.maps.save(MapStoreTest.map("village", 1));
+        var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+        recovery.recover();
+        assertTrue(recovery.blocksMap("village"));
+        Files.delete(root.resolve("transactions/village.json"));
+        recovery.recover("other-map");
+        assertTrue(recovery.blocksMap("village"));
+    }
+
     @Test void metadataRecoveryNeverDeletesSharedArtifacts() throws Exception {
         for (boolean committed : new boolean[] {false, true}) {
             var fixture = new Fixture(root.resolve(Boolean.toString(committed)));

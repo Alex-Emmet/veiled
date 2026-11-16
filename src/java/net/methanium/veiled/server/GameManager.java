@@ -1270,8 +1270,10 @@ public final class GameManager {
         return templateStore.validate(map.worldTemplateId(), map.artifactRevision(), true);
     }
 
+    void retryMapRecovery() { recovery.recover(); }
+
     public String mapRecoveryProblem(String mapId) {
-        return recovery.report().blockedMaps().get(mapId);
+        return recovery.problemForMap(mapId);
     }
 
     public boolean canOpenMapEditor(MapDefinition map) { return mapOperations.canOpenMapEditor(map); }

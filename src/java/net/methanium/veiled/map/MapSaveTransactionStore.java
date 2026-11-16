@@ -103,7 +103,14 @@ public final class MapSaveTransactionStore {
     }
 
     public LoadReport loadReport() {
-        if (!Files.isDirectory(root)) return new LoadReport(List.of(), List.of());
+        try {
+            var attributes = Files.readAttributes(root, java.nio.file.attribute.BasicFileAttributes.class);
+            if (!attributes.isDirectory()) throw new IllegalStateException("Save transaction path is not a directory: " + root);
+        } catch (java.nio.file.NoSuchFileException absent) {
+            return new LoadReport(List.of(), List.of());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not inspect save transaction directory", failure);
+        }
         try (var paths = Files.list(root)) {
             List<MapSaveTransaction> result = new ArrayList<>();
             List<LoadProblem> problems = new ArrayList<>();

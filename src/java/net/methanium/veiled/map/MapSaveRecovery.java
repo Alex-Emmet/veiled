@@ -10,13 +10,16 @@ public final class MapSaveRecovery {
     private final net.methanium.veiled.world.SpatialArtifactPins pins;
     private final java.util.Set<String> recovered = new java.util.LinkedHashSet<>();
     private final java.util.Set<String> abandoned = new java.util.LinkedHashSet<>();
-    private final java.util.Map<String, String> blocked = new java.util.LinkedHashMap<>();
+    private static final String JOURNAL = "<transaction-journal>";
+    private java.util.Map<String, String> journalProblems = java.util.Map.of();
+    private String directoryFailure;
+    private final java.util.Map<String, String> transactionBlocks = new java.util.LinkedHashMap<>();
     private boolean transactionJournalReadable = true;
 
-    public RecoveryReport report() { return new RecoveryReport(recovered, abandoned, blocked); }
+    public RecoveryReport report() { return new RecoveryReport(recovered, abandoned, currentBlockers()); }
 
     public boolean blocksMap(String mapId) {
-        return blocked.containsKey(mapId) || blocked.containsKey("<transaction-journal>");
+        return problemForMap(mapId) != null;
     }
 
     public MapSaveRecovery(MapRepository maps, WorldTemplateStore templates,
@@ -47,27 +50,53 @@ public final class MapSaveRecovery {
         try { loaded = transactions.loadReport(); }
         catch (RuntimeException failure) {
             transactionJournalReadable = false;
-            blocked.put("<transaction-journal>", "Cannot read save transaction directory: " + failure.getMessage());
+            directoryFailure = "Cannot read save transaction directory: " + failure.getMessage();
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Map save recovery is blocked. Save transactions and artifacts were retained", failure);
             return;
         }
-        transactionJournalReadable = loaded.problems().isEmpty();
-        for (var problem : loaded.problems()) {
-            String key = problem.mapId() == null ? "<transaction-journal>" : problem.mapId();
-            blocked.put(key, "Unreadable save transaction " + problem.path() + ": " + problem.reason());
-        }
+        acceptCompleteScan(loaded);
         for (MapSaveTransaction transaction : loaded.transactions()) {
             if (mapId != null && !transaction.mapId().equals(mapId)) continue;
             try {
                 recoverTransaction(transaction);
             } catch (RuntimeException failure) {
-                blocked.put(transaction.mapId(), "Recovery blocked: " + failure.getMessage());
+                transactionBlocks.put(transaction.mapId(), "Recovery blocked: " + failure.getMessage());
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Map save recovery is blocked for {}. Its transaction and artifacts were retained",
                     transaction.mapId(), failure);
             }
         }
+    }
+
+    private void acceptCompleteScan(MapSaveTransactionStore.LoadReport loaded) {
+        var nextProblems = new java.util.LinkedHashMap<String, String>();
+        for (var problem : loaded.problems()) {
+            String key = problem.mapId() == null ? JOURNAL : problem.mapId();
+            nextProblems.merge(key, "Unreadable save transaction " + problem.path() + ": " + problem.reason(),
+                (left, right) -> left + "\n" + right);
+        }
+        journalProblems = java.util.Map.copyOf(nextProblems);
+        directoryFailure = null;
+        transactionJournalReadable = loaded.problems().isEmpty();
+        for (var transaction : loaded.transactions()) {
+            transactionBlocks.putIfAbsent(transaction.mapId(), "Save transaction awaits recovery");
+        }
+    }
+
+    private java.util.Map<String, String> currentBlockers() {
+        var result = new java.util.LinkedHashMap<>(transactionBlocks);
+        journalProblems.forEach((key, reason) -> result.merge(key, reason, (left, right) -> left + "\n" + right));
+        if (directoryFailure != null) result.merge(JOURNAL, directoryFailure, (left, right) -> left + "\n" + right);
+        return result;
+    }
+
+    public String problemForMap(String mapId) {
+        var problems = currentBlockers();
+        String global = problems.get(JOURNAL);
+        String local = problems.get(mapId);
+        if (global == null) return local;
+        return local == null ? global : global + "\n" + local;
     }
 
     private void recoverTransaction(MapSaveTransaction transaction) {
@@ -85,7 +114,7 @@ public final class MapSaveRecovery {
                     && original.targetDefinition().artifactRevision() == identity.artifactRevision());
             maps.reload();
         } catch (RuntimeException failure) {
-            blocked.put(transaction.mapId(), "Cannot establish committed metadata: " + failure.getMessage());
+            transactionBlocks.put(transaction.mapId(), "Cannot establish committed metadata: " + failure.getMessage());
             throw failure;
         }
         long artifactRevision = transaction.targetDefinition().artifactRevision();
@@ -93,7 +122,7 @@ public final class MapSaveRecovery {
         boolean templateExists = templates.exists(transaction.templateId(), artifactRevision);
 
         if (committed && !templateExists) {
-            blocked.put(transaction.mapId(), "Missing committed template " + transaction.templateId() + "@" + artifactRevision);
+            transactionBlocks.put(transaction.mapId(), "Missing committed template " + transaction.templateId() + "@" + artifactRevision);
             throw new IllegalStateException("Map '" + transaction.mapId()
                 + "' references committed template revision " + artifactRevision
                 + " but that template is unavailable");
@@ -118,7 +147,7 @@ public final class MapSaveRecovery {
             abandoned.add(transaction.templateId() + "@" + transaction.targetRevision());
         } else if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED
                 && !acoustics.exists(transaction.templateId(), artifactRevision)) {
-            blocked.put(transaction.mapId(), "Missing compiled acoustics for revision " + artifactRevision);
+            transactionBlocks.put(transaction.mapId(), "Missing compiled acoustics for revision " + artifactRevision);
             throw new IllegalStateException("Committed map " + transaction.mapId()
                 + " is missing compiled acoustics " + artifactRevision);
         }
@@ -132,7 +161,7 @@ public final class MapSaveRecovery {
             }
             var validation = templates.validate(transaction.templateId(), artifactRevision);
             if (!validation.valid()) {
-                blocked.put(transaction.mapId(), validation.reason());
+                transactionBlocks.put(transaction.mapId(), validation.reason());
                 throw new IllegalStateException("Committed map " + transaction.mapId() + ": " + validation.reason());
             }
             if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED) {
@@ -143,13 +172,13 @@ public final class MapSaveRecovery {
                             && !templates.matchVariants().validate(transaction.templateId(), artifactRevision, true).valid())
                         throw new IllegalStateException("Missing or invalid committed match template");
                 } catch (RuntimeException failure) {
-                    blocked.put(transaction.mapId(), "Revision " + transaction.targetRevision() + ": " + failure.getMessage());
+                    transactionBlocks.put(transaction.mapId(), "Revision " + transaction.targetRevision() + ": " + failure.getMessage());
                     throw failure;
                 }
             }
         }
         transactions.delete(transaction.mapId());
         recovered.add(transaction.mapId());
-        blocked.remove(transaction.mapId());
+        transactionBlocks.remove(transaction.mapId());
     }
 }
