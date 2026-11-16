@@ -90,10 +90,7 @@ public final class GameEventBus {
                 position = event + ":" + player.id() + ":" + ability.definition().id() + ":" + ability.instanceId();
                 if (ability.definition().triggerInteraction() == TriggerInteraction.DEFERRED
                         && matches(player, ability, event) && executor.canTrigger(player, ability, event)) {
-                    var checkpoint = ability.definition().id().equals("moonchild_choice")
-                        && session.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION
-                        ? net.methanium.veiled.game.choice.DeferredChoiceService.Checkpoint.NIGHT_PREPARATION
-                        : net.methanium.veiled.game.choice.DeferredChoiceService.Checkpoint.CASCADE;
+                    var checkpoint = ability.definition().deferredCheckpointPolicy().checkpoint(session.phase());
                     session.choices().acquire(player.id(), ability, event,
                         ability.definition().effectiveTargetSpec(new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
                         net.methanium.veiled.game.choice.DeferredChoiceService.RolePolicy.RETAIN_ACQUIRED, checkpoint,

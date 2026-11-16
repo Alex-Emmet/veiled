@@ -457,9 +457,15 @@ public final class MeetingController {
         earlyEnd.cancelEarlyEndVote("nomination");
         if (session.journal() != null) session.journal().nomination(nominator, nominee);
         currentNomination = new NominationSession(nextNominationId++, nominator, nominee);
-        if (session.player(nominator).role().definition().id().equals("overeager")
-                && !session.statuses().hasFlag(session.player(nominator), net.methanium.veiled.game.status.StatusFlag.DUD_ABILITIES))
-            currentNomination.requireAdditionalYes(1);
+        var modifierContext = new NominationModifier.Context(session, source, target, currentNomination.nominationId());
+        int additionalYes = 0;
+        for (var binding : source.role().definition().nominationModifiers()) {
+            if (!binding.active(session, source)) continue;
+            int contribution = binding.modifier().additionalRequiredYes(modifierContext);
+            if (contribution < 0) throw new IllegalStateException("Negative nomination requirement");
+            additionalYes = Math.addExact(additionalYes, contribution);
+        }
+        currentNomination.requireAdditionalYes(additionalYes);
         beginReturnToSeats(session.currentTick());
         session.presentation().setNomineeGlow(nominee, true);
         session.presentation().splashAll("splash.veiled.nomination.title",

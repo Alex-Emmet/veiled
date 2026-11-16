@@ -29,8 +29,27 @@ public record RoleDefinition(
     List<RoleWinRule> winRules,
     List<WinSuppressionRule> winSuppressions,
     List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> lethalReplacements,
-    List<RoleSetupConstraint> setupConstraints
+    List<RoleSetupConstraint> setupConstraints,
+    List<RoleModifierBinding<net.methanium.veiled.game.meeting.NominationModifier>> nominationModifiers
 ) {
+    public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
+            List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
+            List<RoleModifierBinding<BoardQualificationRule>> boardRules,
+            List<RoleModifierBinding<DeathInterceptor>> deaths, List<RoleModifierBinding<RegistrationModifier>> registrations,
+            List<RoleModifierBinding<LethalImmunityRule>> immunities, RoleScores scores, RoleSetupHook setup,
+            List<RoleWinRule> winRules, List<WinSuppressionRule> winSuppressions,
+            List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> replacements,
+            List<RoleSetupConstraint> constraints) {
+        this(id, text, team, archetype, abilityIds, rosterModifier, votes, boardRules, deaths, registrations,
+            immunities, scores, setup, winRules, winSuppressions, replacements, constraints, List.of());
+    }
+
+    public RoleDefinition withNominationModifiers(List<RoleModifierBinding<net.methanium.veiled.game.meeting.NominationModifier>> modifiers) {
+        return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
+            boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
+            setupHook, winRules, winSuppressions, lethalReplacements, setupConstraints, modifiers);
+    }
+
     public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
             List<String> abilityIds, RosterModifier rosterModifier, List<RoleModifierBinding<VoteModifier>> votes,
             List<RoleModifierBinding<BoardQualificationRule>> boardRules,
@@ -56,13 +75,13 @@ public record RoleDefinition(
             List<RoleModifierBinding<net.methanium.veiled.game.death.LethalReplacementRule>> rules) {
         return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
             boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
-            setupHook, winRules, winSuppressions, rules, setupConstraints);
+            setupHook, winRules, winSuppressions, rules, setupConstraints, nominationModifiers);
     }
 
     public RoleDefinition withSetupConstraints(RoleSetupConstraint... constraints) {
         return new RoleDefinition(id, text, team, archetype, abilityIds, rosterModifier, voteModifiers,
             boardQualificationRules, deathInterceptors, registrationModifiers, lethalImmunities, scores,
-            setupHook, winRules, winSuppressions, lethalReplacements, List.of(constraints));
+            setupHook, winRules, winSuppressions, lethalReplacements, List.of(constraints), nominationModifiers);
     }
     public String nameTranslationKey() { return text.name(); }
     public RoleArchetype rosterArchetype() { return id.equals("mummer") ? RoleArchetype.VILLAGER : archetype; }
@@ -155,6 +174,7 @@ public record RoleDefinition(
     }
 
     public RoleDefinition {
+        nominationModifiers = List.copyOf(nominationModifiers);
         abilityIds = List.copyOf(abilityIds);
         voteModifiers = List.copyOf(voteModifiers);
         boardQualificationRules = List.copyOf(boardQualificationRules);

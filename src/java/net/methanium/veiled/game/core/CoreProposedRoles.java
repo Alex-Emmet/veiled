@@ -29,7 +29,10 @@ public final class CoreProposedRoles {
         register("censor", Team.BAD, RoleArchetype.ACCOMPLICE, "censor_choose");
         register("ice_witch", Team.BAD, RoleArchetype.ACCOMPLICE, "ice_witch_defer");
         register("hostage", Team.GOOD, RoleArchetype.BURDENER, "hostage_identity");
-        register("overeager", Team.GOOD, RoleArchetype.BURDENER);
+        RoleRegistry.register(new RoleDefinition("overeager", RoleTextKeys.veiled("overeager", "role.veiled.overeager.timing"),
+            Team.GOOD, RoleArchetype.BURDENER, List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(),
+            RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of()).withNominationModifiers(List.of(
+                net.methanium.veiled.game.role.RoleModifierBinding.aliveOnly("overeager_nomination", context -> 1))));
         register("goon", Team.NEUTRAL, RoleArchetype.NEUTRAL);
         register("goon_burdener", Team.NEUTRAL, RoleArchetype.NEUTRAL);
         RoleRegistry.register(new RoleDefinition("good_twin", RoleTextKeys.veiled("good_twin", "role.veiled.good_twin.timing"),

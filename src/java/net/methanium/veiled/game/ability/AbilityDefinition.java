@@ -36,7 +36,8 @@ public record AbilityDefinition(
     EventRule eventRule,
     ChoiceRequirement choiceRequirement,
     PromptTimeoutPolicy promptTimeoutPolicy,
-    DysfunctionPolicy dysfunctionPolicy
+    DysfunctionPolicy dysfunctionPolicy,
+    DeferredCheckpointPolicy deferredCheckpointPolicy
 ) {
     public AbilityDefinition(
         String id,
@@ -124,6 +125,24 @@ public record AbilityDefinition(
             ActionVisibility actionVisibility, EventRule eventRule,
             ChoiceRequirement choiceRequirement, PromptTimeoutPolicy promptTimeoutPolicy,
             DysfunctionPolicy dysfunctionPolicy) {
+        this(id, nameTranslationKey, descriptionTranslationKey, trigger, actionWindow, resolutionTiming,
+            resolutionStep, deliveryTiming, consumptionTiming, resetPolicy, ownerLifePolicy, pendingDeathPolicy,
+            targetValidationPolicy, maximumUses, targetRule, effect, availabilityRule, targetSpec,
+            targetSpecResolver, triggerInteraction, promptVisibility, actionVisibility, eventRule,
+            choiceRequirement, promptTimeoutPolicy, dysfunctionPolicy, DeferredCheckpointPolicy.CASCADE);
+    }
+
+    public AbilityDefinition(String id, String nameTranslationKey, String descriptionTranslationKey,
+            AbilityTrigger trigger, ActionWindow actionWindow, ResolutionTiming resolutionTiming,
+            ResolutionStep resolutionStep, DeliveryTiming deliveryTiming, ConsumptionTiming consumptionTiming,
+            UseResetPolicy resetPolicy, OwnerLifePolicy ownerLifePolicy,
+            PendingActionDeathPolicy pendingDeathPolicy, TargetValidationPolicy targetValidationPolicy,
+            int maximumUses, TargetRule targetRule, AbilityEffect effect, AbilityAvailabilityRule availabilityRule,
+            TargetSpec targetSpec, TargetSpecResolver targetSpecResolver,
+            TriggerInteraction triggerInteraction, PromptVisibility promptVisibility,
+            ActionVisibility actionVisibility, EventRule eventRule,
+            ChoiceRequirement choiceRequirement, PromptTimeoutPolicy promptTimeoutPolicy,
+            DysfunctionPolicy dysfunctionPolicy, DeferredCheckpointPolicy deferredCheckpointPolicy) {
         this.id = id;
         this.nameTranslationKey = nameTranslationKey;
         this.descriptionTranslationKey = descriptionTranslationKey;
@@ -150,6 +169,7 @@ public record AbilityDefinition(
         this.choiceRequirement = choiceRequirement;
         this.promptTimeoutPolicy = promptTimeoutPolicy;
         this.dysfunctionPolicy = dysfunctionPolicy;
+        this.deferredCheckpointPolicy = java.util.Objects.requireNonNull(deferredCheckpointPolicy);
     }
 
     private static PromptTimeoutPolicy defaultPromptTimeout(TriggerInteraction interaction,

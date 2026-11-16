@@ -15,8 +15,18 @@ import net.methanium.veiled.game.role.RoleRegistry;
 import net.methanium.veiled.game.role.RosterConfiguration;
 
 public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
-        Map<String, RosterPreset> presets) {
+        Map<String, RosterPreset> presets, java.util.List<net.methanium.veiled.game.win.MatchWinBlockerRule> winBlockers,
+        Map<String, net.methanium.veiled.game.win.WinEvidenceProvider> winEvidence) {
+    // Custom catalogues declare their own match blockers; the legacy constructor installs none.
+    public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
+            Map<String, RosterPreset> presets) { this(roles, abilities, presets, java.util.List.of(), Map.of()); }
+    public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
+            Map<String, RosterPreset> presets, java.util.List<net.methanium.veiled.game.win.MatchWinBlockerRule> blockers) {
+        this(roles, abilities, presets, blockers, Map.of());
+    }
     public ContentCatalog {
+        winBlockers = java.util.List.copyOf(winBlockers);
+        winEvidence = Map.copyOf(winEvidence);
         roles = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(roles));
         abilities = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(abilities));
         presets = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(presets));
@@ -28,7 +38,9 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
             AbilityRegistry.all().stream().collect(Collectors.toMap(AbilityDefinition::id, Function.identity(),
                 (first, second) -> { throw new IllegalArgumentException("Duplicate ability"); }, java.util.LinkedHashMap::new)),
             PresetRegistry.all().stream().collect(Collectors.toMap(RosterPreset::id, Function.identity(),
-                (first, second) -> { throw new IllegalArgumentException("Duplicate preset"); }, java.util.LinkedHashMap::new)));
+                (first, second) -> { throw new IllegalArgumentException("Duplicate preset"); }, java.util.LinkedHashMap::new)),
+            net.methanium.veiled.game.core.CoreWinBlockers.declarations(),
+            net.methanium.veiled.game.core.CoreWinEvidence.declarations());
     }
 
     public RoleDefinition role(String id) {

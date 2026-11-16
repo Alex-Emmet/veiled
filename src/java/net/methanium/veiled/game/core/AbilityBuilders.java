@@ -319,12 +319,22 @@ public final class AbilityBuilders {
             PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
             PromptTimeoutPolicy timeoutPolicy, TargetValidationPolicy validationPolicy,
             DysfunctionPolicy policy, AbilityEffect effect) {
+        eventTrigger(id, trigger, eventRule, targetRule, targetSpec, life, interaction, promptVisibility,
+            actionVisibility, choiceRequirement, timeoutPolicy, validationPolicy, policy,
+            net.methanium.veiled.game.ability.DeferredCheckpointPolicy.CASCADE, effect);
+    }
+
+    public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,
+            TargetRule targetRule, TargetSpec targetSpec, OwnerLifePolicy life, TriggerInteraction interaction,
+            PromptVisibility promptVisibility, ActionVisibility actionVisibility, ChoiceRequirement choiceRequirement,
+            PromptTimeoutPolicy timeoutPolicy, TargetValidationPolicy validationPolicy,
+            DysfunctionPolicy policy, net.methanium.veiled.game.ability.DeferredCheckpointPolicy checkpoint, AbilityEffect effect) {
         AbilityRegistry.register(new AbilityDefinition(id, abilityNameTranslationKey(id),
             "ability.veiled." + id + ".description", trigger, ActionWindow.NONE, ResolutionTiming.IMMEDIATE,
             ResolutionStep.DEATH_EFFECTS, DeliveryTiming.IMMEDIATE, ConsumptionTiming.ON_SUCCESS,
             UseResetPolicy.NEVER, life, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, validationPolicy,
             1, targetRule, effect, AbilityAvailability.ALWAYS, targetSpec, null, interaction,
-            promptVisibility, actionVisibility, eventRule, choiceRequirement, timeoutPolicy, policy));
+            promptVisibility, actionVisibility, eventRule, choiceRequirement, timeoutPolicy, policy, checkpoint));
     }
 
     public static void eventTrigger(String id, AbilityTrigger trigger, EventRule eventRule,

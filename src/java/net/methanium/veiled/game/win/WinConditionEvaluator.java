@@ -61,15 +61,7 @@ public final class WinConditionEvaluator {
 
     private List<WinBlocker> collectBlockers(Set<String> ignored) {
         List<WinBlocker> active = new ArrayList<>();
-        if (session.selectedRoles().hasPendingRetaliation())
-            active.add(new WinBlocker("vendetta_pending", null, null, null,
-                Set.of(StandardWinRules.GOOD_NO_INSTIGATOR_ID, StandardWinRules.BAD_FINAL_THREE_ID), false, null));
-        // A received attack is an immediate victory; Hunter's accumulated progress loses this conflict.
-        if (session.players().stream().anyMatch(player -> player.role().functionalDefinition().winRules().stream()
-                .anyMatch(rule -> rule.id().equals("trap_maker_attacked")
-                    && roleEffectActive(player, rule.dudPolicy())
-                    && rule.predicate().matches(new WinRuleContext(session, player, player.role().functionalDefinition())))))
-            active.add(new WinBlocker("trap_maker_precedes_hunter", null, null, null, Set.of("hunter_trophies"), false, null));
+        addDeclaredBlockers(active, ignored, MatchWinBlockerRule.Stage.BEFORE_ROLE_SUPPRESSIONS);
         for (GamePlayer player : session.players()) {
             RoleDefinition role = player.role().functionalDefinition();
             WinRuleContext context = new WinRuleContext(session, player, role);
@@ -80,18 +72,16 @@ public final class WinConditionEvaluator {
                         rule.suppressedRuleIds(), false, net.methanium.veiled.game.history.HistoricalIdentity.from(player)));
             }
         }
-        session.ledger().timeline().stream().map(fact -> fact.value())
-            .filter(net.methanium.veiled.game.core.CoreProposedRoleRules.TwinPair.class::isInstance)
-            .map(net.methanium.veiled.game.core.CoreProposedRoleRules.TwinPair.class::cast).forEach(pair -> {
-                var good = session.player(pair.good());
-                var evil = session.player(pair.evil());
-                if (good.alive() && evil.alive() && good.role().definition().id().equals("good_twin")
-                        && evil.role().definition().id().equals("evil_twin"))
-                    active.add(new WinBlocker("twin_veto", evil.id(), evil.role().definition().id(),
-                        evil.role().functionalDefinition().id(), Set.of(), true,
-                        net.methanium.veiled.game.history.HistoricalIdentity.from(evil)));
-            });
+        addDeclaredBlockers(active, ignored, MatchWinBlockerRule.Stage.AFTER_ROLE_SUPPRESSIONS);
         return active;
+    }
+
+    private void addDeclaredBlockers(List<WinBlocker> active, Set<String> ignored, MatchWinBlockerRule.Stage stage) {
+        for (var rule : session.content().winBlockers()) {
+            if (rule.stage() != stage || rule.ignorePolicy() == MatchWinBlockerRule.IgnorePolicy.HONOR_REQUEST
+                    && ignored.contains(rule.id())) continue;
+            active.addAll(rule.evaluate().apply(session));
+        }
     }
 
     private List<WinClaim> collectClaims() {

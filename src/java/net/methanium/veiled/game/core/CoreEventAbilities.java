@@ -174,7 +174,8 @@ final class CoreEventAbilities {
             TriggerInteraction.DEFERRED, PromptVisibility.PRIVATE, ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED,
             PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP,
             net.methanium.veiled.game.ability.TargetValidationPolicy.SELECTION_ONLY,
-            DysfunctionPolicy.NO_EFFECT, (context, intent, effects) -> {
+            DysfunctionPolicy.NO_EFFECT,
+            net.methanium.veiled.game.ability.DeferredCheckpointPolicy.NIGHT_PREPARATION_OUTSIDE_NIGHT_RESOLUTION, (context, intent, effects) -> {
                 UUID target = ((AbilityTarget.PlayerTarget) intent.target()).playerId();
                 if (context.registration().resolve(target).team() == Team.GOOD)
                     effects.lethal(new LethalAttempt(intent.actorId(), target, "moonchild_choice", AttackKind.SPECIAL, LethalPolicy.NORMAL));
