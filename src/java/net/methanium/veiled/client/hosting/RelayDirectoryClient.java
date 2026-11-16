@@ -10,9 +10,14 @@ import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
 public final class RelayDirectoryClient {
     private RelayDirectoryClient() {}
     public static Optional<SessionDescriptor> lookup(HostingConfiguration config,JoinCode code) throws Exception {
+        try (var resources = new net.methanium.veiled.hosting.transport.OwnedResources()) {
+            return lookup(config, code, resources);
+        }
+    }
+    public static Optional<SessionDescriptor> lookup(HostingConfiguration config, JoinCode code,
+            net.methanium.veiled.hosting.transport.OwnedResources resources) throws Exception {
         if (!config.relayConfigured()) return Optional.empty();
-        try (var resources=new net.methanium.veiled.hosting.transport.OwnedResources();
-                var control=new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> {},() -> {})) {
+        var control = resources.own(new RelayControl(config.relayHost(), config.relayControlPort(), config.relayTls(), resources, frame -> {}, () -> {}));
             control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
             var reply=control.request(LOOKUP,FOUND,out -> HostingProtocol.text(out,code.value(),4)); var in=reply.input();
             if (!in.readBoolean()) { HostingProtocol.end(in); return Optional.empty(); }
@@ -20,6 +25,5 @@ public final class RelayDirectoryClient {
             var compatibility=HostingProtocol.compatibility(in); String digest=HostingProtocol.text(in,64);
             boolean accepting=in.readBoolean(); Instant expiry=Instant.ofEpochMilli(in.readLong()); HostingProtocol.end(in);
             return Optional.of(new SessionDescriptor(key,host,compatibility,new JoinReadiness(true,true,true,true,true,true,true),map,digest,accepting,expiry));
-        }
     }
 }

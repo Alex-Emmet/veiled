@@ -24,6 +24,8 @@ import net.minecraft.network.chat.Component;
 
 public final class PrivateHosting {
     private static final WorldIoExecutor CONTENT=new WorldIoExecutor("Veiled-Content",4);
+    private static final WorldIoExecutor LOOKUPS=new WorldIoExecutor("Veiled-Directory-Lookups",4);
+    private static final WorldIoExecutor JOINS=new WorldIoExecutor("Veiled-Guest-Joins",4);
     private static final WorldIoExecutor NETWORK=new WorldIoExecutor("Veiled-Private-Network",16);
     private static final Path STORAGE=net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-hosting").toAbsolutePath().normalize();
     private static final InstalledPackageRegistry PACKAGES=new InstalledPackageRegistry(STORAGE.resolve("packages"));
@@ -70,7 +72,7 @@ public final class PrivateHosting {
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             if (host!=null) host.close(); if (guest!=null) guest.close(); ClientHostedVoiceBridge.install(event -> {});
-            CONTENT.terminate(); NETWORK.terminate();
+            CONTENT.terminate(); LOOKUPS.terminate(); JOINS.terminate(); NETWORK.terminate();
         });
     }
     public static HostingConfiguration configuration() { if (configuration==null) configuration=HostingConfiguration.load(); return configuration; }
@@ -104,14 +106,20 @@ public final class PrivateHosting {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         host=new HostController(request,mode,policy,parent); host.start();
     }
-    public static CompletableFuture<Optional<SessionDescriptor>> lookup(JoinCode code) {
-        return NETWORK.supply(() -> RelayDirectoryClient.lookup(configuration(),code));
+    public static WorldIoExecutor.CancellableSubmission<Optional<SessionDescriptor>> lookup(JoinCode code) {
+        var owner = new net.methanium.veiled.hosting.transport.OwnedResources();
+        var config = configuration();
+        var work = LOOKUPS.submitCancellable(() -> {
+            try (owner) { return RelayDirectoryClient.lookup(config, code, owner); }
+        }, owner::close);
+        if (!work.admitted()) owner.close();
+        return work;
     }
     public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current) {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
         var owner=net.methanium.veiled.client.ClientRoomSession.begin(attempt);
-        NETWORK.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })
+        JOINS.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })
             .whenComplete((ignored,failure) -> Minecraft.getInstance().execute(() -> {
                 if (failure!=null || !current.getAsBoolean() || attempt.closed() || guest!=attempt
                         || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(owner,attempt)) {

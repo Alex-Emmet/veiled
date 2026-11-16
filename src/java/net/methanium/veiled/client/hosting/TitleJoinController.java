@@ -12,7 +12,7 @@ public final class TitleJoinController implements AutoCloseable {
     private final TitleScreen screen;
     private final ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Code-Lookup").factory());
     private ScheduledFuture<?> debounce;
-    private CompletableFuture<?> lookup;
+    private net.methanium.veiled.world.WorldIoExecutor.CancellableSubmission<java.util.Optional<SessionDescriptor>> lookup;
     private long generation;
     private volatile boolean closed;
     private String raw="";
@@ -28,7 +28,7 @@ public final class TitleJoinController implements AutoCloseable {
     public void renderer(Runnable render) { this.render=render; render.run(); }
     public void input(String text) {
         raw=text; long request=++generation; resolved=null;
-        if (debounce!=null) debounce.cancel(false); if (lookup!=null) lookup.cancel(false);
+        if (debounce!=null) debounce.cancel(false); cancelLookup();
         String canonical;
         try { canonical=JoinCode.normalizeInput(text); }
         catch (IllegalArgumentException invalid) { state=State.INVALID; render.run(); return; }
@@ -39,8 +39,11 @@ public final class TitleJoinController implements AutoCloseable {
             var code=JoinCode.parse(canonical);
             debounce=scheduler.schedule(() -> Minecraft.getInstance().execute(() -> {
                 if (!current(request,code)) return;
-                lookup=PrivateHosting.lookup(code).whenComplete((result,failure) -> Minecraft.getInstance().execute(() -> {
-                    if (!current(request,code)) return;
+                var handle=PrivateHosting.lookup(code);
+                lookup=handle;
+                handle.completion().whenComplete((result,failure) -> Minecraft.getInstance().execute(() -> {
+                    if (!current(request,code) || lookup!=handle) return;
+                    lookup=null;
                     resolved=failure==null?result.orElse(null):null;
                     var compatibility=HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name());
                     if (failure != null) state=State.LOOKUP_FAILED;
@@ -54,6 +57,10 @@ public final class TitleJoinController implements AutoCloseable {
             }),250,TimeUnit.MILLISECONDS);
         }
         render.run();
+    }
+    private void cancelLookup() {
+        var previous=lookup; lookup=null;
+        if (previous!=null) previous.cancel();
     }
     private boolean current() { return !closed && Minecraft.getInstance().gui.screen()==screen; }
     private boolean current(long request,JoinCode code) {
@@ -82,7 +89,7 @@ public final class TitleJoinController implements AutoCloseable {
         Minecraft.getInstance().gui.setScreen(new LocalSessionsScreen(screen,discovery));
     }
     @Override public void close() {
-        if (closed) return; closed=true; generation++; scheduler.shutdownNow(); if (lookup!=null) lookup.cancel(false);
+        if (closed) return; closed=true; generation++; scheduler.shutdownNow(); cancelLookup();
         render=() -> {};
     }
 }

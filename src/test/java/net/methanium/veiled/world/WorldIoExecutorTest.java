@@ -6,6 +6,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorldIoExecutorTest {
+    @Test void cancellableQueuedWorkReleasesCapacityAndRunningWorkRetainsExitReceipt() throws Exception {
+        var io = new WorldIoExecutor("test-cancellation", 1);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            var running = io.submitCancellable(() -> {
+                started.countDown(); release.await(); return 1;
+            }, () -> closed.set(true));
+            org.junit.jupiter.api.Assertions.assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            var queued = io.submitCancellable(() -> { throw new AssertionError("cancelled operation ran"); }, () -> {});
+            queued.cancel();
+            org.junit.jupiter.api.Assertions.assertTrue(queued.workerFinished().isDone());
+            var replacement = io.submit(() -> 2);
+            org.junit.jupiter.api.Assertions.assertTrue(replacement.admitted());
+            running.cancel();
+            org.junit.jupiter.api.Assertions.assertTrue(closed.get());
+            org.junit.jupiter.api.Assertions.assertTrue(running.completion().isCancelled());
+            org.junit.jupiter.api.Assertions.assertFalse(running.workerFinished().isDone());
+            release.countDown();
+            running.workerFinished().get(2, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.jupiter.api.Assertions.assertEquals(2, replacement.completion().get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { release.countDown(); io.terminate(); }
+    }
+
     @Test void nonAdmissionAndWorkerExitHaveSeparateReceipts() throws Exception {
         var executor = new WorldIoExecutor("storage-fixture", 1);
         var entered = new CountDownLatch(1);
