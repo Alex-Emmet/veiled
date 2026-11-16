@@ -21,6 +21,15 @@ public final class AbilityExecutor {
     private final GameSession session;
     private java.util.Map<java.util.UUID, net.methanium.veiled.game.memory.RuntimeMemory> stageMemory;
 
+    public static final class EvaluationStage {
+        private final java.util.Map<java.util.UUID, net.methanium.veiled.game.memory.RuntimeMemory> memory = new java.util.HashMap<>();
+    }
+    public EvaluationStage newEvaluationStage() { return new EvaluationStage(); }
+    public <T> T inStage(EvaluationStage stage, java.util.function.Supplier<T> operation) {
+        if (stageMemory != null) throw new IllegalStateException("Nested evaluation stage");
+        stageMemory = stage.memory;
+        try { return operation.get(); } finally { stageMemory = null; }
+    }
     public void beginStage() { stageMemory = new java.util.HashMap<>(); }
     public void endStage() { stageMemory = null; }
 

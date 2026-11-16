@@ -7,5 +7,6 @@ public interface AutomaticDispatchCursor {
     boolean hasNext();
     void step();
     List<AbilityResolution> completedResults();
+    default List<AbilityResolution> evaluatedResults() { return completedResults(); }
     String position();
 }

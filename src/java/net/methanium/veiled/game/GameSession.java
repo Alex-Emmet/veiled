@@ -94,6 +94,7 @@ public final class GameSession {
     }
     public void requirePlayerInputs() {
         if (paused()) throw new GameRuleException("MATCH_PAUSED");
+        if (resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
             throw new GameRuleException("RESOLUTION_FAILED");
     }
@@ -686,7 +687,7 @@ public final class GameSession {
     }
 
     public boolean shopMutationsAllowed(UUID playerId, boolean physicalAccess) {
-        return physicalAccess && findPlayer(playerId) != null && !paused() && !finished()
+        return physicalAccess && findPlayer(playerId) != null && !paused() && !finished() && !resolution().evaluating()
             && resolution().status() != net.methanium.veiled.game.resolution.ResolutionStatus.FAILED
             && phase() != MatchPhase.STARTING && phase() != MatchPhase.GAME_END;
     }

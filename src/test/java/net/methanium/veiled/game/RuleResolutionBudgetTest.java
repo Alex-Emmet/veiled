@@ -93,7 +93,7 @@ class RuleResolutionBudgetTest {
             assertEquals(2, calls.get());
             assertEquals(MatchPhase.FREE_DAY, session.phase());
             assertTrue(session.phaseDeadlineExpired());
-            for (long tick = 2; tick < 20 && !session.resolution().stable(); tick++) session.tick(tick);
+            for (long tick = 2; tick < 100 && !session.resolution().stable(); tick++) session.tick(tick);
             assertEquals(3, calls.get());
             assertTrue(session.resolution().stable());
             assertNotEquals(MatchPhase.FREE_DAY, session.phase());

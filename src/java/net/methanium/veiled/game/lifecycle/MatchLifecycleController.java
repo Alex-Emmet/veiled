@@ -132,6 +132,7 @@ public final class MatchLifecycleController {
         session.positionController().tick(tick);
         if (session.prompts().tick(tick) && morningStep == null) session.views().publishAll();
         session.resolution().pumpForTick(tick);
+        nightResolver.resumePendingEvaluation(tick);
         if (phase() == MatchPhase.GAME_END) {
             tickGameEnd(tick);
             return;
@@ -221,6 +222,7 @@ public final class MatchLifecycleController {
     }
 
     public void skipPhase() {
+        if (session.resolution().evaluating()) throw new IllegalStateException("Cannot skip active evaluation");
         if (morningStep != null) throw new IllegalStateException("Morning initialization is pending");
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.DEFERRED
                 || session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED) {

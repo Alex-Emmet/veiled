@@ -8,11 +8,24 @@ import org.junit.jupiter.api.Test;
 class TerminalNightInformationTest {
     @Test
     void terminalNightDeliversEligibleFortuneTellerReading() {
+        runTerminalNight();
+    }
+
+    @Test void terminalInformationResumesThroughTheLifecycleWithOneCandidatePerTick() {
+        String key = "veiled.resolution.candidatesPerTick";
+        String previous = System.getProperty(key);
+        try { System.setProperty(key, "1"); runTerminalNight(); }
+        finally { if (previous == null) System.clearProperty(key); else System.setProperty(key, previous); }
+    }
+
+    private void runTerminalNight() {
         var session = ExpandedRoleTestSupport.session("fortune_teller", "imp", "chef", "monk");
         var teller = session.players().get(0);
         var demon = session.players().get(1);
         session.beginLaterNightForTesting(0);
 
+        for (int tick = 1; tick < 100 && !session.resolution().stable(); tick++) session.resolution().pumpForTick(tick);
+        assertTrue(session.resolution().stable());
         var reading = ability(teller, "fortune_teller_info");
         var kill = ability(demon, "imp_kill");
         var pair = new AbilityTarget.PlayerListTarget(
@@ -22,7 +35,14 @@ class TerminalNightInformationTest {
             new AbilityTarget.PlayerTarget(session.players().get(2).id()));
         session.actions().forceResolveNightDecisions();
 
-        for (int tick = 1; tick <= 20 && session.outcome() == null; tick++) session.tick(tick);
+        for (int tick = 100; tick <= 1000 && session.phase() != MatchPhase.GAME_END; tick++) {
+            session.tick(tick);
+            if (session.resolution().evaluating()) {
+                assertFalse(session.resolution().stable());
+                assertThrows(net.methanium.veiled.server.GameRuleException.class, session::requirePlayerInputs);
+            }
+        }
+        assertEquals(MatchPhase.GAME_END, session.phase());
 
         assertNotNull(session.outcome());
         assertEquals(1, teller.knowledge().entries().size());

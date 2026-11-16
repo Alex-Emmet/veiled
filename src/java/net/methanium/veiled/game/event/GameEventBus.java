@@ -49,6 +49,10 @@ public final class GameEventBus {
     }
 
     public AutomaticDispatchCursor automaticCursor(List<GameEvent> events) {
+        return automaticCursor(events, ability -> true, true);
+    }
+
+    public AutomaticDispatchCursor automaticCursor(List<GameEvent> events, Predicate<AbilityInstance> filter, boolean acquireDeferred) {
         return new AutomaticDispatchCursor() {
             private final List<AbilityResolution> results = new ArrayList<>();
             private int eventIndex;
@@ -88,7 +92,7 @@ public final class GameEventBus {
                 GamePlayer player = players.get(playerIndex);
                 AbilityInstance ability = abilities.get(abilityIndex++);
                 position = event + ":" + player.id() + ":" + ability.definition().id() + ":" + ability.instanceId();
-                if (ability.definition().triggerInteraction() == TriggerInteraction.DEFERRED
+                if (acquireDeferred && filter.test(ability) && ability.definition().triggerInteraction() == TriggerInteraction.DEFERRED
                         && matches(player, ability, event) && executor.canTrigger(player, ability, event)) {
                     var checkpoint = ability.definition().deferredCheckpointPolicy().checkpoint(session.phase());
                     session.choices().acquire(player.id(), ability, event,
@@ -99,7 +103,7 @@ public final class GameEventBus {
                             ? net.methanium.veiled.game.choice.DeferredChoiceService.OutcomeRelevance.INFORMATION_ONLY
                             : net.methanium.veiled.game.choice.DeferredChoiceService.OutcomeRelevance.CAN_CHANGE_OUTCOME);
                 }
-                if (matches(player, ability, event)
+                if (filter.test(ability) && matches(player, ability, event)
                         && ability.definition().triggerInteraction() == TriggerInteraction.AUTOMATIC
                         && executor.canTrigger(player, ability, event)) {
                     results.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),
@@ -113,21 +117,49 @@ public final class GameEventBus {
                 return List.copyOf(results);
             }
 
+            @Override public List<AbilityResolution> evaluatedResults() { return List.copyOf(results); }
+
             @Override
             public String position() { return position; }
         };
     }
 
     public List<PendingAbilityPrompt> collectPrompts(Collection<GameEvent> events) {
-        List<PendingAbilityPrompt> prompts = new ArrayList<>();
-        for (GameEvent event : events) {
-            long sequence = eventSequence++;
-            int promptSequence = 0;
-            for (GamePlayer player : session.playersBySeat()) {
-                for (AbilityInstance ability : orderedAbilities(player)) {
+        var cursor = promptCursor(List.copyOf(events));
+        while (cursor.hasNext()) cursor.step();
+        return cursor.completedPrompts();
+    }
+
+    public PromptDiscoveryCursor promptCursor(List<GameEvent> events) {
+        return new PromptDiscoveryCursor() {
+            private final List<PendingAbilityPrompt> prompts = new ArrayList<>();
+            private final List<GamePlayer> players = session.playersBySeat();
+            private int eventIndex, playerIndex, abilityIndex, promptSequence;
+            private long sequence;
+            private boolean entered;
+            private List<AbilityInstance> abilities = List.of();
+            @Override public boolean hasNext() {
+                while (eventIndex < events.size()) {
+                    if (!entered) { sequence = eventSequence++; promptSequence = 0; entered = true; }
+                    while (playerIndex < players.size()) {
+                        if (abilityIndex < abilities.size()) return true;
+                        if (!abilities.isEmpty()) { playerIndex++; abilityIndex = 0; abilities = List.of(); continue; }
+                        abilities = orderedAbilities(players.get(playerIndex));
+                        if (!abilities.isEmpty()) return true;
+                        playerIndex++;
+                    }
+                    eventIndex++; playerIndex = 0; entered = false;
+                }
+                return false;
+            }
+            @Override public void step() {
+                if (!hasNext()) throw new IllegalStateException("Prompt discovery complete");
+                var event = events.get(eventIndex);
+                var player = players.get(playerIndex);
+                var ability = abilities.get(abilityIndex++);
                     if (!matches(player, ability, event)
                             || ability.definition().triggerInteraction() != TriggerInteraction.PROMPTED
-                            || !executor.canTrigger(player, ability, event)) continue;
+                            || !executor.canTrigger(player, ability, event)) return;
                     String rawPromptId = session.matchId().value() + ":prompt:" + sequence + ":" + promptSequence++;
                     UUID promptId = UUID.nameUUIDFromBytes(rawPromptId
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -135,12 +167,17 @@ public final class GameEventBus {
                         ability.definition().effectiveTargetSpec(
                             new net.methanium.veiled.game.ability.TargetSpecContext(session, player, ability)),
                         ability.definition().promptVisibility(),
-                        net.methanium.veiled.game.TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks()),
+                        0,
                         player.roleGeneration(), net.methanium.veiled.game.prompt.PromptRoute.TRIGGER_NOW));
-                }
             }
-        }
-        return List.copyOf(prompts);
+            @Override public List<PendingAbilityPrompt> completedPrompts() {
+                if (hasNext()) throw new IllegalStateException("Prompt discovery incomplete");
+                long deadline = net.methanium.veiled.game.TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks());
+                return prompts.stream().map(prompt -> new PendingAbilityPrompt(prompt.promptId(), prompt.player(),
+                    prompt.abilityInstance(), prompt.trigger(), prompt.targetSpec(), prompt.visibility(), deadline,
+                    prompt.ownerRoleGeneration(), prompt.route())).toList();
+            }
+        };
     }
 
     private List<AbilityInstance> orderedAbilities(GamePlayer player) {

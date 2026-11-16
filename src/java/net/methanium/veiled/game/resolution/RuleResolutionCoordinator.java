@@ -45,13 +45,46 @@ public final class RuleResolutionCoordinator {
         }
         pendingEffects.clear();
         promptCandidates.clear();
-        cursor = null;
+        cursor = null; promptCursor = null; external = null;
         status = ResolutionStatus.STABLE;
         failure = null;
         settled = true;
     }
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
     private AutomaticDispatchCursor cursor;
+    private net.methanium.veiled.game.event.PromptDiscoveryCursor promptCursor;
+    public static final class ExternalEvaluation { private ExternalEvaluation() {} }
+    private ExternalEvaluation external;
+    public boolean evaluating() { return external != null || promptCursor != null; }
+    public ExternalEvaluation beginExternalEvaluation() {
+        if (!stable() || abandoned) throw new IllegalStateException("Resolution is unsettled");
+        external = new ExternalEvaluation(); unsettled(); return external;
+    }
+    public boolean owns(ExternalEvaluation token) { return external == token && !abandoned && status != ResolutionStatus.FAILED; }
+    public boolean claimExternalCandidate(ExternalEvaluation token, long tick, String position) {
+        if (!owns(token)) return false;
+        long started = System.nanoTime();
+        boolean claimed = claimCandidate(tick, position);
+        try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - started,
+            claimed ? 1 : 0, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
+        catch (RuntimeException | LinkageError ignored) { }
+        return claimed;
+    }
+    public void commitExternalEvaluation(ExternalEvaluation token, List<AbilityResolution> results, DeathCause cause) {
+        if (!owns(token)) throw new IllegalStateException("Stale evaluation");
+        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
+        external = null; status = ResolutionStatus.RUNNING; pump();
+    }
+    public void cancelExternalEvaluation(ExternalEvaluation token) { if (external == token) external = null; }
+
+    private boolean claimCandidate(long tick, String position) {
+        if (abandoned || status == ResolutionStatus.FAILED) return false;
+        if (budgetTick != tick) { budgetTick = tick; candidatesThisTick = 0; }
+        if (cascadeCandidates >= limits.maxCandidatesPerCascade()) { fail("CANDIDATE_LIMIT_EXCEEDED:" + position); return false; }
+        if (candidatesThisTick >= limits.maxCandidatesPerTick()) { status = ResolutionStatus.DEFERRED; return false; }
+        candidatesThisTick++; cascadeCandidates++; observedCandidates++;
+        lastCandidate = position; status = ResolutionStatus.RUNNING; return true;
+    }
     private boolean pumping;
     private boolean driving;
     private boolean notifying;
@@ -111,13 +144,13 @@ public final class RuleResolutionCoordinator {
 
     public boolean stable() {
         return status != ResolutionStatus.FAILED && !pumping && cursor == null && eventBatches.isEmpty()
-            && promptCandidates.isEmpty() && pendingEffects.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
+            && promptCursor == null && external == null && promptCandidates.isEmpty() && pendingEffects.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
     }
 
     public void pump() { pumpForTick(session.currentTick()); }
 
     public void pumpForTick(long tick) {
-        if (abandoned || driving || pumping || notifying || blocked()) return;
+        if (abandoned || external != null || driving || pumping || notifying || blocked()) return;
         driving = true;
         try {
             session.views().mutate(() -> {
@@ -146,17 +179,7 @@ public final class RuleResolutionCoordinator {
                 }
                 if (cursor != null) {
                     while (status != ResolutionStatus.FAILED && cursor.hasNext()) {
-                        if (cascadeCandidates >= limits.maxCandidatesPerCascade()) {
-                            fail("CANDIDATE_LIMIT_EXCEEDED:" + lastCandidate);
-                            return;
-                        }
-                        if (candidatesThisTick >= limits.maxCandidatesPerTick()) {
-                            status = ResolutionStatus.DEFERRED;
-                            return;
-                        }
-                        candidatesThisTick++;
-                        cascadeCandidates++;
-                        observedCandidates++;
+                        if (!claimCandidate(tick, lastCandidate)) return;
                         cursor.step();
                         if (abandoned) return;
                         lastCandidate = cursor.position();
@@ -167,15 +190,20 @@ public final class RuleResolutionCoordinator {
                     apply(results);
                     continue;
                 }
-                if (!promptCandidates.isEmpty()) {
-                    var candidates = List.copyOf(promptCandidates);
+                if (promptCursor == null && !promptCandidates.isEmpty()) {
+                    promptCursor = session.events().promptCursor(List.copyOf(promptCandidates));
                     promptCandidates.clear();
-                    var prompts = session.events().collectPrompts(candidates);
+                }
+                if (promptCursor != null) {
+                    while (promptCursor.hasNext()) {
+                        if (!claimCandidate(tick, "prompt discovery")) return;
+                        promptCursor.step();
+                    }
+                    var prompts = promptCursor.completedPrompts(); promptCursor = null;
                     if (!prompts.isEmpty()) {
                         session.prompts().openBatch(prompts);
                         status = ResolutionStatus.WAITING_FOR_PROMPT;
-                        session.views().publishAll();
-                        return;
+                        session.views().publishAll(); return;
                     }
                 }
                 if (session.execution().hasPending()) {

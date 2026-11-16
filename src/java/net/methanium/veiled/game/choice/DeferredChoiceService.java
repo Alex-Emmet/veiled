@@ -142,6 +142,7 @@ public final class DeferredChoiceService {
     }
 
     private void confirm(UUID owner, UUID id, AbilityTarget target, Runnable beforeCommit) {
+        if (session.resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
             throw new GameRuleException("RESOLUTION_FAILED");
         var choice = obligations.get(id);
@@ -177,6 +178,7 @@ public final class DeferredChoiceService {
         if (choice == null) throw new GameRuleException("UNKNOWN_PROMPT");
         if (!choice.owner().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
         if (choice.state != State.OPEN) return net.methanium.veiled.game.admin.AdminResult.unchanged("already_answered");
+        if (session.resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (session.resolution().status() == net.methanium.veiled.game.resolution.ResolutionStatus.FAILED)
             throw new GameRuleException("RESOLUTION_FAILED");
         if (boundaryClosed || session.phase() == net.methanium.veiled.game.MatchPhase.GAME_END)
