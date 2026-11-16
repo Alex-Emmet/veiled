@@ -57,7 +57,7 @@ public final class SpatialNavigationDelivery {
                 ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(), delivery.sequence,
                     data.hash(), delivery.next, data.fragment(delivery.next)));
                 return ++delivery.next < data.fragments();
-            });
+            }, data::retain);
         }
     }
     public void request(ServerPlayer player, UUID id, long sequence, String hash) {
@@ -67,5 +67,8 @@ public final class SpatialNavigationDelivery {
                 || server.getTickCount() < delivery.retryAfter || delivery.next >= 0 && delivery.next < data.fragments()) return;
         delivery.next = 0; delivery.retryAfter = server.getTickCount() + 100L;
     }
-    public void forget(UUID player) { deliveries.remove(player); }
+    public void forget(UUID player) {
+        var delivery = deliveries.remove(player);
+        if (delivery != null) net.methanium.veiled.server.ServerRuntime.get(server).assetSendScheduler().cancel(delivery);
+    }
 }

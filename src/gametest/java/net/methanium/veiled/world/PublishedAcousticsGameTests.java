@@ -39,7 +39,7 @@ public final class PublishedAcousticsGameTests {
         var defaults = new VeiledWorldConfig("minecraft:overworld", new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld");
         var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig(defaults.lobbyLevelId(), defaults.lobbySpawn(),
             defaults.newMapStemId(), defaults.acousticBudget(), defaults.preparationTimeouts(), defaults.acousticScanMode(),
-            defaults.preparationLimits(), sharing, mode), artifacts);
+            defaults.preparationLimits(), sharing, mode).withArtifactRetentionBytes(1024 * 1024), artifacts);
         helper.onEachTick(host::tick);
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 3).thenCompose(editor -> host.prepareEditorWorld(editor)
             .thenCompose(ignored -> {
@@ -135,7 +135,7 @@ public final class PublishedAcousticsGameTests {
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
             new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
         var origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
-        var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"), artifacts);
+        var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld").withArtifactRetentionBytes(4096), artifacts);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 1),
             new VerticalPlayBounds(80, 80), origin, List.of(), List.of(), net.methanium.veiled.config.GameConfigs.standard(), 7, null);
         var grid = new AcousticGrid(-1, 1, 80, 80, -1, 1);

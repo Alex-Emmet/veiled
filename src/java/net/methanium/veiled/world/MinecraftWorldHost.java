@@ -36,8 +36,10 @@ public final class MinecraftWorldHost implements WorldHost {
     private final java.util.concurrent.ExecutorService acousticWorkers;
     private final net.methanium.veiled.acoustic.AcousticArtifactStore acousticArtifacts;
     private record RuntimeArtifactKey(String namespace, String templateId, long revision) {}
-    private final Map<RuntimeArtifactKey, AcousticTopology> publishedAcoustics = new java.util.LinkedHashMap<>(16, .75f, true);
-    private final Map<RuntimeArtifactKey, net.methanium.veiled.navigation.NavigationTransferData> publishedNavigation = new java.util.LinkedHashMap<>(16, .75f, true);
+    private final ArtifactResidency<RuntimeArtifactKey, LoadedArtifacts> artifacts;
+    private final Map<String, ArtifactResidency<RuntimeArtifactKey, LoadedArtifacts>.Lease> runtimeArtifacts = new HashMap<>();
+    private final Map<String, ArtifactResidency<RuntimeArtifactKey, LoadedArtifacts>.Lease> preparationArtifacts = new HashMap<>();
+    public ArtifactResidency.Status artifactMemory() { return artifacts.status(); }
     private record LoadedArtifacts(AcousticTopology topology, net.methanium.veiled.navigation.NavigationTransferData navigation, boolean matchTemplate) {}
     private final Map<RuntimeArtifactKey, CompletableFuture<LoadedArtifacts>> artifactLoads = new HashMap<>();
     private final Map<String, ResolvedMatchSource> matchSources = new HashMap<>();
@@ -112,7 +114,7 @@ public final class MinecraftWorldHost implements WorldHost {
             var report = new net.methanium.veiled.map.validation.MapWorldValidator().validate(runtime.definition(), runtime.level());
             if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
             net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
-            var loaded = data.join();
+            var loaded = retainRuntimeArtifacts(runtime, data.join());
             var residentChunks = new java.util.HashSet<Long>();
             var spawn = runtime.definition().daySpawn();
             residentChunks.add(net.minecraft.world.level.ChunkPos.pack(net.minecraft.util.Mth.floor(spawn.x()) >> 4, net.minecraft.util.Mth.floor(spawn.z()) >> 4));
@@ -128,6 +130,8 @@ public final class MinecraftWorldHost implements WorldHost {
                 return new PreparedSpatialRuntime(runtime, new net.methanium.veiled.acoustic.AcousticRuntime(runtime.level(),
                     loaded.topology(), config.acousticSearchMode(), acousticRuntimeWorkers, contextId, sink), loaded.navigation(), runtime.definition().spatial());
             }, server);
+        }, server).whenCompleteAsync((ignored, failure) -> {
+            if (failure != null) releaseRuntimeArtifacts(runtime.runtimeId());
         }, server);
     }
 
@@ -152,6 +156,7 @@ public final class MinecraftWorldHost implements WorldHost {
         this.server = server;
         this.backend = backend;
         this.config = config;
+        this.artifacts = new ArtifactResidency<>(config.artifactRetentionBytes());
         this.preparation = preparation;
         acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,
             config.preparationLimits().geometryWorkers(), config.preparationLimits().geometryQueueCapacity());
@@ -205,8 +210,10 @@ public final class MinecraftWorldHost implements WorldHost {
         for (var handle : java.util.List.copyOf(inspectionLoads.values())) handle.cancel();
         preparations.clear();
         progressListeners.clear();
-        publishedAcoustics.clear();
-        publishedNavigation.clear();
+        geometryTasks.drain().handle((ignored, failure) -> null).join();
+        runtimeArtifacts.values().forEach(ArtifactResidency.Lease::close); runtimeArtifacts.clear();
+        preparationArtifacts.values().forEach(ArtifactResidency.Lease::close); preparationArtifacts.clear();
+        artifacts.clear();
         artifactLoads.clear();
         for (var cleanup : borderCleanups.values()) cleanup.cancel();
         borderCleanups.clear();
@@ -253,7 +260,7 @@ public final class MinecraftWorldHost implements WorldHost {
             }
         }
         return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.size() + matchPreparations.size() + runtimePrefetch.size(),
-            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount() + publishedAcoustics.size(), lobby);
+            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount(), lobby, artifacts.status(), artifactLoads.size());
     }
 
     @Override
@@ -431,18 +438,13 @@ public final class MinecraftWorldHost implements WorldHost {
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_ACOUSTICS));
                 var source = matchSources.get(runtime.runtimeId());
                 var key = artifactKey(runtime);
-                var cached = publishedAcoustics.get(key);
-                if (cached != null && (!cached.requiresNavigation() || publishedNavigation.containsKey(key))) {
+                var retained = artifacts.acquire(key);
+                if (retained != null) {
+                    preparationArtifacts.put(runtime.runtimeId(), retained);
+                    var cached = retained.value();
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                         net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ARTIFACT_CACHE_HITS, 1);
-                    var transfer = publishedNavigation.get(key);
-                    var readPin = source == null ? null : source.retain();
-                    return submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
-                        boolean matchTemplate = hasMatchTemplate(source, key);
-                        if (cached.requiresMatchTemplate() && !matchTemplate)
-                            throw new IllegalStateException("Published revision is missing its required match template");
-                        return new LoadedArtifacts(cached, transfer, matchTemplate);
-                    }).whenComplete((ignoredResult, failure) -> { if (readPin != null) readPin.close(); });
+                    return CompletableFuture.completedFuture(cached);
                 }
                 var pending = artifactLoads.get(key);
                 if (pending != null) return pending;
@@ -478,18 +480,11 @@ public final class MinecraftWorldHost implements WorldHost {
                 });
                 return planning.workerFinished().thenCompose(nothing -> planning.completion());
             }, server).thenComposeAsync(planned -> {
-                var loaded = planned.loaded();
+                var loaded = retainRuntimeArtifacts(runtime, planned.loaded());
                 var topology = loaded.topology();
                 requireMatchPreparation(runtime);
                 if (topology.requiresMatchTemplate() && !loaded.matchTemplate())
                     throw new IllegalStateException("Published revision is missing its match template");
-                var artifactKey = artifactKey(runtime);
-                publishedAcoustics.put(artifactKey, topology);
-                while (publishedAcoustics.size() > 4) publishedAcoustics.remove(publishedAcoustics.keySet().iterator().next());
-                if (loaded.navigation() != null) {
-                    publishedNavigation.put(artifactKey, loaded.navigation());
-                    while (publishedNavigation.size() > 4) publishedNavigation.remove(publishedNavigation.keySet().iterator().next());
-                }
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
                 var positions = planned.positions();
                 var ownedRooms = new java.util.HashSet<>(positions.houseRooms().values());
@@ -516,7 +511,12 @@ public final class MinecraftWorldHost implements WorldHost {
                         config.navigationGraphSharing() ? loaded.navigation() : null,
                         chunks.readiness().phaseReady());
                 }, server);
-            }, server).whenCompleteAsync((ignored, failure) -> progressListeners.remove(runtime.runtimeId()), server);
+            }, server).whenCompleteAsync((ignored, failure) -> {
+                progressListeners.remove(runtime.runtimeId());
+                var retained = preparationArtifacts.remove(runtime.runtimeId());
+                if (retained != null) retained.close();
+                if (failure != null) releaseRuntimeArtifacts(runtime.runtimeId());
+            }, server);
     }
 
     private record PlannedArtifacts(LoadedArtifacts loaded, net.methanium.veiled.position.RuntimePositionPlan positions) {}
@@ -541,14 +541,12 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void publishCompiledAcoustics(MapDefinition definition, AcousticTopology topology) {
-        publishedAcoustics.put(new RuntimeArtifactKey("editable", definition.worldTemplateId(), definition.artifactRevision()), topology);
-        while (publishedAcoustics.size() > 4) publishedAcoustics.remove(publishedAcoustics.keySet().iterator().next());
+        // Publication warms no optional cache; the first load includes its encoded navigation payload.
     }
 
     @Override
     public void invalidatePublishedAcoustics(String templateId, long revision) {
-        publishedAcoustics.remove(new RuntimeArtifactKey("editable", templateId, revision));
-        publishedNavigation.remove(new RuntimeArtifactKey("editable", templateId, revision));
+        artifacts.invalidate(new RuntimeArtifactKey("editable", templateId, revision));
     }
 
     public void invalidateEditorAcoustics(String runtimeId) {
@@ -809,11 +807,33 @@ public final class MinecraftWorldHost implements WorldHost {
         if (residency != null) residency.cancel();
         net.methanium.veiled.acoustic.AcousticRuntime.release(runtimeMap.level());
         backend.deleteWorld(lease.id());
+        releaseRuntimeArtifacts(runtimeMap.runtimeId());
         net.methanium.veiled.map.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
         if (lease.purpose() == WorldPurpose.EDIT) templateEditors.remove(lease.templateId(), lease.owner());
         // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
         leases.remove(lease.id(), lease);
         releaseMatchSource(lease.id());
+    }
+
+    private LoadedArtifacts retainRuntimeArtifacts(RuntimeMap runtime, LoadedArtifacts loaded) {
+        var existing = runtimeArtifacts.get(runtime.runtimeId());
+        if (existing != null) return existing.value();
+        var topology = loaded.topology();
+        long cells = topology.grid().cellCount();
+        long decoded = Math.addExact(cells * (Byte.BYTES + Integer.BYTES),
+            topology.portals().size() * 160L + topology.roomBorderPositions().size() * 32L);
+        var graph = loaded.navigation() == null ? topology.navigation() : loaded.navigation().graph();
+        if (graph != null) decoded += graph.nodes().size() * 96L
+            + graph.adjacency().stream().mapToLong(edges -> 24L + edges.size() * 48L).sum() + graph.portals().size() * 32L;
+        var lease = artifacts.admit(artifactKey(runtime), loaded, new ArtifactResidency.Weight(
+            loaded.navigation() == null ? 0 : loaded.navigation().length(), decoded),
+            (data, retain) -> new LoadedArtifacts(data.topology(), data.navigation() == null ? null
+                : data.navigation().withOwnership(retain), data.matchTemplate()));
+        runtimeArtifacts.put(runtime.runtimeId(), lease);
+        return lease.value();
+    }
+    private void releaseRuntimeArtifacts(String runtimeId) {
+        var retained = runtimeArtifacts.remove(runtimeId); if (retained != null) retained.close();
     }
 
     private RuntimeArtifactKey artifactKey(RuntimeMap runtime) {

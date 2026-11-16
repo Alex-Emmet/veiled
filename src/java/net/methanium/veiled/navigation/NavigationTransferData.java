@@ -6,7 +6,16 @@ public final class NavigationTransferData {
     private final byte[] encoded;
     private final String hash;
     private final NavigationGraph graph;
+    private final java.util.function.Supplier<? extends AutoCloseable> ownership;
+    private NavigationTransferData(NavigationTransferData source, java.util.function.Supplier<? extends AutoCloseable> ownership) {
+        graph = source.graph; encoded = source.encoded; hash = source.hash; this.ownership = ownership;
+    }
+    public NavigationTransferData withOwnership(java.util.function.Supplier<? extends AutoCloseable> ownership) {
+        return new NavigationTransferData(this, ownership);
+    }
+    public AutoCloseable retain() { return ownership.get(); }
     public NavigationTransferData(LoadedNavigationArtifact artifact) {
+        ownership = () -> () -> {};
         graph = artifact.graph(); encoded = artifact.encoded(); hash = artifact.hash();
     }
     public NavigationGraph graph() { return graph; }

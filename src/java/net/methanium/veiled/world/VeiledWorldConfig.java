@@ -6,8 +6,17 @@ public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, 
         net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts preparationTimeouts,
         net.methanium.veiled.acoustic.AcousticScanMode acousticScanMode, PreparationLimits preparationLimits,
         boolean navigationGraphSharing, net.methanium.veiled.navigation.NavigationPublicationMode navigationPublicationMode,
-        net.methanium.veiled.acoustic.AcousticSearchMode acousticSearchMode, int geometryCacheSections) {
+        net.methanium.veiled.acoustic.AcousticSearchMode acousticSearchMode, int geometryCacheSections, long artifactRetentionBytes) {
+    public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
+            net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,
+            net.methanium.veiled.acoustic.AcousticScanMode mode, PreparationLimits limits, boolean sharing,
+            net.methanium.veiled.navigation.NavigationPublicationMode publicationMode,
+            net.methanium.veiled.acoustic.AcousticSearchMode searchMode, int geometryCacheSections) {
+        this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, timeouts, mode, limits, sharing, publicationMode,
+            searchMode, geometryCacheSections, 0);
+    }
     public VeiledWorldConfig {
+        if (artifactRetentionBytes < 0) throw new IllegalArgumentException("Artifact retention bytes must be nonnegative");
         java.util.Objects.requireNonNull(navigationPublicationMode);
         java.util.Objects.requireNonNull(acousticSearchMode);
         if (geometryCacheSections <= 0) throw new IllegalArgumentException("Geometry cache sections must be positive");
@@ -29,6 +38,11 @@ public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, 
             net.methanium.veiled.acoustic.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,
             net.methanium.veiled.acoustic.AcousticScanMode mode, PreparationLimits limits) {
         this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, timeouts, mode, limits, true);
+    }
+    public VeiledWorldConfig withArtifactRetentionBytes(long bytes) {
+        return new VeiledWorldConfig(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, preparationTimeouts,
+            acousticScanMode, preparationLimits, navigationGraphSharing, navigationPublicationMode, acousticSearchMode,
+            geometryCacheSections, bytes);
     }
     public static final int DEFAULT_SCAN_CELLS = 10_000;
     public static final long DEFAULT_SCAN_NANOS = 10_000_000;
