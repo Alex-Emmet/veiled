@@ -6,6 +6,8 @@ The code already includes the pinned `io.sentry:sentry:8.62.0` dependency and an
 
 For the instrumentation and reporting limits, read [ClientDiagnostics.md](ClientDiagnostics.md). [ClientDiagnosticsImplementation.md](ClientDiagnosticsImplementation.md) explains the integration. [ClientDiagnosticsValidation.md](ClientDiagnosticsValidation.md) describes verification. This guide covers the receiving service, operator configuration, and delivery checks. It does not create an external project, invite members, configure notification recipients, or send an event on your behalf.
 
+Local-only and remote-delivery telemetry outboxes use the same configured age limit. Expiry runs on the telemetry worker even without a DSN, during delivery backoff, and while another request is active. An empty DSN starts no HTTP requests. Retention visits and deletes a bounded number of directory entries per step; persistence admission still reconciles the full directory. Accepted or permanently rejected envelopes remain excluded from retry while terminal storage cleanup is pending. Outcome counters are best effort across process death. Ordinary captures retain the existing crash-capacity reserve.
+
 ## Choose the organization and project
 
 Use a project dedicated to Veiled client diagnostics. `veiled-client` is a suggested project name, not a required identifier. Keeping this destination separate from future dedicated-server diagnostics makes its access rules, filters, and event volume independently reviewable. The current code reports client adapter behavior; it does not instrument the authoritative match rules engine.

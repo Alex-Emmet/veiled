@@ -15,6 +15,29 @@ import static org.junit.jupiter.api.Assertions.*;
 class DurableTransportTest {
     @TempDir Path directory;
 
+    @Test void localOnlyRetentionUsesInjectedClockAndBoundedPasses() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(1000);
+        var options = new SentryOptions();
+        var policy = new TelemetryPolicy("", "veiled@test", "development", false, TelemetryLimits.defaults());
+        try (var transport = new DurableTransport(options, new RequestDetails("http://localhost/", Map.of()),
+                directory, policy, now::get, System::nanoTime, new DurableTransport.MaintenanceBudget(2, 1, 100_000_000))) {
+            for (int i = 0; i < 4; i++) transport.send(SentryEnvelope.from(options.getSerializer(), new SentryEvent(), null), new Hint());
+            assertEquals(4, transport.status(0, 0, "", "").pendingItems());
+            now.set(500);
+            transport.retryOne();
+            assertEquals(4, transport.status(0, 0, "", "").pendingItems());
+            now.set(1001 + policy.limits().retentionMillis());
+            transport.retryOne();
+            assertTrue(transport.status(0, 0, "", "").pendingItems() >= 3);
+            for (int i = 0; i < 20; i++) transport.retryOne();
+            var status = transport.status(0, 0, "", "");
+            assertEquals(0, status.pendingItems());
+            assertEquals(4, status.lost());
+            assertEquals(0, status.attempted());
+            assertEquals(0, status.accepted());
+        }
+    }
+
     @Test void persistedLogLimitsDoNotStopErrorEnvelopesAfterRestart() throws Exception {
         var requests = new AtomicInteger();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
