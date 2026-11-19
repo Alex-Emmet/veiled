@@ -1,5 +1,8 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+
 import java.net.InetAddress;
 import java.util.*;
 import net.methanium.veiled.hosting.protocol.*;

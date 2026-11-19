@@ -10,9 +10,14 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Supplier;
-import net.methanium.veiled.game.ContentCatalog;
-import net.methanium.veiled.game.core.CoreContent;
-import net.methanium.veiled.game.role.*;
+import net.methanium.veiled.game.content.ContentCatalog;
+import net.methanium.veiled.game.content.core.CoreContent;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.transition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.search.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;
 
 /** Single-threaded configuration benchmarks. No timing assertions or Minecraft world startup. */
 public final class RosterBenchmark {

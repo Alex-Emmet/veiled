@@ -1,7 +1,9 @@
 package net.methanium.veiled.server.admin;
 
+import net.methanium.veiled.server.runtime.*;
+
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.server.VeiledPermissions;
+import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.methanium.veiled.server.hosting.HostedServerContexts;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerPlayer;

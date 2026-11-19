@@ -1,5 +1,9 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.protocol.admission.PeerStage;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.net.SocketAddress;
 import java.time.Duration;
 import java.util.*;

@@ -1,5 +1,11 @@
 package net.methanium.veiled.hosting.lan;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.lan.LanProtocol;
+import net.methanium.veiled.hosting.protocol.relay.RelayFrame;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.io.*;
 import java.net.*;
 import java.util.*;

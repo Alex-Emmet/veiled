@@ -2,16 +2,16 @@ package net.methanium.veiled.game.development;
 
 import java.util.List;
 
-import net.methanium.veiled.game.role.RoleDefinition;
-import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.role.RoleArchetype;
-import net.methanium.veiled.game.role.RoleModifierBinding;
-import net.methanium.veiled.game.role.RoleScores;
-import net.methanium.veiled.game.role.RoleSetupHooks;
-import net.methanium.veiled.game.role.RosterModifiers;
-import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.game.meeting.VoteModifier;
-import net.methanium.veiled.game.win.StandardWinRules;
+import net.methanium.veiled.game.content.role.definition.RoleDefinition;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.content.role.definition.RoleArchetype;
+import net.methanium.veiled.game.content.role.definition.RoleModifierBinding;
+import net.methanium.veiled.game.content.role.definition.RoleScores;
+import net.methanium.veiled.game.content.role.setup.RoleSetupHooks;
+import net.methanium.veiled.game.content.role.roster.model.RosterModifiers;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.meeting.VoteModifier;
+import net.methanium.veiled.game.mechanics.win.rules.StandardWinRules;
 
 public final class DevelopmentRoles {
     private static boolean initialized;
@@ -24,12 +24,12 @@ public final class DevelopmentRoles {
         register("test_vote_dependent", RoleArchetype.VILLAGER, Team.GOOD, List.of("test_set_vote_target"), RosterModifiers.NONE,
             List.of(lock -> {
                 var target = lock.voter().role().memory().get(DevelopmentMemoryKeys.VOTE_TARGET).orElse(null);
-                if (target == null) return net.methanium.veiled.game.meeting.VoteModifierSnapshot.identity();
-                return (input, context) -> input != net.methanium.veiled.game.meeting.EffectiveVoteState.YES
+                if (target == null) return net.methanium.veiled.game.mechanics.meeting.voting.state.VoteModifierSnapshot.identity();
+                return (input, context) -> input != net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState.YES
                     ? input
-                    : context.baseVote(target) == net.methanium.veiled.game.meeting.BaseVoteState.YES
-                        ? net.methanium.veiled.game.meeting.EffectiveVoteState.YES
-                        : net.methanium.veiled.game.meeting.EffectiveVoteState.NO;
+                    : context.baseVote(target) == net.methanium.veiled.game.mechanics.meeting.voting.state.BaseVoteState.YES
+                        ? net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState.YES
+                        : net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState.NO;
             }));
         register("test_burdener", RoleArchetype.BURDENER, Team.GOOD, List.of());
         register("test_accomplice", RoleArchetype.ACCOMPLICE, Team.BAD, List.of("test_poison"));
@@ -47,7 +47,7 @@ public final class DevelopmentRoles {
     }
 
     private static void register(String id, RoleArchetype archetype, Team team, List<String> abilities,
-            net.methanium.veiled.game.role.RosterModifier modifier, List<VoteModifier> voteModifiers) {
+            net.methanium.veiled.game.content.role.roster.model.RosterModifier modifier, List<VoteModifier> voteModifiers) {
         RoleRegistry.register(new RoleDefinition(
             id,
             "role.veiled." + id + ".name",

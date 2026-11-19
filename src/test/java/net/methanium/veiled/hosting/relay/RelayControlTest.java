@@ -1,12 +1,17 @@
 package net.methanium.veiled.hosting.relay;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.relay.RelayControlProtocol;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.relay.RelayRejectedException;
+
 import java.io.*;
 import java.net.*;
 import java.util.UUID;
 import java.util.concurrent.*;
 import net.methanium.veiled.hosting.protocol.*;
 import org.junit.jupiter.api.Test;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RelayControlTest {

@@ -1,7 +1,0 @@
-package net.methanium.veiled.acoustic;
-
-import net.minecraft.core.BlockPos;
-
-public record AcousticLocation(BlockPos pos, AcousticMedium medium) {
-    public AcousticLocation { pos = pos.immutable(); }
-}

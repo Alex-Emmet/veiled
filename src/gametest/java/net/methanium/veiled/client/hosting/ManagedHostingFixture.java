@@ -1,5 +1,32 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapRevisionCommitter;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.persistence.PanoramaStore;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
+import net.methanium.veiled.infrastructure.world.preparation.MinecraftWorldHost;
+import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
+
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,13 +35,11 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.methanium.veiled.acoustic.*;
-import net.methanium.veiled.config.GameConfigs;
+import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.*;
 import net.methanium.veiled.map.packageio.*;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Blocks;
@@ -33,6 +58,7 @@ final class ManagedHostingFixture {
     private final Path maps = root.resolve("maps");
     private final AcousticArtifactStore artifacts = new AcousticArtifactStore(worlds.resolve("acoustics"));
     private final MapSaveTransactionStore transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+    private final net.methanium.veiled.map.persistence.MapStorageCoordinator storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
     private MinecraftWorldHost host;
     private MinecraftServer server;
     private RuntimeMap editor;
@@ -74,11 +100,13 @@ final class ManagedHostingFixture {
                 return host.compileEditorAcoustics(created, map, AcousticCompilationKey.publication(created.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
                         if (topology.navigation() == null) throw new AssertionError("Publication omitted navigation");
-                        var committer = new MapRevisionCommitter(host, artifacts, transactions, server, ignoredId -> {});
-                        return committer.commitPublishedAsync(created, map, topology, () -> {
+                        var committer = new MapRevisionCommitter(host, artifacts, transactions, storage, server,
+                            (reservation, mapId) -> CompletableFuture.completedFuture(false),
+                            net.methanium.veiled.map.publication.PublicationFaultInjector.NONE);
+                        return committer.commitPublishedAsync(created, map, topology, testMetadata(map, () -> {
                             try { new MapStore(maps).save(map); }
                             catch (java.io.IOException failure) { throw new UncheckedIOException(failure); }
-                        });
+                        })).thenAccept(MapRevisionCommitter::requireComplete);
                     });
             });
         });
@@ -102,10 +130,17 @@ final class ManagedHostingFixture {
     }
 
     void close() {
+        storage.close();
         TICKING.remove(server, host);
         if (host != null) {
             if (editor != null) host.release(editor);
             host.shutdown();
         }
+    }
+
+    private static net.methanium.veiled.map.persistence.MapRevisionCommitter.MetadataCommit testMetadata(
+            net.methanium.veiled.map.model.MapDefinition definition, Runnable commit) {
+        return new net.methanium.veiled.map.persistence.MapRevisionCommitter.MetadataCommit(
+            () -> {}, () -> { commit.run(); return new net.methanium.veiled.map.persistence.MapRepository.PersistedDefinition(definition, false); }, ignored -> {});
     }
 }

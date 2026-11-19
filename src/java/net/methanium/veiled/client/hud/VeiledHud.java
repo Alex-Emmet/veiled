@@ -1,12 +1,17 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.presentation.*;
+import net.methanium.veiled.client.session.*;
+
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -26,28 +31,29 @@ public final class VeiledHud {
     }
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+        net.methanium.veiled.client.recap.ending.ClientMatchEndState.render(graphics);
         PlayerGameView view = ClientGameState.view();
-        if (net.methanium.veiled.client.ClientMatchLifecycleState.returningToLobby()) {
+        if (net.methanium.veiled.client.session.ClientMatchLifecycleState.returningToLobby()) {
             renderLabel(graphics, Component.translatable("hud.veiled.returning_to_lobby"));
         } else if (view != null) renderTimer(graphics, view);
         if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
-            long remaining = net.methanium.veiled.client.ClientNightInput.from(view).total();
+            long remaining = net.methanium.veiled.client.session.ClientNightInput.from(view).total();
             if (remaining > 0) {
                 var label = Component.translatable("hud.veiled.decisions_remaining", remaining);
                 var font = Minecraft.getInstance().font;
                 graphics.text(font, label, (graphics.guiWidth() - font.width(label)) / 2, 26, 0xFFFFFFAA, true);
             }
         }
-        var observer = net.methanium.veiled.client.ClientAudienceState.view();
+        var observer = net.methanium.veiled.client.session.ClientAudienceState.view();
         if (observer != null) {
             var label = Component.translatable(observer.mode() == net.methanium.veiled.server.audience.ObserverMode.ADMIN
-                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(Component.translatable(
-                    "hud.veiled.phase." + net.methanium.veiled.client.screen.ObserverScreen.phaseKey(observer.match())));
-            long remaining = net.methanium.veiled.client.ClientAudienceState.remainingTicks();
-            if (remaining >= 0) label.append("  " + formatTicks(remaining));
+                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(net.methanium.veiled.client.observer.ObserverPhaseText.label(observer.match()));
+            long remaining = net.methanium.veiled.client.session.ClientAudienceState.remainingTicks();
+            if (remaining >= 0 && net.methanium.veiled.client.observer.ObserverDisplayPolicy.showPhaseCountdown(observer.match()))
+                label.append("  " + formatTicks(remaining));
             renderText(graphics, label);
             graphics.text(Minecraft.getInstance().font, Component.translatable("hud.veiled.observe.open",
-                net.methanium.veiled.client.VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
+                net.methanium.veiled.client.VeiledKeyMappings.OPEN_OBSERVER_OVERVIEW.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
         renderThrowCharge(graphics);
@@ -108,7 +114,7 @@ public final class VeiledHud {
     }
 
     private static Component timerLabel(PlayerGameView view) {
-        return net.methanium.veiled.client.MatchPhaseText.text(view.phase(), view.meeting().state());
+        return net.methanium.veiled.client.presentation.MatchPhaseText.text(view.phase(), view.meeting().state());
     }
 
     private static String formatTicks(long ticks) {

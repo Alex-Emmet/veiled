@@ -1,16 +1,18 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
+
 import java.util.*;
 import java.util.concurrent.*;
-import net.methanium.veiled.map.RuntimeMap;
+import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.server.spatial.*;
 import net.methanium.veiled.spatial.SpatialContextId;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.MinecraftServer;
 
 public final class PublicLobbyCoordinator implements LobbyDestinationProvider {
     private final MinecraftServer server;
-    private final WorldHost worlds;
+    private final net.methanium.veiled.infrastructure.world.api.LobbyWorlds worlds;
     private final LobbyReleaseStore releases;
     private final PublicLobbyConfig config;
     private static final class Attempt {
@@ -30,7 +32,7 @@ public final class PublicLobbyCoordinator implements LobbyDestinationProvider {
     private boolean started, stopping;
     private String failure;
 
-    public PublicLobbyCoordinator(MinecraftServer server, WorldHost worlds, LobbyReleaseStore releases, PublicLobbyConfig config) {
+    public PublicLobbyCoordinator(MinecraftServer server, net.methanium.veiled.infrastructure.world.api.LobbyWorlds worlds, LobbyReleaseStore releases, PublicLobbyConfig config) {
         this.server = server; this.worlds = worlds; this.releases = releases; this.config = config;
     }
     public boolean enabled() { return config.enabled(); }
@@ -104,9 +106,7 @@ public final class PublicLobbyCoordinator implements LobbyDestinationProvider {
                 && System.nanoTime() - pending.started > TimeUnit.MILLISECONDS.toNanos(worlds.preparationTimeouts().acousticMillis())) {
             generation++;
             failure = "Lobby " + config.release() + " startup timed out";
-            worlds.cancelLobbyWorldCreation(pending.id);
-            if (pending.world != null) worlds.cancelPreparation(pending.world);
-            if (pending.voice != null) pending.voice.close();
+            cancelPending(pending);
         }
         if (active != null && !stopping) active.tick();
         retryCleanup();
@@ -124,11 +124,14 @@ public final class PublicLobbyCoordinator implements LobbyDestinationProvider {
     public void beginShutdown() {
         stopping = true; generation++;
         if (pending != null) {
-            worlds.cancelLobbyWorldCreation(pending.id);
-            if (pending.world != null) worlds.cancelPreparation(pending.world);
-            if (pending.voice != null) pending.voice.close();
+            cancelPending(pending);
         }
         if (active != null) active.revoke();
+    }
+    private void cancelPending(Attempt attempt) {
+        worlds.cancelLobbyWorldCreation(attempt.id);
+        if (attempt.world != null) worlds.cancelPreparation(attempt.world);
+        if (attempt.voice != null) attempt.voice.close();
     }
     public void finishShutdown() {
         if (pending != null && pending.settled != null) server.managedBlock(pending.settled::isDone);

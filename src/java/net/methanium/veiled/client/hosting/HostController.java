@@ -1,5 +1,20 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.relay.RelayRejectedException;
+import net.methanium.veiled.hosting.protocol.session.HostedSessionId;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
+
 import java.net.*;
 import java.nio.file.*;
 import java.time.Instant;
@@ -13,7 +28,7 @@ import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.relay.RelayHostAgent;
 import net.methanium.veiled.hosting.relay.RelayReservation;
 import net.methanium.veiled.server.hosting.*;
-import net.methanium.veiled.voice.hosting.HostedVoiceEndpoints;
+import net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.server.IntegratedServer;
@@ -43,13 +58,15 @@ public final class HostController implements AutoCloseable {
     private Minecraft263HostingAdapter platform;
     private IntegratedServer server;
     private LanPublisher lan;
+    private net.methanium.veiled.hosting.lan.VanillaLanAdvertiser vanillaLan;
+    private long vanillaLanRetryAt;
     private RelayHostAgent relay;
     private RelayReservation reservation;
     private int publishedPort;
     public enum InternetState { LOST, CONNECTING, CONNECTED }
     private InternetState internetState = InternetState.LOST;
     private long sharingGeneration;
-    private net.methanium.veiled.world.WorldIoExecutor.CancellableSubmission<RelayHostAgent> recovery;
+    private net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.CancellableSubmission<RelayHostAgent> recovery;
     private net.methanium.veiled.hosting.transport.OwnedResources recoveryResources;
     public boolean canReconnect() { return internetDisconnected() && internetState != InternetState.CONNECTING; }
     private record Prepared(HostedServerContext context,RelayReservation reservation,String warning) {}
@@ -62,7 +79,7 @@ public final class HostController implements AutoCloseable {
     private boolean regenerating;
     private boolean regenerationUnconfirmed;
     private long regenerateAfter;
-    private net.methanium.veiled.client.ClientRoomSession.Token ownerToken;
+    private net.methanium.veiled.client.session.ClientRoomSession.Token ownerToken;
     private net.methanium.veiled.client.diagnostics.ClientDiagnostics.WorkToken diagnosticWork;
     private ClientDiagnostics.WorkToken startupWork;
     public HostController(HostLaunchRequest launch,SharingMode sharing,AdmissionPolicy policy,Screen parent) {
@@ -76,8 +93,8 @@ public final class HostController implements AutoCloseable {
     public IntegratedServer server() { return server; }
     public HostedMapAdvertisement committedAdvertisement() {
         var client = Minecraft.getInstance();
-        var room = net.methanium.veiled.client.ClientRoomState.view();
-        if (room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
+        var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+        if (room == null || room.mode() != net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM
                 || state != State.RUNNING || !ownsCurrentClientSession() || server == null || context == null
                 || client.player == null || client.getSingleplayerServer() != server
                 || HostedServerContexts.get(server) != context || !client.player.getUUID().equals(context.owner())) return null;
@@ -90,7 +107,7 @@ public final class HostController implements AutoCloseable {
 
     public boolean lanReady() { return lan!=null && server!=null && server.isPublished(); }
     public boolean relayReady() { return relay!=null && relay.available(); }
-    public boolean ownsCurrentClientSession() { return net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this); }
+    public boolean ownsCurrentClientSession() { return net.methanium.veiled.client.session.ClientRoomSession.ownsAttempt(ownerToken,this); }
     public JoinCode code() { return inviteView().code(); }
     public InviteView inviteView() {
         var agent=relay;
@@ -114,7 +131,7 @@ public final class HostController implements AutoCloseable {
     public boolean canRegenerate() { return relayReady() && !regenerating && System.nanoTime()>=regenerateAfter; }
     public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && !relayReady(); }
     public void start() {
-        ownerToken=net.methanium.veiled.client.ClientRoomSession.begin(this);
+        ownerToken=net.methanium.veiled.client.session.ClientRoomSession.begin(this);
         startupWork=ClientDiagnostics.beginWork();
         diagnosticWork=ClientDiagnostics.beginWork(startupWork);
         UUID owner=Minecraft.getInstance().getUser().getProfileId();
@@ -140,7 +157,7 @@ public final class HostController implements AutoCloseable {
                         && value.releaseId().equals(saved.releaseId())).findFirst().orElseThrow(() -> new IllegalStateException("Exact saved release is unavailable"));
                 }
                 var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
-                if (!release.compatibility().equals(expected)) throw new PreparationFailure("hosting.veiled.incompatible",new IllegalStateException("Incompatible map release"));
+                if (!release.compatibility().canLoadOn(expected)) throw new PreparationFailure("hosting.veiled.incompatible",new IllegalStateException("Incompatible map release"));
                 if (PrivateHosting.packages().installed().stream().noneMatch(value -> value.selection().equals(release.selection()))) {
                     if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new IllegalStateException("Catalogue is not configured");
                     try (var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(PrivateHosting.configuration().catalogueBaseUri(),PrivateHosting.packageRoot(),PrivateHosting.packages())) {
@@ -207,7 +224,14 @@ public final class HostController implements AutoCloseable {
             fail("hosting.veiled.voice_unavailable",new IllegalStateException("The managed voice endpoint did not become ready")); return;
         }
         if (state==State.RUNNING && server!=null && (!server.isPublished() || server.getPort()!=publishedPort)) close();
-        if (lan!=null) lan.snapshot(snapshot());
+        if (lan!=null) {
+            var descriptor = snapshot();
+            lan.snapshot(descriptor);
+            if (vanillaLan == null && System.nanoTime() >= vanillaLanRetryAt) startVanillaLan();
+            if (vanillaLan != null) vanillaLan.update(net.methanium.veiled.hosting.lan.VanillaLanAnnouncementCodec.Kind.MANAGED_ROOM,
+                descriptor.hostDisplayName(), publishedPort, descriptor.acceptingPlayers()
+                    && descriptor.readiness().readyFor(net.methanium.veiled.hosting.protocol.admission.JoinRoute.DIRECT_LAN));
+        }
         if (relay!=null && context.advertisement().get()!=null) relay.advertise(context.advertisement().get());
     }
     private SessionDescriptor snapshot() {
@@ -217,12 +241,19 @@ public final class HostController implements AutoCloseable {
             new JoinReadiness(true,true,true,true,true,relayReady(),relayReady()),committed.displayName(),committed.selection().archiveSha256(),
             !locked(),Instant.now().plusSeconds(6));
     }
+    private void startVanillaLan() {
+        try { vanillaLan = new net.methanium.veiled.hosting.lan.VanillaLanAdvertiser(null); }
+        catch (java.io.IOException | RuntimeException failure) {
+            vanillaLanRetryAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            net.methanium.veiled.Veiled.LOGGER.warn("Minecraft LAN announcements are unavailable; Veiled discovery remains active", failure);
+        }
+    }
     private void publish() {
         publishing=true;
         try {
             InetSocketAddress game=Minecraft263HostingAdapter.publish(server);
             publishedPort=game.getPort();
-            if (sharing!=SharingMode.INTERNET_ONLY) lan=new LanPublisher(snapshot(),game.getPort());
+            if (sharing!=SharingMode.INTERNET_ONLY) { lan=new LanPublisher(snapshot(),game.getPort()); startVanillaLan(); }
             if (sharing==SharingMode.LAN_ONLY || reservation==null) running();
             else connectSharing(reservation, true);
 
@@ -269,8 +300,8 @@ public final class HostController implements AutoCloseable {
                 var advertisement = Objects.requireNonNull(expectedContext.advertisement().get());
                 var reserved = resources.own(existing == null ? new RelayReservation(config, ownerName,
                     advertisement.displayName(), advertisement.selection().archiveSha256(), resources) : existing);
-                var response = reserved.control().request(net.methanium.veiled.hosting.protocol.RelayMessages.LOCK,
-                    net.methanium.veiled.hosting.protocol.RelayMessages.LOCKED, out -> {
+                var response = reserved.control().request(net.methanium.veiled.hosting.protocol.relay.RelayMessages.LOCK,
+                    net.methanium.veiled.hosting.protocol.relay.RelayMessages.LOCKED, out -> {
                         HostingProtocol.session(out, reserved.session()); out.writeBoolean(false);
                     });
                 try (var in = response.input()) { if (in.readBoolean()) throw new java.io.IOException("Candidate relay is accepting players"); HostingProtocol.end(in); }
@@ -311,11 +342,11 @@ public final class HostController implements AutoCloseable {
     }
 
     private void running() {
-        if (cancelled.get() || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this)) return;
+        if (cancelled.get() || !net.methanium.veiled.client.session.ClientRoomSession.ownsAttempt(ownerToken,this)) return;
         state=State.RUNNING;
         ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.COMPLETED,null,null);
         parent=null;
-        net.methanium.veiled.client.screen.RoomNavigation.reconcile(net.methanium.veiled.debug.client.NavigationReason.HOST_START_COMPLETED);
+        net.methanium.veiled.client.screen.setup.room.RoomNavigation.reconcile(net.methanium.veiled.debug.client.NavigationReason.HOST_START_COMPLETED);
     }
     public void lock(boolean locked) {
         if (server==null) return;
@@ -368,8 +399,8 @@ public final class HostController implements AutoCloseable {
     @Override public void close() {
         if (!cancelled.compareAndSet(false,true)) return;
         ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.CANCELLED,null,null);
-        if(net.methanium.veiled.client.ClientRoomSession.ownsAttempt(ownerToken,this))
-            net.methanium.veiled.client.ClientRoomSession.beginClosing(ownerToken);
+        if(net.methanium.veiled.client.session.ClientRoomSession.ownsAttempt(ownerToken,this))
+            net.methanium.veiled.client.session.ClientRoomSession.beginClosing(ownerToken);
         sharingGeneration++;
         if (recovery != null) recovery.cancel();
         if (recoveryResources != null) recoveryResources.close();
@@ -378,6 +409,7 @@ public final class HostController implements AutoCloseable {
         for (Runnable step : List.<Runnable>of(
                 () -> { if (server!=null) HostedAdmissions.stop(server); },
                 () -> { if (lan!=null) lan.close(); },
+                () -> { if (vanillaLan!=null) vanillaLan.close(); },
                 () -> { if (relay!=null) relay.close(); },
                 () -> { if (reservation!=null) reservation.close(); },
                 () -> { if (platform!=null) platform.cancel(); else if (context!=null) context.source().close(); },
@@ -385,7 +417,7 @@ public final class HostController implements AutoCloseable {
             try { step.run(); }
             catch (RuntimeException failure) { if (aggregate==null) aggregate=new IllegalStateException("Private host cleanup failed"); aggregate.addSuppressed(failure); }
         }
-        lan=null; relay=null; reservation=null;
+        lan=null; vanillaLan=null; relay=null; reservation=null;
         server=null; context=null; platform=null; parent=null;
         state=State.CLOSED;
         if (aggregate!=null) net.methanium.veiled.Veiled.LOGGER.error("Private host cleanup failed",aggregate);

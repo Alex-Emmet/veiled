@@ -1,9 +1,9 @@
 package net.methanium.veiled.server.lobby;
 
 import java.util.*;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapKind;
-import net.methanium.veiled.navigation.NavigationGraph;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 
 public record LobbyRelease(String releaseId, int format, String movementProfile,
         MapDefinition definition, List<Artifact> artifacts) {

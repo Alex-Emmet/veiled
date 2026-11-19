@@ -1,16 +1,28 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.map.cartography.validation.*;
+
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.cartography.CartographyLimits;
-import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol.*;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.server.level.ServerPlayer;
 
-final class PublishedCartographyService {
+public final class PublishedCartographyService {
     private record Source(MapDefinition local, MapRelease release) {}
     private record Index(List<CartographyCatalogueEntry> entries, Map<CartographyDocumentKey, Source> sources) {}
     private record PageDelivery(long revision, int next, long retryAfter) {}
@@ -23,8 +35,17 @@ final class PublishedCartographyService {
         long retryAfter;
         Transfer(ServerPlayer player, Request request) { this.player = player; this.request = request; }
     }
-    private final GameManager manager;
-    private final net.methanium.veiled.world.WorldIoExecutor io = new net.methanium.veiled.world.WorldIoExecutor("Veiled-Published-Maps", 8);
+    record Inputs(net.minecraft.server.MinecraftServer server, boolean hosted,
+            java.util.function.Supplier<java.util.Collection<MapDefinition>> maps,
+            java.util.function.LongSupplier configRevision, java.util.function.Supplier<String> waitingMap,
+            java.util.function.Predicate<ServerPlayer> canEdit,
+            java.util.function.Supplier<net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection> selection,
+            java.util.function.Supplier<net.methanium.veiled.map.packageio.InstalledPackageRegistry.Lease> source,
+            java.util.function.Supplier<UUID> roomEpoch,
+            net.methanium.veiled.server.presentation.MatchPacketSender packets,
+            java.util.function.Supplier<net.methanium.veiled.server.runtime.AssetSendScheduler> assets) {}
+    private final Inputs inputs;
+    private final net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor io = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Published-Maps", 8);
     private final Map<UUID, Transfer> transfers = new LinkedHashMap<>();
     private final Map<UUID, Long> requestedAt = new HashMap<>();
     private final Map<UUID, PageDelivery> deliveries = new HashMap<>();
@@ -36,19 +57,19 @@ final class PublishedCartographyService {
     private long configRevision = -1;
     private java.net.URI origin;
 
-    PublishedCartographyService(GameManager manager) { this.manager = manager; }
+    PublishedCartographyService(Inputs inputs) { this.inputs = inputs; }
     void tick() {
         if (closed) return;
-        long tick = manager.server.getTickCount();
-        var maps = List.copyOf(manager.matchMaps());
+        long tick = inputs.server().getTickCount();
+        var maps = List.copyOf(inputs.maps().get());
         if (!indexing && (!maps.equals(indexedMaps) || tick >= nextRefresh)) rebuild(maps);
-        long config = manager.configuration.waitingConfigRevision();
+        long config = inputs.configRevision().getAsLong();
         if (configRevision != config) { configRevision = config; revision++; deliveries.clear(); }
         var nextAccess = new HashMap<UUID, Boolean>();
-        for (var player : manager.server.getPlayerList().getPlayers()) nextAccess.put(player.getUUID(), manager.canOpenLobbySetup(player));
+        for (var player : inputs.server().getPlayerList().getPlayers()) nextAccess.put(player.getUUID(), inputs.canEdit().test(player));
         if (!nextAccess.equals(access)) { access = Map.copyOf(nextAccess); revision++; deliveries.clear(); }
         var online = new HashSet<UUID>();
-        for (var player : manager.server.getPlayerList().getPlayers()) {
+        for (var player : inputs.server().getPlayerList().getPlayers()) {
             UUID id = player.getUUID(); online.add(id);
             var sent = deliveries.get(id);
             int pages = Math.max(1, (index.entries().size() + 31) / 32);
@@ -58,11 +79,11 @@ final class PublishedCartographyService {
             int from = sent.next() * 32;
             var rows = index.entries().subList(Math.min(from, index.entries().size()), Math.min(from + 32, index.entries().size())).stream()
                 .map(e -> e.capabilities(
-                    manager.installedSources() ? manager.hostedMaps.source() != null && e.id().equals("release:" + manager.hostedMaps.source().release().releaseId())
-                        : e.packageAvailable() && e.mapId().equals(manager.waitingConfig().mapId()),
-                    access.get(id) && e.packageAvailable() && e.compatible() && !manager.installedSources())).toList();
+                    inputs.hosted() ? inputs.source().get() != null && e.id().equals("release:" + inputs.source().get().release().releaseId())
+                        : e.packageAvailable() && e.mapId().equals(inputs.waitingMap().get()),
+                    access.get(id) && e.packageAvailable() && e.compatible() && !inputs.hosted())).toList();
             try {
-                manager.packetSender.send(player, new Catalogue(manager.roomEpoch(), revision, sent.next(), pages, rows));
+                inputs.packets().send(player, new Catalogue(inputs.roomEpoch().get(), revision, sent.next(), pages, rows));
                 deliveries.put(id, new PageDelivery(revision, sent.next() + 1, tick + (sent.next() + 1 == pages ? 100 : 0)));
             } catch (RuntimeException failure) { deliveries.put(id, new PageDelivery(revision, sent.next(), tick + 20)); }
         }
@@ -71,24 +92,24 @@ final class PublishedCartographyService {
         for (var transfer : List.copyOf(transfers.values())) {
             if (transfer.bytes == null || tick < transfer.retryAfter) continue;
             if (transfer.next < 0) { send(transfer, tick); continue; }
-            manager.assetSendScheduler().offer(transfer, transfer.player,
+            inputs.assets().get().offer(transfer, transfer.player,
                 () -> Math.min(CartographyLimits.FRAGMENT_BYTES, transfer.bytes.length - transfer.next * CartographyLimits.FRAGMENT_BYTES) + 4096, () -> {
-                if (transfers.get(transfer.player.getUUID()) != transfer || !manager.roomEpoch().equals(transfer.request.epoch())) return false;
-                send(transfer, manager.server.getTickCount());
-                return transfers.get(transfer.player.getUUID()) == transfer && manager.server.getTickCount() >= transfer.retryAfter;
+                if (transfers.get(transfer.player.getUUID()) != transfer || !inputs.roomEpoch().get().equals(transfer.request.epoch())) return false;
+                send(transfer, inputs.server().getTickCount());
+                return transfers.get(transfer.player.getUUID()) == transfer && inputs.server().getTickCount() >= transfer.retryAfter;
             });
         }
     }
 
     private void rebuild(List<MapDefinition> maps) {
-        indexing = true; indexedMaps = maps; nextRefresh = manager.server.getTickCount() + 600;
-        if (manager.installedSources() && origin == null) {
+        indexing = true; indexedMaps = maps; nextRefresh = inputs.server().getTickCount() + 600;
+        if (inputs.hosted() && origin == null) {
             try { origin = net.methanium.veiled.hosting.HostingConfiguration.load().catalogueBaseUri(); }
             catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Configured cartography catalogue could not be loaded", failure); }
         }
         var catalogueOrigin = origin;
-        var installed = manager.installedSources() ? manager.hostedSelection() : null;
-        var installedReleaseId = manager.installedSources() && manager.hostedMaps.source() != null ? manager.hostedMaps.source().release().releaseId() : null;
+        var installed = inputs.hosted() ? inputs.selection().get() : null;
+        var installedReleaseId = inputs.hosted() && inputs.source().get() != null ? inputs.source().get().release().releaseId() : null;
         io.supply(() -> {
             var entries = new ArrayList<CartographyCatalogueEntry>(); var sources = new HashMap<CartographyDocumentKey, Source>();
             for (var map : maps) {
@@ -119,14 +140,14 @@ final class PublishedCartographyService {
                     var key = preview == null ? null : new CartographyDocumentKey("catalogue", release.selection().mapId(), release.releaseId(), preview.sha256());
                     if (key != null) sources.put(key, new Source(null, release));
                     boolean installedRelease = installed != null && installed.equals(release.selection());
-                    boolean compatible = release.compatibility().equals(net.methanium.veiled.hosting.HostCompatibility.current(release.compatibility().requiredStemIds()));
+                    boolean compatible = release.compatibility().canLoadOn(net.methanium.veiled.hosting.HostCompatibility.current(release.compatibility().requiredStemIds()));
                     entries.add(new CartographyCatalogueEntry("release:" + release.releaseId(), release.selection().mapId(), release.displayName(), key,
                          installedRelease, compatible, false, false,family.key(),version.versionLabel(),version.publicationSequence(),version.preferred()));
                 }
             } catch (Exception failure) { net.methanium.veiled.Veiled.LOGGER.warn("Configured cartography catalogue could not be refreshed", failure); }
             entries.sort(Comparator.comparing(CartographyCatalogueEntry::displayName, String.CASE_INSENSITIVE_ORDER).thenComparing(CartographyCatalogueEntry::id));
             return new Index(List.copyOf(entries), Map.copyOf(sources));
-        }).whenComplete((next, failure) -> manager.server.execute(() -> {
+        }).whenComplete((next, failure) -> inputs.server().execute(() -> {
             if (closed) return;
             indexing = false;
             if (failure != null) { net.methanium.veiled.Veiled.LOGGER.warn("Published cartography index failed", failure); return; }
@@ -134,12 +155,12 @@ final class PublishedCartographyService {
         }));
     }
 
-    void request(ServerPlayer player, Request request) {
-        if (closed || !manager.roomEpoch().equals(request.epoch()) || manager.server.getPlayerList().getPlayer(player.getUUID()) != player) return;
+    public void request(ServerPlayer player, Request request) {
+        if (closed || !inputs.roomEpoch().get().equals(request.epoch()) || inputs.server().getPlayerList().getPlayer(player.getUUID()) != player) return;
         var source = index.sources().get(request.key());
-        long tick = manager.server.getTickCount(); UUID id = player.getUUID();
+        long tick = inputs.server().getTickCount(); UUID id = player.getUUID();
         if (source == null || tick - requestedAt.getOrDefault(id, Long.MIN_VALUE / 2) < 10 || transfers.size() >= 2 && !transfers.containsKey(id)) {
-            manager.packetSender.send(player, new Failure(manager.roomEpoch(), request.requestId(), "screen.veiled.catalogue.unavailable")); return;
+            inputs.packets().send(player, new Failure(inputs.roomEpoch().get(), request.requestId(), "screen.veiled.catalogue.unavailable")); return;
         }
         requestedAt.put(id, tick); cancel(id, null);
         var transfer = new Transfer(player, request); transfers.put(id, transfer);
@@ -152,11 +173,11 @@ final class PublishedCartographyService {
                 return bytes;
             } catch (Exception failure) { throw new java.util.concurrent.CompletionException(failure); }
         });
-        transfer.future.whenComplete((bytes, failure) -> manager.server.execute(() -> {
-            if (closed || transfers.get(id) != transfer || manager.server.getPlayerList().getPlayer(id) != player) return;
+        transfer.future.whenComplete((bytes, failure) -> inputs.server().execute(() -> {
+            if (closed || transfers.get(id) != transfer || inputs.server().getPlayerList().getPlayer(id) != player) return;
             if (failure != null) {
                 transfers.remove(id);
-                manager.packetSender.send(player, new Failure(manager.roomEpoch(), request.requestId(), "screen.veiled.catalogue.unavailable"));
+                inputs.packets().send(player, new Failure(inputs.roomEpoch().get(), request.requestId(), "screen.veiled.catalogue.unavailable"));
             } else transfer.bytes = bytes;
         }));
     }
@@ -165,16 +186,20 @@ final class PublishedCartographyService {
         int size = CartographyLimits.FRAGMENT_BYTES;
         try {
             if (t.next < 0) {
-                manager.packetSender.send(t.player, new Manifest(manager.roomEpoch(), t.request.requestId(), t.request.key(), t.bytes.length,
+                inputs.packets().send(t.player, new Manifest(inputs.roomEpoch().get(), t.request.requestId(), t.request.key(), t.bytes.length,
                     (t.bytes.length + size - 1) / size)); t.next = 0; return;
             }
             int offset = t.next * size;
-            manager.packetSender.send(t.player, new Fragment(manager.roomEpoch(), t.request.requestId(), t.request.key(), t.next,
+            inputs.packets().send(t.player, new Fragment(inputs.roomEpoch().get(), t.request.requestId(), t.request.key(), t.next,
                 Arrays.copyOfRange(t.bytes, offset, Math.min(t.bytes.length, offset + size))));
             t.next++;
             if (t.next * size >= t.bytes.length) transfers.remove(t.player.getUUID(), t);
         } catch (RuntimeException failure) { t.retryAfter = tick + 20; }
     }
+    public void cancel(ServerPlayer player, Cancel request) {
+        if (inputs.roomEpoch().get().equals(request.epoch())) cancel(player.getUUID(), request.requestId());
+    }
+
     void cancel(UUID player, UUID request) {
         var transfer = transfers.get(player);
         if (transfer == null || request != null && !request.equals(transfer.request.requestId())) return;

@@ -1,5 +1,7 @@
 package net.methanium.veiled.hosting.catalogue;
 
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;

@@ -1,0 +1,293 @@
+package net.methanium.veiled.map.persistence;
+
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.publication.PublicationCheckpoint;
+import net.methanium.veiled.map.publication.PublicationFaultInjector;
+import net.methanium.veiled.map.publication.PublicationProfile;
+import net.methanium.veiled.map.publication.PublicationRequirements;
+import net.methanium.veiled.map.publication.PublishedMapArtifacts;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.world.api.PublicationWorlds;
+
+public final class MapRevisionCommitter {
+    private final PublicationWorlds worlds;
+    private final MapStorageCoordinator storage;
+    private final net.methanium.veiled.map.publication.ReservedPublicationRecovery reconcile;
+    public record MetadataCommit(Runnable validateOnServer, java.util.concurrent.Callable<MapRepository.PersistedDefinition> persistOnStorage,
+            java.util.function.Consumer<MapRepository.PersistedDefinition> installOnServer) {
+        public MetadataCommit {
+            java.util.Objects.requireNonNull(validateOnServer);
+            java.util.Objects.requireNonNull(persistOnStorage);
+            java.util.Objects.requireNonNull(installOnServer);
+        }
+    }
+    private final MapSaveTransactionStore transactions;
+    private final net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acoustics;
+    private final java.util.concurrent.Executor server;
+    private final PublicationFaultInjector faults;
+    private final java.util.Map<String, MapDefinition> recoveryRequired = new java.util.HashMap<>();
+
+    public MapRevisionCommitter(PublicationWorlds worlds, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acoustics,
+            MapSaveTransactionStore transactions, MapStorageCoordinator storage, java.util.concurrent.Executor server,
+            net.methanium.veiled.map.publication.ReservedPublicationRecovery reconcile, PublicationFaultInjector faults) {
+        this.worlds = java.util.Objects.requireNonNull(worlds);
+        this.acoustics = java.util.Objects.requireNonNull(acoustics);
+        this.transactions = java.util.Objects.requireNonNull(transactions);
+        this.storage = java.util.Objects.requireNonNull(storage);
+        this.server = java.util.Objects.requireNonNull(server);
+        this.reconcile = java.util.Objects.requireNonNull(reconcile);
+        this.faults = java.util.Objects.requireNonNull(faults);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationRecoveryEvidence> recover(
+            MapDefinition definition, net.methanium.veiled.map.publication.PublicationOutcome retained) {
+        var reservation = storage.reserve(definition.id(), definition.worldTemplateId());
+        java.util.concurrent.CompletableFuture<Boolean> attempt;
+        try { attempt = reconcile.reconcile(reservation, definition.id()); }
+        catch (RuntimeException failure) { attempt = java.util.concurrent.CompletableFuture.failedFuture(failure); }
+        return attempt.handleAsync((recovered, failure) -> {
+            if (failure != null || !Boolean.TRUE.equals(recovered)) throw new java.util.concurrent.CompletionException(
+                failure != null ? failure : new IllegalStateException("Publication recovery remains incomplete"));
+            var evidence = reconcile.evidence(definition);
+            if (evidence.receipt() == null && !evidence.verifiedNotCommitted()) {
+                if (retained instanceof net.methanium.veiled.map.publication.PublicationOutcome.Committed committed)
+                    evidence = new net.methanium.veiled.map.publication.PublicationRecoveryEvidence(committed.receipt(), false, true);
+                else if (retained instanceof net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted)
+                    evidence = new net.methanium.veiled.map.publication.PublicationRecoveryEvidence(null, true, true);
+            }
+            if (!evidence.finalized()
+                    || retained instanceof net.methanium.veiled.map.publication.PublicationOutcome.Committed committed
+                        && !committed.receipt().equals(evidence.receipt())
+                    || retained instanceof net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted
+                        && !evidence.verifiedNotCommitted())
+                throw new java.util.concurrent.CompletionException(new IllegalStateException("Publication recovery evidence is incomplete or inconsistent"));
+            recoveryRequired.remove(definition.id(), definition);
+            return evidence;
+        }, server).whenCompleteAsync((ignored, failure) -> reservation.close(), server);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
+            net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, MetadataCommit mapCommit) {
+        return commitPublishedAsync(runtime, definition, topology, mapCommit, net.methanium.veiled.map.publication.PublicationProgress.NONE);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
+            net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, MetadataCommit mapCommit,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return commitAsync(MapSaveTransaction.SaveKind.PUBLISHED, runtime, definition, java.util.Objects.requireNonNull(topology), mapCommit, progress);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
+            PublishedMapArtifacts artifacts, MetadataCommit mapCommit) {
+        return commitPublishedAsync(runtime, definition, artifacts.acoustics().withNavigation(artifacts.navigation()), mapCommit);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitDraftAsync(RuntimeMap runtime, MapDefinition definition, MetadataCommit mapCommit) {
+        return commitDraftAsync(runtime, definition, mapCommit, net.methanium.veiled.map.publication.PublicationProgress.NONE);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitDraftAsync(RuntimeMap runtime, MapDefinition definition,
+            MetadataCommit mapCommit, net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return commitAsync(MapSaveTransaction.SaveKind.DRAFT, runtime, definition, null, mapCommit, progress);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitMetadataAsync(MapDefinition definition,
+            MapSaveTransaction.SaveKind kind, MetadataCommit mapCommit) {
+        return commitMetadataAsync(definition, kind, mapCommit, net.methanium.veiled.map.publication.PublicationProgress.NONE);
+    }
+
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitMetadataAsync(MapDefinition definition,
+            MapSaveTransaction.SaveKind kind, MetadataCommit mapCommit, net.methanium.veiled.map.publication.PublicationProgress progress) {
+        if (definition.artifactRevision() >= definition.revision()) throw new IllegalArgumentException("Metadata save must reuse an earlier artifact revision");
+        if (kind == MapSaveTransaction.SaveKind.PUBLISHED && definition.kind() == MapKind.LOBBY) {
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
+                var topology = acoustics.load(definition.worldTemplateId(), definition.artifactRevision());
+                var graph = acoustics.navigationArtifacts().loadArtifact(definition.worldTemplateId(), definition.artifactRevision()).graph();
+                if (!topology.requiresMatchTemplate() || !topology.requiresNavigation() || !worlds.hasRuntimeTemplate(definition))
+                    throw new IllegalStateException("Lobby publication artifacts are incomplete");
+                net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(graph,
+                    net.methanium.veiled.map.spatial.SpatialDestinations.required(definition));
+                return null;
+            }).handleAsync((ignored, failure) -> failure == null
+                ? commitAsync(kind, null, definition, null, mapCommit, progress)
+                : java.util.concurrent.CompletableFuture.<net.methanium.veiled.map.publication.PublicationOutcome>completedFuture(
+                    new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(definition,
+                        net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE, failure)), server)
+                .thenCompose(result -> result);
+        }
+        return commitAsync(kind, null, definition, null, mapCommit, progress);
+    }
+
+    private java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitAsync(MapSaveTransaction.SaveKind kind, RuntimeMap runtime,
+            MapDefinition definition, net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, MetadataCommit mapCommit,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        var blocked = recoveryRequired.get(definition.id());
+        if (blocked != null) {
+            if (reconcile.evidence(blocked).finalized()) recoveryRequired.remove(definition.id());
+            else return java.util.concurrent.CompletableFuture.completedFuture(new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(
+                definition, net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED,
+                net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required")));
+        }
+        net.methanium.veiled.map.publication.PublicationProgress safeProgress = phase -> {
+            try { progress.entered(phase); }
+            catch (RuntimeException failure) { Veiled.LOGGER.warn("Publication progress listener failed", failure); }
+        };
+        long publicationStarted = System.nanoTime();
+        var durableReceipt = new java.util.concurrent.atomic.AtomicReference<MapRepository.PersistedDefinition>();
+        var metadataStarted = new java.util.concurrent.atomic.AtomicBoolean();
+        boolean metadataOnly = definition.artifactRevision() != definition.revision();
+        if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
+            PublicationProfile.forKind(definition.kind()).requirements(topology != null && topology.navigation() != null);
+        }
+        var reservation = storage.reserve(definition.id(), definition.worldTemplateId());
+        boolean published = kind == MapSaveTransaction.SaveKind.PUBLISHED;
+        boolean lobbyPublication = published && definition.kind() == MapKind.LOBBY;
+        boolean navigationRequired = topology != null && topology.navigation() != null || lobbyPublication;
+        var tx = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), definition.revision(), definition, kind,
+            MapSaveTransaction.Stage.PREPARED, navigationRequired,
+            new PublicationRequirements(published, navigationRequired, published && (!metadataOnly || lobbyPublication)));
+        safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
+        var workflow = storage.submit(reservation, () -> {
+            if (transactions.hasTransactionForMap(definition.id())) throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
+            transactions.write(tx); faults.after(PublicationCheckpoint.TRANSACTION_PREPARED); return null;
+        }).thenComposeAsync(ignored -> metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null)
+            : publishWorld(runtime, definition, safeProgress), server).thenCompose(ignored -> storage.submit(reservation, () -> {
+                transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED));
+                faults.after(PublicationCheckpoint.TEMPLATE_PUBLISHED); return null;
+            })).thenComposeAsync(ignored -> {
+            if (kind != MapSaveTransaction.SaveKind.PUBLISHED || metadataOnly) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TEMPLATE);
+            var matchTemplate = worlds.publishMatchTemplateAsync(definition, topology);
+            return matchTemplate.thenComposeAsync(nothing -> {
+                safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.WRITING_ACOUSTICS);
+                return worlds.submitArtifact(
+                net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
+                acoustics.save(definition.worldTemplateId(), definition.artifactRevision(), topology.requiringMatchTemplate());
+                return null;
+            });
+            }, server);
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                transactions.write(tx.withStage(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED));
+                faults.after(PublicationCheckpoint.ACOUSTICS_PUBLISHED);
+            }
+            return null;
+        })).thenComposeAsync(ignored -> {
+            if (topology == null || topology.navigation() == null) return java.util.concurrent.CompletableFuture.completedFuture(null);
+            safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.WRITING_NAVIGATION);
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
+                long bytes = acoustics.navigationArtifacts().save(definition.worldTemplateId(), definition.artifactRevision(), topology.navigation());
+                net.methanium.veiled.debug.performance.PerformanceRegistry.shared.navigationArtifactBytes(definition.id(), definition.revision(), bytes);
+                return null;
+            });
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
+                if (topology != null && topology.navigation() != null) transactions.write(tx.withStage(MapSaveTransaction.Stage.NAVIGATION_PUBLISHED));
+                faults.after(PublicationCheckpoint.NAVIGATION_PUBLISHED);
+            }
+            return null;
+        })).thenComposeAsync(ignored -> {
+            mapCommit.validateOnServer().run();
+            safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMMITTING);
+            metadataStarted.set(true);
+            return storage.submit(reservation, () -> {
+                var receipt = java.util.Objects.requireNonNull(mapCommit.persistOnStorage().call(), "Metadata persistence returned no receipt");
+                durableReceipt.set(receipt);
+                faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
+                return receipt;
+            }).thenAcceptAsync(mapCommit.installOnServer(), server);
+        }, server).thenRunAsync(() -> {
+            safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.FINALIZING);
+            if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) worlds.publishCompiledAcoustics(definition, topology.requiringMatchTemplate());
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(definition.id(), definition.revision(), System.nanoTime() - publicationStarted);
+        }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
+            transactions.delete(definition.id()); faults.after(PublicationCheckpoint.TRANSACTION_REMOVED); return null;
+        })).handleAsync((ignored, failure) -> {
+            if (failure == null) return java.util.concurrent.CompletableFuture.<net.methanium.veiled.map.publication.PublicationOutcome>completedFuture(
+                new net.methanium.veiled.map.publication.PublicationOutcome.Committed(durableReceipt.get(),
+                    net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE, java.util.List.of()));
+            safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.RECONCILING);
+            java.util.concurrent.CompletableFuture<Boolean> recovery;
+            try { recovery = reconcile.reconcile(reservation, definition.id()); }
+            catch (RuntimeException recoveryFailure) { recovery = java.util.concurrent.CompletableFuture.failedFuture(recoveryFailure); }
+            return recovery.<net.methanium.veiled.map.publication.PublicationOutcome>handleAsync((nothing, recoveryFailure) -> {
+                if (recoveryFailure != null && recoveryFailure != failure) failure.addSuppressed(recoveryFailure);
+                var evidence = reconcile.evidence(definition);
+                var receipt = durableReceipt.get() == null ? evidence.receipt() : durableReceipt.get();
+                boolean recovered = recoveryFailure == null && Boolean.TRUE.equals(nothing);
+                if (receipt != null) {
+                    try { mapCommit.installOnServer().accept(receipt); }
+                    catch (RuntimeException installationFailure) {
+                        recovered = false;
+                        if (installationFailure != failure) failure.addSuppressed(installationFailure);
+                    }
+                    if (!recovered) recoveryRequired.put(definition.id(), definition);
+                    return new net.methanium.veiled.map.publication.PublicationOutcome.Committed(receipt,
+                        recovered ? net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE
+                            : net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED, java.util.List.of(failure));
+                }
+                if (!metadataStarted.get() || evidence.verifiedNotCommitted()) {
+                    if (!recovered) recoveryRequired.put(definition.id(), definition);
+                    return new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(definition,
+                        recovered ? net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE
+                            : net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED, failure);
+                }
+                recoveryRequired.put(definition.id(), definition);
+                return new net.methanium.veiled.map.publication.PublicationOutcome.Unresolved(definition, failure);
+            }, server);
+        }, server).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> reservation.close(), server);
+        return workflow.copy();
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> publishWorld(RuntimeMap runtime, MapDefinition definition,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.SAVING_WORLD);
+        return worlds.publishEditorWorldAsync(runtime, definition, progress);
+    }
+
+    public void commitPublished(RuntimeMap runtime, MapDefinition definition,
+            net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, MetadataCommit mapCommit) {
+        java.util.Objects.requireNonNull(topology);
+        var result = commitPublishedAsync(runtime, definition, topology, mapCommit);
+        if (runtime != null && runtime.level() != null) runtime.level().getServer().managedBlock(result::isDone);
+        try { requireComplete(result.join()); }
+        catch (java.util.concurrent.CompletionException failure) {
+            Throwable cause = failure;
+            while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null) cause = cause.getCause();
+            if (cause instanceof RuntimeException runtimeFailure) throw runtimeFailure;
+            throw failure;
+        }
+    }
+
+    public void commitDraft(RuntimeMap runtime, MapDefinition definition, MetadataCommit mapCommit) {
+        var result = commitDraftAsync(runtime, definition, mapCommit);
+        if (runtime != null && runtime.level() != null) runtime.level().getServer().managedBlock(result::isDone);
+        requireComplete(result.join());
+    }
+
+    public static void requireComplete(net.methanium.veiled.map.publication.PublicationOutcome outcome) {
+        if (outcome instanceof net.methanium.veiled.map.publication.PublicationOutcome.Committed committed) {
+            if (committed.finalization() == net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE) return;
+            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.checkpoint_committed_cleanup_failed");
+            committed.diagnostics().forEach(failure::addSuppressed);
+            throw failure;
+        }
+        if (outcome instanceof net.methanium.veiled.map.publication.PublicationOutcome.Unresolved unresolved) {
+            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+            failure.addSuppressed(unresolved.failure());
+            throw failure;
+        }
+        var rejected = (net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted) outcome;
+        if (rejected.finalization() == net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED) {
+            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+            failure.addSuppressed(rejected.failure());
+            throw failure;
+        }
+        throw new java.util.concurrent.CompletionException(rejected.failure());
+    }
+}

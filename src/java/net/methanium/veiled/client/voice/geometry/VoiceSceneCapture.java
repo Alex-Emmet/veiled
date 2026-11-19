@@ -13,13 +13,15 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Incremental bounded capture. All methods belong to the client thread. */
 public final class VoiceSceneCapture {
-    public record CachedCell(List<AABB> boxes, VoiceGeometrySnapshot.Opening opening) {
+    public record CachedCell(List<AABB> boxes, VoiceGeometrySnapshot.Opening opening, VoiceGeometrySnapshot.Panel panel) {
+        public CachedCell(List<AABB> boxes, VoiceGeometrySnapshot.Opening opening) { this(boxes, opening, null); }
         public CachedCell { boxes = List.copyOf(boxes); }
     }
     private final BlockPos origin;
     private final int width, height, depth;
     private List<List<AABB>> cells = new ArrayList<>();
     private List<VoiceGeometrySnapshot.Opening> openings = new ArrayList<>();
+    private final java.util.Map<BlockPos, VoiceGeometrySnapshot.Panel> panels = new java.util.HashMap<>();
     private final VoiceGeometryCache sharedCells;
     private boolean dirty, sealed;
     private int completedCells;
@@ -67,8 +69,7 @@ public final class VoiceSceneCapture {
     public boolean dirty() { return dirty; }
 
     public boolean overlapsChunk(int x, int z) {
-        return (x << 4) <= origin.getX() + width && (x << 4) + 15 >= origin.getX() - 1
-            && (z << 4) <= origin.getZ() + depth && (z << 4) + 15 >= origin.getZ() - 1;
+        return VoiceGeometrySnapshot.overlapsChunk(origin, width, depth, x, z);
     }
 
     public boolean capture(ClientLevel level, WorkSlice slice) {
@@ -90,11 +91,24 @@ public final class VoiceSceneCapture {
                     boolean xPlane = state.getValue(DoorBlock.FACING).getAxis() == Direction.Axis.X;
                     opening = new VoiceGeometrySnapshot.Opening(pos.immutable(), xPlane);
                 }
-                cached = new CachedCell(boxes, opening);
+                VoiceGeometrySnapshot.Panel panel = null;
+                boolean closed = state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN)
+                    || state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock && !state.getValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN)
+                    || state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock && !state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN);
+                if (closed) {
+                    var assembly = state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF)
+                        == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER ? pos.below() : pos;
+                    var kind = state.getBlock() instanceof DoorBlock ? VoiceGeometrySnapshot.PanelKind.DOOR
+                        : state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock ? VoiceGeometrySnapshot.PanelKind.TRAPDOOR
+                        : VoiceGeometrySnapshot.PanelKind.FENCE_GATE;
+                    panel = new VoiceGeometrySnapshot.Panel(assembly, kind, boxes);
+                }
+                cached = new CachedCell(boxes, opening, panel);
                 sharedCells.put(pos.immutable(), cached);
             }
             cells.add(cached.boxes());
             if (cached.opening() != null) openings.add(cached.opening());
+            if (cached.panel() != null) panels.put(pos.immutable(), cached.panel());
         }
         return cells.size() == width * height * depth;
     }
@@ -104,7 +118,7 @@ public final class VoiceSceneCapture {
         if (cells.size() != width * height * depth) throw new IllegalStateException("Incomplete geometry capture");
         completedCells = cells.size();
         var snapshot = VoiceGeometrySnapshot.takeCapturedCells(revision, origin, width, height, depth,
-            java.util.Collections.unmodifiableList(cells), java.util.Collections.unmodifiableList(openings));
+            java.util.Collections.unmodifiableList(cells), java.util.Collections.unmodifiableList(openings), panels);
         sealed = true;
         cells = null;
         openings = null;

@@ -1,5 +1,11 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.assembly.FailedConstructionCleanup;
+
+import net.methanium.veiled.server.diagnostic.*;
+
+import net.methanium.veiled.server.connection.*;
+
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -48,7 +54,7 @@ public final class ServerRuntime {
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
-            if (manager == null || !manager.restrictedPlayer(newPlayer)) {
+            if (manager == null || !manager.connections().restrictedPlayer(newPlayer)) {
                 return;
             }
 
@@ -58,7 +64,7 @@ public final class ServerRuntime {
             );
 
             PlayerSafetyPolicy.enforce(newPlayer);
-            manager.queuePlayerInitialization(newPlayer);
+            manager.connections().queuePlayerInitialization(newPlayer);
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
@@ -69,11 +75,13 @@ public final class ServerRuntime {
             try {
                 var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
                 if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
-                var manager = new GameManager(server, context);
+                var manager = net.methanium.veiled.server.assembly.GameManagerAssembly.create(server, context);
                 MANAGERS.put(server, manager);
-                manager.startPublicLobby();
+                manager.startHostedAdvertisement();
+                manager.publicLobby().start();
                 manager.waitingVoice.refresh();
-                manager.bindWaitingVoice(net.methanium.veiled.voice.WaitingVoiceBindings.take(server));
+                manager.bindWaitingVoice(net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.take(server));
+                net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.start(server);
                 diagnostics.running();
             } catch (RuntimeException failure) {
                 diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MATCH_STARTUP, failure);
@@ -85,6 +93,8 @@ public final class ServerRuntime {
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             try {
+                FailedConstructionCleanup.advance(server);
+                net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.tick(server);
                 net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
                 var manager = MANAGERS.get(server);
 
@@ -114,7 +124,7 @@ public final class ServerRuntime {
                 GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
-                    manager.queuePlayerInitialization(handler.getPlayer());
+                    manager.connections().queuePlayerInitialization(handler.getPlayer());
                 }
             }
         );
@@ -130,19 +140,19 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
             var diagnostics = DIAGNOSTICS.remove(server);
             if (diagnostics != null) diagnostics.close();
             try {
             net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
             net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
-            net.methanium.veiled.voice.WaitingVoiceBindings.stopped(server);
+            net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
             net.methanium.veiled.server.hosting.HostedServerContexts.release(server);
             GameManager removed = MANAGERS.remove(server);
-            if (removed != null) net.methanium.veiled.voice.VeiledVoiceRouting.clearRoom(removed.roomEpoch());
             tickStarted.remove(server);
-            if (removed != null && removed.startup.activeMatch != null
-                    && removed.startup.activeMatch.portalStates() != null)
-                removed.startup.activeMatch.portalStates().release();
+            if (removed != null && removed.matchRuntime.active() != null
+                    && removed.matchRuntime.active().portalStates() != null)
+                removed.matchRuntime.active().portalStates().release();
             if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                 net.methanium.veiled.Veiled.LOGGER.info(
                     "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());
@@ -156,10 +166,12 @@ public final class ServerRuntime {
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             var diagnostics = DIAGNOSTICS.get(server);
+            net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
             if (diagnostics != null) diagnostics.stopping();
             var hosted=net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
-            if (hosted!=null) net.methanium.veiled.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
+            if (hosted!=null) net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
             net.methanium.veiled.server.hosting.HostedAdmissions.stop(server);
+            FailedConstructionCleanup.drain(server);
             GameManager manager = MANAGERS.get(server);
             if (manager == null) return;
             try {

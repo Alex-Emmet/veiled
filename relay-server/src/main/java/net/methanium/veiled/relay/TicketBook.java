@@ -1,5 +1,10 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.protocol.admission.SecretToken;
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.*;

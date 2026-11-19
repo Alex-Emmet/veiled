@@ -2,9 +2,9 @@ package net.methanium.veiled.map.spatial;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapKind;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.model.position.PositionRegion;
 
 public final class SpatialDestinations {
     private SpatialDestinations() {}

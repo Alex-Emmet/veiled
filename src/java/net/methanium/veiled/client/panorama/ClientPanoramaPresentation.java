@@ -1,8 +1,10 @@
 package net.methanium.veiled.client.panorama;
 
+import net.methanium.veiled.client.setup.*;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+
 import java.util.UUID;
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.client.screen.RoomNavigation;
+import net.methanium.veiled.client.setup.ClientRoomState;
 import net.minecraft.client.Minecraft;
 
 public final class ClientPanoramaPresentation {

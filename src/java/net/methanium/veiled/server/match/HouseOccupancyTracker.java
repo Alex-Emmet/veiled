@@ -1,8 +1,10 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.Map;
 import java.util.WeakHashMap;
-import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.session.state.GameSession;
 import net.minecraft.server.level.ServerPlayer;
 
 /** House ownership comes from seat assignments, not voice-chat rooms. */

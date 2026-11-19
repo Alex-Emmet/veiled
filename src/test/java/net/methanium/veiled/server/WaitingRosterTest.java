@@ -1,5 +1,8 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.setup.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Map;

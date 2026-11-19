@@ -1,8 +1,8 @@
 package net.methanium.veiled.client;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.screen.RoomNavigation;
 import net.methanium.veiled.debug.client.NavigationReason;
 import net.methanium.veiled.server.InventorySweepBarrier;
 

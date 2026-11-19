@@ -3,8 +3,8 @@ package net.methanium.veiled.client.hosting;
 import java.net.*;
 import java.util.concurrent.atomic.*;
 import de.maxhenkel.voicechat.api.*;
-import net.methanium.veiled.hosting.protocol.VoiceDatagrams;
-import net.methanium.veiled.voice.hosting.*;
+import net.methanium.veiled.hosting.protocol.voice.VoiceDatagrams;
+import net.methanium.veiled.infrastructure.voice.hosting.*;
 
 public final class RelayClientVoiceSocket implements ClientVoicechatSocket,AutoCloseable {
     private final VoiceDatagrams transport;

@@ -1,6 +1,8 @@
 package net.methanium.veiled.mixin.compat;
 
-import net.methanium.veiled.server.item.ItemPhysicCompatPolicy;
+import net.methanium.veiled.server.item.physical.*;
+
+import net.methanium.veiled.server.item.physical.ItemPhysicCompatPolicy;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;

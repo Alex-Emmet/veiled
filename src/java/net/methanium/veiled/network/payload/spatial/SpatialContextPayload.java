@@ -1,7 +1,7 @@
 package net.methanium.veiled.network.payload.spatial;
 
 import net.methanium.veiled.spatial.SpatialContextUpdate;
-import net.methanium.veiled.network.SpatialCodecs;
+import net.methanium.veiled.network.codec.common.SpatialCodecs;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

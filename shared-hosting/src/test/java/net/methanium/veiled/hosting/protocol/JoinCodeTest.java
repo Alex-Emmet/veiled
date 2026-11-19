@@ -1,5 +1,7 @@
 package net.methanium.veiled.hosting.protocol;
 
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+
 import java.security.SecureRandom;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;

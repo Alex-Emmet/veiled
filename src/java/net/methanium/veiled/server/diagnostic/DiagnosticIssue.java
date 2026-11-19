@@ -2,7 +2,7 @@ package net.methanium.veiled.server.diagnostic;
 
 import java.util.List;
 import java.util.Objects;
-import net.methanium.veiled.config.ConfigValidationIssue;
+import net.methanium.veiled.config.validation.ConfigValidationIssue;
 import net.methanium.veiled.map.validation.IssueLocation;
 import net.methanium.veiled.map.validation.ValidationIssue;
 

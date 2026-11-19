@@ -18,6 +18,17 @@ public final class TelemetryHub {
     private static volatile java.util.function.Supplier<TelemetryIncident> clientHealth;
     private static long sequence, windowStart = System.nanoTime();
     private TelemetryHub() {}
+    public static List<TelemetryIncident.Frame> watchdogFrames(Thread thread) {
+        var frames = new ArrayList<TelemetryIncident.Frame>();
+        for (var frame : thread.getStackTrace()) {
+            String file = frame.getFileName();
+            if (file == null || !file.matches("[A-Za-z0-9_.$-]{1,120}\\.(java|kt)")) file = "";
+            frames.add(new TelemetryIncident.Frame(frame.getClassName(), frame.getMethodName(), file, frame.getLineNumber()));
+            if (frames.size() == 32) break;
+        }
+        Collections.reverse(frames);
+        return frames;
+    }
     public static synchronized void initialize() {
         if (runtime != null) return;
         try { policy = TelemetryBuild.fromGameResource(); }
@@ -88,7 +99,7 @@ public final class TelemetryHub {
         windows.gauges().forEach((gauge, value) -> result.add(TelemetryIncident.info("performance.gauge", Map.of("gauge", gauge.name()),
             new TelemetryNumbers(Map.of("value", value, "sampled_unix_ms", windows.sampledUnixMillis()), Map.of()))));
         result.addAll(HostingTelemetry.drain());
-        result.addAll(net.methanium.veiled.voice.VoiceTelemetry.drain());
+        result.addAll(net.methanium.veiled.infrastructure.voice.VoiceTelemetry.drain());
         result.addAll(net.methanium.veiled.server.match.MovementCorrectionWindows.drain());
         var completed = PerformanceRegistry.shared.drainCompletedOperations();
         for (var startup : completed.startups()) {

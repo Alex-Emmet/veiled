@@ -1,5 +1,21 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -9,15 +25,18 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.methanium.veiled.VeiledSounds;
-import net.methanium.veiled.acoustic.*;
-import net.methanium.veiled.acoustic.access.*;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.role.*;
-import net.methanium.veiled.map.*;
+import net.methanium.veiled.infrastructure.acoustic.access.*;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.transition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.search.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.position.RuntimePositionPlan;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
@@ -29,6 +48,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
 
 /** A real Adventure-mode attack crosses the multiplayer connection and plays the registered sound. */
 @SuppressWarnings("UnstableApiUsage")
@@ -37,8 +58,8 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
         var heard = new AtomicInteger();
         var occupantPackets = new AtomicInteger();
         var door = new BlockPos(2, -60, 0);
-        var original = new MatchStartupCoordinator.ActiveMatch[1];
-        var active = new MatchStartupCoordinator.ActiveMatch[1];
+        var original = new net.methanium.veiled.server.lifecycle.ActiveMatch[1];
+        var active = new net.methanium.veiled.server.lifecycle.ActiveMatch[1];
         var occupant = new ServerPlayer[1];
         var matchId = new UUID[1];
         var panelFace = new Direction[1];
@@ -61,7 +82,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     var level = server.overworld();
                     var player = server.getPlayerList().getPlayers().getFirst();
                     var manager = ServerRuntime.get(server);
-                    original[0] = manager.startup.activeMatch;
+                    original[0] = manager.matchRuntime.active();
                     var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
                         new com.mojang.authlib.GameProfile(UUID.randomUUID(), "HouseOccupant"), false);
                     occupant[0] = new ServerPlayer(server, level, cookie.gameProfile(), cookie.clientInformation());
@@ -97,42 +118,46 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     var session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
                         new RosterConfiguration(counts, Set.of("soldier", "washerwoman")), List.of(occupant[0].getUUID(), player.getUUID()),
                         Set.of(player.getUUID()), Map.of(occupant[0].getUUID(), "HouseOccupant", player.getUUID(), "Knocker"), prepared,
-                        new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+                        new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
                     matchId[0] = session.matchId().value();
                     session.player(occupant[0].getUUID()).setSeatIndex(0);
                     session.player(player.getUUID()).setSeatIndex(1);
-                    net.methanium.veiled.game.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
+                    net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
                     var access = new MatchPortalAccessService(session, topology, level);
                     var states = new MatchPortalStateController(level, topology, access.ownership());
                     states.synchronize(session.phase());
-                    active[0] = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
-                    manager.startup.activeMatch = active[0];
+                    active[0] = new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared, access, states);
+                    manager.matchRuntime.replaceForFixture(active[0]);
                     occupant[0].setPos(house.x(), house.y(), house.z());
                     level.addNewPlayer(occupant[0]);
                     player.setGameMode(GameType.ADVENTURE);
                     player.connection.teleport(3.5, -60, 0.5, 90, 0);
                     access.synchronize();
                 });
+                context.waitFor(client -> client.player != null
+                    && client.player.position().distanceToSqr(new Vec3(3.5, -60, 0.5)) < 0.25
+                    && client.level.getBlockState(door).getBlock() instanceof DoorBlock
+                    && !client.level.getBlockState(door).getValue(BlockStateProperties.OPEN));
                 context.runOnClient(client -> {
                     var dimension = client.level.dimension().identifier();
-                    net.methanium.veiled.client.ClientPortalPolicyState.matchLoading(matchId[0], dimension);
+                    net.methanium.veiled.client.session.ClientPortalPolicyState.matchLoading(matchId[0], dimension);
                     var hit = new net.minecraft.world.phys.BlockHitResult(
                         net.minecraft.world.phys.Vec3.atCenterOf(door), Direction.EAST, door, false);
-                    var denied = new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
+                    var denied = new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload(
                         matchId[0], dimension, 1, MatchPhase.FREE_DAY, false, false, List.of(
-                            new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                            new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule(
                                 door, Direction.EAST, panelFace[0], false, true, false, false)));
-                    net.methanium.veiled.client.ClientPortalPolicyState.receive(denied);
+                    net.methanium.veiled.client.session.ClientPortalPolicyState.receive(denied);
                     if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
                             .interact(client.player, client.level, InteractionHand.MAIN_HAND, hit) != InteractionResult.FAIL
                             || client.level.getBlockState(door).getValue(
                                 net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN))
                         throw new AssertionError("Denied protected-door click must not predict an opening");
-                    var authorized = new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload(
+                    var authorized = new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload(
                         matchId[0], dimension, 2, MatchPhase.FREE_DAY, false, false, List.of(
-                            new net.methanium.veiled.network.payload.gameplay.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                            new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule(
                                 door, Direction.EAST, panelFace[0], true, true, false, false)));
-                    net.methanium.veiled.client.ClientPortalPolicyState.receive(authorized);
+                    net.methanium.veiled.client.session.ClientPortalPolicyState.receive(authorized);
                     if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
                             .interact(client.player, client.level, InteractionHand.MAIN_HAND, hit) != InteractionResult.SUCCESS
                             || client.level.getBlockState(door).getValue(
@@ -168,7 +193,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     throw new AssertionError("Knocker inside the doorway must receive exactly one confirmation per accepted knock");
             } finally {
                 context.runOnClient(client -> {
-                    net.methanium.veiled.client.ClientPortalPolicyState.clear();
+                    net.methanium.veiled.client.session.ClientPortalPolicyState.clear();
                     client.getSoundManager().removeListener(soundListener);
                     client.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(volumes[0]);
                     client.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.BLOCKS).set(volumes[1]);
@@ -177,7 +202,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     if (active[0] != null) {
                         active[0].portalStates().release();
                         active[0].portalAccess().release();
-                        ServerRuntime.get(server).startup.activeMatch = original[0];
+                        ServerRuntime.get(server).matchRuntime.replaceForFixture(original[0]);
                     }
                     if (occupant[0] != null) occupant[0].discard();
                 });

@@ -1,7 +1,7 @@
 package net.methanium.veiled.server.lobby;
 
 import java.util.Optional;
-import net.methanium.veiled.world.WorldLocation;
+import net.methanium.veiled.infrastructure.world.WorldLocation;
 
 public interface LobbyDestinationProvider {
     WorldLocation currentDestination();

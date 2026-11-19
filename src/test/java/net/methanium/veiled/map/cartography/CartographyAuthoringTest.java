@@ -1,8 +1,22 @@
 package net.methanium.veiled.map.cartography;
 
+import net.methanium.veiled.map.cartography.editing.*;
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.PlayArea;
+import net.methanium.veiled.map.model.geometry.PolygonArea;
+import net.methanium.veiled.map.model.geometry.RectangleArea;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapJson;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
-import net.methanium.veiled.map.*;
+import net.methanium.veiled.map.cartography.raster.ColoredPixelStroke;
+import net.methanium.veiled.map.cartography.raster.PixelStroke;
 import org.junit.jupiter.api.Test;
 
 class CartographyAuthoringTest {
@@ -28,9 +42,9 @@ class CartographyAuthoringTest {
         assertEquals("copy", ((MapHotspotAction.OpenPage) duplicate.page("copy").hotspots().getFirst().action()).pageId());
         var reordered = CartographyEdits.movePage(duplicate, "copy", 0);
         assertEquals("copy", reordered.pages().getFirst().id()); assertEquals(book.palette(), reordered.palette());
-        assertEquals(reordered, net.methanium.veiled.network.CartographyCodec.decode(net.methanium.veiled.network.CartographyCodec.encode(reordered)));
+        assertEquals(reordered, net.methanium.veiled.network.codec.cartography.CartographyCodec.decode(net.methanium.veiled.network.codec.cartography.CartographyCodec.encode(reordered)));
         var delta = CartographyDelta.between(book, reordered);
-        assertEquals(reordered, net.methanium.veiled.network.CartographyDeltaCodec.decode(net.methanium.veiled.network.CartographyDeltaCodec.encode(delta)).apply(book));
+        assertEquals(reordered, net.methanium.veiled.network.codec.cartography.CartographyDeltaCodec.decode(net.methanium.veiled.network.codec.cartography.CartographyDeltaCodec.encode(delta)).apply(book));
         var gson = MapJson.create(); assertEquals(reordered, gson.fromJson(gson.toJson(reordered), CartographyDefinition.class));
         var oldJson = gson.toJsonTree(book).getAsJsonObject(); oldJson.remove("palette");
         oldJson.getAsJsonArray("pages").get(0).getAsJsonObject().getAsJsonObject("drawing").getAsJsonArray("elements").get(0).getAsJsonObject().remove("style");
@@ -70,6 +84,47 @@ class CartographyAuthoringTest {
         stroke.segment(new MapPoint(-4, 2), new MapPoint(12, 2), (x, y, t) -> x < 4 ? 0xFF112233 : 0xFF445566);
         stroke.segment(new MapPoint(0, 2), new MapPoint(12, 2), (x, y, t) -> 0xFFFFFFFF);
         assertEquals(List.of(new PixelSpan(0, 2, 4, 0xFF112233), new PixelSpan(4, 2, 9, 0xFF445566)), stroke.spans(CartographyLimits.PIXEL_SPANS));
+    }
+    @Test void brushTraversalHandlesReversedAndBoundarySegments() {
+        var forward = new PixelStroke(8, 8, 1, 0xFFFFFFFF);
+        var reverse = new PixelStroke(8, 8, 1, 0xFFFFFFFF);
+        forward.segment(new MapPoint(-2, 3), new MapPoint(10, 3));
+        reverse.segment(new MapPoint(10, 3), new MapPoint(-2, 3));
+        assertEquals(forward.spans(100), reverse.spans(100));
+        for (var point : List.of(new MapPoint(0, 0), new MapPoint(7, 0),
+                new MapPoint(0, 7), new MapPoint(7, 7))) {
+            forward.segment(point, point);
+            forward.segment(point, point);
+        }
+        assertEquals(12, forward.size());
+    }
+    @Test void coloredBrushSamplesNewCellsInTraversalOrder() {
+        var stroke = new ColoredPixelStroke(8, 8, 1);
+        var samples = new java.util.ArrayList<Integer>();
+        stroke.segment(new MapPoint(3, 2), new MapPoint(0, 2), (x, y, t) -> {
+            samples.add(x);
+            return 0xFF000000 | x;
+        });
+        stroke.segment(new MapPoint(0, 2), new MapPoint(4, 2), (x, y, t) -> {
+            samples.add(x);
+            return 0xFF000000 | x;
+        });
+        assertEquals(List.of(3, 2, 1, 0, 4), samples);
+    }
+    @Test void brushesRejectCellsBeyondTheirPixelBudget() {
+        var plain = new PixelStroke(513, 512, 1, 0xFFFFFFFF);
+        var colored = new ColoredPixelStroke(513, 512, 1);
+        for (int y = 0; y < 512; y++) {
+            var start = new MapPoint(0, y);
+            var end = new MapPoint(511, y);
+            plain.segment(start, end);
+            colored.segment(start, end, (x, row, t) -> 0xFFFFFFFF);
+        }
+        assertEquals(CartographyLimits.PIXEL_SPANS, plain.size());
+        assertEquals(CartographyLimits.PIXEL_SPANS, colored.size());
+        var extra = new MapPoint(512, 0);
+        assertThrows(IllegalArgumentException.class, () -> plain.segment(extra, extra));
+        assertThrows(IllegalArgumentException.class, () -> colored.segment(extra, extra, (x, y, t) -> 0xFFFFFFFF));
     }
     @Test void terrainPaintActionsRejectMasksAboveThePerActionCellBudget() {
         assertDoesNotThrow(() -> new MapEditorAction.PaintMapTerrain("base",

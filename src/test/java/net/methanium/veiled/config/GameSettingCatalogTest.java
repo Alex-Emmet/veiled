@@ -1,5 +1,12 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigOverrides;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+import net.methanium.veiled.config.settings.GameSettingDefinition;
+import net.methanium.veiled.config.settings.GameSettingSection;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,7 +43,7 @@ class GameSettingCatalogTest {
 
     @Test
     void roleRulesPersistAsFlatIdKeyedObjects() {
-        var gson = net.methanium.veiled.map.MapJson.create();
+        var gson = net.methanium.veiled.map.persistence.MapJson.create();
         var config = GameConfigs.standard();
         String json = gson.toJson(config);
         var roleRules = com.google.gson.JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("roleRules");

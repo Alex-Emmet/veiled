@@ -1,5 +1,0 @@
-package net.methanium.veiled.game.history;
-
-public enum ActionResolutionStatus {
-    APPLIED, NO_EFFECT, PASSED, INVALIDATED, CANCELLED_AT_MATCH_END
-}

@@ -1,0 +1,15 @@
+package net.methanium.veiled.infrastructure.world.preparation;
+
+public record PreparationLimits(int outstandingChunks, int participantsPerTick, long participantNanosPerTick,
+        int borderBlocksPerTick, long borderNanosPerTick, int geometryWorkers, int geometryQueueCapacity) {
+    public PreparationLimits(int chunks, int participants, long participantNanos, int borders, long borderNanos) {
+        this(chunks, participants, participantNanos, borders, borderNanos, 2, 16);
+    }
+    public static final PreparationLimits DEFAULT = new PreparationLimits(8, 2, 2_000_000, 128, 2_000_000);
+    public PreparationLimits {
+        if (outstandingChunks < 1 || outstandingChunks > 1024 || participantsPerTick < 1 || participantsPerTick > 1024
+                || participantNanosPerTick < 1 || borderBlocksPerTick < 1 || borderNanosPerTick < 1
+                || geometryWorkers < 1 || geometryWorkers > 32 || geometryQueueCapacity < 1 || geometryQueueCapacity > 4096)
+            throw new IllegalArgumentException("Preparation limits must be positive and chunk/player counts at most 1024");
+    }
+}

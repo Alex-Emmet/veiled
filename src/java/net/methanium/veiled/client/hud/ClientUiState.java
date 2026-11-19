@@ -1,5 +1,10 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.game.session.random.*;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.session.*;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -8,17 +13,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.ClientAudienceState;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.network.payload.match.SplashPayload;
-import net.methanium.veiled.client.ClientNightInput;
-import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.client.session.ClientNightInput;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.network.notice.UiNoticePriority;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.client.PointingNomination;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.client.hud.PointingNomination;
 
 public final class ClientUiState {
 
@@ -49,11 +54,6 @@ public final class ClientUiState {
     private static boolean ownsActionBar;
 
     private ClientUiState() {}
-    public static void instruction(String eventId, Component title, Component text, int lifetime) {
-        NOTICES.offer(new UiNotice<>(eventId, "tutorial", new NoticeContent.Instruction(title, text), UiNoticePriority.INFORMATION, lifetime));
-    }
-    public static void clearInstructions() { NOTICES.invalidateGroup("tutorial"); }
-
     public static void onViewChanged(PlayerGameView previous, PlayerGameView current) {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
         if (endedMatches.contains(current.matchId())) return;
@@ -89,7 +89,7 @@ public final class ClientUiState {
         ClientNightInput before = ClientNightInput.from(previous);
         ClientNightInput after = ClientNightInput.from(current);
         if (!after.equals(before)) NOTICES.invalidateGroup("decision");
-        if (current.phase() == net.methanium.veiled.game.MatchPhase.GAME_END) {
+        if (current.phase() == net.methanium.veiled.game.session.state.MatchPhase.GAME_END) {
             NOTICES.invalidateGroup("phase");
             NOTICES.invalidateGroup("nomination");
         }
@@ -105,7 +105,7 @@ public final class ClientUiState {
         }
         if (before.pending() && !after.pending() && isNightPhase(current)) {
             timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
-                net.methanium.veiled.game.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
+                net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
         }
         if (!after.pending()) NOTICES.invalidateGroup("decision");
     }
@@ -167,7 +167,7 @@ public final class ClientUiState {
         if (id.equals(activeNoticeMatch)) endMatch(minecraft);
     }
 
-    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.gameplay.InteractionFeedbackPayload payload) {
+    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload payload) {
         if (payload.matchId() != null && !payload.matchId().equals(activeNoticeMatch)) return;
         showInteractionFeedback(Component.translatable(payload.translationKey()), payload.durationTicks());
     }
@@ -258,8 +258,8 @@ public final class ClientUiState {
 
     private static boolean isNightPhase(PlayerGameView view) {
         return view != null
-            && (view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION
-                || view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION);
+            && (view.phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
+                || view.phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION);
     }
 
     private static boolean isMyVoteTurn(PlayerGameView view) {
@@ -276,8 +276,8 @@ public final class ClientUiState {
             return;
         }
         if (view != null && view.phase() == MatchPhase.MEETING && view.meeting().currentNominee() != null
-                && (view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.NOMINATION_PENDING
-                    || view.meeting().state() == net.methanium.veiled.game.meeting.MeetingState.VOTING)) {
+                && (view.meeting().state() == net.methanium.veiled.game.mechanics.meeting.MeetingState.NOMINATION_PENDING
+                    || view.meeting().state() == net.methanium.veiled.game.mechanics.meeting.MeetingState.VOTING)) {
             showOwnedActionBar(minecraft, voteMessage(view));
             return;
         }
@@ -319,7 +319,7 @@ public final class ClientUiState {
         clearActionBar(minecraft);
     }
 
-    public static boolean needsPositionGuidance(net.methanium.veiled.network.view.PositionView position) {
+    public static boolean needsPositionGuidance(net.methanium.veiled.network.view.gameplay.participant.PositionView position) {
         return position != null && position.kind() != PositionKind.FREE && !position.atRequiredPosition();
     }
 
@@ -329,7 +329,7 @@ public final class ClientUiState {
     }
 
     private static String formatDuration(long ticks) {
-        long second = net.methanium.veiled.config.VeiledTicks.SECOND;
+        long second = net.methanium.veiled.config.model.VeiledTicks.SECOND;
         long seconds = ticks / second, remainder = ticks % second;
         long tenths = (remainder * 10 + second - 1) / second;
         if (tenths >= 10) { seconds++; tenths = 0; }
@@ -341,8 +341,8 @@ public final class ClientUiState {
             .findFirst().orElseThrow();
         var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElseThrow();
         var locked = view.vote().lockedIntent();
-        boolean yes = locked == null ? self.handState() == net.methanium.veiled.game.meeting.HandState.UP
-            : locked == net.methanium.veiled.game.meeting.VoteIntent.YES;
+        boolean yes = locked == null ? self.handState() == net.methanium.veiled.game.mechanics.meeting.HandState.UP
+            : locked == net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent.YES;
         Component intent = Component.translatable(yes ? "hud.veiled.vote.yes" : "hud.veiled.vote.no")
             .withStyle(yes ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED);
         if (locked != null) return Component.translatable("hud.veiled.vote.after", intent, nominee.name());

@@ -1,5 +1,38 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.game.knowledge.information.delivery.*;
+import net.methanium.veiled.game.knowledge.information.value.*;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
+import net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
@@ -10,33 +43,56 @@ import org.junit.jupiter.api.Test;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.ability.TargetSpec;
-import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 
 class PlayerGameViewCodecTest {
     @Test void privateLunaticChoicesKeepTypedTargetsAndConfirmationInBothCodecs() {
-        var session = net.methanium.veiled.game.TestSessionFactory.createNightSelection(2);
+        var session = net.methanium.veiled.game.fixtures.TestSessionFactory.createNightSelection(2);
         var viewer = session.players().getFirst().id();
         var source = session.players().get(1).id();
         var service = new PlayerViewService();
         var shared = service.buildPublic(session, 7);
         var base = service.buildPrivate(session, viewer, 8, shared);
         var targets = List.of(AbilityTargetData.player(viewer), AbilityTargetData.players(List.of()),
-            AbilityTargetData.from(new net.methanium.veiled.game.ability.AbilityTarget.PlayerDirectionTarget(viewer,
-                net.methanium.veiled.game.ability.SeatDirection.CLOCKWISE)),
-            AbilityTargetData.from(new net.methanium.veiled.game.ability.AbilityTarget.PlayerRoleGuessTarget(viewer, "monk")));
+            AbilityTargetData.from(new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.PlayerDirectionTarget(viewer,
+                net.methanium.veiled.game.mechanics.ability.target.SeatDirection.CLOCKWISE)),
+            AbilityTargetData.from(new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.PlayerRoleGuessTarget(viewer, "monk")));
         var decisions = new java.util.ArrayList<LunaticDecisionView>();
         for (var target : targets) decisions.add(new LunaticDecisionView(UUID.randomUUID(), source, 1, 3, "imp_kill", "name", "kill",
-            net.methanium.veiled.game.action.NightDecisionState.SELECTED, false, target, target == targets.getFirst() ? List.of(viewer) : List.of()));
+            net.methanium.veiled.game.mechanics.action.night.NightDecisionState.SELECTED, false, target, target == targets.getFirst() ? List.of(viewer) : List.of()));
         decisions.add(new LunaticDecisionView(UUID.randomUUID(), source, 1, 4, "imp_kill", "name", "kill",
-            net.methanium.veiled.game.action.NightDecisionState.PASSED, true, null, List.of()));
-        var original = new PrivatePlayerView(base.matchId(), base.revision(), base.publicRevision(), base.sampledTick(), base.viewerId(),
-            base.ownRole(), base.ownWinConditions(), base.alive(), base.nightReady(), base.deadYesVotesRemaining(), base.abilities(), base.prompts(),
-            base.knowledge(), base.badTeamMembers(), base.requiredPosition(), base.nomination(), base.earlyEndVote(), base.vote(),
-            base.privateHitmanTargetRoleIds(), base.privateHitmanCompletedRoleIds(), base.privateHunterTrophies(), base.privatePlaguePlayers(),
-            base.privateHostessNeighbours(), base.privateAdderPoisonPlayers(), base.privateAdderKillPlayers(), decisions, List.of(source),
+            net.methanium.veiled.game.mechanics.action.night.NightDecisionState.PASSED, true, null, List.of()));
+        var original = new PrivatePlayerView(
+            base.matchId(),
+            base.revision(),
+            base.publicRevision(),
+            base.sampledTick(),
+            base.viewerId(),
+            base.ownRole(),
+            base.ownWinConditions(),
+            base.alive(),
+            base.nightReady(),
+            base.deadYesVotesRemaining(),
+            base.abilities(),
+            base.prompts(),
+            base.knowledge(),
+            base.badTeamMembers(),
+            base.requiredPosition(),
+            base.nomination(),
+            base.earlyEndVote(),
+            base.vote(),
+            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(base.roleState().hitmanTargets(), base.roleState().hitmanCompleted(), base.roleState().hunterTrophies(), base.roleState().plaguePlayers(), base.roleState().hostessNeighbours(), base.roleState().adderPoisonPlayers(), base.roleState().adderKillPlayers(), decisions, List.of(source)),
             new NightResponseView(true, 19, false));
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
@@ -58,12 +114,12 @@ class PlayerGameViewCodecTest {
     void roundTripsMeetingActionsWithoutShiftingLaterFields() {
         UUID nominee = UUID.randomUUID();
         var partner = UUID.randomUUID();
-        var subjects = List.of(net.methanium.veiled.game.information.InformationSubject.none(),
-            net.methanium.veiled.game.information.InformationSubject.player(nominee),
-            net.methanium.veiled.game.information.InformationSubject.players(List.of(nominee, partner)));
+        var subjects = List.of(net.methanium.veiled.game.knowledge.information.value.InformationSubject.none(),
+            net.methanium.veiled.game.knowledge.information.value.InformationSubject.player(nominee),
+            net.methanium.veiled.game.knowledge.information.value.InformationSubject.players(List.of(nominee, partner)));
         var knowledge = subjects.stream().map(subject -> new KnowledgeView(
-            net.methanium.veiled.game.information.ObservationType.COUNT_RESULT, subject,
-            net.methanium.veiled.game.information.InformationValue.integer(1), "chambermaid_info", 4, MatchPhase.NIGHT_RESOLUTION)).toList();
+            net.methanium.veiled.game.knowledge.information.delivery.ObservationType.COUNT_RESULT, subject,
+            net.methanium.veiled.game.knowledge.information.value.InformationValue.integer(1), "chambermaid_info", 4, MatchPhase.NIGHT_RESOLUTION)).toList();
         for (EarlyEndVoteView earlyEnd : List.of(new EarlyEndVoteView(true, false, 73),
                 new EarlyEndVoteView(false, true, 0), EarlyEndVoteView.inactive())) {
             PlayerGameView original = new PlayerGameView(UUID.randomUUID(), UUID.randomUUID(), MatchPhase.MEETING,
@@ -75,18 +131,18 @@ class PlayerGameViewCodecTest {
                         PublicRuleArgumentView.translation("visibility", "letter.veiled.roster.visibility.public"))),
                     new PublicRoleRuleView("hitman", "hitman_progress", List.of(
                         PublicRuleArgumentView.translation("mode", "letter.veiled.roster.setting.enabled")))),
-                    List.of("monk", "soldier")), new PositionView(net.methanium.veiled.map.PositionKind.MEETING_SEAT,
+                    List.of("monk", "soldier")), new PositionView(net.methanium.veiled.map.model.position.PositionKind.MEETING_SEAT,
                         "veiled:match", 1, 64, 2, 0.5, 80, true),
-                new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.ability.TargetLifeRequirement.DEAD, true)
-                    .withExclusions(List.of(new net.methanium.veiled.game.ability.TargetExclusion(nominee,
+                new NominationView(true, 2, TargetSpec.publicPlayer(net.methanium.veiled.game.mechanics.ability.target.TargetLifeRequirement.DEAD, true)
+                    .withExclusions(List.of(new net.methanium.veiled.game.mechanics.ability.target.TargetExclusion(nominee,
                         "tooltip.veiled.target.exorcist_previous"))), List.of(nominee)), earlyEnd,
                 new TableLayoutView(8, 2), new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(nominee), 852, 0),
                 PrivateVoteView.inactive(), new ClientTimingView(60, 20),
                 new GameResultView("GOOD", "test", "test", List.of(), List.of(
-                    new net.methanium.veiled.game.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Alice")), List.of(
-                    new net.methanium.veiled.game.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk"))),
+                    new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Alice")), List.of(
+                    new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk"))),
                 List.of(), List.of(), -1, List.of(
-                    new net.methanium.veiled.game.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk")));
+                    new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk")));
             RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
             try {
                 PlayerGameViewCodec.CODEC.encode(buffer, original);

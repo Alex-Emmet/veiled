@@ -1,7 +1,7 @@
 package net.methanium.veiled.network.payload.match;
 
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.network.payload.setup.SetupApplyResultPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

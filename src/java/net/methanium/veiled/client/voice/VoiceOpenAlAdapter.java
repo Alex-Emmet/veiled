@@ -3,13 +3,13 @@ package net.methanium.veiled.client.voice;
 import de.maxhenkel.voicechat.api.events.OpenALSoundEvent;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import net.methanium.veiled.voice.ClientVoiceGainState;
+import net.methanium.veiled.infrastructure.voice.ClientVoiceGainState;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.openal.AL;
 import org.lwjgl.openal.AL10;
 import org.lwjgl.openal.ALCapabilities;
 
-/** Audio-thread code only: no world reads, geometry locks or waits. */
+// Audio callbacks use immutable state without world reads, geometry locks or waits.
 public final class VoiceOpenAlAdapter {
     private record Source(ALCapabilities context, int handle) {}
     public record Diagnostic(UUID speaker, double perceptualGain, double finalGain) {}
@@ -45,24 +45,35 @@ public final class VoiceOpenAlAdapter {
         this.settings = settings;
     }
 
-    public void render(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode) {
+    public void render(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode, float packetDistance) {
         long started = System.nanoTime();
-        try { renderSound(event, speaker, normalMode); }
+        try { renderSound(event, speaker, normalMode, packetDistance); }
         finally {
             callbackNanos = System.nanoTime() - started;
-            net.methanium.veiled.voice.VoiceTelemetry.record(net.methanium.veiled.voice.VoiceTelemetry.Interval.AUDIO_CALLBACK, callbackNanos);
+            net.methanium.veiled.infrastructure.voice.VoiceTelemetry.record(net.methanium.veiled.infrastructure.voice.VoiceTelemetry.Interval.AUDIO_CALLBACK, callbackNanos);
         }
     }
 
-    private void renderSound(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode) {
+    private void renderSound(OpenALSoundEvent.Post event, UUID speaker, boolean normalMode, float packetDistance) {
         int source = event.getSource();
         var key = new Source(AL.getCapabilities(), source);
         if (speaker == null) {
             restoreSource(event, key);
+            if (ClientVoiceMixState.active()) AL10.alSourcef(source, AL10.AL_GAIN, 0);
             return;
         }
         float baseGain = AL10.alGetSourcef(source, AL10.AL_GAIN);
         double policy = ClientVoiceGainState.gain(speaker);
+        if (ClientVoiceMixState.active()) {
+            var mix = ClientVoiceMixState.mix(speaker, packetDistance);
+            var envelope = TerminalVoiceEnvelope.resolve(mix, state.get(speaker), settings, normalMode);
+            double gain = VoiceDistanceAttenuation.compose(baseGain, policy, envelope.gain(), settings.maximumGain());
+            originalRolloff.computeIfAbsent(key, ignored -> AL10.alGetSourcef(source, AL10.AL_ROLLOFF_FACTOR));
+            AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0);
+            AL10.alSourcef(source, AL10.AL_GAIN, (float) gain);
+            record(event, speaker, envelope.gain(), gain);
+            return;
+        }
         var parameters = state.get(speaker);
         UUID channel = event.getChannelId();
         if (!normalMode || !settings.enabled() || parameters == null || channel == null || event.getPosition() == null
@@ -79,12 +90,14 @@ public final class VoiceOpenAlAdapter {
         double maximum = AL10.alGetSourcef(source, AL10.AL_MAX_DISTANCE);
         double target = Math.max(settings.attenuationFloor(),
                 VoiceDistanceAttenuation.linearClamped(parameters.pathLength(), reference, maximum))
-            * parameters.transmissionGain() * parameters.directionalGain();
+            * (net.methanium.veiled.infrastructure.voice.ClientVoiceListeningState.profile()
+                == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER ? 1 : parameters.transmissionGain())
+            * parameters.directionalGain();
         long now = System.nanoTime();
-        if (parameters.endpointsObservedNanos() != -1) net.methanium.veiled.voice.VoiceTelemetry.record(
-            net.methanium.veiled.voice.VoiceTelemetry.Interval.ENDPOINT_AGE, now - parameters.endpointsObservedNanos());
-        if (parameters.geometryCapturedNanos() != -1) net.methanium.veiled.voice.VoiceTelemetry.record(
-            net.methanium.veiled.voice.VoiceTelemetry.Interval.GEOMETRY_AGE, now - parameters.geometryCapturedNanos());
+        if (parameters.endpointsObservedNanos() != -1) net.methanium.veiled.infrastructure.voice.VoiceTelemetry.record(
+            net.methanium.veiled.infrastructure.voice.VoiceTelemetry.Interval.ENDPOINT_AGE, now - parameters.endpointsObservedNanos());
+        if (parameters.geometryCapturedNanos() != -1) net.methanium.veiled.infrastructure.voice.VoiceTelemetry.record(
+            net.methanium.veiled.infrastructure.voice.VoiceTelemetry.Interval.GEOMETRY_AGE, now - parameters.geometryCapturedNanos());
         Playback current = playback.get(channel);
         if (current == null || !current.speaker.equals(speaker) || !current.source.equals(key)) {
             current = new Playback(speaker, key, parameters, target, now);

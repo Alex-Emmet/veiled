@@ -32,6 +32,34 @@ class VoicePathSolverTest {
         return new VoicePathSolver().solve(scene, a, b, 16000, null, 1.5);
     }
 
+    @Test void observerTransmissionRetainsDoorAssemblyAcrossSegments() {
+        var box = new AABB(5.45, 2, 3, 5.55, 3, 4);
+        var upper = new AABB(5.45, 3, 3, 5.55, 4, 4);
+        cell(5, 2, 3, List.of(box));
+        cell(5, 3, 3, List.of(upper));
+        var lowerPos = new BlockPos(5, 2, 3);
+        var panel = new VoiceGeometrySnapshot.Panel(lowerPos, VoiceGeometrySnapshot.PanelKind.DOOR, List.of(box));
+        var upperPanel = new VoiceGeometrySnapshot.Panel(lowerPos, VoiceGeometrySnapshot.PanelKind.DOOR, List.of(upper));
+        var scene = new VoiceGeometrySnapshot(1, BlockPos.ZERO, SIZE, SIZE, SIZE, cells, openings,
+            java.util.Map.of(lowerPos, panel, lowerPos.above(), upperPanel));
+        var from = new Vec3(2.5, 2.5, 3.5);
+        var to = new Vec3(8.5, 2.5, 3.5);
+        assertEquals(BLOCKED, AcousticVisibility.test(scene, from, to));
+        var profile = net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER;
+        var segment = AcousticVisibility.segment(scene, from, to, profile);
+        assertEquals(CLEAR, segment.visibility());
+        assertEquals(java.util.Set.of(lowerPos), segment.panels());
+        var upperSegment = AcousticVisibility.segment(scene, new Vec3(2.5, 3.5, 3.5), new Vec3(8.5, 3.5, 3.5), profile);
+        assertEquals(CLEAR, upperSegment.visibility());
+        assertEquals(java.util.Set.of(lowerPos), upperSegment.panels());
+        var result = new VoicePathSolver().solve(scene, from, to, 16000, null, 1.5, profile);
+        assertEquals(VoicePathSolver.Status.FOUND, result.status());
+        assertEquals(java.util.Set.of(lowerPos), result.path().crossedPanels());
+        cell(6, 2, 3, null);
+        var unknown = new VoiceGeometrySnapshot(2, BlockPos.ZERO, SIZE, SIZE, SIZE, cells, openings, java.util.Map.of(lowerPos, panel));
+        assertEquals(UNKNOWN, AcousticVisibility.segment(unknown, from, to, profile).visibility());
+    }
+
     @Test void emptyRoomIsDirectAndSnapshotIsDetached() {
         var scene = scene(1);
         Vec3 a = new Vec3(2.5, 2.5, 2.5), b = new Vec3(8.5, 2.5, 2.5);

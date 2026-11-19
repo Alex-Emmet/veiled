@@ -2,7 +2,7 @@ package net.methanium.veiled.client.panorama;
 
 import java.util.Objects;
 import net.methanium.veiled.client.panorama.minecraft.PanoramaTextures;
-import net.methanium.veiled.hosting.catalogue.MapPanoramaRef;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
 
 /** A displayed owner retains its image independently of the cache and queued GUI frames. */
 public final class PanoramaPresentation implements AutoCloseable {

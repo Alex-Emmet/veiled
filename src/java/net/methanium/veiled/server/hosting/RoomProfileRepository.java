@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
-import net.methanium.veiled.hosting.catalogue.StrictJson;
-import net.methanium.veiled.world.DurableFiles;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 /** Stable profile identities. Migration records existing directories without moving their data. */
 public final class RoomProfileRepository {

@@ -1,5 +1,11 @@
 package net.methanium.veiled.command;
 
+import net.methanium.veiled.command.admin.*;
+import net.methanium.veiled.command.diagnostics.*;
+import net.methanium.veiled.command.map.*;
+import net.methanium.veiled.command.match.*;
+import net.methanium.veiled.command.setup.*;
+
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.Commands;
 

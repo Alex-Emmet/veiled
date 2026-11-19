@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.locator;
 
 import java.util.UUID;
-import net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload;
 
 /** Only server snapshots select a presentation. No snapshot means unmodified vanilla rendering. */
 public final class ClientLocatorBarState {

@@ -1,5 +1,28 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageFile;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePreview;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaDescriptor;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.PanoramaStore;
+
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -7,12 +30,16 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import net.methanium.veiled.acoustic.AcousticTopologyCodec;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.*;
-import net.methanium.veiled.navigation.*;
-import net.methanium.veiled.network.CartographyCodec;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
+import net.methanium.veiled.infrastructure.world.*;
 
 /** Runs under the manager's exclusive publication lease on its bounded content worker. */
 public final class MapPackageExporter {

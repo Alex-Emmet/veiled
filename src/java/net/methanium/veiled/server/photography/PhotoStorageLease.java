@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.photography;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -7,8 +9,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import net.methanium.veiled.game.photography.FilmState;
-import net.methanium.veiled.game.photography.PhotographRepository;
+import net.methanium.veiled.game.items.photography.FilmState;
+import net.methanium.veiled.game.items.photography.PhotographRepository;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 
@@ -83,6 +85,13 @@ public final class PhotoStorageLease implements PhotographRepository {
     }
 
     public CompletableFuture<byte[]> readAsync(UUID photoId) { return submit(PerformanceStage.PHOTO_READ, () -> store.read(photoId)); }
+
+    public static void drainCompletions(net.methanium.veiled.game.session.state.GameSession session) {
+        if (session != null && session.photography().repository() instanceof PhotoStorageLease lease) {
+            session.photography().takeDiscardedPhotos().forEach(lease::discard);
+            lease.drain();
+        }
+    }
 
     public void discard(UUID photoId) {
         pendingDeletes.add(photoId);

@@ -1,7 +1,10 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
+
 import static org.junit.jupiter.api.Assertions.*;
-import net.methanium.veiled.map.cartography.MapPoint;
+import net.methanium.veiled.map.cartography.model.MapPoint;
 import org.junit.jupiter.api.Test;
 
 class MapCanvasTransformTest {

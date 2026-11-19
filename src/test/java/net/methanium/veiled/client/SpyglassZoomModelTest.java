@@ -1,5 +1,7 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.photography.*;
+
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

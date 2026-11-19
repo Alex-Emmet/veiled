@@ -1,13 +1,17 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.Objects;
 import java.util.UUID;
-import net.methanium.veiled.config.ConfigValidator;
-import net.methanium.veiled.config.WaitingConfig;
+import net.methanium.veiled.config.validation.ConfigValidator;
+import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.world.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 /** One authoritative private-room snapshot. There is deliberately no non-atomic move fallback. */
 public final class HostedRoomStateStore {
@@ -50,7 +54,7 @@ public final class HostedRoomStateStore {
         } catch (RuntimeException invalid) { throw new IOException("Invalid room snapshot", invalid); }
     }
 
-    private static final com.google.gson.Gson JSON = new com.google.gson.GsonBuilder().serializeNulls().create();
+    private static final com.google.gson.Gson JSON = net.methanium.veiled.config.json.ExactIntegers.configure(new com.google.gson.GsonBuilder()).serializeNulls().create();
 
     public WriteResult write(Snapshot snapshot) {
         Path temporary = null;

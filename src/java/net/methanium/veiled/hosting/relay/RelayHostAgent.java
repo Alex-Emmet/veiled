@@ -1,5 +1,16 @@
 package net.methanium.veiled.hosting.relay;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.PeerStage;
+import net.methanium.veiled.hosting.protocol.admission.SecretToken;
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.relay.RelayFrame;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.relay.RelayRejectedException;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.voice.VoiceGrant;
+
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -10,7 +21,7 @@ import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.transport.*;
 import net.methanium.veiled.server.hosting.*;
 import net.minecraft.server.MinecraftServer;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 
 public final class RelayHostAgent implements AutoCloseable {
     private final HostedServerContext context;
@@ -100,7 +111,7 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     private boolean endpointsReady() {
         return svc != null && server.isPublished() && server.getPort() == game.getPort()
-            && net.methanium.veiled.voice.hosting.HostedVoiceEndpoints.get(context.session()) == svc;
+            && net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints.get(context.session()) == svc;
     }
     public JoinCode code() { return code; }
     public boolean available() { return activated && !closed.get() && !control.isClosed() && endpointsReady() && RelayBindings.current(server, context, epoch); }
@@ -110,7 +121,7 @@ public final class RelayHostAgent implements AutoCloseable {
         try {
             var reply=control.request(regeneration,REGENERATE,CODE,out -> HostingProtocol.session(out,epoch.remoteSession()));
             var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
-            code=next; regeneration=null; return next;
+            code=next; regeneration=null; publishCode(); return next;
         } catch (RelayRejectedException rejected) { regeneration=null; throw rejected; }
     }
     public void accepting(boolean accepting) throws IOException,InterruptedException {
@@ -119,6 +130,11 @@ public final class RelayHostAgent implements AutoCloseable {
         var in=response.input();
         if (in.readBoolean()!=accepting) throw new IOException("Relay lock state mismatch");
         HostingProtocol.end(in);
+        publishCode();
+    }
+    private void publishCode() {
+        var confirmed = code;
+        server.execute(() -> { if (available()) RelayBindings.confirmCode(server, context, epoch, confirmed); });
     }
     private void state(PeerId peer,PeerStage stage) {
         try { control.send(PEER_STATE,out -> { HostingProtocol.session(out,epoch.remoteSession()); HostingProtocol.uuid(out,peer.value()); out.writeByte(stage.ordinal()); }); }

@@ -1,10 +1,26 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.cartography.CartographyFixtures;
+
+import net.methanium.veiled.map.fixtures.MapFixtures;
+
+import net.methanium.veiled.map.cartography.editing.*;
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorDocument;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapSaveTransaction;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.publication.MapValidationService;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.*;
 import java.util.*;
 import com.google.gson.*;
-import net.methanium.veiled.map.cartography.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -13,7 +29,7 @@ class MapDrawingSerializationTest {
 
     @Test void concretePrimitivesAndTypedActionsSurviveCommittedDraftAndRecoveryStores() throws Exception {
         var book = CartographyFixtures.book();
-        var draft = MapDraft.from(MapStoreTest.map("drawing", 1)); draft.setCartography(book);
+        var draft = MapDraft.from(MapFixtures.map("drawing", 1)); draft.setCartography(book);
         var definition = draft.build(2);
         var maps = new MapStore(root.resolve("maps")); maps.save(definition);
         assertEquals(definition, maps.loadAll().current().getFirst());
@@ -26,7 +42,7 @@ class MapDrawingSerializationTest {
         assertInstanceOf(MapHotspotAction.OpenPage.class, transactions.loadAll().getFirst().targetDefinition().cartography().pages().getFirst().hotspots().getFirst().action());
     }
     @Test void schemaFiveRemainsOptionalAndPreservesExplicitVerticalBounds() throws Exception {
-        var map = MapStoreTest.map("old", 1);
+        var map = MapFixtures.map("old", 1);
         var json = MapJson.create().toJsonTree(map).getAsJsonObject(); json.addProperty("schemaVersion", 5); json.remove("cartography");
         Files.createDirectories(root.resolve("old")); Files.writeString(root.resolve("old/map.json"), json.toString());
         var loaded = new MapStore(root).loadAll().current().getFirst();
@@ -45,7 +61,7 @@ class MapDrawingSerializationTest {
         assertThrows(JsonParseException.class, () -> gson.fromJson("{\"type\":\"label\",\"id\":\"label\",\"color\":-1,\"text\":\"Text\",\"position\":{\"y\":2}}", MapElement.class));
     }
     @Test void invalidPublicationLeavesCommittedCartographyAndDraftIntact() throws Exception {
-        var draft = MapDraft.from(MapStoreTest.map("publication", 1)); draft.setCartography(CartographyFixtures.book());
+        var draft = MapDraft.from(MapFixtures.map("publication", 1)); draft.setCartography(CartographyFixtures.book());
         var store = new MapStore(root); store.save(draft.build(1));
         var book = draft.cartography();
         var invalid = new MapHotspot("invalid", "Broken", CartographyFixtures.polygon(), 0, new MapHotspotAction.OpenPage("missing", new MapPoint(1, 1)));
@@ -56,7 +72,7 @@ class MapDrawingSerializationTest {
         assertEquals(unsaved, draft.snapshot());
     }
     @Test void historicalSaveTransactionsMigrateTheirCompleteTargetDefinition() throws Exception {
-        var definition = MapStoreTest.map("recovery", 1);
+        var definition = MapFixtures.map("recovery", 1);
         var transaction = new MapSaveTransaction("recovery", "recovery", 1, definition, MapSaveTransaction.Stage.PREPARED);
         var json = MapJson.create().toJsonTree(transaction).getAsJsonObject();
         json.getAsJsonObject("targetDefinition").addProperty("schemaVersion", 5);
@@ -66,7 +82,7 @@ class MapDrawingSerializationTest {
     }
     @Test void immutableSnapshotsPreservePagesAcrossPaintUndoRedoAndFork() {
         var original = CartographyFixtures.book();
-        var document = new MapEditorDocument(MapDraft.from(MapStoreTest.map("undo", 1)), 1, true);
+        var document = new MapEditorDocument(MapDraft.from(MapFixtures.map("undo", 1)), 1, true);
         document.mutate(draft -> draft.setCartography(original));
         document.mutate(draft -> draft.setCartography(CartographyEdits.addPage(draft.cartography(), "tower", "Tower A")));
         var pixels = PixelLayer.empty().paint(PixelPainting.line(1, 2, 4, 5, 0xFF000000), 512, 512);

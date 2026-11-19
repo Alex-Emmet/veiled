@@ -9,7 +9,7 @@ import net.minecraft.network.chat.Component;
 public abstract class ReferencePanel extends Screen implements NarratableEntry {
     private int inputBottom = Integer.MAX_VALUE;
     protected ReferencePanel(Component title) { super(title); }
-    void inputBottom(int bottom) { inputBottom = bottom; }
+    public void inputBottom(int bottom) { inputBottom = bottom; }
     @Override public boolean isMouseOver(double x, double y) { return x >= 0 && x < width && y >= 0 && y < Math.min(height, inputBottom); }
     @Override public boolean isPauseScreen() { return false; }
     @Override public NarrationPriority narrationPriority() { return isFocused() ? NarrationPriority.FOCUSED : NarrationPriority.NONE; }

@@ -1,7 +1,9 @@
 package net.methanium.veiled.client.item;
 
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.client.session.ClientGameState;
 import net.minecraft.client.Minecraft;
 
 public final class ClientMatchItemControls {

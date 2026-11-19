@@ -1,14 +1,17 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.items.item.model.*;
+import net.methanium.veiled.server.item.inventory.*;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.game.item.ItemKind;
-import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.game.photography.CameraState;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.photography.CameraState;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.server.item.ItemStackAdapter;
-import net.methanium.veiled.server.item.VeiledInventoryMenu;
+import net.methanium.veiled.server.item.inventory.VeiledInventoryMenu;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.inventory.ContainerInput;
 

@@ -2,10 +2,10 @@ package net.methanium.veiled.server.spatial;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
-import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot;
 import net.methanium.veiled.spatial.SpatialContextId;
-import net.methanium.veiled.voice.SpatialVoiceSnapshot.*;
-import net.methanium.veiled.voice.VeiledVoiceRouting;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.*;
+import net.methanium.veiled.infrastructure.voice.VeiledVoiceRouting;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -60,11 +60,52 @@ final class VoiceRoutingRegistryTest {
         lease.sink().replace(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b))), Map.of(a, ae, b, be));
         assertEquals(Decision.DENY, registry.snapshot().proximity(speaker, listener));
         ae = registry.attach(speaker, a, context, Status.ACTIVE, Role.PARTICIPANT);
-        lease.sink().replace(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b)), Set.of(a)), Map.of(a, ae, b, be));
+        lease.sink().replace(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b)), Set.of(new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSourceProfile(a, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT))), Map.of(a, ae, b, be));
         assertEquals(Decision.DENY, registry.snapshot().proximity(speaker, listener));
         lease.sink().replace(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b))), Map.of(a, ae, b, be));
         registry.mute(Set.of(a));
         assertEquals(Decision.DENY, registry.snapshot().proximity(speaker, listener));
+        registry.close();
+    }
+    @Test void observerSpeechUsesDirectedRolesAndProfileReadiness() {
+        var registry = new VoiceRoutingRegistry(() -> true);
+        var context = SpatialContextId.create();
+        var lease = registry.open(context);
+        var source = new Object(); var participant = new Object(); var observer = new Object(); var admin = new Object();
+        var sid = UUID.randomUUID(); var pid = UUID.randomUUID(); var oid = UUID.randomUUID(); var aid = UUID.randomUUID();
+        long se = registry.attach(source, sid, context, Status.ACTIVE, Role.OBSERVER);
+        long pe = registry.attach(participant, pid, context, Status.ACTIVE, Role.PARTICIPANT);
+        long oe = registry.attach(observer, oid, context, Status.ACTIVE, Role.OBSERVER);
+        long ae = registry.attach(admin, aid, context, Status.ACTIVE, Role.ADMINISTRATOR);
+        lease.sink().replace(new AcousticVoiceSnapshot(Set.of(pid), Map.of(sid, Set.of(pid, oid, aid))),
+            Map.of(sid, se, pid, pe, oid, oe, aid, ae));
+        assertEquals(Decision.DENY, registry.snapshot().proximity(source, participant));
+        assertEquals(Decision.ALLOW, registry.snapshot().proximity(source, observer));
+        assertEquals(Decision.ALLOW, registry.snapshot().proximity(source, admin));
+        assertEquals(50, registry.snapshot().candidateDistance(registry.snapshot().endpoint(source)));
+        registry.mute(Set.of(sid));
+        assertEquals(Decision.DENY, registry.snapshot().proximity(source, observer));
+        registry.close();
+    }
+    @Test void pendingListenerProfilesAreIndependent() {
+        var registry = new VoiceRoutingRegistry(() -> true);
+        var context = SpatialContextId.create(); var lease = registry.open(context);
+        var source = new Object(); var participant = new Object(); var observer = new Object();
+        var sid = UUID.randomUUID(); var pid = UUID.randomUUID(); var oid = UUID.randomUUID();
+        long se = registry.attach(source, sid, context, Status.ACTIVE, Role.PARTICIPANT);
+        long pe = registry.attach(participant, pid, context, Status.ACTIVE, Role.PARTICIPANT);
+        long oe = registry.attach(observer, oid, context, Status.ACTIVE, Role.OBSERVER);
+        var epochs = Map.of(sid, se, pid, pe, oid, oe);
+        var participantPending = new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSourceProfile(sid,
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);
+        var observerPending = new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSourceProfile(sid,
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER);
+        lease.sink().replace(new AcousticVoiceSnapshot(Set.of(sid, pid), Map.of(sid, Set.of(pid)), Set.of(observerPending)), epochs);
+        assertEquals(Decision.ALLOW, registry.snapshot().proximity(source, participant));
+        assertEquals(Decision.DENY, registry.snapshot().proximity(source, observer));
+        lease.sink().replace(new AcousticVoiceSnapshot(Set.of(sid, pid), Map.of(sid, Set.of(oid)), Set.of(participantPending)), epochs);
+        assertEquals(Decision.DENY, registry.snapshot().proximity(source, participant));
+        assertEquals(Decision.ALLOW, registry.snapshot().proximity(source, observer));
         registry.close();
     }
     @Test void oldServerShutdownDoesNotRemoveNewServer() {

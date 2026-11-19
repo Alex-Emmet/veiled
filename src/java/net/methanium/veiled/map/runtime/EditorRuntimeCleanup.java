@@ -1,0 +1,203 @@
+package net.methanium.veiled.map.runtime;
+
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapAdministrationService;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.infrastructure.world.WorldHost;
+
+import net.minecraft.world.level.GameType;
+import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
+
+final class EditorRuntimeCleanup {
+    private final MinecraftServer server;
+    private final MapAdministrationService maps;
+    private final WorldHost worlds;
+    private final EditorRuntimeRegistry runtimes;
+    private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
+    private java.util.function.Predicate<RuntimeMap> saving;
+
+    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, WorldHost worlds, EditorRuntimeRegistry runtimes) {
+        this.server = server;
+        this.maps = maps;
+        this.worlds = worlds;
+        this.runtimes = runtimes;
+    }
+
+    void setSaving(java.util.function.Predicate<RuntimeMap> saving) { this.saving = saving; }
+    int deferredCount() { return deferredCleanup.size(); }
+    void defer(RuntimeMap runtime) { deferredCleanup.put(runtime.runtimeId(), runtime); }
+    private boolean saving(RuntimeMap runtime) { return saving.test(runtime); }
+
+    void cancel(ServerPlayer editor) {
+        RuntimeMap runtime = runtimes.get(editor.getUUID());
+        RuntimeException cleanupFailure = null;
+        try {
+            if (runtime != null) {
+                try {
+                    evacuateEditor(editor);
+                } catch (RuntimeException failure) {
+                    deferRuntimeWithoutRelease(runtime, editor.getUUID(), "Cancelled map edit", failure);
+                    cleanupFailure = VeiledOperationException.translated(
+                        "error.veiled.map.cleanup_cancelled_queued");
+                    cleanupFailure.addSuppressed(failure);
+                }
+
+                if (cleanupFailure == null && !releaseOrDefer(runtime, editor.getUUID(), "Cancelled map edit")) {
+                    cleanupFailure = VeiledOperationException.translated(
+                        "error.veiled.map.runtime_queued_for_cleanup");
+                }
+            }
+        } finally {
+            maps.cancel(editor);
+        }
+        if (cleanupFailure != null) throw cleanupFailure;
+    }
+
+    void deferDisconnected(UUID editorId) {
+        RuntimeMap runtime = runtimes.remove(editorId);
+        if (runtime == null) return;
+        maps.abandonStaleSession(editorId);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return;
+        RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
+        if (existing != null && existing != runtime) {
+            throw new IllegalStateException("Editor runtime cleanup collision: " + runtime.runtimeId());
+        }
+    }
+
+    private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return false;
+        if (!runtime.level().players().isEmpty()) return false;
+        try {
+            releaseRuntime(runtime);
+            deferredCleanup.remove(runtime.runtimeId(), runtime);
+            return true;
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "Could not release deferred editor runtime {}", runtime.runtimeId(), failure);
+            return false;
+        }
+    }
+
+    public int releaseEmptyDeferredCleanup() {
+        int released = 0;
+        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
+            if (releaseDeferredIfEmpty(runtime)) released++;
+        }
+        return released;
+    }
+
+    public boolean hasDeferredCleanup() {
+        return !deferredCleanup.isEmpty();
+    }
+
+    public int retryDeferredCleanup() {
+        int released = 0;
+        RuntimeException failure = null;
+        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
+            if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) continue;
+            try {
+                evacuateRuntime(runtime);
+                releaseRuntime(runtime);
+                deferredCleanup.remove(runtime.runtimeId(), runtime);
+                released++;
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (failure != null) throw failure;
+        return released;
+    }
+
+    void shutdown() {
+        RuntimeException failure = null;
+        try { retryDeferredCleanup(); }
+        catch (RuntimeException exception) { failure = exception; }
+        for (RuntimeMap runtime : java.util.Set.copyOf(runtimes.snapshot().values())) {
+            try {
+                evacuateRuntime(runtime);
+                for (var entry : runtimes.snapshot().entrySet()) {
+                    if (entry.getValue() != runtime) continue;
+                    runtimes.remove(entry.getKey(), runtime);
+                    maps.abandon(entry.getKey());
+                }
+                if (!releaseOrDefer(runtime, null, "Editor shutdown"))
+                    throw VeiledOperationException.translated("error.veiled.map.runtime_queued_for_cleanup");
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+                else failure.addSuppressed(exception);
+            }
+        }
+        if (failure != null) throw failure;
+    }
+    private void evacuateRuntime(RuntimeMap runtime) {
+        for (ServerPlayer player : java.util.List.copyOf(runtime.level().players())) {
+            evacuateEditor(player);
+        }
+    }
+
+    private void evacuateEditor(ServerPlayer editor) {
+        editor.setGameMode(GameType.ADVENTURE);
+        worlds.enterLobby(editor);
+        saveLobbyPosition(editor);
+    }
+
+    boolean releaseOrDefer(
+            RuntimeMap runtime,
+            UUID editorId,
+            String operation) {
+        if (editorId != null) runtimes.remove(editorId, runtime);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return true;
+        try {
+            releaseRuntime(runtime);
+            return true;
+        } catch (RuntimeException failure) {
+            deferredCleanup.put(runtime.runtimeId(), runtime);
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "{} could not release runtime {}. Runtime entered deferred cleanup.",
+                operation, runtime.runtimeId(), failure);
+            return false;
+        }
+    }
+
+    private void deferRuntimeWithoutRelease(RuntimeMap runtime, UUID editorId, String operation,
+            RuntimeException failure) {
+        if (editorId != null) runtimes.remove(editorId, runtime);
+        if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return;
+        RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
+        if (existing != null && existing != runtime) {
+            failure.addSuppressed(new IllegalStateException(
+                "Editor runtime cleanup collision: " + runtime.runtimeId()));
+        }
+        net.methanium.veiled.Veiled.LOGGER.error(
+            "{} could not evacuate runtime {}. Runtime entered deferred cleanup.",
+            operation, runtime.runtimeId(), failure);
+    }
+
+    void discard(ServerPlayer editor, RuntimeMap runtime) {
+        if (editor.level() == runtime.level()) {
+            evacuateEditor(editor);
+        }
+        releaseRuntime(runtime);
+    }
+
+    private void releaseRuntime(RuntimeMap runtime) {
+        worlds.release(runtime);
+        runtimes.released(runtime);
+    }
+
+    private void saveLobbyPosition(ServerPlayer player) {
+        if (player.connection != null) {
+            ((PlayerListDataAccess) server.getPlayerList())
+                .veiled$playerDataStorage().save(player);
+        }
+    }
+
+}

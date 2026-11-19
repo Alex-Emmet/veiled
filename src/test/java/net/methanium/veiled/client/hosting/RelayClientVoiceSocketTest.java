@@ -1,5 +1,11 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.protocol.session.HostedSessionId;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.voice.VoiceDatagrams;
+import net.methanium.veiled.hosting.protocol.voice.VoiceGrant;
+
 import java.net.*;
 import java.security.SecureRandom;
 import java.util.UUID;

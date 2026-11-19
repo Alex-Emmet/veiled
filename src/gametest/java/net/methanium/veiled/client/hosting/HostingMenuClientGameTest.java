@@ -1,5 +1,10 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+
+import net.methanium.veiled.client.cartography.*;
+
 import java.util.List;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -7,13 +12,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
-import net.methanium.veiled.client.ClientCartographyState;
-import net.methanium.veiled.client.screen.MapViewerScreen;
-import net.methanium.veiled.map.cartography.*;
+import net.methanium.veiled.client.cartography.ClientCartographyState;
+import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.contents.TranslatableContents;
-import net.methanium.veiled.hosting.protocol.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
 import net.minecraft.client.gui.narration.NarrationTrigger;
 import net.minecraft.client.gui.narration.ScreenNarrationCollector;
 import net.minecraft.locale.Language;
@@ -66,7 +70,7 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
             });
             context.waitTicks(5);
             context.runOnClient(client -> {
-                if (client.player!=null || !(client.gui.screen() instanceof net.methanium.veiled.client.screen.CartographyPanel)) throw new AssertionError("A catalogue preview closed without a player");
+                if (client.player!=null || !(client.gui.screen() instanceof net.methanium.veiled.client.screen.cartography.viewer.CartographyPanel)) throw new AssertionError("A catalogue preview closed without a player");
                 if (ClientCartographyState.book()!=null) throw new AssertionError("A catalogue preview modified gameplay cartography");
                 client.gui.screen().onClose();
                 if (client.gui.screen()!=title) throw new AssertionError("Preview did not return to its parent");

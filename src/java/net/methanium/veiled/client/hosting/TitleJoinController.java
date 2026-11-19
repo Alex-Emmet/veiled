@@ -1,5 +1,10 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+
 import java.time.Instant;
 import java.util.concurrent.*;
 import net.methanium.veiled.client.VeiledServerConnection;
@@ -12,7 +17,7 @@ public final class TitleJoinController implements AutoCloseable {
     private final TitleScreen screen;
     private final ScheduledExecutorService scheduler=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("Veiled-Code-Lookup").factory());
     private ScheduledFuture<?> debounce;
-    private net.methanium.veiled.world.WorldIoExecutor.CancellableSubmission<java.util.Optional<SessionDescriptor>> lookup;
+    private net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.CancellableSubmission<java.util.Optional<SessionDescriptor>> lookup;
     private long generation;
     private volatile boolean closed;
     private String raw="";
@@ -25,6 +30,10 @@ public final class TitleJoinController implements AutoCloseable {
     }
     public String raw() { return raw; }
     public State state() { return state; }
+    public java.util.Optional<SessionDescriptor> resolvedRoom() { return java.util.Optional.ofNullable(resolved); }
+    public void retryLookup() {
+        if (state == State.LOOKUP_FAILED || state == State.NOT_FOUND || state == State.NOT_READY || state == State.NOT_ACCEPTING) input(raw);
+    }
     public void renderer(Runnable render) { this.render=render; render.run(); }
     public void input(String text) {
         raw=text; long request=++generation; resolved=null;

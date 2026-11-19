@@ -1,10 +1,13 @@
 package net.methanium.veiled.client.hosting.minecraft;
 
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import net.methanium.veiled.hosting.catalogue.StrictJson;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.world.level.storage.LevelStorageSource;
 
 /** Only manifests and matching markers created by this launcher authorize deletion. */

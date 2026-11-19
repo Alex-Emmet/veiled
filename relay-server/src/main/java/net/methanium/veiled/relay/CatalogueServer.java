@@ -1,5 +1,10 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.*;

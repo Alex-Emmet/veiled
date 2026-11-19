@@ -2,8 +2,8 @@ package net.methanium.veiled.mixin.client.panorama;
 
 import net.minecraft.client.renderer.state.gui.*;
 import net.methanium.veiled.client.panorama.PanoramaBackgroundRenderer;
-import net.methanium.veiled.client.screen.GuiTextureLease;
-import net.methanium.veiled.client.screen.GuiTextureLeaseHolder;
+import net.methanium.veiled.client.screen.widgets.GuiTextureLease;
+import net.methanium.veiled.client.screen.widgets.GuiTextureLeaseHolder;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;

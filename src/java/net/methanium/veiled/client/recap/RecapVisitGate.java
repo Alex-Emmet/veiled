@@ -47,6 +47,12 @@ public final class RecapVisitGate {
 
     public boolean locked(Page page) { return remainingNanos(page) > 0; }
 
+    public void creditSummary() {
+        elapsed.put(Page.SUMMARY, required.get(Page.SUMMARY));
+        sampled = false;
+        lastVisible = false;
+    }
+
     public void reopenFromEnvelope() { releaseForSystemTransition(); }
 
     public void releaseForSystemTransition() {

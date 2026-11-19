@@ -1,5 +1,10 @@
 package net.methanium.veiled.client.animation;
 
+import net.methanium.veiled.game.items.item.model.*;
+
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -20,8 +25,8 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.HumanoidArm;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.client.ClientHandState;
-import net.methanium.veiled.game.meeting.HandState;
+import net.methanium.veiled.client.session.ClientHandState;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
 
 public final class VeiledHandAnimations {
     private static final Identifier LAYER_ID = Veiled.id("hand_animation");
@@ -112,13 +117,13 @@ public final class VeiledHandAnimations {
             var player = client.level.getPlayerByUUID(playerId);
             if (player != null && player.isUsingItem()
                     && net.methanium.veiled.item.VeiledItems.kind(player.getUseItem().getItem())
-                        == net.methanium.veiled.game.item.ItemKind.CAMERA) {
+                        == net.methanium.veiled.game.items.item.model.ItemKind.CAMERA) {
                 return HandState.DOWN;
             }
         }
         if (client.player != null && client.player.getUUID().equals(playerId)
-                && net.methanium.veiled.client.ClientMapEditorState.view() != null
-                && net.methanium.veiled.client.ClientMapEditorState.pointing()) {
+                && net.methanium.veiled.client.editor.ClientMapEditorState.view() != null
+                && net.methanium.veiled.client.editor.ClientMapEditorState.pointing()) {
             return HandState.POINTING;
         }
         return ClientHandState.get(playerId);

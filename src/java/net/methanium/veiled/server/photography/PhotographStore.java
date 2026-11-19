@@ -14,8 +14,8 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
-import net.methanium.veiled.game.photography.FilmState;
-import net.methanium.veiled.game.photography.PhotographRepository;
+import net.methanium.veiled.game.items.photography.FilmState;
+import net.methanium.veiled.game.items.photography.PhotographRepository;
 
 public final class PhotographStore implements PhotographRepository {
     public static final int MAX_COMPRESSED_BYTES = 256 * 1024;

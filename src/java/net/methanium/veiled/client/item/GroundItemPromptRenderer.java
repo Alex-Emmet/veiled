@@ -31,6 +31,7 @@ public final class GroundItemPromptRenderer {
             var text = prompt.getVisualOrderText();
             context.submitNodeCollector().submitText(pose, -client.font.width(text) / 2.0F, 0.0F, text, false,
                 Font.DisplayMode.POLYGON_OFFSET, 0xF000F0, 0xFFFFFFFF, 0x50000000, 0);
+            net.methanium.veiled.client.onboarding.OnboardingExposure.itemPickupVisible();
         } finally {
             pose.popPose();
         }

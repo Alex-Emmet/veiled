@@ -1,10 +1,15 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.error.GameRuleException;
+
+import net.methanium.veiled.server.match.*;
+import net.methanium.veiled.server.runtime.*;
+
 import java.util.EnumMap;
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class MatchTerminationGameTests {
@@ -22,7 +27,7 @@ public final class MatchTerminationGameTests {
                     if (attempts.merge(stage, 1, Integer::sum) == 1) throw new IllegalStateException("Injected " + stage);
                 };
                 try {
-                    helper.assertTrue(manager.stopGame(), "Manual stop must accept termination despite a cleanup failure");
+                    helper.assertTrue(manager.shutdownCoordinator().stopGame(), "Manual stop must accept termination despite a cleanup failure");
                     helper.assertTrue(manager.session() == match.session, "A failed stage must retain runtime ownership");
                     helper.assertTrue(manager.shutdown.terminationRequested(match.session), "Termination intent must survive failure");
                     helper.assertFalse(manager.matchMutationsAllowed(match.session), "Gameplay must stop immediately");
@@ -53,8 +58,8 @@ public final class MatchTerminationGameTests {
             helper.assertTrue(attempts.getOrDefault(stage, 0) == 2, "Completed stage repeated or skipped: " + stage + " " + attempts);
         }
         helper.assertTrue(manager.server.getLevel(match.world.level().dimension()) == null, "Runtime must be detached");
-        helper.assertTrue(manager.terminationStatus().isEmpty(), "Completed termination must relinquish its state");
-        helper.assertTrue(match.session.matchId().value().equals(manager.lifecycleMatchId()),
+        helper.assertTrue(manager.shutdownCoordinator().terminationStatus().isEmpty(), "Completed termination must relinquish its state");
+        helper.assertTrue(match.session.matchId().value().equals(manager.lifecycle().matchId()),
             "Waiting publication must identify the released match even before its first lifecycle broadcast");
         helper.succeed();
     }

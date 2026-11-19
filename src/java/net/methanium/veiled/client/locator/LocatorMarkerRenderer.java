@@ -1,6 +1,6 @@
 package net.methanium.veiled.client.locator;
 
-import net.methanium.veiled.config.LocatorBarMode;
+import net.methanium.veiled.config.model.LocatorBarMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;

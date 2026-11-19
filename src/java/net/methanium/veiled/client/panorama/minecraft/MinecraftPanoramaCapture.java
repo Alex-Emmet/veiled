@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.panorama.minecraft;
 
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
+
 import java.nio.file.Path;
 import java.util.function.Consumer;
 import com.mojang.blaze3d.pipeline.RenderTarget;

@@ -44,7 +44,7 @@ public final class ClientCaptureOperations {
                 && !OPERATIONS.containsKey(payload.exposureId())) {
             cancel(payload.matchId(), payload.exposureId());
             complete(work,WorkOutcome.FAILED);
-            net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage(
+            net.methanium.veiled.client.photography.ClientPhotographCapture.viewClientMessage(
                 "screen.veiled.camera.capture_failed");
             return;
         }

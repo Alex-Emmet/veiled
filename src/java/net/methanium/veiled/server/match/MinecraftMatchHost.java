@@ -1,26 +1,41 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.items.item.model.*;
+import net.methanium.veiled.server.item.inventory.*;
+import net.methanium.veiled.server.item.physical.*;
+
+import net.methanium.veiled.presentation.journal.storage.*;
+
+import net.methanium.veiled.game.session.contract.*;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.item.*;
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.game.knowledge.information.delivery.Observation;
+
 import java.util.UUID;
 import java.util.Map;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchHost;
-import net.methanium.veiled.game.MatchPresentation;
-import net.methanium.veiled.game.MatchViews;
-import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.world.WorldLocation;
-import net.methanium.veiled.world.PreparedMatchRuntime;
-import net.methanium.veiled.acoustic.AcousticRuntime;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.contract.MatchHost;
+import net.methanium.veiled.game.session.contract.MatchPresentation;
+import net.methanium.veiled.game.session.contract.MatchViews;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.world.WorldLocation;
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.position.PlayerMovementPort;
-import net.methanium.veiled.server.InventoryPolicy;
-import net.methanium.veiled.server.MinecraftPlayerAdapter;
-import net.methanium.veiled.server.PlayerPersistenceAnchor;
-import net.methanium.veiled.server.PlayerSafetyPolicy;
-import net.methanium.veiled.server.VeiledInventoryPolicy;
+import net.methanium.veiled.server.runtime.InventoryPolicy;
+import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
+import net.methanium.veiled.server.connection.PlayerPersistenceAnchor;
+import net.methanium.veiled.server.connection.PlayerSafetyPolicy;
+import net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy;
 import net.methanium.veiled.server.item.ItemStackAdapter;
-import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.game.item.MatchItem;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -30,12 +45,18 @@ import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.methanium.veiled.voice.VoicePolicyService;
+import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
-    @Override public net.methanium.veiled.journal.MatchJournal createJournal(GameSession session) {
-        return net.methanium.veiled.journal.MatchJournal.open(session);
+    @Override public net.methanium.veiled.presentation.journal.storage.MatchJournal createJournal(GameSession session) {
+        return net.methanium.veiled.presentation.journal.storage.MatchJournal.open(session);
     }
+    @Override public void openJournal(GameSession session, net.methanium.veiled.game.history.output.MatchHistoryOutput output) {
+        var journal = (net.methanium.veiled.presentation.journal.storage.MatchJournal) output;
+        journal.startOpening();
+        journal.writeIntroduction(session);
+    }
+
     private MatchViewPublisher viewPublisher;
     private final ShopViewPublisher shopViews = new ShopViewPublisher();
     public ShopViewPublisher shopViews() { return shopViews; }
@@ -49,12 +70,12 @@ public final class MinecraftMatchHost implements MatchHost {
     private MatchCartography cartography;
     private final HouseOccupancyTracker houseOccupancy = new HouseOccupancyTracker();
     private final ItemStackAdapter itemStacks = new ItemStackAdapter();
-    private final net.methanium.veiled.server.item.GroundItemMaterializer groundItems =
-        new net.methanium.veiled.server.item.GroundItemMaterializer();
-    private final net.methanium.veiled.server.item.MatchItemCoordinator itemCoordinator =
-        new net.methanium.veiled.server.item.MatchItemCoordinator(this);
-    private final net.methanium.veiled.server.item.LanternLightManager lanternLights =
-        new net.methanium.veiled.server.item.LanternLightManager();
+    private final net.methanium.veiled.server.item.physical.GroundItemMaterializer groundItems =
+        new net.methanium.veiled.server.item.physical.GroundItemMaterializer();
+    private final net.methanium.veiled.server.item.physical.MatchItemCoordinator itemCoordinator =
+        new net.methanium.veiled.server.item.physical.MatchItemCoordinator(this);
+    private final net.methanium.veiled.server.item.physical.LanternLightManager lanternLights =
+        new net.methanium.veiled.server.item.physical.LanternLightManager();
     private final Map<UUID, Long> nextDeliveryAttempt = new java.util.HashMap<>();
     private long nextPreparationAttempt;
 
@@ -78,12 +99,12 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     @Override public void publishShopEvents(GameSession session) {
-        var delivered = new java.util.ArrayList<net.methanium.veiled.game.economy.ShopOrderEvent>();
+        var delivered = new java.util.ArrayList<net.methanium.veiled.game.items.economy.ShopOrderEvent>();
         for (var event : session.shop().events()) {
             ServerPlayer recipient = player(event.buyer());
             if (recipient == null) continue;
             net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(recipient,
-                new net.methanium.veiled.network.payload.gameplay.ShopNotificationPayload(
+                new net.methanium.veiled.network.payload.gameplay.shop.ShopNotificationPayload(
                     session.matchId().value(), event.definitionId(),
                     event.status().name().toLowerCase(java.util.Locale.ROOT), event.amount()));
             delivered.add(event);
@@ -111,7 +132,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     @Override public java.util.Set<UUID> deliverExposureCompletions(GameSession session,
-            java.util.Map<UUID, net.methanium.veiled.game.photography.PhotographyService.ExposureCompletion> completions) {
+            java.util.Map<UUID, net.methanium.veiled.game.items.photography.PhotographyService.ExposureCompletion> completions) {
         var delivered = new java.util.HashSet<UUID>();
         completions.forEach((exposureId, completion) -> {
             ServerPlayer recipient = player(completion.playerId());
@@ -162,28 +183,18 @@ public final class MinecraftMatchHost implements MatchHost {
         if (recipient != null) {
             int representedSlot = findItemSlot(recipient, item.id());
             if (representedSlot >= 0) {
-                MatchItem moved = session.items().moveFromSystem(item.id(),
-                    new ItemLocation.Held(recipient.getUUID(), representedSlot),
-                    session.currentTick());
-                recipient.getInventory().setItem(representedSlot, itemStacks.create(moved));
-                recipient.getInventory().setChanged();
-                session.itemSystems().onItemMaterialized(item.id());
-                publishShopEvents(session);
+                deliverToSlot(session, item, recipient, representedSlot);
                 return;
             }
         }
         int inventorySlot = recipient == null ? -1 : findDeliverySlot(recipient, delivery);
         if (inventorySlot >= 0) {
-            MatchItem moved = session.items().moveFromSystem(item.id(),
-                new ItemLocation.Held(recipient.getUUID(), inventorySlot), session.currentTick());
-            recipient.getInventory().setItem(inventorySlot, itemStacks.create(moved));
-            recipient.getInventory().setChanged();
-            session.itemSystems().onItemMaterialized(item.id());
-            publishShopEvents(session);
+            deliverToSlot(session, item, recipient, inventorySlot);
             return;
         }
-        if (delivery.target() instanceof net.methanium.veiled.game.item.DeliveryTarget.AtPlayer) {
-            if (recipient != null) dropAtPlayer(session, recipient, item);
+        if (delivery.target() instanceof net.methanium.veiled.game.items.item.model.DeliveryTarget.AtPlayer) {
+            if (recipient != null) dropAt(session, item,
+                new net.minecraft.world.phys.Vec3(recipient.getX(), recipient.getY(), recipient.getZ()));
             return;
         }
         var gamePlayer = session.findPlayer(delivery.recipientId());
@@ -191,16 +202,14 @@ public final class MinecraftMatchHost implements MatchHost {
         var house = session.slot(gamePlayer).house();
         var safe = findSafeHouseFloor(house);
         if (safe == null) return;
-        UUID entityId = deliveryEntityId(item.id());
-        var level = runtimeLevel();
-        var entity = level.getEntity(entityId);
-        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
-            entity = groundItems.create(level, entityId,
-                new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5), itemStacks.create(item));
-            if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
-        }
-        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
-        ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
+        dropAt(session, item, new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5));
+    }
+
+    private void deliverToSlot(GameSession session, MatchItem item, ServerPlayer recipient, int slot) {
+        MatchItem moved = session.items().moveFromSystem(item.id(),
+            new ItemLocation.Held(recipient.getUUID(), slot), session.currentTick());
+        recipient.getInventory().setItem(slot, itemStacks.create(moved));
+        recipient.getInventory().setChanged();
         session.itemSystems().onItemMaterialized(item.id());
         publishShopEvents(session);
     }
@@ -208,7 +217,7 @@ public final class MinecraftMatchHost implements MatchHost {
     private int findItemSlot(ServerPlayer player, UUID itemId) {
         var inventory = player.getInventory();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            if (!net.methanium.veiled.server.VeiledInventoryPolicy.allowedSlot(slot)) continue;
+            if (!net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy.allowedSlot(slot)) continue;
             var representedId = inventory.getItem(slot).get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
             if (itemId.toString().equals(representedId)) return slot;
         }
@@ -216,20 +225,19 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private int findDeliverySlot(ServerPlayer player, ItemLocation.Delivery delivery) {
-        if (delivery.target() instanceof net.methanium.veiled.game.item.DeliveryTarget.ReservedSlot reserved) {
+        if (delivery.target() instanceof net.methanium.veiled.game.items.item.model.DeliveryTarget.ReservedSlot reserved) {
             var inventory = player.getInventory();
             return inventory.getItem(reserved.slot()).isEmpty() ? reserved.slot() : -1;
         }
         return findHotbarOrOffhandSlot(player);
     }
 
-    private void dropAtPlayer(GameSession session, ServerPlayer player, MatchItem item) {
+    private void dropAt(GameSession session, MatchItem item, net.minecraft.world.phys.Vec3 position) {
         UUID entityId = deliveryEntityId(item.id());
         var level = runtimeLevel();
         var entity = level.getEntity(entityId);
         if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
-            entity = groundItems.create(level, entityId,
-                new net.minecraft.world.phys.Vec3(player.getX(), player.getY(), player.getZ()), itemStacks.create(item));
+            entity = groundItems.create(level, entityId, position, itemStacks.create(item));
             if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
         }
         MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
@@ -319,8 +327,8 @@ public final class MinecraftMatchHost implements MatchHost {
         this.voice = voice;
     }
 
-    @Override public net.methanium.veiled.game.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
-        return new net.methanium.veiled.game.resolution.ResolutionObserver() {
+    @Override public net.methanium.veiled.game.mechanics.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
+        return new net.methanium.veiled.game.mechanics.resolution.ResolutionObserver() {
             @Override public void observed(Observation observation) {
                 var metrics = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
                 metrics.record(net.methanium.veiled.debug.performance.PerformanceStage.RULE_RESOLUTION, observation.executionNanos());
@@ -342,7 +350,7 @@ public final class MinecraftMatchHost implements MatchHost {
     public long currentTick() { return server.getTickCount(); }
 
     private RuntimeMap runtimeMap() { return runtime.world(); }
-    public net.methanium.veiled.map.MapDefinition runtimeDefinition() { return runtime.world().definition(); }
+    public net.methanium.veiled.map.model.MapDefinition runtimeDefinition() { return runtime.world().definition(); }
     public ServerLevel runtimeLevel() { return runtime.world().level(); }
     public AcousticRuntime acoustics() { return runtime.acoustics(); }
     @Override
@@ -383,10 +391,14 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public void beginEvening() {
+        moveToTimeMarker(ClockTimeMarkers.NIGHT);
+    }
+
+    private void moveToTimeMarker(net.minecraft.resources.ResourceKey<net.minecraft.world.clock.ClockTimeMarker> marker) {
         MapClock mapClock = mapClock();
         var manager = mapClock.level().clockManager();
         manager.setPaused(mapClock.clock(), false);
-        manager.moveToTimeMarker(mapClock.clock(), ClockTimeMarkers.NIGHT);
+        manager.moveToTimeMarker(mapClock.clock(), marker);
     }
 
     @Override
@@ -415,10 +427,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public void beginMorning() {
-        MapClock mapClock = mapClock();
-        var manager = mapClock.level().clockManager();
-        manager.setPaused(mapClock.clock(), false);
-        manager.moveToTimeMarker(mapClock.clock(), ClockTimeMarkers.DAY);
+        moveToTimeMarker(ClockTimeMarkers.DAY);
     }
 
     @Override
@@ -428,7 +437,9 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public MatchViews views(GameSession session) {
-        if (viewPublisher == null) viewPublisher = new MatchViewPublisher(session, this);
+        if (viewPublisher == null) viewPublisher = new MatchViewPublisher(session, this, player ->
+            net.methanium.veiled.server.ServerRuntime.get(server).observerInteractions().capture(player),
+            id -> net.methanium.veiled.server.ServerRuntime.get(server).observerLifecycle().toolkit().binding(id));
         return viewPublisher;
     }
 
@@ -478,7 +489,7 @@ public final class MinecraftMatchHost implements MatchHost {
         player.setGameMode(GameType.ADVENTURE);
         lobbyEntry.accept(player);
         if (player.connection != null) {
-            ((net.methanium.veiled.mixin.PlayerListDataAccess) server.getPlayerList())
+            ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
                 .veiled$playerDataStorage().save(player);
         }
     }
@@ -486,7 +497,7 @@ public final class MinecraftMatchHost implements MatchHost {
     @Override
     public String runtimeWorldId() { return runtimeMap().level().dimension().identifier().toString(); }
 
-    @Override public net.methanium.veiled.game.photography.PhotographRepository photographRepository(UUID matchId) {
+    @Override public net.methanium.veiled.game.items.photography.PhotographRepository photographRepository(UUID matchId) {
         var directory = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
             .resolve("veiled/runtime").resolve(matchId.toString()).resolve("photographs");
         return new net.methanium.veiled.server.photography.PhotoStorageLease(

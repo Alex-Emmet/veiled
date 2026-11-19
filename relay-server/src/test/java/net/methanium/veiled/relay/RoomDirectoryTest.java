@@ -1,5 +1,11 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.session.Compatibility;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.UUID;

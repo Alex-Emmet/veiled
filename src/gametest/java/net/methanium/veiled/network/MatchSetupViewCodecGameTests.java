@@ -1,16 +1,44 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.server.connection.*;
+
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
 import java.util.List;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.network.view.MatchSetupIssueView;
-import net.methanium.veiled.network.view.MatchSetupMapView;
-import net.methanium.veiled.network.view.MatchSetupRosterView;
-import net.methanium.veiled.network.view.MatchSetupView;
-import net.methanium.veiled.network.view.SetupIssueDestination;
-import net.methanium.veiled.network.view.LobbyParticipantView;
-import net.methanium.veiled.server.JoinState;
+import net.methanium.veiled.network.view.setup.room.MatchSetupIssueView;
+import net.methanium.veiled.network.view.setup.room.MatchSetupMapView;
+import net.methanium.veiled.network.view.setup.roster.MatchSetupRosterView;
+import net.methanium.veiled.network.view.setup.room.MatchSetupView;
+import net.methanium.veiled.network.view.setup.room.SetupIssueDestination;
+import net.methanium.veiled.network.view.setup.room.LobbyParticipantView;
+import net.methanium.veiled.server.connection.JoinState;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol;
@@ -19,8 +47,8 @@ public final class MatchSetupViewCodecGameTests {
     @GameTest public void publishedCartographyPreservesReleaseAndTransferIdentity(GameTestHelper helper) {
         var epoch = java.util.UUID.randomUUID();
         var request = java.util.UUID.randomUUID();
-        var key = new net.methanium.veiled.network.view.CartographyDocumentKey("catalogue", "village", "release-2", "a".repeat(64));
-        var row = new net.methanium.veiled.network.view.CartographyCatalogueEntry("release:release-2", "village", "Village", key, false, true, false, false);
+        var key = new net.methanium.veiled.network.view.cartography.CartographyDocumentKey("catalogue", "village", "release-2", "a".repeat(64));
+        var row = new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("release:release-2", "village", "Village", key, false, true, false, false);
         var metadata = new PublishedCartographyProtocol.Catalogue(epoch, 4, 0, 1, List.of(row));
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         try {
@@ -47,20 +75,20 @@ public final class MatchSetupViewCodecGameTests {
     }
 
     @GameTest public void roundTripsOnePatchContainingTheEntireSettingCatalogue(GameTestHelper helper) {
-        var changes = net.methanium.veiled.config.GameSettingCatalog.all().stream()
-            .map(setting -> new net.methanium.veiled.network.payload.setup.ApplyGameSettingOverridesPayload.Change(setting.id(), true, ""))
+        var changes = net.methanium.veiled.config.settings.GameSettingCatalog.all().stream()
+            .map(setting -> new net.methanium.veiled.network.payload.setup.settings.ApplyGameSettingOverridesPayload.Change(setting.id(), true, ""))
             .toList();
-        var patch = new net.methanium.veiled.network.payload.setup.SetupPatch(
-            new net.methanium.veiled.network.payload.setup.SetupPatch.MapSelection("village", true), "quick", "auto_standard",
-            new net.methanium.veiled.game.role.RosterCounts(5, 0, 1, 1),
-            net.methanium.veiled.network.payload.setup.RolePoolOperation.ENABLE_ALL,
-            List.of(new net.methanium.veiled.network.payload.setup.SetupPatch.RoleChange("chef", true)), true, changes);
-        var command = new net.methanium.veiled.network.payload.setup.ApplySetupPayload(
+        var patch = new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch(
+            new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch.MapSelection("village", true), "quick", "auto_standard",
+            new net.methanium.veiled.game.content.role.roster.model.RosterCounts(5, 0, 1, 1),
+            net.methanium.veiled.network.payload.setup.roster.RolePoolOperation.ENABLE_ALL,
+            List.of(new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch.RoleChange("chef", true)), true, changes);
+        var command = new net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload(
             java.util.UUID.randomUUID(), java.util.UUID.randomUUID(), 1, 2, 3, patch);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         try {
-            net.methanium.veiled.network.payload.setup.ApplySetupPayload.CODEC.encode(buffer, command);
-            helper.assertTrue(command.equals(net.methanium.veiled.network.payload.setup.ApplySetupPayload.CODEC.decode(buffer)),
+            net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload.CODEC.encode(buffer, command);
+            helper.assertTrue(command.equals(net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload.CODEC.decode(buffer)),
                 "Atomic patch must preserve every setting and typed operation");
             helper.assertTrue(buffer.readableBytes() == 0, "Codec did not consume the complete patch");
         } finally { buffer.release(); }
@@ -71,15 +99,15 @@ public final class MatchSetupViewCodecGameTests {
         for (String mapId : new String[] {null, "village"}) {
             var match = new MatchSetupView(4, new MatchSetupRosterView(null, 3, 2, 0, 0, 1, 0, 4, true), mapId,
                 0, 0, 0, 0, 0, List.of(), List.of(), List.of(),
-                net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
-            var roster = new net.methanium.veiled.network.view.RosterSetupView(7, null, 3, List.of(), List.of(), List.of(), List.of());
-            var settings = mapId == null ? null : new net.methanium.veiled.network.view.GameSettingsView(9, mapId, List.of(), List.of());
-            var original = new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(java.util.UUID.randomUUID(), 2, 3, 4, java.util.UUID.randomUUID(), 12,
-                match, roster, settings, List.of(new net.methanium.veiled.network.view.MatchPresetOptionView("quick", "auto_standard", null, true)), false);
+                net.methanium.veiled.config.model.LocatorBarMode.DOTS, net.methanium.veiled.config.model.LocatorBarMode.DOTS, false);
+            var roster = new net.methanium.veiled.network.view.setup.roster.RosterSetupView(7, null, 3, List.of(), List.of(), List.of(), List.of());
+            var settings = mapId == null ? null : new net.methanium.veiled.network.view.setup.settings.GameSettingsView(9, mapId, List.of(), List.of());
+            var original = new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(java.util.UUID.randomUUID(), 2, 3, 4, java.util.UUID.randomUUID(), 12,
+                match, roster, settings, List.of(new net.methanium.veiled.network.view.setup.settings.MatchPresetOptionView("quick", "auto_standard", null, true)), false);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
-                net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.CODEC.encode(buffer, original);
-                var decoded = net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.CODEC.decode(buffer);
+                net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.CODEC.encode(buffer, original);
+                var decoded = net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.CODEC.decode(buffer);
                 helper.assertTrue(original.equals(decoded), "Atomic snapshot must preserve all views and request identity");
                 helper.assertTrue(decoded.rosterSetup().playerCount() == decoded.matchSetup().roster().playerCount(), "Roster projections disagree");
                 helper.assertTrue(decoded.gameSettings() == null || decoded.gameSettings().mapId().equals(decoded.matchSetup().selectedMapId()), "Map projections disagree");
@@ -89,8 +117,8 @@ public final class MatchSetupViewCodecGameTests {
         helper.succeed();
     }
     @GameTest public void settingsCodecPreservesEditableMapDefaults(GameTestHelper helper) {
-        var original = new net.methanium.veiled.network.view.GameSettingsView(7, "village",
-            List.of(new net.methanium.veiled.network.view.GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",
+        var original = new net.methanium.veiled.network.view.setup.settings.GameSettingsView(7, "village",
+            List.of(new net.methanium.veiled.network.view.setup.settings.GameSettingEntryView("freeDayTicks", "390s (7800 ticks)",
                 "420s (8400 ticks)", "420s (8400 ticks)", "TICKS", "7m", "390s")), List.of());
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         try {
@@ -112,7 +140,7 @@ public final class MatchSetupViewCodecGameTests {
         for (String selection : new String[] { null, "village" }) {
             var original = new MatchSetupView(42, new MatchSetupRosterView(selection == null ? null : "standard",
                 10, 6, 2, 1, 1, 0, 18, true), selection, 5, 1, 2, 1, 1, participants, maps, List.of(warning, synergy, error),
-                net.methanium.veiled.config.LocatorBarMode.HEADS, net.methanium.veiled.config.LocatorBarMode.DOTS, true);
+                net.methanium.veiled.config.model.LocatorBarMode.HEADS, net.methanium.veiled.config.model.LocatorBarMode.DOTS, true);
             var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
             try {
                 MatchSetupViewCodec.CODEC.encode(buffer, original);
@@ -125,7 +153,7 @@ public final class MatchSetupViewCodecGameTests {
         }
         var ready = new MatchSetupView(43, new MatchSetupRosterView(null, 10, 6, 2, 1, 1, 0, 18, true),
             null, 0, 0, 0, 0, 0, participants, List.of(), List.of(warning, synergy),
-            net.methanium.veiled.config.LocatorBarMode.DOTS, net.methanium.veiled.config.LocatorBarMode.DOTS, false);
+            net.methanium.veiled.config.model.LocatorBarMode.DOTS, net.methanium.veiled.config.model.LocatorBarMode.DOTS, false);
         helper.assertTrue(ready.ready(), "Warnings alone must not block start");
         helper.succeed();
     }

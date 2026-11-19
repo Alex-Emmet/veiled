@@ -1,13 +1,16 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.client.ClientVeiledInventory;
-import net.methanium.veiled.client.ClientInventoryPolicyState;
-import net.methanium.veiled.client.ClientMapEditorState;
+import net.methanium.veiled.client.session.ClientVeiledInventory;
+import net.methanium.veiled.client.session.ClientInventoryPolicyState;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 import java.util.Set;

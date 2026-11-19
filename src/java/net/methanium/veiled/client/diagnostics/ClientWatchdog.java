@@ -40,14 +40,7 @@ final class ClientWatchdog implements AutoCloseable {
             }
             if (stallStarted == 0) stallStarted = last;
             if (!admission.acquire(0, now)) return;
-            var frames = new ArrayList<TelemetryIncident.Frame>();
-            for (var frame : thread.getStackTrace()) {
-                String file = frame.getFileName();
-                if (file == null || !file.matches("[A-Za-z0-9_.$-]{1,120}\\.(java|kt)")) file = "";
-                frames.add(new TelemetryIncident.Frame(frame.getClassName(), frame.getMethodName(), file, frame.getLineNumber()));
-                if (frames.size() == 32) break;
-            }
-            java.util.Collections.reverse(frames);
+            var frames = TelemetryHub.watchdogFrames(thread);
             TelemetryHub.submit(new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), "client.watchdog.stalled",
                 TelemetryIncident.Level.WARNING, Map.of("heartbeat_age_nanos", Long.toString(age)),
                 List.of(new TelemetryIncident.Failure("MainLoopUnresponsive", frames)), null));

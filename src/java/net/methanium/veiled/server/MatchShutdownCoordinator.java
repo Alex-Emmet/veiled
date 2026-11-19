@@ -1,18 +1,24 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.server.match.*;
+
 import java.util.List;
 import java.util.Map;
 
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.DetachedMatchCleanup;
-import net.methanium.veiled.game.ShutdownProgress;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.map.RuntimeMap;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.DetachedMatchCleanup;
+import net.methanium.veiled.game.session.state.ShutdownProgress;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.map.runtime.RuntimeMap;
 
 import net.methanium.veiled.server.GameManager.FailedStartCleanupStatus;
 import net.methanium.veiled.server.GameManager.AncillaryCleanupStatus;
 
-final class MatchShutdownCoordinator {
+public final class MatchShutdownCoordinator {
     private final GameManager manager;
     PendingFailedStartCleanup pendingFailedStartCleanup;
     final Map<MatchId, PendingDetachedCleanup> pendingDetachedCleanups = new java.util.LinkedHashMap<>();
@@ -40,6 +46,9 @@ final class MatchShutdownCoordinator {
         if (pendingTermination != null && pendingTermination.session != session)
             throw new IllegalStateException("Another match already owns termination state");
         if (pendingTermination == null) pendingTermination = new PendingTermination(session);
+        if (session.finished()) manager.recaps().completeLivePresentation(session);
+        session.matchEnd().admitTermination();
+        manager.matchRuntime.active().runtime().acoustics().retireRouting();
         manager.waitingVoice.refresh();
     }
 
@@ -53,7 +62,7 @@ final class MatchShutdownCoordinator {
 
     void tickTermination(long tick) {
         var active = manager.session();
-        if (active != null && active.phase() == net.methanium.veiled.game.MatchPhase.GAME_END
+        if (active != null && active.phase() == net.methanium.veiled.game.session.state.MatchPhase.GAME_END
                 && !active.finished() && !terminationRequested(active)) {
             active.tick(tick);
         }
@@ -61,7 +70,7 @@ final class MatchShutdownCoordinator {
         retryWaitingPublication();
     }
 
-    java.util.Optional<MatchTerminationStatus> terminationStatus() {
+    public java.util.Optional<MatchTerminationStatus> terminationStatus() {
         if (pendingTermination == null) return java.util.Optional.empty();
         return java.util.Optional.of(new MatchTerminationStatus(pendingTermination.session.matchId(),
             pendingTermination.stage, finishRetryFailures,
@@ -85,7 +94,7 @@ final class MatchShutdownCoordinator {
         private final MatchId matchId;
         private final GameSession session;
         private final RuntimeMap runtimeMap;
-        private final MatchStartupCoordinator.ActiveMatch activated;
+        private final net.methanium.veiled.server.lifecycle.ActiveMatch activated;
         private final long queuedAtTick;
         private int failures;
         private long nextAttemptTick;
@@ -93,7 +102,7 @@ final class MatchShutdownCoordinator {
         private String lastFailure;
 
         private PendingFailedStartCleanup(MatchId matchId, GameSession session, RuntimeMap runtimeMap,
-                long queuedAtTick, MatchStartupCoordinator.ActiveMatch activated) {
+                long queuedAtTick, net.methanium.veiled.server.lifecycle.ActiveMatch activated) {
             this.matchId = matchId;
             this.session = session;
             this.runtimeMap = runtimeMap;
@@ -107,7 +116,7 @@ final class MatchShutdownCoordinator {
     MatchShutdownCoordinator(GameManager manager) { this.manager = manager; }
 
     RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
-            MatchStartupCoordinator.ActiveMatch activated) {
+            net.methanium.veiled.server.lifecycle.ActiveMatch activated) {
         if (runtime == null) return null;
         PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated);
         pendingFailedStartCleanup = pending;
@@ -126,8 +135,8 @@ final class MatchShutdownCoordinator {
         return attempt.failure();
     }
 
-    void finishSession(GameSession finished) {
-        MatchStartupCoordinator.ActiveMatch active = manager.startup.activeMatch;
+    public void finishSession(GameSession finished) {
+        net.methanium.veiled.server.lifecycle.ActiveMatch active = manager.matchRuntime.active();
         if (active == null || active.session() != finished) return;
         requestTermination(finished);
         PendingTermination pending = pendingTermination;
@@ -168,13 +177,13 @@ final class MatchShutdownCoordinator {
                         // Retain the session until detached cleanup has an owner.
                         queueOrCompleteDetachedCleanup(pending.detachedCleanup, manager.server.getTickCount());
                         manager.configuration.captureMatchReference(finished);
-                        manager.startup.activeMatch = null;
-                        manager.recordEndedMatch(finished.matchId().value());
+                        manager.lifecycle().recordEndedMatch(finished.matchId().value());
+                        manager.matchRuntime.retire(manager.matchRuntime.retirementReceipt(active));
                         waitingPublicationPending = true;
                         pending.stage = MatchShutdownStage.COMPLETE;
                         pendingTermination = null;
                         publishWaitingState();
-                        manager.verifyWaitingOwnership("match-finished");
+                        manager.runtimeDiagnostics().verifyWaitingOwnership("match-finished");
                     }
                     case COMPLETE -> { }
                 }
@@ -192,15 +201,15 @@ final class MatchShutdownCoordinator {
         manager.configuration.publishBookReference();
         manager.configuration.publishLobbyPresence();
         manager.connections.resetHands();
-        manager.publishLifecycle(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
-            manager.lifecycleMatchId());
+        manager.lifecycle().publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
+            manager.lifecycle().matchId());
         waitingPublicationPending = false;
     }
 
     void retryWaitingPublication() {
         if (!waitingPublicationPending) return;
         if (pendingFailedStartCleanup != null) return;
-        if (manager.session() != null || manager.startup.pendingMatchStart != null) {
+        if (manager.session() != null || manager.matchRuntime.pending() != null) {
             waitingPublicationPending = false;
             return;
         }
@@ -272,7 +281,7 @@ final class MatchShutdownCoordinator {
         }
     }
 
-    static String summarizeFailure(Throwable failure) {
+    public static String summarizeFailure(Throwable failure) {
         if (failure == null) return "unknown failure";
         String message = failure.getMessage();
         return failure.getClass().getSimpleName()
@@ -317,7 +326,7 @@ final class MatchShutdownCoordinator {
             finishRetryFailures = 0;
             finishRetryNotBeforeTick = 0;
         } catch (RuntimeException failure) {
-            if (manager.startup.activeMatch == null || manager.startup.activeMatch.session() != active) {
+            if (manager.matchRuntime.active() == null || manager.matchRuntime.active().session() != active) {
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Match {} ended with a post-release cleanup failure", active.matchId(), failure);
                 finishRetryFailures = 0;
@@ -333,7 +342,7 @@ final class MatchShutdownCoordinator {
         }
     }
 
-    java.util.Optional<FailedStartCleanupStatus> failedStartCleanupStatus() {
+    public java.util.Optional<FailedStartCleanupStatus> failedStartCleanupStatus() {
         PendingFailedStartCleanup pending = pendingFailedStartCleanup;
         if (pending == null) return java.util.Optional.empty();
         long now = manager.server.getTickCount();
@@ -342,7 +351,7 @@ final class MatchShutdownCoordinator {
             Math.max(0L, pending.nextAttemptTick - now), pending.lastFailure));
     }
 
-    List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
+    public List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
         long tick = manager.server.getTickCount();
         return pendingDetachedCleanups.values().stream().map(retry -> {
             return new AncillaryCleanupStatus(retry.cleanup.matchId(), retry.failures,
@@ -351,12 +360,12 @@ final class MatchShutdownCoordinator {
         }).toList();
     }
 
-    boolean hasPendingCleanup() {
+    public boolean hasPendingCleanup() {
         return pendingFailedStartCleanup != null || !pendingDetachedCleanups.isEmpty()
             || manager.editorWorlds.hasDeferredCleanup() || !manager.previews.deferredPreviewCleanup.isEmpty();
     }
 
-    int retryCleanupNow() {
+    public int retryCleanupNow() {
         int attempted = 0;
         long tick = manager.server.getTickCount();
         if (pendingTermination != null) {
@@ -388,9 +397,17 @@ final class MatchShutdownCoordinator {
         return attempted;
     }
 
-    boolean stopGame() {
-        if (manager.startup.pendingMatchStart != null) {
-            manager.startup.cancelPendingMatchStart = true;
+    public boolean terminateFailedResolution() {
+        GameSession active = manager.session();
+        if (active == null || active.resolution().status()
+                != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED) return false;
+        active.audit("admin_terminate_failed_resolution", active.resolution().failure());
+        return stopGame();
+    }
+
+    public boolean stopGame() {
+        if (manager.matchRuntime.pending() != null) {
+            manager.matchRuntime.requestCancellation();
             return true;
         }
         GameSession active = manager.session();
@@ -400,15 +417,15 @@ final class MatchShutdownCoordinator {
         return true;
     }
 
-    int pendingDetachedCleanupCount() { return pendingDetachedCleanups.size(); }
-    boolean waitingPublicationPending() { return waitingPublicationPending; }
+    public int pendingDetachedCleanupCount() { return pendingDetachedCleanups.size(); }
+    public boolean waitingPublicationPending() { return waitingPublicationPending; }
 
     void shutdown() {
         RuntimeException failure = null;
         try {
             stopGame();
             if (manager.session() != null) finishSession(manager.session());
-            if (manager.startup.pendingMatchStart != null) {
+            if (manager.matchRuntime.pending() != null) {
                 manager.startup.finishPendingMatchStart(manager.server.getTickCount());
             }
         } catch (RuntimeException exception) {
@@ -422,17 +439,15 @@ final class MatchShutdownCoordinator {
         try {
             manager.editorWorlds.shutdown();
         } catch (RuntimeException exception) {
-            if (failure == null) failure = exception;
-            else failure.addSuppressed(exception);
+            failure = appendFailure(failure, exception);
         }
         try {
             manager.previews.clearMapPreviews();
         } catch (RuntimeException exception) {
-            if (failure == null) failure = exception;
-            else failure.addSuppressed(exception);
+            failure = appendFailure(failure, exception);
         }
         try {
-            manager.previews.cleanupDeferredPreviewsOnShutdown();
+            manager.previews.retryDeferredPreviews();
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }

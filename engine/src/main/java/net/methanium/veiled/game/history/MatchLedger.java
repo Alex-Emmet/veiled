@@ -1,0 +1,331 @@
+package net.methanium.veiled.game.history;
+
+import net.methanium.veiled.game.mechanics.death.model.*;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
+import net.methanium.veiled.game.history.action.ActionExecutionId;
+import net.methanium.veiled.game.history.action.ActionResolutionRecord;
+import net.methanium.veiled.game.history.action.PublicActionRecord;
+import net.methanium.veiled.game.history.information.GrimoireOpportunityRecord;
+import net.methanium.veiled.game.history.information.KnowledgeGrantRecord;
+import net.methanium.veiled.game.history.information.ObservationLedgerRecord;
+import net.methanium.veiled.game.history.life.ExecutionRecord;
+import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
+import net.methanium.veiled.game.history.life.NightProtectionRecord;
+import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
+import net.methanium.veiled.game.history.meeting.MeetingRecord;
+import net.methanium.veiled.game.history.meeting.NominationRecord;
+import net.methanium.veiled.game.history.meeting.QualificationBlockRecord;
+import net.methanium.veiled.game.history.meeting.VoteBoardRejectionReason;
+import net.methanium.veiled.game.history.meeting.VoteOutcomeRecord;
+import net.methanium.veiled.game.history.meeting.VoteRecord;
+import net.methanium.veiled.game.history.outcome.MatchOutcomeRecord;
+import net.methanium.veiled.game.history.role.PlayerInitialState;
+import net.methanium.veiled.game.history.role.RoleChangeRecord;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
+import net.methanium.veiled.game.knowledge.information.delivery.Observation;
+
+public final class MatchLedger implements HistoryView {
+    private final List<RecordedFact<?>> timeline = new ArrayList<>();
+    private List<RecordedFact<?>> timelineSnapshot = List.of();
+    private long timelineSnapshotRevision;
+    private final java.util.Map<Class<?>, FactProjection<?>> projections = new java.util.HashMap<>();
+    private final java.util.Map<UUID, List<RecordedFact<RoleChangeRecord>>> changesByPlayer = new java.util.HashMap<>();
+    private final java.util.Map<Integer, List<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
+    private long firstDeath = Long.MAX_VALUE;
+    private long nextFactId = 1;
+
+    private static final class FactProjection<T> {
+        private final Class<T> type;
+        private final List<RecordedFact<T>> entries = new ArrayList<>();
+        private List<RecordedFact<T>> snapshot = List.of();
+        private List<T> values = List.of();
+        private boolean dirty;
+        FactProjection(Class<T> type) { this.type = type; }
+        void append(RecordedFact<?> fact) {
+            if (!type.isInstance(fact.value())) return;
+            entries.add(new RecordedFact<>(fact.id(), fact.context(), type.cast(fact.value())));
+            dirty = true;
+        }
+        void refresh() {
+            if (!dirty) return;
+            snapshot = List.copyOf(entries);
+            values = entries.stream().map(RecordedFact::value).toList();
+            dirty = false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> FactProjection<T> projection(Class<T> type) {
+        return (FactProjection<T>) projections.computeIfAbsent(type, ignored -> {
+            var projection = new FactProjection<>(type);
+            timeline.forEach(projection::append);
+            return projection;
+        });
+    }
+
+    public <T> List<RecordedFact<T>> facts(Class<T> type) {
+        var projection = projection(type); projection.refresh(); return projection.snapshot;
+    }
+    public <T> List<T> factValues(Class<T> type) {
+        var projection = projection(type); projection.refresh(); return projection.values;
+    }
+    public Optional<RecordedFact<?>> fact(long id) {
+        return id < 1 || id > timeline.size() ? Optional.empty() : Optional.of(timeline.get((int)(id - 1)));
+    }
+    public List<RecordedFact<RoleChangeRecord>> roleChangesFor(UUID player) {
+        return List.copyOf(changesByPlayer.getOrDefault(player, List.of()));
+    }
+    public List<RecordedFact<AbilityDecisionRecord>> decisionsInContextRound(int round) {
+        return List.copyOf(decisionsByRound.getOrDefault(round, List.of()));
+    }
+    public boolean anyDeathBefore(long exclusiveFactId) { return firstDeath < exclusiveFactId; }
+    private java.util.function.LongConsumer factCapture;
+    private final java.util.Set<ActionExecutionId> resolvedActions = new java.util.HashSet<>();
+
+    public boolean actionResolved(ActionExecutionId id) { return resolvedActions.contains(id); }
+    public void actionResolution(FactContext context, ActionResolutionRecord record) {
+        if (resolvedActions.add(record.executionId())) append(context, record);
+    }
+
+    public interface FactCapture extends AutoCloseable { @Override void close(); }
+
+    public FactCapture captureFacts(java.util.function.LongConsumer capture) {
+        var previous = factCapture;
+        factCapture = capture;
+        return () -> factCapture = previous;
+    }
+    private final List<NominationRecord> nominations = new ArrayList<>();
+    private final List<VoteRecord> votes = new ArrayList<>();
+    private final List<ExecutionRecord> executions = new ArrayList<>();
+    private final List<DeathRecord> deaths = new ArrayList<>();
+    private final List<MeetingRecord> meetings = new ArrayList<>();
+    private final List<RoleChangeRecord> roleChanges = new ArrayList<>();
+    private final List<PublicActionRecord> publicActions = new ArrayList<>();
+    private final List<NightProtectionRecord> protections = new ArrayList<>();
+    private final List<NightLethalAttemptRecord> lethalAttempts = new ArrayList<>();
+    private final List<NightStatusApplicationRecord> statusApplications = new ArrayList<>();
+    private final List<GrimoireOpportunityRecord> grimoireOpportunities = new ArrayList<>();
+    private final List<ObservationLedgerRecord> observations = new ArrayList<>();
+    private final java.util.Set<UUID> observationDeliveryIds = new java.util.HashSet<>();
+    private final List<VoteOutcomeRecord> voteOutcomes = new ArrayList<>();
+    private final List<KnowledgeGrantRecord> knowledgeGrants = new ArrayList<>();
+    private final List<AbilityDecisionRecord> abilityDecisions = new ArrayList<>();
+    private final List<PlayerInitialState> initialPlayers = new ArrayList<>();
+    private MatchOutcomeRecord outcome;
+    private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value) {
+        java.util.Objects.requireNonNull(value);
+        if (!value.getClass().isRecord()) throw new IllegalArgumentException("History facts must be immutable records");
+        RecordedFact<T> fact = new RecordedFact<>(nextFactId++, context, value);
+        timeline.add(fact);
+        projections.values().forEach(projection -> projection.append(fact));
+        if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
+            .add(new RecordedFact<>(fact.id(), context, change));
+        if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new ArrayList<>())
+            .add(new RecordedFact<>(fact.id(), context, decision));
+        if (value instanceof DeathRecord) firstDeath = Math.min(firstDeath, fact.id());
+        if (factCapture != null) factCapture.accept(fact.id());
+        return fact;
+    }
+
+    private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
+
+    public List<RecordedFact<?>> timeline() {
+        if (timelineSnapshotRevision != latestFactId()) {
+            timelineSnapshot = List.copyOf(timeline);
+            timelineSnapshotRevision = latestFactId();
+        }
+        return timelineSnapshot;
+    }
+
+    public net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot(
+            net.methanium.veiled.game.history.output.FinalResultSnapshot result) {
+        return new net.methanium.veiled.game.history.output.FinalHistorySnapshot(result, timeline.stream()
+            .map(fact -> new RecordedFact<HistoryFact>(fact.id(), fact.context(), (HistoryFact) fact.value())).toList());
+    }
+
+    public boolean diedAfter(java.util.UUID playerId, long tick) {
+        return timeline.stream().filter(record -> record.context().tick() > tick)
+            .map(RecordedFact::value).filter(DeathRecord.class::isInstance).map(DeathRecord.class::cast)
+            .anyMatch(death -> death.victim().equals(playerId));
+    }
+    public long latestFactId() { return timeline.isEmpty() ? 0 : timeline.getLast().id(); }
+
+    public void nomination(FactContext context, NominationRecord record) { nominations.add(record); append(context, record); }
+    public void nomination(NominationRecord record) { nomination(unspecified(), record); }
+    public void vote(FactContext context, VoteRecord record) { votes.add(record); append(context, record); }
+    public void vote(VoteRecord record) { vote(unspecified(), record); }
+    public void execution(FactContext context, ExecutionRecord record) { executions.add(record); append(context, record); }
+    public void execution(ExecutionRecord record) { execution(unspecified(), record); }
+    public RecordedFact<DeathRecord> death(FactContext context, DeathRecord record) { deaths.add(record); return append(context, record); }
+    public void death(DeathRecord record) { death(new FactContext(record.round(), record.phase(), 0), record); }
+    public void meeting(FactContext context, MeetingRecord record) { meetings.add(record); append(context, record); }
+    public void meeting(MeetingRecord record) { meeting(unspecified(), record); }
+    public RecordedFact<RoleChangeRecord> roleChanged(FactContext context, RoleChangeRecord record) {
+        roleChanges.add(record);
+        return append(context, record);
+    }
+    public void roleChanged(RoleChangeRecord record) { roleChanged(unspecified(), record); }
+    public void publicAction(FactContext context, PublicActionRecord record) { publicActions.add(record); append(context, record); }
+    public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
+    public void protection(FactContext context, NightProtectionRecord record) { protections.add(record); append(context, record); }
+    public void protection(NightProtectionRecord record) { protection(unspecified(), record); }
+    public void lethalAttempt(FactContext context, NightLethalAttemptRecord record) { lethalAttempts.add(record); append(context, record); }
+    public void lethalAttempt(NightLethalAttemptRecord record) { lethalAttempt(unspecified(), record); }
+    public void statusApplication(FactContext context, NightStatusApplicationRecord record) { statusApplications.add(record); append(context, record); }
+    public void statusApplication(NightStatusApplicationRecord record) { statusApplication(unspecified(), record); }
+    public void grimoireOpportunity(FactContext context, GrimoireOpportunityRecord record) { grimoireOpportunities.add(record); append(context, record); }
+    public void grimoireOpportunity(GrimoireOpportunityRecord record) { grimoireOpportunity(unspecified(), record); }
+    public ObservationLedgerRecord observation(Observation observation) {
+        return observation(new FactContext(observation.sourceRound(), observation.sourcePhase(), 0), observation);
+    }
+    public ObservationLedgerRecord observation(FactContext context, Observation observation) {
+        var record = new ObservationLedgerRecord(observation);
+        observations.add(record);
+        append(context, observation);
+        return record;
+    }
+    public void observationOnce(UUID deliveryId, FactContext context, Observation observation) {
+        if (observationDeliveryIds.contains(deliveryId)) return;
+        observation(context, observation);
+        observationDeliveryIds.add(deliveryId);
+    }
+    public void knowledgeGrant(FactContext context, KnowledgeGrantRecord record) { knowledgeGrants.add(record); append(context, record); }
+    public void abilityDecision(FactContext context, AbilityDecisionRecord record) { abilityDecisions.add(record); append(context, record); }
+    public List<KnowledgeGrantRecord> knowledgeGrants() { return List.copyOf(knowledgeGrants); }
+    public List<AbilityDecisionRecord> abilityDecisions() { return List.copyOf(abilityDecisions); }
+    public List<AbilityDecisionRecord> abilityDecisionsInRound(int round) {
+        return decisionsInContextRound(round).stream().map(RecordedFact::value).toList();
+    }
+    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, UUID abilityInstance) {
+        return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
+            .filter(record -> record.abilityInstanceId().equals(abilityInstance))
+            .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
+    }
+
+    public Optional<AbilityDecisionRecord> selectedAbilityDecision(int round, UUID actor, String abilityId) {
+        return abilityDecisionsInRound(round).stream().filter(record -> record.actor().equals(actor))
+            .filter(record -> record.abilityId().equals(abilityId))
+            .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED).findFirst();
+    }
+
+    public Optional<NominationRecord> nomination(long nominationId) {
+        return nominations.stream().filter(record -> record.nominationId() == nominationId).findFirst();
+    }
+
+    public <T extends HistoryFact> RecordedFact<T> recordFact(FactContext context, T record) { return append(context, record); }
+    public void causalFact(FactContext context, HistoryFact record) { recordFact(context, record); }
+    public boolean madeActiveNightDecision(UUID player, int round) {
+        return decisionsInContextRound(round).stream().anyMatch(fact -> fact.value().actor().equals(player)
+            && fact.value().kind() == AbilityDecisionRecord.DecisionKind.SELECTED);
+    }
+    public void initialPlayer(FactContext context, PlayerInitialState player) { initialPlayers.add(player); append(context, player); }
+    public void initialPlayer(PlayerInitialState player) { initialPlayer(unspecified(), player); }
+    public List<PlayerInitialState> initialPlayers() { return List.copyOf(initialPlayers); }
+    public void outcome(FactContext context, MatchOutcomeRecord value) { outcome = value; append(context, value); }
+    public Optional<MatchOutcomeRecord> outcome() { return Optional.ofNullable(outcome); }
+    public VoteOutcomeRecord voteOutcome(int round, long nominationId, long tick, UUID nominee,
+            List<UUID> shownYes, List<UUID> effectiveYes, int yesVotes, int requiredVotes,
+            Integer scoreRequiredForBoard, boolean qualified, int placementScore, boolean thresholdBypassed,
+            List<QualificationBlockRecord> qualificationBlocks, VoteBoardRejectionReason rejectionReason) {
+        var record = new VoteOutcomeRecord(round, nominationId, tick, nominee,
+            shownYes, effectiveYes, yesVotes, requiredVotes, scoreRequiredForBoard, qualified,
+            placementScore, thresholdBypassed, qualificationBlocks, rejectionReason);
+        voteOutcomes.add(record);
+        append(new FactContext(round, MatchPhase.MEETING, tick), record);
+        return record;
+    }
+
+    public List<NominationRecord> nominations() { return List.copyOf(nominations); }
+    public List<VoteRecord> votes() { return List.copyOf(votes); }
+    public List<ExecutionRecord> executions() { return List.copyOf(executions); }
+    public List<DeathRecord> deaths() { return List.copyOf(deaths); }
+    public Optional<DeathRecord> latestDeath(UUID player) {
+        for (int index = deaths.size() - 1; index >= 0; index--) {
+            DeathRecord death = deaths.get(index);
+            if (death.victim().equals(player)) return Optional.of(death);
+        }
+        return Optional.empty();
+    }
+    public List<MeetingRecord> meetings() { return List.copyOf(meetings); }
+    public List<RoleChangeRecord> roleChanges() { return List.copyOf(roleChanges); }
+    public List<PublicActionRecord> publicActions() { return List.copyOf(publicActions); }
+    public int publicActionRevision() { return publicActions.size(); }
+    public List<NightProtectionRecord> protections() { return List.copyOf(protections); }
+    public List<NightLethalAttemptRecord> lethalAttempts() { return List.copyOf(lethalAttempts); }
+    public List<NightStatusApplicationRecord> statusApplications() { return List.copyOf(statusApplications); }
+    public List<GrimoireOpportunityRecord> grimoireOpportunities() { return List.copyOf(grimoireOpportunities); }
+    public List<ObservationLedgerRecord> observations() { return List.copyOf(observations); }
+    public List<VoteOutcomeRecord> voteOutcomes() { return List.copyOf(voteOutcomes); }
+
+    public List<NightProtectionRecord> protectionsTonight(int round) {
+        return protections.stream().filter(record -> record.round() == round).toList();
+    }
+
+    public List<NightLethalAttemptRecord> lethalAttemptsTonight(int round) {
+        return lethalAttempts.stream().filter(record -> record.round() == round).toList();
+    }
+
+    public List<NightStatusApplicationRecord> statusApplicationsTonight(int round) {
+        return statusApplications.stream().filter(record -> record.round() == round).toList();
+    }
+
+    public List<GrimoireOpportunityRecord> grimoireOpportunitiesTonight(int round) {
+        return grimoireOpportunities.stream().filter(record -> record.round() == round).toList();
+    }
+
+    public List<NominationRecord> nominationsInRound(int round) {
+        return nominations.stream().filter(value -> value.round() == round).toList();
+    }
+
+    public List<VoteRecord> votesInRound(int round) {
+        return votes.stream().filter(value -> value.round() == round).toList();
+    }
+
+    public List<ExecutionRecord> executionAttemptsInRound(int round) {
+        return executions.stream().filter(value -> value.round() == round).toList();
+    }
+
+    public List<ExecutionRecord> successfulExecutionsInRound(int round) {
+        return executions.stream().filter(value -> value.round() == round).filter(ExecutionRecord::died).toList();
+    }
+
+    public List<DeathRecord> deathsInRound(int round) {
+        return deaths.stream().filter(value -> value.round() == round).toList();
+    }
+
+    public List<DeathRecord> deathsTonight(int round) {
+        return deaths.stream().filter(value -> value.round() == round)
+            .filter(value -> value.phase() == MatchPhase.NIGHT_RESOLUTION).toList();
+    }
+
+    public List<NominationRecord> nominationsToday(int round) { return nominationsInRound(round); }
+    public List<VoteRecord> votesToday(int round) { return votesInRound(round); }
+    public List<DeathRecord> deathsToday(int round) { return deathsInRound(round); }
+    public Optional<ExecutionRecord> lastSuccessfulExecutionInRound(int round) {
+        List<ExecutionRecord> values = successfulExecutionsInRound(round);
+        return values.isEmpty() ? Optional.empty() : Optional.of(values.get(values.size() - 1));
+    }
+
+    public boolean hadSuccessfulExecution(int round) {
+        return executions.stream().anyMatch(record -> record.round() == round && record.died());
+    }
+
+    public boolean hasMeetingRecord(int round) {
+        return meetings.stream().anyMatch(record -> record.round() == round);
+    }
+
+    public Optional<MeetingRecord> meetingInRound(int round) {
+        return meetings.stream().filter(record -> record.round() == round).findFirst();
+    }
+
+}

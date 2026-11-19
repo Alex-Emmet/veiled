@@ -1,15 +1,28 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifest;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifestCodec;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
+
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapEditorService;
+import net.methanium.veiled.map.persistence.PanoramaStore;
+
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.util.*;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
-import net.methanium.veiled.network.payload.setup.PanoramaProtocol.*;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Optional presentation traffic never participates in admission or match preparation. */
@@ -165,9 +178,7 @@ public final class PanoramaService implements AutoCloseable {
             }
             return grant.manifest;
         }).whenComplete((manifest,failure) -> manager.server.execute(() -> {
-            grant.busy=false;
-            if(grant.cancelled || closed)return;
-            if(failure!=null) { end(grant,Phase.FAILED,"error.veiled.map.panorama.invalid",null);return; }
+            if (!finishUploadIo(grant, failure)) return;
             grant.manifest=manifest;
             if(grant.file==-1) { grant.file=0;grant.offset=0; }
             else { grant.offset+=bytes.length;if(grant.offset==manifest.faces().get(grant.file).bytes()){grant.file++;grant.offset=0;} }
@@ -187,15 +198,20 @@ public final class PanoramaService implements AutoCloseable {
         if(!current(grant)) { end(grant,Phase.FAILED,"error.veiled.map.panorama.stale",null);return; }
         grant.busy=true;grant.finishing=true;credit(grant);
         io.supply(() -> store.commit(grant.directory)).whenComplete((media,failure) -> manager.server.execute(() -> {
-            grant.busy=false;
-            if(grant.cancelled || closed)return;
-            if(failure!=null){end(grant,Phase.FAILED,"error.veiled.map.panorama.invalid",null);return;}
+            if (!finishUploadIo(grant, failure)) return;
             try {
                 if(!current(grant))throw new IllegalStateException("Stale capture");
                 editor.attachPanorama(actor,grant.context,media,grant.command.yaw());
                 end(grant,Phase.ATTACHED,"",editor.panorama(actor.getUUID()));
             }catch(RuntimeException stale){end(grant,Phase.FAILED,"error.veiled.map.panorama.stale",null);}
         }));
+    }
+    private boolean finishUploadIo(Grant grant, Throwable failure) {
+        grant.busy = false;
+        if (grant.cancelled || closed) return false;
+        if (failure == null) return true;
+        end(grant, Phase.FAILED, "error.veiled.map.panorama.invalid", null);
+        return false;
     }
     private void end(Grant g,Phase phase,String error,MapPanoramaRef reference) {
         g.cancelled=true;grants.remove(g.id);

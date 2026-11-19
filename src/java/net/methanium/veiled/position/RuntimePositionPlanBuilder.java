@@ -1,10 +1,10 @@
 package net.methanium.veiled.position;
 
 import java.util.HashMap;
-import net.methanium.veiled.acoustic.AcousticMapValidator;
-import net.methanium.veiled.acoustic.AcousticTopology;
-import net.methanium.veiled.acoustic.AcousticRoomId;
-import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.map.model.MapDefinition;
 
 public final class RuntimePositionPlanBuilder {
     public RuntimePositionPlan build(MapDefinition map, AcousticTopology topology) {

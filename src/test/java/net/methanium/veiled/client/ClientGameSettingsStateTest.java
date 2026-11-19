@@ -1,10 +1,12 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.setup.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.network.view.GameSettingsView;
+import net.methanium.veiled.network.view.setup.settings.GameSettingsView;
 
 class ClientGameSettingsStateTest {
     @AfterEach void clear() { ClientGameSettingsState.clear(); }

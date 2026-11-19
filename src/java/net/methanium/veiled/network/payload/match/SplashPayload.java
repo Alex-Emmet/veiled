@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.payload.match;
 
+import net.methanium.veiled.game.session.state.*;
+
 import net.methanium.veiled.Veiled;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -8,7 +10,7 @@ import net.methanium.veiled.network.notice.UiNoticePriority;
 
 public record SplashPayload(String titleKey, String subtitleKey, String argument, long durationTicks,
         UiNoticePriority priority, String group, String key, java.util.UUID matchId,
-        net.methanium.veiled.game.MatchPhase originPhase)
+        net.methanium.veiled.game.session.state.MatchPhase originPhase)
         implements CustomPacketPayload {
     public static final Type<SplashPayload> TYPE = new Type<>(Veiled.id("splash"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SplashPayload> CODEC = StreamCodec.of((buffer, payload) -> {
@@ -23,6 +25,6 @@ public record SplashPayload(String titleKey, String subtitleKey, String argument
         buffer.writeEnum(payload.originPhase());
     }, buffer -> new SplashPayload(buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readVarLong(),
         UiNoticePriority.valueOf(buffer.readUtf()), buffer.readUtf(), buffer.readUtf(), buffer.readUUID(),
-        buffer.readEnum(net.methanium.veiled.game.MatchPhase.class)));
+        buffer.readEnum(net.methanium.veiled.game.session.state.MatchPhase.class)));
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

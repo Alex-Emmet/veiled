@@ -1,5 +1,8 @@
 package net.methanium.veiled.map.cartography;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 

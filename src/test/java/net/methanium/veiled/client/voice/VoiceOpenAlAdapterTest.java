@@ -5,7 +5,7 @@ import de.maxhenkel.voicechat.api.events.OpenALSoundEvent;
 import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.UUID;
-import net.methanium.veiled.voice.ClientVoiceGainState;
+import net.methanium.veiled.infrastructure.voice.ClientVoiceGainState;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,7 +74,7 @@ class VoiceOpenAlAdapterTest {
         // SVC rewrites its base gain and physical position before every Post event.
         AL10.alSourcef(source, AL10.AL_GAIN, 0.8f);
         AL10.alSource3f(source, AL10.AL_POSITION, 20, 0, 0);
-        adapter.render(event(channel), speaker, normal);
+        adapter.render(event(channel), speaker, normal, 30);
     }
 
     private void parameters(double directional) {
@@ -131,7 +131,7 @@ class VoiceOpenAlAdapterTest {
         parameters(1);
         play(true);
         adapter.reset();
-        adapter.render(event(UUID.randomUUID()), null, true);
+        adapter.render(event(UUID.randomUUID()), null, true, 30);
         assertEquals(0.7f, AL10.alGetSourcef(source, AL10.AL_ROLLOFF_FACTOR), 1.0e-6);
     }
 

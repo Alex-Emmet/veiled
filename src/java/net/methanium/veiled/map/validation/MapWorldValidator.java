@@ -2,8 +2,8 @@ package net.methanium.veiled.map.validation;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
@@ -24,7 +24,7 @@ public final class MapWorldValidator {
     }
     public ValidationReport validate(MapDefinition map, ServerLevel level) {
         List<ValidationIssue> issues = new ArrayList<>();
-        boolean lobby = map.kind() == net.methanium.veiled.map.MapKind.LOBBY;
+        boolean lobby = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY;
         check(level, map.daySpawn(), "daySpawn", issues, lobby);
         for (var location : map.spatial().locations()) {
             check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues, true);

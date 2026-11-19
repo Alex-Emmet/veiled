@@ -1,0 +1,30 @@
+def qualityClasses = layout.buildDirectory.dir('quality-audit/classes')
+def qualityReports = layout.buildDirectory.dir('reports/quality')
+def qualityBaseline = layout.projectDirectory.file('gradle/quality-baseline.tsv')
+
+tasks.register('compileQualityAudit', JavaCompile) {
+    source = fileTree('scripts/quality') { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = qualityClasses
+    options.release = 25
+}
+
+tasks.register('verifyQualityAudit', JavaExec) {
+    group = 'verification'
+    dependsOn 'compileQualityAudit'
+    classpath = files(qualityClasses)
+    mainClass = 'quality.QualityAuditChecks'
+    args layout.buildDirectory.dir('quality-audit/fixtures').get().asFile.absolutePath
+}
+
+tasks.register('verifySourceSizes', JavaExec) {
+    group = 'verification'
+    description = 'Checks absolute source/folder limits and exact three-line repetition.'
+    dependsOn 'verifyQualityAudit'
+    classpath = files(qualityClasses)
+    mainClass = 'quality.QualityAudit'
+    args '--root', layout.projectDirectory.asFile.absolutePath,
+         '--out', qualityReports.get().asFile.absolutePath,
+         '--baseline', qualityBaseline.asFile.absolutePath,
+         '--strict-sizes'
+}

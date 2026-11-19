@@ -6,9 +6,9 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.locator.ClientLocatorBarState;
-import net.methanium.veiled.config.LocatorBarMode;
-import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload;
+import net.methanium.veiled.config.model.LocatorBarMode;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload;
 import net.methanium.veiled.server.audience.ObserverMode;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -42,7 +42,7 @@ public final class LocatorBarClientGameTest implements FabricClientGameTest {
                             || snapshot.mapDiameter() != 64) throw new AssertionError("Participant did not receive match presentation");
                     ClientLocatorBarState.clear();
                 });
-                world.getServer().runOnServer(server -> ServerRuntime.get(server).resynchronize(playerId));
+                world.getServer().runOnServer(server -> ServerRuntime.get(server).connections().resynchronize(playerId));
                 context.waitFor(client -> ClientLocatorBarState.presentation() != null);
                 context.runOnClient(LocatorBarClientGameTest::checkNativeRendering);
                 world.getServer().runOnServer(server -> {
@@ -56,14 +56,14 @@ public final class LocatorBarClientGameTest implements FabricClientGameTest {
                     var spawn = new PositionRegion(player.getX(), player.getY(), player.getZ(), 0, 0, 1);
                     var manager = ServerRuntime.get(server);
                     match[0] = new ObserverTestMatch(manager, player.level(), spawn, List.of(UUID.randomUUID()));
-                    manager.observe(player, ObserverMode.NORMAL);
+                    manager.observerLifecycle().observe(player, ObserverMode.NORMAL);
                 });
                 context.waitFor(client -> ClientLocatorBarState.presentation() != null);
                 context.runOnClient(client -> {
                     if (!ClientLocatorBarState.presentation().matchId().equals(match[0].session.matchId().value()))
                         throw new AssertionError("Observer received a stale match presentation");
                 });
-                world.getServer().runOnServer(server -> ServerRuntime.get(server).leaveObservation(server.getPlayerList().getPlayer(playerId)));
+                world.getServer().runOnServer(server -> ServerRuntime.get(server).observerLifecycle().leave(server.getPlayerList().getPlayer(playerId)));
                 context.waitFor(client -> ClientLocatorBarState.presentation() == null);
             } finally {
                 world.getServer().runOnServer(server -> { if (match[0] != null) match[0].close(); });

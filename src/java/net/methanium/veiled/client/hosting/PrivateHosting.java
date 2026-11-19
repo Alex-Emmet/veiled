@@ -1,5 +1,18 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+
 import java.io.*;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
@@ -9,14 +22,13 @@ import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.*;
 import net.fabricmc.fabric.api.client.networking.v1.*;
 import net.methanium.veiled.client.VeiledServerConnection;
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.client.screen.RoomNavigation;
+import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.hosting.HostingConfiguration;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.network.payload.hosting.*;
-import net.methanium.veiled.voice.hosting.ClientHostedVoiceBridge;
-import net.methanium.veiled.world.WorldIoExecutor;
+import net.methanium.veiled.infrastructure.voice.hosting.ClientHostedVoiceBridge;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.*;
 import net.minecraft.network.Connection;
@@ -67,6 +79,7 @@ public final class PrivateHosting {
         ClientHostedVoiceBridge.install(event -> { GuestAttempt active=guest; if (active!=null) active.initializing(event); });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (host!=null) host.tick();
+            net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.tick();
             GuestAttempt active=guest;
             if (active!=null && active.handedOff() && !active.bound() && !(client.gui.screen() instanceof ConnectScreen) && client.player==null) active.close();
         });
@@ -86,7 +99,7 @@ public final class PrivateHosting {
         var client = Minecraft.getInstance();
         var active = host;
         var room = ClientRoomState.view();
-        if (active == null || active.state() != HostController.State.RUNNING
+        if (active == null || active.state() != HostController.State.RUNNING || !active.ownsCurrentClientSession()
                 || client.getSingleplayerServer() != active.server()
                 || room == null || !room.capabilities().manageSharing()) return;
         Screen parent = requestedParent;
@@ -97,7 +110,7 @@ public final class PrivateHosting {
         client.gui.setScreen(RoomNavigation.child(parent, new HostControlsScreen(parent, active)));
     }
     public static boolean busy() { return guest!=null && !guest.closed() || host!=null && host.state()!=HostController.State.CLOSED && host.state()!=HostController.State.FAILED; }
-    public static void startHost(net.methanium.veiled.hosting.catalogue.MapRelease release,SharingMode mode,AdmissionPolicy policy,Screen parent) {
+    public static void startHost(net.methanium.veiled.hosting.catalogue.release.MapRelease release,SharingMode mode,AdmissionPolicy policy,Screen parent) {
         startHost(new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
             net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
             net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE), mode, policy, parent);
@@ -118,11 +131,11 @@ public final class PrivateHosting {
     public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current) {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
-        var owner=net.methanium.veiled.client.ClientRoomSession.begin(attempt);
+        var owner=net.methanium.veiled.client.session.ClientRoomSession.begin(attempt);
         JOINS.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })
             .whenComplete((ignored,failure) -> Minecraft.getInstance().execute(() -> {
                 if (failure!=null || !current.getAsBoolean() || attempt.closed() || guest!=attempt
-                        || !net.methanium.veiled.client.ClientRoomSession.ownsAttempt(owner,attempt)) {
+                        || !net.methanium.veiled.client.session.ClientRoomSession.ownsAttempt(owner,attempt)) {
                     attempt.close();
                     if (failure!=null && current.getAsBoolean()) Minecraft.getInstance().gui.setScreen(new DisconnectedScreen(parent,Component.translatable("connect.failed"),Component.translatable("hosting.veiled.join_failed")));
                     return;
@@ -131,7 +144,7 @@ public final class PrivateHosting {
             }));
     }
     public static void bind(Connection connection) {
-        net.methanium.veiled.client.ClientRoomSession.bind(connection);
+        net.methanium.veiled.client.session.ClientRoomSession.bind(connection);
         GuestAttempt attempt=guest; if (attempt!=null) attempt.bind(connection);
     }
     public static void disconnected(Connection connection) { GuestAttempt attempt=guest; if (attempt!=null && attempt.owns(connection)) attempt.disconnected(connection); }

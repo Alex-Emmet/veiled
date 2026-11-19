@@ -1,5 +1,16 @@
 package net.methanium.veiled.map;
 
+import static net.methanium.veiled.map.fixtures.MapFixtures.map;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapStore;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -7,10 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.GameConfigEditor;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.config.GameSettingKey;
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigEditor;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingKey;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,7 +79,7 @@ class MapStoreTest {
             current.daySpawn(), current.playerSlots(), current.executionPositions(), legacy, current.revision());
         Path directory = root.resolve("migrated");
         Files.createDirectories(directory);
-        Files.writeString(directory.resolve("map.json"), new com.google.gson.Gson().toJson(old));
+        Files.writeString(directory.resolve("map.json"), net.methanium.veiled.map.persistence.MapJson.create().toJson(old));
 
         MapDefinition migrated = new MapStore(root).loadAll().current().getFirst();
 
@@ -82,7 +93,7 @@ class MapStoreTest {
     @Test
     void existingMapsInheritMissingMeetingLimitsAndKeepSavedTimings() throws Exception {
         MapStore store = new MapStore(root);
-        var defaults = net.methanium.veiled.config.GameConfigBuilder.from(GameConfigs.standard());
+        var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(GameConfigs.standard());
         defaults.nominationDelayTicks = 600;
         defaults.voterTurnMinTicks = 100;
         defaults.voterTurnMaxTicks = 200;
@@ -97,13 +108,6 @@ class MapStoreTest {
         assertEquals(defaults.build(), store.loadAll().current().getFirst().gameDefaults());
     }
 
-    static MapDefinition map(String id, long revision) {
-        PositionRegion position = new PositionRegion(0, 64, 0, 0, 0, 1);
-        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-            new CircularPlayArea(0, 0, 32), position,
-            List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision,
-            new PositionRegion(0, 64, 0, 0, 0, 16));
-    }
 
     @Test void schemaFourDerivesBoundsFromMarkersAndSchemaFivePersistsOverrides() throws Exception {
         var original = map("vertical", 1);

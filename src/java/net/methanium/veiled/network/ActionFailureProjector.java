@@ -1,11 +1,39 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
 import java.util.List;
 import java.util.Locale;
 
-import net.methanium.veiled.config.ConfigValidationException;
-import net.methanium.veiled.server.GameRuleException;
-import net.methanium.veiled.server.VeiledOperationException;
+import net.methanium.veiled.config.validation.ConfigValidationException;
+import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.server.diagnostic.DiagnosticIssue;
 import net.methanium.veiled.server.diagnostic.FailureCauses;
 import net.methanium.veiled.map.validation.MapCompilationException;
@@ -22,7 +50,7 @@ public final class ActionFailureProjector {
 
     public static View project(Throwable failure) {
         Throwable cause = unwrap(failure);
-        if (cause instanceof net.methanium.veiled.game.role.RosterSearchBudgetExceededException)
+        if (cause instanceof net.methanium.veiled.game.content.role.roster.search.RosterSearchBudgetExceededException)
             return new View("error.veiled.roster_search_budget_exceeded", List.of(), List.of(), true);
         if (cause instanceof GameRuleException rule) {
             return new View("error.veiled." + rule.code().toLowerCase(Locale.ROOT), rule.arguments(), List.of(), true);

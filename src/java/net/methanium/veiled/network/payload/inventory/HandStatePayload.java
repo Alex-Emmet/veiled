@@ -3,7 +3,7 @@ package net.methanium.veiled.network.payload.inventory;
 import java.util.UUID;
 
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.meeting.HandState;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;

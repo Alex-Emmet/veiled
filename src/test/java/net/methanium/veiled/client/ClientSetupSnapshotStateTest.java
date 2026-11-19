@@ -1,13 +1,23 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.setup.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.config.LocatorBarMode;
-import net.methanium.veiled.network.payload.setup.SetupSnapshotPayload;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.config.model.LocatorBarMode;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 
 class ClientSetupSnapshotStateTest {
     private static final UUID EPOCH = UUID.randomUUID();

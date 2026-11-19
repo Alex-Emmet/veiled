@@ -1,12 +1,20 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.HashMap;
 import java.util.Map;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.world.DurableFiles;
-import net.methanium.veiled.world.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 
 /** Receipts are outside immutable package roots. Every lease revalidates its pinned source. */
 public final class InstalledPackageRegistry {
@@ -190,16 +198,16 @@ public final class InstalledPackageRegistry {
 
     public final class Lease implements AutoCloseable {
         private final MapRelease release;
-        private final net.methanium.veiled.map.MapDefinition definition;
+        private final net.methanium.veiled.map.model.MapDefinition definition;
         private final Path root;
         private final RetainedPin pin;
         private boolean closed;
-        private Lease(MapRelease release, net.methanium.veiled.map.MapDefinition definition, Path root, RetainedPin pin) {
+        private Lease(MapRelease release, net.methanium.veiled.map.model.MapDefinition definition, Path root, RetainedPin pin) {
             this.release = release; this.definition = definition; this.root = root; this.pin = pin;
         }
         public InstalledMapSelection selection() { return release.selection(); }
         public MapRelease release() { return release; }
-        public net.methanium.veiled.map.MapDefinition definition() { return definition; }
+        public net.methanium.veiled.map.model.MapDefinition definition() { return definition; }
         /** Retain an already validated immutable source without filesystem work. */
         public Lease retain() {
             synchronized (InstalledPackageRegistry.this) {

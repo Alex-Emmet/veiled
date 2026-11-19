@@ -1,12 +1,15 @@
 package net.methanium.veiled.server.item;
 
+import net.methanium.veiled.game.items.item.model.*;
+import net.methanium.veiled.game.items.item.transaction.*;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.game.item.ItemCustodyService;
-import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.game.item.ItemMutation;
-import net.methanium.veiled.game.item.ItemService;
+import net.methanium.veiled.game.items.item.transaction.ItemCustodyService;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.ItemMutation;
+import net.methanium.veiled.game.items.item.transaction.ItemService;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.gametest.framework.GameTestHelper;
 

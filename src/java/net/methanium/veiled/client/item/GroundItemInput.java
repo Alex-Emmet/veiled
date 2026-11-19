@@ -1,7 +1,9 @@
 package net.methanium.veiled.client.item;
 
+import net.methanium.veiled.client.session.*;
+
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.network.payload.inventory.InteractGroundItemPayload;
 
 public final class GroundItemInput {

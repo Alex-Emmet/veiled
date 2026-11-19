@@ -1,5 +1,8 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+
 import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.*;

@@ -2,9 +2,9 @@ package net.methanium.veiled.network.recap;
 
 import java.util.Objects;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.recap.model.PersonalResult;
-import net.methanium.veiled.recap.model.RecapKey;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.presentation.recap.model.PersonalResult;
+import net.methanium.veiled.presentation.recap.model.RecapKey;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

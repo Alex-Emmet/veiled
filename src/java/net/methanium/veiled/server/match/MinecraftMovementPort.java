@@ -1,9 +1,9 @@
 package net.methanium.veiled.server.match;
 
 import java.util.UUID;
-import net.methanium.veiled.acoustic.AcousticRoomId;
-import net.methanium.veiled.acoustic.AcousticRuntime;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.position.PositionConstraint;
 import net.methanium.veiled.position.CorrectionReason;

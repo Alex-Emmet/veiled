@@ -1,0 +1,404 @@
+package net.methanium.veiled.map.runtime;
+
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapAdministrationService;
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorWorkspace;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapDefinitionMigration;
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapRevisionCommitter;
+import net.methanium.veiled.map.persistence.PanoramaStore;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.minecraft.network.chat.Component;
+
+import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
+import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
+import net.methanium.veiled.server.runtime.ServerNextTickQueue;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+
+public final class MapEditorWorldController {
+    public record EditorWorldDiagnostics(int pending, int active, int deferred) {}
+
+    public EditorWorldDiagnostics diagnostics() {
+        return new EditorWorldDiagnostics(pending.size(), runtimes.snapshot().size(), cleanup.deferredCount());
+    }
+    private final MinecraftServer server;
+    private final ServerNextTickQueue nextTick;
+    private final MapAdministrationService maps;
+    private final MapRepository repository;
+    private final WorldHost worlds;
+    private final MapRevisionCommitter revisionCommitter;
+    private final EditorRuntimeRegistry runtimes;
+    private final Map<UUID, PendingEditor> pending = new HashMap<>();
+    private final EditorRuntimeCleanup cleanup;
+    private final EditorCheckpointPublication checkpoints;
+
+    private static final class PendingEditor {
+        final UUID id = UUID.randomUUID();
+        final ServerPlayer editor;
+        final String mapId;
+        RuntimeMap runtime;
+        final CompletableFuture<RuntimeMap> created;
+        CompletableFuture<Void> ready;
+        final java.util.function.Consumer<RuntimeMap> open;
+        final boolean prepare;
+        final Map<UUID, ServerPlayer> waiting = new java.util.LinkedHashMap<>();
+        boolean cancelled;
+
+        PendingEditor(ServerPlayer editor, String mapId, CompletableFuture<RuntimeMap> created,
+                java.util.function.Consumer<RuntimeMap> open, boolean prepare) {
+            this.editor = editor;
+            this.mapId = mapId;
+            this.created = created;
+            this.open = open;
+            this.prepare = prepare;
+            waiting.put(editor.getUUID(), editor);
+        }
+    }
+
+    public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
+            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
+        this(server, nextTick, maps, repository, worlds, revisionCommitter, runtimes, null);
+    }
+
+    public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
+            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes, PanoramaStore panoramas) {
+        this.server = server;
+        this.nextTick = nextTick;
+        this.maps = maps;
+        this.repository = repository;
+        this.worlds = worlds;
+        this.revisionCommitter = revisionCommitter;
+        this.runtimes = runtimes;
+        this.cleanup = new EditorRuntimeCleanup(server, maps, worlds, runtimes);
+        this.checkpoints = new EditorCheckpointPublication(server, maps, repository, worlds, revisionCommitter, runtimes, panoramas, cleanup, this::cancel);
+        this.cleanup.setSaving(checkpoints::saving);
+    }
+
+    public void open(ServerPlayer editor, String mapId) {
+        if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
+        maps.requireCanEdit(editor, mapId);
+        var workspace = maps.workspace(mapId);
+        if (workspace != null && workspace.state() != MapEditorWorkspace.State.LOADING) {
+            workspace.requireEditable();
+            openExistingEditor(editor, mapId, workspace.runtime(), workspace.document().draft().build());
+            return;
+        }
+        var loading = pending.values().stream().filter(work -> work.mapId.equals(mapId) && work.prepare).findFirst();
+        if (loading.isPresent()) {
+            if (loading.get().cancelled) throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
+            loading.get().waiting.put(editor.getUUID(), editor);
+            return;
+        }
+        MapDefinition definition = repository.requireEditable(mapId);
+        if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
+            throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
+                mapId, definition.worldTemplateId());
+        }
+        if (worlds.templateState(definition, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+            throw VeiledOperationException.translated("error.veiled.map.missing_template",
+                mapId, definition.worldTemplateId() + "@" + definition.artifactRevision());
+        }
+        workspace = maps.reserveWorkspace(definition);
+        try {
+            queue(editor, mapId, worlds.createEditorWorldAsync(definition, workspace.id()),
+                runtime -> openExistingEditor(editor, mapId, runtime, definition));
+        } catch (RuntimeException failure) {
+            maps.forgetIdleWorkspace(workspace);
+            throw failure;
+        }
+    }
+
+    public void migrateLegacy(ServerPlayer administrator, String mapId) {
+        MapDefinition legacy = repository.requireForMigration(mapId);
+        if (!MapDefinitionMigration.isLegacyWorldReference(legacy)) {
+            throw VeiledOperationException.translated("error.veiled.map.not_legacy_world");
+        }
+        requireNoPending(administrator, mapId);
+        MapDefinition migrated = new MapDefinition(MapDefinition.CURRENT_SCHEMA, legacy.id(), legacy.displayName(),
+            legacy.id(), legacy.playArea(), legacy.verticalBounds() == null ? VerticalPlayBounds.aroundPositions(
+                legacy.daySpawn(), legacy.meetingArea(), legacy.playerSlots(), legacy.executionPositions()) : legacy.verticalBounds(),
+            legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
+            legacy.gameDefaults() == null ? net.methanium.veiled.config.model.GameConfigs.standard() : legacy.gameDefaults(),
+            Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography(),
+            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama());
+        queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
+            runtime -> {
+                revisionCommitter.commitDraft(runtime, migrated, new MapRevisionCommitter.MetadataCommit(
+                    () -> {}, () -> repository.persistDefinition(migrated, true), repository::installPersisted));
+                administrator.sendSystemMessage(Component.translatable("command.veiled.map.migrated", mapId));
+            }, false);
+    }
+
+    public void create(ServerPlayer editor, String mapId, double radius) {
+        requireNoPending(editor, mapId);
+        maps.requireCanCreate(editor, mapId);
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId));
+    }
+    public void createLobby(ServerPlayer editor, String mapId, double radius) {
+        requireNoPending(editor, mapId);
+        maps.requireCanCreate(editor, mapId);
+        UUID workspaceId = UUID.randomUUID();
+        var source = new net.methanium.veiled.infrastructure.world.WorldSource.ExistingLevel(worlds.recoveryLocation().level().dimension().identifier().toString());
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius, source),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId, MapKind.LOBBY));
+    }
+
+    public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.infrastructure.world.WorldSource source) {
+        requireNoPending(editor, mapId);
+        maps.requireCanCreate(editor, mapId);
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius, source),
+            runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId));
+    }
+
+    public void cloneMap(ServerPlayer editor, String sourceId, String targetId) {
+        requireNoPending(editor, targetId);
+        maps.requireCanCreate(editor, targetId);
+        MapDefinition source = repository.require(sourceId);
+        if (worlds.templateState(source, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+            throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
+        }
+        UUID workspaceId = UUID.randomUUID();
+        queue(editor, targetId, worlds.createForkEditorWorldAsync(source, targetId, workspaceId), runtime -> {
+            MapDraft draft = MapDraft.fork(targetId, source);
+            runtimes.bind(editor.getUUID(), runtime, workspaceId);
+            try {
+                maps.create(editor, draft);
+            } catch (RuntimeException failure) {
+                runtimes.remove(editor.getUUID(), runtime);
+                throw failure;
+            }
+            editor.setGameMode(GameType.CREATIVE);
+            worlds.leaveScene(editor);
+            MinecraftPlayerAdapter.teleport(editor, runtime.level(), draft.daySpawn());
+        });
+    }
+
+    private static VerticalPlayBounds initialVerticalBounds(PositionRegion spawn, net.minecraft.server.level.ServerLevel level) {
+        int floorY = net.minecraft.core.BlockPos.containing(spawn.x(), spawn.y() - 1.0, spawn.z()).getY();
+        return new VerticalPlayBounds(Math.max(level.getMinY(), floorY - VerticalPlayBounds.DEFAULT_MARGIN),
+            Math.min(level.getMaxY(), floorY + VerticalPlayBounds.DEFAULT_MARGIN));
+    }
+
+    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, UUID workspaceId) {
+        initializeNewEditor(editor, mapId, runtime, workspaceId, MapKind.MATCH);
+    }
+    private void initializeNewEditor(ServerPlayer editor, String mapId, RuntimeMap runtime, UUID workspaceId, MapKind kind) {
+        PositionRegion spawn = worlds.finishNewEditorWorld(runtime);
+        MapDefinition initial = runtime.definition();
+        runtimes.bind(editor.getUUID(), runtime, workspaceId);
+        try {
+            var area = initial.playArea().translated(spawn.x() - initial.playArea().centerX(), spawn.z() - initial.playArea().centerZ());
+            var draft = kind == MapKind.LOBBY ? MapDraft.lobby(mapId, mapId, initial.worldTemplateId(), area, spawn)
+                : new MapDraft(mapId, mapId, initial.worldTemplateId(), area, spawn);
+            draft.setVerticalBounds(initialVerticalBounds(spawn, runtime.level()));
+            maps.create(editor, draft);
+        } catch (RuntimeException failure) {
+            runtimes.remove(editor.getUUID(), runtime);
+            throw failure;
+        }
+        editor.setGameMode(GameType.CREATIVE);
+        worlds.leaveScene(editor);
+        MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
+    }
+
+    private void openExistingEditor(ServerPlayer editor, String mapId,
+            RuntimeMap runtime, MapDefinition definition) {
+        UUID id = editor.getUUID();
+        var workspace = maps.workspace(mapId);
+        if (workspace == null) runtimes.bind(id, runtime);
+        else runtimes.bind(id, runtime, workspace.id());
+        try {
+            maps.edit(editor, mapId);
+            checkpoints.restoreRecovery(maps.workspaceFor(id));
+        } catch (RuntimeException failure) {
+            runtimes.remove(id, runtime);
+            throw failure;
+        }
+        editor.setGameMode(GameType.CREATIVE);
+        PositionRegion spawn = definition.daySpawn();
+        if (spawn == null) spawn = worlds.finishNewEditorWorld(runtime);
+        worlds.leaveScene(editor);
+        MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
+    }
+
+    private void requireNoPending(ServerPlayer editor, String mapId) {
+        if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
+        if (pending.values().stream().anyMatch(value -> value.mapId.equals(mapId))) {
+            throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
+        }
+    }
+
+    private void queue(ServerPlayer editor, String mapId, CompletableFuture<RuntimeMap> created,
+            java.util.function.Consumer<RuntimeMap> open) {
+        queue(editor, mapId, created, open, true);
+    }
+
+    private void queue(ServerPlayer editor, String mapId, CompletableFuture<RuntimeMap> created,
+            java.util.function.Consumer<RuntimeMap> open, boolean prepare) {
+        PendingEditor work = new PendingEditor(editor, mapId, created, open, prepare);
+        pending.put(work.id, work);
+        work.ready = created.thenCompose(runtime -> {
+            work.runtime = runtime;
+            CompletableFuture<Void> ready = new CompletableFuture<>();
+            nextTick.schedule(server, ServerNextTickQueue.Kind.EDITOR_PREPARATION, () -> {
+                if (work.cancelled) {
+                    ready.complete(null);
+                    return;
+                }
+                try {
+                    if (!work.prepare) {
+                        ready.complete(null);
+                    } else worlds.prepareEditorWorld(runtime).whenComplete((ignored, failure) -> {
+                        if (failure == null) ready.complete(null);
+                        else ready.completeExceptionally(failure);
+                    });
+                } catch (RuntimeException failure) {
+                    ready.completeExceptionally(failure);
+                }
+            });
+            return ready;
+        });
+    }
+
+    public void tick() {
+        checkpoints.tick();
+        for (PendingEditor work : java.util.List.copyOf(pending.values())) {
+            if (work.ready == null) continue;
+            if (!work.ready.isDone()) continue;
+            pending.remove(work.id, work);
+            try {
+                work.ready.getNow(null);
+                var connected = work.waiting.values().stream().filter(player ->
+                    server.getPlayerList().getPlayer(player.getUUID()) == player).toList();
+                if (!work.cancelled && !connected.isEmpty()) {
+                    if (repository.getEditable(work.mapId) != null && work.prepare) {
+                        for (var editor : connected) {
+                            try { openExistingEditor(editor, work.mapId, work.runtime, repository.requireEditable(work.mapId)); }
+                            catch (RuntimeException failure) {
+                                runtimes.remove(editor.getUUID(), work.runtime);
+                                maps.abandonStaleSession(editor.getUUID());
+                                net.methanium.veiled.network.VeiledNetworking.sendFailure(editor, "prepare_editor",
+                                    new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.prepare_editor",
+                                        java.util.List.of(work.mapId)), failure);
+                            }
+                        }
+                    } else work.open.accept(work.runtime);
+                    if (work.prepare && runtimes.snapshot().containsValue(work.runtime)) {
+                        worlds.releasePreparation(work.runtime);
+                        continue;
+                    }
+                }
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare editor world for {}", work.mapId, failure);
+                for (var editor : work.waiting.values()) {
+                    if (server.getPlayerList().getPlayer(editor.getUUID()) == editor)
+                        net.methanium.veiled.network.VeiledNetworking.sendFailure(editor, "prepare_editor",
+                            new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.prepare_editor",
+                                java.util.List.of(work.mapId)), failure);
+                }
+            }
+            if (work.runtime != null && runtimes.snapshot().containsValue(work.runtime)) continue;
+            var abandoned = maps.workspace(work.mapId);
+            if (abandoned != null && abandoned.participants().isEmpty()) maps.forgetIdleWorkspace(abandoned);
+            if (work.runtime == null) continue;
+            runtimes.remove(work.editor.getUUID(), work.runtime);
+            maps.abandonStaleSession(work.editor.getUUID());
+            try { cleanup.discard(work.editor, work.runtime); }
+            catch (RuntimeException failure) {
+                cleanup.defer(work.runtime);
+                net.methanium.veiled.Veiled.LOGGER.error("Could not discard editor runtime {}",
+                    work.runtime.runtimeId(), failure);
+            }
+        }
+    }
+
+    public boolean hasPendingPreparation() { return !pending.isEmpty(); }
+    public boolean hasRegisteredRuntimes() { return runtimes.hasAny(); }
+
+    public boolean hasPendingPreparationForMap(String mapId) {
+        return pending.values().stream().anyMatch(work -> work.mapId.equals(mapId));
+    }
+
+    public boolean hasPendingPreparation(UUID administrator) {
+        return pending.values().stream().anyMatch(work -> work.waiting.containsKey(administrator));
+    }
+
+    public boolean hasPendingSave(UUID editor) { return checkpoints.hasPendingSave(editor); }
+    public java.util.List<String> saveDiagnostics() { return checkpoints.saveDiagnostics(); }
+    public void save(ServerPlayer editor) { checkpoints.save(editor); }
+    public CompletableFuture<Void> recoverCheckpoint(ServerPlayer editor) { return checkpoints.recover(editor); }
+
+    public CompletableFuture<Void> checkpoint(ServerPlayer editor, MapDefinition definition) { return checkpoints.checkpoint(editor, definition); }
+    public CompletableFuture<Void> checkpointDraft(ServerPlayer editor, MapDefinition definition) { return checkpoints.checkpointDraft(editor, definition); }
+    public CompletableFuture<Void> checkpointDraftAndExit(ServerPlayer editor, MapDefinition definition) { return checkpoints.checkpointDraftAndExit(editor, definition); }
+    public CompletableFuture<Void> saveAndExitPrepared(ServerPlayer editor, MapDefinition definition) { return checkpoints.saveAndExitPrepared(editor, definition); }
+
+    public void cancel(ServerPlayer editor) {
+        var workspace = maps.workspaceFor(editor.getUUID());
+        if (workspace != null && workspace.state() == MapEditorWorkspace.State.SAVING) workspace.requireEditable();
+        PendingEditor work = pending.values().stream().filter(value -> value.waiting.containsKey(editor.getUUID())).findFirst().orElse(null);
+        if (work != null) {
+            work.waiting.remove(editor.getUUID());
+            if (work.waiting.isEmpty()) work.cancelled = true;
+            return;
+        }
+        cleanup.cancel(editor);
+    }
+
+    public void deferDisconnected(UUID editorId) {
+        PendingEditor work = pending.values().stream().filter(value -> value.waiting.containsKey(editorId)).findFirst().orElse(null);
+        if (work != null) {
+            work.waiting.remove(editorId);
+            if (work.waiting.isEmpty()) work.cancelled = true;
+        }
+        cleanup.deferDisconnected(editorId);
+    }
+
+    public int releaseEmptyDeferredCleanup() { return cleanup.releaseEmptyDeferredCleanup(); }
+    public boolean hasDeferredCleanup() { return cleanup.hasDeferredCleanup(); }
+    public int retryDeferredCleanup() { return cleanup.retryDeferredCleanup(); }
+
+    public void shutdown() {
+        for (var entry : runtimes.snapshot().entrySet()) {
+            var status = maps.status(entry.getKey());
+            if (status != null && status.dirty()) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Editor {} has unsaved changes in map {}",
+                    entry.getKey(), status.definition().id());
+            }
+        }
+        checkpoints.shutdown();
+        for (PendingEditor work : java.util.List.copyOf(pending.values())) {
+            work.cancelled = true;
+            server.managedBlock(work.created::isDone);
+            nextTick.runScheduled(server);
+            server.managedBlock(work.ready::isDone);
+        }
+        tick();
+        cleanup.shutdown();
+    }
+
+
+    boolean releaseOrDefer(RuntimeMap runtime, UUID editorId, String operation) {
+        return cleanup.releaseOrDefer(runtime, editorId, operation);
+    }
+
+}

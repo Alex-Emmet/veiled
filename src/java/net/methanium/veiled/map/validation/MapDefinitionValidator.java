@@ -1,10 +1,12 @@
 package net.methanium.veiled.map.validation;
 
+import net.methanium.veiled.map.cartography.validation.*;
+
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.PlayerSlot;
-import net.methanium.veiled.config.GameConfigValidator;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.config.validation.GameConfigValidator;
 
 public final class MapDefinitionValidator {
     public ValidationReport validate(MapDefinition map) {
@@ -21,7 +23,7 @@ public final class MapDefinitionValidator {
         if (map.playArea() == null) error(issues, "map.play_area.missing", "playArea");
         if (map.verticalBounds() == null) error(issues, "map.vertical_bounds.missing", "verticalBounds");
         if (map.daySpawn() == null) error(issues, "map.spawn.day_missing", "daySpawn");
-        if (map.kind() == net.methanium.veiled.map.MapKind.MATCH) validateMatch(map, issues);
+        if (map.kind() == net.methanium.veiled.map.model.MapKind.MATCH) validateMatch(map, issues);
         else {
             if (map.meetingArea() != null) error(issues, "map.lobby.meeting_area", "meetingArea");
             if (!map.playerSlots().isEmpty()) error(issues, "map.lobby.slots", "playerSlots");
@@ -33,7 +35,7 @@ public final class MapDefinitionValidator {
             error(issues, "map.game_defaults.invalid", "gameDefaults");
         }
         if (includeCartography && map.cartography() != null) issues.addAll(
-            new net.methanium.veiled.map.cartography.CartographyValidator().validate(map.cartography()).issues());
+            new net.methanium.veiled.map.cartography.validation.CartographyValidator().validate(map.cartography()).issues());
         return new ValidationReport(issues);
     }
 

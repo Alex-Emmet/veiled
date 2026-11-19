@@ -4,7 +4,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.voice.ClientVoiceStatusBridge;
+import net.methanium.veiled.infrastructure.voice.ClientVoiceStatusBridge;
 
 public final class RoomVoiceFooter {
     private final Button microphone,voice;

@@ -1,5 +1,9 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+import net.methanium.veiled.config.settings.GameSettingKey;
+import net.methanium.veiled.config.settings.GameSettingSection;
+
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 

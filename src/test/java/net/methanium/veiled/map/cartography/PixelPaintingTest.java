@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.cartography;
 
+import net.methanium.veiled.map.cartography.raster.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.concurrent.CancellationException;

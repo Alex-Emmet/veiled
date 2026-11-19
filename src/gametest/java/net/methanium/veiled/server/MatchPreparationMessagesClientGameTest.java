@@ -1,5 +1,11 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress;
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage;
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.UUID;
@@ -8,8 +14,8 @@ import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.hud.ClientUiState;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.infrastructure.world.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MatchPreparationMessagesClientGameTest implements FabricClientGameTest {
@@ -64,10 +70,10 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
         pending.prepare(worlds, null, () -> false, Runnable::run, ignored -> {
             throw new AssertionError("Failed preparation constructed a session");
         }, () -> tick);
-        manager.startup.pendingMatchStart = pending;
+        manager.matchRuntime.replacePendingForFixture(pending);
         if (timeout) clock.set(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(manager.worldHost.preparationTimeouts().chunkLoadMillis()) + 1);
         manager.startup.finishPendingMatchStart(tick);
-        if (manager.startup.pendingMatchStart != null || manager.startup.activeMatch != null) {
+        if (manager.matchRuntime.pending() != null || manager.matchRuntime.active() != null) {
             throw new AssertionError("Failed preparation retained a match");
         }
     }

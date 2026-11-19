@@ -1,12 +1,14 @@
 package net.methanium.veiled.client.photography;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.ClientSpatialState;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.client.screen.PhotographScreen;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
@@ -60,14 +62,14 @@ public final class ClientPhotoViewer {
                         if (screen != null) screen.removed();
                         client.gui.setScreen(null);
                         ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_VIEWER, problem);
-                        net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
+                        net.methanium.veiled.client.photography.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
                     }
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException failure) {
             client.gui.setScreen(null);
             ClientDiagnostics.error(DiagnosticFailurePoint.PHOTO_VIEWER, failure);
-            net.methanium.veiled.client.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
+            net.methanium.veiled.client.photography.ClientPhotographCapture.viewClientMessage("message.veiled.photograph.view_failed");
         }
     }
 }

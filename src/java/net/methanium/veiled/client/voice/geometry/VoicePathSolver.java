@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import net.minecraft.core.BlockPos;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -21,9 +22,14 @@ public final class VoicePathSolver {
 
     public Result solve(VoiceGeometrySnapshot scene, Vec3 speaker, Vec3 listener, int limit,
                         VoicePath previous, double hysteresis) {
+        return solve(scene, speaker, listener, limit, previous, hysteresis, AcousticListeningProfile.PARTICIPANT);
+    }
+
+    public Result solve(VoiceGeometrySnapshot scene, Vec3 speaker, Vec3 listener, int limit,
+            VoicePath previous, double hysteresis, AcousticListeningProfile profile) {
         long started = System.nanoTime();
-        var direct = AcousticVisibility.test(scene, speaker, listener);
-        if (direct == CLEAR) return result(Status.FOUND, path(scene, List.of(speaker, listener), true), 0, started, false);
+        var direct = AcousticVisibility.segment(scene, speaker, listener, profile).visibility();
+        if (direct == CLEAR) return result(Status.FOUND, path(scene, List.of(speaker, listener), true, profile), 0, started, false);
         if (direct == UNKNOWN) return result(Status.INCOMPLETE, null, 0, started, false);
 
         var frontier = new PriorityQueue<Node>(Comparator.comparingDouble(Node::priority));
@@ -40,13 +46,13 @@ public final class VoicePathSolver {
             if (current.cost() > distance.getOrDefault(current.point(), Double.POSITIVE_INFINITY)) continue;
             expanded++;
             if (current.point().distanceToSqr(listener) < 6.25
-                    && AcousticVisibility.test(scene, current.point(), listener) == CLEAR) {
+                    && AcousticVisibility.segment(scene, current.point(), listener, profile).visibility() == CLEAR) {
                 var raw = new ArrayList<Vec3>();
                 raw.add(listener);
                 for (Vec3 p = current.point(); p != null; p = predecessor.get(p)) raw.add(p);
                 Collections.reverse(raw);
-                VoicePath found = path(scene, simplify(scene, VoicePortalLocator.insertOpenings(scene, raw)), false);
-                VoicePath retained = revalidate(scene, previous, speaker, listener);
+                VoicePath found = path(scene, simplify(scene, VoicePortalLocator.insertOpenings(scene, raw, profile), profile), false, profile);
+                VoicePath retained = revalidate(scene, previous, speaker, listener, profile);
                 if (retained != null && retained.pathLength() <= found.pathLength() + hysteresis) found = retained;
                 return result(Status.FOUND, found, expanded, started, false);
             }
@@ -58,11 +64,11 @@ public final class VoicePathSolver {
                     if (!scene.contains(next)) boundaryReached = true;
                     continue;
                 }
-                for (Vec3 point : samples.computeIfAbsent(next, pos -> samplePositions(scene, pos))) {
+                for (Vec3 point : samples.computeIfAbsent(next, pos -> samplePositions(scene, pos, profile))) {
                     if (point.equals(current.point())) continue;
                     double cost = current.cost() + current.point().distanceTo(point);
                     if (cost >= distance.getOrDefault(point, Double.POSITIVE_INFINITY)) continue;
-                    var visibility = AcousticVisibility.test(scene, current.point(), point);
+                    var visibility = AcousticVisibility.segment(scene, current.point(), point, profile).visibility();
                     if (visibility == UNKNOWN) incomplete = true;
                     if (visibility != CLEAR) continue;
                     distance.put(point, cost);
@@ -80,20 +86,28 @@ public final class VoicePathSolver {
     }
 
     public static VoicePath revalidate(VoiceGeometrySnapshot scene, VoicePath previous, Vec3 speaker, Vec3 listener) {
+        return revalidate(scene, previous, speaker, listener, AcousticListeningProfile.PARTICIPANT);
+    }
+
+    public static VoicePath revalidate(VoiceGeometrySnapshot scene, VoicePath previous, Vec3 speaker, Vec3 listener, AcousticListeningProfile profile) {
         if (previous == null || previous.direct()) return null;
         var points = new ArrayList<>(previous.points());
         points.set(0, speaker);
         points.set(points.size() - 1, listener);
         for (int i = 1; i < points.size(); i++)
-            if (AcousticVisibility.test(scene, points.get(i - 1), points.get(i)) != CLEAR) return null;
-        return path(scene, points, false);
+            if (AcousticVisibility.segment(scene, points.get(i - 1), points.get(i), profile).visibility() != CLEAR) return null;
+        return path(scene, points, false, profile);
     }
 
-    private static VoicePath path(VoiceGeometrySnapshot scene, List<Vec3> points, boolean direct) {
+    private static VoicePath path(VoiceGeometrySnapshot scene, List<Vec3> points, boolean direct, AcousticListeningProfile profile) {
         double length = 0;
-        for (int i = 1; i < points.size(); i++) length += points.get(i - 1).distanceTo(points.get(i));
-        return new VoicePath(direct, points, direct ? points.getFirst() : VoicePortalLocator.apparentSource(scene, points),
-            length, 1, routeKey(scene, points, direct));
+        var crossed = new java.util.HashSet<BlockPos>();
+        for (int i = 1; i < points.size(); i++) {
+            length += points.get(i - 1).distanceTo(points.get(i));
+            crossed.addAll(AcousticVisibility.segment(scene, points.get(i - 1), points.get(i), profile).panels());
+        }
+        return new VoicePath(direct, points, direct ? points.getFirst() : VoicePortalLocator.apparentSource(scene, points, profile),
+            length, 1, routeKey(scene, points, direct), crossed);
     }
 
     private static String routeKey(VoiceGeometrySnapshot scene, List<Vec3> points, boolean direct) {
@@ -103,10 +117,7 @@ public final class VoicePathSolver {
             Vec3 point = points.get(i);
             for (var opening : scene.openings()) {
                 var cell = opening.cell();
-                double normal = opening.xPlane() ? point.x - cell.getX() : point.z - cell.getZ();
-                double lateral = opening.xPlane() ? point.z - cell.getZ() : point.x - cell.getX();
-                if (Math.abs(normal - 0.5) < 1.0e-5 && lateral > 0 && lateral < 1
-                        && point.y > cell.getY() && point.y < cell.getY() + 1) {
+                if (VoicePortalLocator.contains(opening, point)) {
                     String feature = (opening.xPlane() ? "x" : "z") + cell.getX() + "," + cell.getY() + "," + cell.getZ();
                     if (features.isEmpty() || !features.getLast().equals(feature)) features.add(feature);
                 }
@@ -130,6 +141,10 @@ public final class VoicePathSolver {
     }
 
     public static List<Vec3> simplify(VoiceGeometrySnapshot scene, List<Vec3> raw) {
+        return simplify(scene, raw, AcousticListeningProfile.PARTICIPANT);
+    }
+
+    public static List<Vec3> simplify(VoiceGeometrySnapshot scene, List<Vec3> raw, AcousticListeningProfile profile) {
         var simplified = new ArrayList<Vec3>();
         int anchor = 0;
         simplified.add(raw.getFirst());
@@ -140,7 +155,7 @@ public final class VoicePathSolver {
             }
             int farthest = anchor + 1;
             for (int i = stop; i > anchor; i--) {
-                if (AcousticVisibility.test(scene, raw.get(anchor), raw.get(i)) == CLEAR) { farthest = i; break; }
+                if (AcousticVisibility.segment(scene, raw.get(anchor), raw.get(i), profile).visibility() == CLEAR) { farthest = i; break; }
             }
             simplified.add(raw.get(farthest));
             anchor = farthest;
@@ -149,13 +164,15 @@ public final class VoicePathSolver {
     }
 
     /** Partition partial-block air into convex boxes. This is not a player navigation clearance test. */
-    private static List<Vec3> samplePositions(VoiceGeometrySnapshot scene, BlockPos pos) {
+    private static List<Vec3> samplePositions(VoiceGeometrySnapshot scene, BlockPos pos, AcousticListeningProfile profile) {
         List<AABB> free = new ArrayList<>();
         free.add(new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1));
         for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
             var boxes = scene.boxes(pos.getX() + x, pos.getY() + y, pos.getZ() + z);
             if (boxes == null) continue;
+            var panel = scene.panel(pos.getX() + x, pos.getY() + y, pos.getZ() + z);
             for (AABB obstacle : boxes) {
+                if (profile.transmitsThroughPortalPanels() && panel != null && panel.boxes().contains(obstacle)) continue;
                 var remaining = new ArrayList<AABB>();
                 for (AABB space : free) subtract(space, obstacle, remaining);
                 free = remaining;

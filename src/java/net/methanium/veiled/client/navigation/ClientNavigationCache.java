@@ -3,7 +3,12 @@ package net.methanium.veiled.client.navigation;
 import java.nio.file.*;
 import java.io.IOException;
 import java.util.*;
-import net.methanium.veiled.navigation.*;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 /** Artifact-worker-owned cache. Only complete, checked artifacts get a final filename. */
 final class ClientNavigationCache {
@@ -30,7 +35,7 @@ final class ClientNavigationCache {
         Path finalPath = path(hash), staging = directory.resolve(hash + ".tmp");
         try {
             Files.write(staging, bytes);
-            net.methanium.veiled.world.DurableFiles.replace(staging, finalPath);
+            net.methanium.veiled.infrastructure.world.storage.DurableFiles.replace(staging, finalPath);
         } finally { Files.deleteIfExists(staging); }
         try (var files = Files.list(directory)) {
             var entries = files.filter(path -> path.getFileName().toString().matches("[0-9a-f]{64}\\.bin"))

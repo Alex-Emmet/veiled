@@ -1,5 +1,10 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.catalogue.release.IndexedMapRelease;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapFamilyKey;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.util.*;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.catalogue.*;

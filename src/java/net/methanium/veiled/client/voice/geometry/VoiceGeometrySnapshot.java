@@ -7,26 +7,37 @@ import net.minecraft.world.phys.AABB;
 /** A compact detached voxel index. Null cells are unknown, empty lists are known air. */
 public final class VoiceGeometrySnapshot {
     public record Opening(BlockPos cell, boolean xPlane) {}
+    public enum PanelKind { DOOR, TRAPDOOR, FENCE_GATE }
+    public record Panel(BlockPos assembly, PanelKind kind, List<AABB> boxes) {
+        public Panel { assembly = assembly.immutable(); java.util.Objects.requireNonNull(kind); boxes = List.copyOf(boxes); }
+    }
     private final long revision;
     private final BlockPos origin;
     private final int width, height, depth;
     private final List<List<AABB>> cells;
     private final List<Opening> openings;
+    private final java.util.Map<BlockPos, Panel> panels;
 
     public VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
                                  List<List<AABB>> cells, List<Opening> openings) {
-        this(revision, origin, width, height, depth, cells, openings, false);
+        this(revision, origin, width, height, depth, cells, openings, java.util.Map.of(), false);
+    }
+
+    public VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
+            List<List<AABB>> cells, List<Opening> openings, java.util.Map<BlockPos, Panel> panels) {
+        this(revision, origin, width, height, depth, cells, openings, panels, false);
     }
 
     static VoiceGeometrySnapshot takeCapturedCells(long revision, BlockPos origin, int width, int height, int depth,
-                                                    List<List<AABB>> cells, List<Opening> openings) {
-        return new VoiceGeometrySnapshot(revision, origin, width, height, depth, cells, openings, true);
+                                                    List<List<AABB>> cells, List<Opening> openings, java.util.Map<BlockPos, Panel> panels) {
+        return new VoiceGeometrySnapshot(revision, origin, width, height, depth, cells, openings, panels, true);
     }
 
     private VoiceGeometrySnapshot(long revision, BlockPos origin, int width, int height, int depth,
-                                  List<List<AABB>> cells, List<Opening> openings, boolean transferred) {
+                                  List<List<AABB>> cells, List<Opening> openings, java.util.Map<BlockPos, Panel> panels, boolean transferred) {
         if (width <= 0 || height <= 0 || depth <= 0 || cells.size() != width * height * depth)
             throw new IllegalArgumentException("Invalid geometry dimensions");
+        this.panels = java.util.Map.copyOf(panels);
         this.revision = revision;
         this.origin = origin.immutable();
         this.width = width;
@@ -55,6 +66,8 @@ public final class VoiceGeometrySnapshot {
         return cells.get((y * depth + z) * width + x);
     }
 
+    public Panel panel(int x, int y, int z) { return panels.get(new BlockPos(x, y, z)); }
+
     public boolean contains(BlockPos pos) {
         return pos.getX() >= origin.getX() && pos.getX() < origin.getX() + width
             && pos.getY() >= origin.getY() && pos.getY() < origin.getY() + height
@@ -62,6 +75,10 @@ public final class VoiceGeometrySnapshot {
     }
 
     public boolean overlapsChunk(int x, int z) {
+        return overlapsChunk(origin, width, depth, x, z);
+    }
+
+    static boolean overlapsChunk(BlockPos origin, int width, int depth, int x, int z) {
         return (x << 4) <= origin.getX() + width && (x << 4) + 15 >= origin.getX() - 1
             && (z << 4) <= origin.getZ() + depth && (z << 4) + 15 >= origin.getZ() - 1;
     }

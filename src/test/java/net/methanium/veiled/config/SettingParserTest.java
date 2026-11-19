@@ -1,5 +1,7 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.settings.SettingParser;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 

@@ -1,0 +1,43 @@
+package net.methanium.veiled.client.session;
+
+import net.methanium.veiled.client.cartography.*;
+import net.methanium.veiled.client.navigation.*;
+
+import net.methanium.veiled.client.*;
+
+import net.methanium.veiled.spatial.*;
+
+public final class ClientSpatialState {
+    private static final SpatialContextCursor context = new SpatialContextCursor();
+    private static final GuidanceCursor guidance = new GuidanceCursor();
+    private static long sequence, connectionEpoch;
+    private ClientSpatialState() {}
+    public static SpatialContextView context() { return context.context().orElse(null); }
+    public static GuidanceTarget target() { return guidance.target().orElse(null); }
+    public static long sequence() { return sequence; }
+    public static long connectionEpoch() { return connectionEpoch; }
+    public static boolean matches(SpatialContextId id, long expectedSequence) { return context.matches(id, expectedSequence); }
+    public static void receive(SpatialContextUpdate next) {
+        var acceptance = context.accept(next);
+        if (acceptance == SpatialContextCursor.Acceptance.CONFLICT) {
+            net.methanium.veiled.Veiled.LOGGER.error("Conflicting spatial context sequence {}", next.contextSequence());
+        }
+        if (acceptance != SpatialContextCursor.Acceptance.CHANGED) return;
+        sequence = next.contextSequence();
+        guidance.clear();
+        ClientLiveCartographyState.clear();
+        net.methanium.veiled.client.navigation.NavigationGraphReceiver.clear();
+        net.methanium.veiled.client.voice.VeiledSpatialVoice.reset();
+    }
+    public static void receive(GuidanceUpdate next) {
+        var acceptance = guidance.accept(context, next);
+        if (acceptance == SpatialContextCursor.Acceptance.CHANGED) NavigationPathRenderer.clear();
+        if (acceptance == SpatialContextCursor.Acceptance.CONFLICT)
+            net.methanium.veiled.Veiled.LOGGER.error("Conflicting guidance revision {}", next.targetRevision());
+    }
+    public static void disconnected() {
+        connectionEpoch++; sequence = 0; context.disconnected(); guidance.clear();
+        ClientLiveCartographyState.disconnected();
+        net.methanium.veiled.client.navigation.NavigationGraphReceiver.clear();
+    }
+}

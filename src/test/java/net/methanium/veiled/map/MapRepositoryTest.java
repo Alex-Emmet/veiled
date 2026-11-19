@@ -1,5 +1,11 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.fixtures.MapFixtures;
+
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.publication.MapValidationService;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -19,7 +25,7 @@ class MapRepositoryTest {
         Path directory = root.resolve("maps");
         MapStore store = new MapStore(directory);
         MapRepository repository = new MapRepository(store, new MapValidationService());
-        repository.save(MapStoreTest.map("village", 1));
+        repository.save(MapFixtures.map("village", 1));
         Files.createDirectories(directory.resolve("broken"));
         Files.writeString(directory.resolve("broken/map.json"), "{ broken");
         repository.reload();
@@ -32,11 +38,16 @@ class MapRepositoryTest {
         assertEquals(previousProblems, repository.loadProblems());
     }
 
+    private MapStore publishedVillageStore() throws java.io.IOException {
+        var store = new MapStore(root.resolve("maps"));
+        store.save(MapFixtures.map("village", 1));
+        return store;
+    }
+
     @Test
     void invalidPublishedDefinitionIsDiagnosticAndEditableButNotSelectable() throws Exception {
         Path directory = root.resolve("maps");
-        MapStore store = new MapStore(directory);
-        store.save(MapStoreTest.map("village", 1));
+        MapStore store = publishedVillageStore();
         Path metadata = directory.resolve("village/map.json");
         var json = com.google.gson.JsonParser.parseString(Files.readString(metadata)).getAsJsonObject();
         json.getAsJsonObject("gameDefaults").addProperty("voterTurnStepTicks", 0);
@@ -52,8 +63,7 @@ class MapRepositoryTest {
     @Test
     void brokenDraftDoesNotHidePublishedMap() throws Exception {
         Path directory = root.resolve("maps");
-        MapStore store = new MapStore(directory);
-        store.save(MapStoreTest.map("village", 1));
+        MapStore store = publishedVillageStore();
         Files.writeString(directory.resolve("village/draft.json"), "{ broken");
 
         var repository = new MapRepository(store, new MapValidationService());

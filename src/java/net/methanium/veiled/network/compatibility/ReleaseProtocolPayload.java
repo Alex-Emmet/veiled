@@ -1,0 +1,14 @@
+package net.methanium.veiled.network.compatibility;
+
+import net.methanium.veiled.Veiled;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+// This generation is required in both directions before entering play.
+public record ReleaseProtocolPayload() implements CustomPacketPayload {
+    public static final Type<ReleaseProtocolPayload> TYPE = new Type<>(Veiled.id("release_contract_v5"));
+    public static final StreamCodec<FriendlyByteBuf, ReleaseProtocolPayload> CODEC = StreamCodec.unit(new ReleaseProtocolPayload());
+
+    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+}

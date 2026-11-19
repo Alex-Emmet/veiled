@@ -1,12 +1,18 @@
 package net.methanium.veiled.command;
 
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.ability.target.PlayerRoleGuess;
+import net.methanium.veiled.game.mechanics.ability.target.SeatDirection;
+import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Function;
-import net.methanium.veiled.game.ability.*;
-import net.methanium.veiled.server.GameRuleException;
+import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class AdminTargetParser {
     private AdminTargetParser() {}

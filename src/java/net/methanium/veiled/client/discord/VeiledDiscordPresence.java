@@ -11,7 +11,7 @@ import fun.crashsystem.jdrpc.DiscordIPCConfig;
 import fun.crashsystem.jdrpc.activity.Activity;
 import fun.crashsystem.jdrpc.activity.ActivityType;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 

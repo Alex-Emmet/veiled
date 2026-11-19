@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import com.google.gson.*;
-import net.methanium.veiled.hosting.catalogue.StrictJson;
-import net.methanium.veiled.world.DurableFiles;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 public final class ApprovedPlayersStore {
     private ApprovedPlayersStore() {}

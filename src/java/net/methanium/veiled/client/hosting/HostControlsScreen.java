@@ -74,7 +74,7 @@ public final class HostControlsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("↑"),ignored -> scrollBody(-24)).bounds(x,menuHeight-70,30,20).build()).active=scroll>0;
         addRenderableWidget(Button.builder(Component.literal("↓"),ignored -> scrollBody(24)).bounds(x+w-30,menuHeight-70,30,20).build()).active=scroll<bodyHeight-(bodyBottom-bodyTop);
         addRenderableWidget(Button.builder(Component.translatable("gui.back"),ignored -> onClose()).bounds(x,menuHeight-44,(w-4)/2,20).build());
-        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.host.stop"),ignored -> minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(new ConfirmScreen(yes -> {
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.host.stop"),ignored -> minecraft.gui.setScreen(net.methanium.veiled.client.screen.setup.room.RoomNavigation.child(new ConfirmScreen(yes -> {
             if (yes) host.close(); else minecraft.gui.setScreen(this);
         },Component.translatable("screen.veiled.host.stop"),Component.translatable("hosting.veiled.stop_warning")))))
             .bounds(x+(w+4)/2,menuHeight-44,(w-4)/2,20).build());
@@ -99,7 +99,8 @@ public final class HostControlsScreen extends Screen {
         boolean resized=invite.tick(font);
         regenerate.active=host.canRegenerate() || host.canReconnect();
         regenerate.setMessage(Component.translatable(regenerateKey()));
-        var next=HostedAdmissions.pending(host.server());
+        var summary = net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.current(host);
+        var next = summary == null ? List.<HostedAdmissions.Pending>of() : summary.requests();
         if (resized || !Objects.equals(displayedStatus,statusKey()) || !next.equals(pending) || locked!=host.locked()
                 || rememberFailed!=HostedAdmissions.rememberingFailed(host.server())) { pending=next; rebuildWidgets(); }
     }
@@ -117,7 +118,7 @@ public final class HostControlsScreen extends Screen {
         result=failure==null?"hosting.veiled.decision."+outcome.name().toLowerCase(Locale.ROOT):"hosting.veiled.admission_failed";
         rebuildWidgets();
     }
-    @Override public void onClose() { net.methanium.veiled.client.screen.RoomNavigation.back(parent); }
+    @Override public void onClose() { net.methanium.veiled.client.screen.setup.room.RoomNavigation.back(parent); }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics,int mouseX,int mouseY,float delta) {
         graphics.enableScissor(0,0,width,height);
         graphics.pose().pushMatrix();

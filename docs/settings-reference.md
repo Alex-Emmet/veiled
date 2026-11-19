@@ -21,6 +21,13 @@ Map game defaults and waiting-room overrides support these identifiers. Waiting-
 | `configuredExecutionSlots` | `1` | match | `setting.veiled.configured_execution_slots` |
 | `deadYesVoteLimit` | `2` | match | `setting.veiled.dead_yes_vote_limit` |
 | `gameEndTicks` | `2s` | match | `setting.veiled.game_end_ticks` |
+| `matchEndResultHoldTicks` | `1s` | match | `setting.veiled.match_end_result_hold_ticks` |
+| `matchEndTitleLeadTicks` | `1s` | match | `setting.veiled.match_end_title_lead_ticks` |
+| `matchEndEntryGapTicks` | `1s` | match | `setting.veiled.match_end_entry_gap_ticks` |
+| `matchEndFinalHoldTicks` | `2s` | match | `setting.veiled.match_end_final_hold_ticks` |
+| `endClearCost` | `10` | match | `setting.veiled.end_clear_cost` |
+| `endOuterCost` | `50` | match | `setting.veiled.end_outer_cost` |
+| `endFarLowPassAlpha` | `0.3` | match | `setting.veiled.end_far_low_pass_alpha` |
 | `nominationDelayTicks` | `20s` | match | `setting.veiled.nomination_delay_ticks` |
 | `executionPositioningTicks` | `5s` | match | `setting.veiled.execution_positioning_ticks` |
 | `executionIntervalTicks` | `5s` | match | `setting.veiled.execution_interval_ticks` |

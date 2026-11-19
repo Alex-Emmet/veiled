@@ -1,7 +1,9 @@
 package net.methanium.veiled.network.payload.cartography;
 
+import net.methanium.veiled.map.cartography.validation.*;
+
 import java.util.UUID;
-import net.methanium.veiled.map.cartography.CartographyLimits;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

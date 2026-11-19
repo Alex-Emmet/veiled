@@ -1,10 +1,14 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.connection.*;
+
+import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
+
 import java.util.*;
-import net.methanium.veiled.acoustic.AcousticMode;
-import net.methanium.veiled.server.MinecraftPlayerAdapter;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
+import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.spatial.VoiceContributionLease;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PublicLobbyRuntime {
@@ -55,7 +59,7 @@ public final class PublicLobbyRuntime {
             if (player.level() == level && level.getServer().getPlayerList().getPlayer(player.getUUID()) == player && !player.isRemoved()) continue;
             forget(player);
             if (level.getServer().getPlayerList().getPlayer(player.getUUID()) == player && !player.isRemoved())
-                net.methanium.veiled.server.ServerRuntime.get(level.getServer()).leaveScene(player);
+                net.methanium.veiled.server.ServerRuntime.get(level.getServer()).scenes().leave(player);
         }
         for (var player : occupants.values()) {
             var map = release.definition();
@@ -63,14 +67,13 @@ public final class PublicLobbyRuntime {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).transitioning(player);
                 var manager = net.methanium.veiled.server.ServerRuntime.get(level.getServer());
                 manager.spatialContexts().clear(player);
-                manager.tutorials().suspend(player.getUUID());
                 MinecraftPlayerAdapter.teleport(player, level, map.daySpawn());
                 if (!map.daySpawn().target().contains(player.getX(), player.getY(), player.getZ()))
                     throw new IllegalStateException("Lobby boundary recovery failed");
             }
         }
         prepared.acoustics().tick(occupants.values(), AcousticMode.DAY);
-        navigation.tick(occupants.values(), player -> new net.methanium.veiled.navigation.NavigationAccessSnapshot(0, true, Set.of()));
+        navigation.tick(occupants.values(), player -> new net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot(0, true, Set.of()));
         cartography.tick(occupants.values());
     }
     public void revoke() { voice.close(); }

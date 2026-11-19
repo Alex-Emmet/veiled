@@ -1,5 +1,23 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.IOWriter;
+import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
+import net.methanium.veiled.hosting.protocol.admission.PeerStage;
+import net.methanium.veiled.hosting.protocol.admission.SecretToken;
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.relay.RelayControlProtocol;
+import net.methanium.veiled.hosting.protocol.relay.RelayFrame;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.session.AttemptId;
+import net.methanium.veiled.hosting.protocol.session.Compatibility;
+import net.methanium.veiled.hosting.protocol.session.HostedSessionId;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.voice.VoiceGrant;
+
 import java.io.*;
 import java.net.*;
 import java.security.SecureRandom;
@@ -9,7 +27,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.transport.SocketPipe;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 
 public final class RelayTransportServer implements ManagedService {
     private final SecureRandom random = new SecureRandom();

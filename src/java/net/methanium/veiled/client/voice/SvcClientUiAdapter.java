@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.voice;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -16,7 +18,7 @@ public final class SvcClientUiAdapter {
         "de.maxhenkel.voicechat.gui.onboarding.FinalOnboardingScreen");
     private SvcClientUiAdapter() {}
     private static Screen returnTo;
-    private static net.methanium.veiled.client.ClientRoomSession.Token returnOwner;
+    private static net.methanium.veiled.client.session.ClientRoomSession.Token returnOwner;
     public static boolean supported() {
         return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("voicechat")
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("2.6.24+26.3")).orElse(false);
@@ -36,13 +38,13 @@ public final class SvcClientUiAdapter {
     public static void open(Screen parent) {
         if (!supported()) return;
         returnTo=parent;
-        returnOwner=net.methanium.veiled.client.ClientRoomSession.token();
+        returnOwner=net.methanium.veiled.client.session.ClientRoomSession.token();
         Pinned.open(parent);
     }
     public static Screen returning(Screen previous, Screen requested) {
-        if (returnOwner == null || !returnOwner.equals(net.methanium.veiled.client.ClientRoomSession.token())
-                || !net.methanium.veiled.client.screen.RoomNavigation.required()
-                    && !(returnTo instanceof net.methanium.veiled.client.screen.MatchRecapScreen recap && recap.ownsConnection())) {
+        if (returnOwner == null || !returnOwner.equals(net.methanium.veiled.client.session.ClientRoomSession.token())
+                || !net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()
+                    && !(returnTo instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap && recap.ownsConnection())) {
             clear(); return requested;
         }
         if (requested == null && permitted(previous)) { var parent=returnTo; clear(); return parent; }
@@ -53,7 +55,7 @@ public final class SvcClientUiAdapter {
         static void open(Screen parent) {
             if (de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.isOnboarding())
                 de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.startOnboarding(parent);
-            else Minecraft.getInstance().gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.roomChild(parent, new de.maxhenkel.voicechat.gui.VoiceChatScreen()));
+            else Minecraft.getInstance().gui.setScreen(net.methanium.veiled.client.screen.setup.room.RoomNavigation.roomChild(parent, new de.maxhenkel.voicechat.gui.VoiceChatScreen()));
         }
     }
     public static boolean permitted(Screen screen) { return screen != null && SCREENS.contains(screen.getClass().getName()); }

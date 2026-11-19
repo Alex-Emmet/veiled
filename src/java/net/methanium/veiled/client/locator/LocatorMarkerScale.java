@@ -1,6 +1,6 @@
 package net.methanium.veiled.client.locator;
 
-import net.methanium.veiled.config.LocatorBarMode;
+import net.methanium.veiled.config.model.LocatorBarMode;
 
 public final class LocatorMarkerScale {
     private LocatorMarkerScale() {}

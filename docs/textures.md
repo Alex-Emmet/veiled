@@ -1,7 +1,7 @@
 # Editing UI textures
 
-The files are under `src/resources/assets/veiled/textures/gui/sprites/ui/`.
-Replace the PNG at its existing path to change its artwork. Copied placeholders are independent files, not runtime aliases. Existing artwork was not overwritten.
+Badge, selection marker, and seal sources are under `src/asset-source/veiled/`. The manifest at `src/asset-source/resources.tsv` maps each source to its packaged resource path. Other UI textures remain under `src/resources/assets/veiled/textures/gui/sprites/ui/`.
+Replace the source PNG to change its artwork. Copied placeholders are independent files, not runtime aliases. Existing artwork was not overwritten.
 
 ## Markers and badges
 

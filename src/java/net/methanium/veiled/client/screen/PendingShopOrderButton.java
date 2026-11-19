@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.screen;
 
 import net.methanium.veiled.item.VeiledItems;
-import net.methanium.veiled.network.payload.gameplay.ShopViewPayload;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;

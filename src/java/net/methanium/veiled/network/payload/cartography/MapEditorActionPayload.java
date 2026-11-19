@@ -1,17 +1,45 @@
 package net.methanium.veiled.network.payload.cartography;
 
-import static net.methanium.veiled.map.cartography.CartographyLimits.*;
+import net.methanium.veiled.network.codec.cartography.EditorTargetCodec;
+
+import net.methanium.veiled.map.cartography.editing.*;
+import net.methanium.veiled.map.cartography.model.*;
+
+import static net.methanium.veiled.map.cartography.validation.CartographyLimits.*;
 
 import java.util.UUID;
 
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.map.EditorTargetKind;
-import net.methanium.veiled.map.MapEditorAction;
-import net.methanium.veiled.map.cartography.CartographyDefinition;
-import net.methanium.veiled.map.cartography.MapPageWindow;
-import net.methanium.veiled.map.cartography.CartographyPaintSource;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapPageWindow;
+import net.methanium.veiled.map.cartography.editing.CartographyPaintSource;
 import net.methanium.veiled.network.*;
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -21,7 +49,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
     public MapEditorActionPayload(UUID sessionId, long revision, MapEditorAction action) {
         this(sessionId, revision, UUID.randomUUID(), action);
     }
-    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action"));
+    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, MapEditorActionPayload> CODEC =
         StreamCodec.of(MapEditorActionPayload::write, MapEditorActionPayload::read);
 
@@ -35,7 +63,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS,
         START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA, MOVE_MAP_PAGE, DUPLICATE_MAP_PAGE, SET_MAP_PALETTE,
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
-        PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME
+        PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -96,8 +124,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.SetPageWorldRegions value -> { buffer.writeEnum(Kind.SET_PAGE_WORLD_REGIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); MapWorldRegionCodec.write(buffer, value.regions()); }
             case MapEditorAction.CopyMapDrawing value -> { buffer.writeEnum(Kind.COPY_MAP_DRAWING); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.sourcePageId(), ID_LENGTH); }
             case MapEditorAction.CaptureMapCorner value -> { buffer.writeEnum(Kind.CAPTURE_MAP_CORNER); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.regionId(), ID_LENGTH); buffer.writeBoolean(value.first()); buffer.writeInt(value.priority()); buffer.writeUtf(value.name(), NAME_LENGTH); }
-            case MapEditorAction.Place action -> { buffer.writeEnum(Kind.PLACE); writeTarget(buffer, action.target()); }
-            case MapEditorAction.Clear action -> { buffer.writeEnum(Kind.CLEAR); writeTarget(buffer, action.target()); }
+            case MapEditorAction.Place action -> { buffer.writeEnum(Kind.PLACE); EditorTargetCodec.write(buffer, action.target()); }
+            case MapEditorAction.Clear action -> { buffer.writeEnum(Kind.CLEAR); EditorTargetCodec.write(buffer, action.target()); }
             case MapEditorAction.SetPlayAreaRadius action -> { buffer.writeEnum(Kind.SET_PLAY_AREA_RADIUS); buffer.writeDouble(action.radius()); }
             case MapEditorAction.SetPlayAreaCenter ignored -> buffer.writeEnum(Kind.SET_PLAY_AREA_CENTER);
             case MapEditorAction.SetVerticalBounds action -> {
@@ -111,10 +139,14 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 buffer.writeUtf(action.setting());
                 buffer.writeUtf(action.value());
             }
-            case MapEditorAction.Goto action -> { buffer.writeEnum(Kind.GOTO); writeTarget(buffer, action.target()); }
-            case MapEditorAction.Resize action -> { buffer.writeEnum(Kind.RESIZE); writeTarget(buffer, action.target()); buffer.writeDouble(action.radius()); }
-            case MapEditorAction.SetVerticalTolerance action -> { buffer.writeEnum(Kind.VERTICAL_TOLERANCE); writeTarget(buffer, action.target()); buffer.writeDouble(action.tolerance()); }
-            case MapEditorAction.Rotate action -> { buffer.writeEnum(Kind.ROTATE); writeTarget(buffer, action.target()); buffer.writeFloat(action.yaw()); buffer.writeFloat(action.pitch()); }
+            case MapEditorAction.Goto action -> { buffer.writeEnum(Kind.GOTO); EditorTargetCodec.write(buffer, action.target()); }
+            case MapEditorAction.GotoIssue action -> {
+                buffer.writeEnum(Kind.GOTO_ISSUE); buffer.writeUtf(action.code(), 256); buffer.writeUtf(action.path(), 512);
+                EditorTargetCodec.write(buffer, action.target());
+            }
+            case MapEditorAction.Resize action -> { buffer.writeEnum(Kind.RESIZE); EditorTargetCodec.write(buffer, action.target()); buffer.writeDouble(action.radius()); }
+            case MapEditorAction.SetVerticalTolerance action -> { buffer.writeEnum(Kind.VERTICAL_TOLERANCE); EditorTargetCodec.write(buffer, action.target()); buffer.writeDouble(action.tolerance()); }
+            case MapEditorAction.Rotate action -> { buffer.writeEnum(Kind.ROTATE); EditorTargetCodec.write(buffer, action.target()); buffer.writeFloat(action.yaw()); buffer.writeFloat(action.pitch()); }
             case MapEditorAction.Undo ignored -> buffer.writeEnum(Kind.UNDO);
             case MapEditorAction.Redo ignored -> buffer.writeEnum(Kind.REDO);
             case MapEditorAction.UndoCartography ignored -> buffer.writeEnum(Kind.UNDO_CARTOGRAPHY);
@@ -128,6 +160,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.RemoveExecution action -> { buffer.writeEnum(Kind.REMOVE_EXECUTION); buffer.writeVarInt(action.index()); }
             case MapEditorAction.Save ignored -> buffer.writeEnum(Kind.SAVE);
             case MapEditorAction.SaveDraft ignored -> buffer.writeEnum(Kind.SAVE_DRAFT);
+            case MapEditorAction.RecoverSave ignored -> buffer.writeEnum(Kind.RECOVER_SAVE);
             case MapEditorAction.SaveAndExit ignored -> buffer.writeEnum(Kind.SAVE_AND_EXIT);
             case MapEditorAction.Cancel ignored -> buffer.writeEnum(Kind.CANCEL);
             case MapEditorAction.InspectAcoustic ignored -> buffer.writeEnum(Kind.INSPECT_ACOUSTIC);
@@ -183,17 +216,18 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case SET_PAGE_WORLD_REGIONS -> new MapEditorAction.SetPageWorldRegions(buffer.readUtf(ID_LENGTH), MapWorldRegionCodec.read(buffer));
             case COPY_MAP_DRAWING -> new MapEditorAction.CopyMapDrawing(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
             case CAPTURE_MAP_CORNER -> new MapEditorAction.CaptureMapCorner(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH), buffer.readBoolean(), buffer.readInt(), buffer.readUtf(NAME_LENGTH));
-            case PLACE -> new MapEditorAction.Place(readTarget(buffer));
-            case CLEAR -> new MapEditorAction.Clear(readTarget(buffer));
+            case PLACE -> new MapEditorAction.Place(EditorTargetCodec.read(buffer));
+            case CLEAR -> new MapEditorAction.Clear(EditorTargetCodec.read(buffer));
             case SET_PLAY_AREA_RADIUS -> new MapEditorAction.SetPlayAreaRadius(buffer.readDouble());
             case SET_PLAY_AREA_CENTER -> new MapEditorAction.SetPlayAreaCenter();
             case SET_VERTICAL_BOUNDS -> new MapEditorAction.SetVerticalBounds(buffer.readInt(), buffer.readInt());
             case SET_DISPLAY_NAME -> new MapEditorAction.SetDisplayName(buffer.readUtf(256));
             case SET_GAME_DEFAULT -> new MapEditorAction.SetGameDefault(buffer.readUtf(64), buffer.readUtf(256));
-            case GOTO -> new MapEditorAction.Goto(readTarget(buffer));
-            case RESIZE -> new MapEditorAction.Resize(readTarget(buffer), buffer.readDouble());
-            case VERTICAL_TOLERANCE -> new MapEditorAction.SetVerticalTolerance(readTarget(buffer), buffer.readDouble());
-            case ROTATE -> new MapEditorAction.Rotate(readTarget(buffer), buffer.readFloat(), buffer.readFloat());
+            case GOTO -> new MapEditorAction.Goto(EditorTargetCodec.read(buffer));
+            case GOTO_ISSUE -> new MapEditorAction.GotoIssue(buffer.readUtf(256), buffer.readUtf(512), EditorTargetCodec.read(buffer));
+            case RESIZE -> new MapEditorAction.Resize(EditorTargetCodec.read(buffer), buffer.readDouble());
+            case VERTICAL_TOLERANCE -> new MapEditorAction.SetVerticalTolerance(EditorTargetCodec.read(buffer), buffer.readDouble());
+            case ROTATE -> new MapEditorAction.Rotate(EditorTargetCodec.read(buffer), buffer.readFloat(), buffer.readFloat());
             case UNDO -> new MapEditorAction.Undo();
             case REDO -> new MapEditorAction.Redo();
             case UNDO_CARTOGRAPHY -> new MapEditorAction.UndoCartography();
@@ -207,6 +241,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case REMOVE_EXECUTION -> new MapEditorAction.RemoveExecution(buffer.readVarInt());
             case SAVE -> new MapEditorAction.Save();
             case SAVE_DRAFT -> new MapEditorAction.SaveDraft();
+            case RECOVER_SAVE -> new MapEditorAction.RecoverSave();
             case SAVE_AND_EXIT -> new MapEditorAction.SaveAndExit();
             case CANCEL -> new MapEditorAction.Cancel();
             case INSPECT_ACOUSTIC -> new MapEditorAction.InspectAcoustic();
@@ -217,13 +252,5 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         return new MapEditorActionPayload(sessionId, revision, operationId, action);
     }
 
-    private static void writeTarget(RegistryFriendlyByteBuf buffer, EditorTarget target) {
-        buffer.writeEnum(target.kind());
-        if (target.kind().indexed()) buffer.writeVarInt(target.index());
-    }
 
-    private static EditorTarget readTarget(RegistryFriendlyByteBuf buffer) {
-        EditorTargetKind kind = buffer.readEnum(EditorTargetKind.class);
-        return new EditorTarget(kind, kind.indexed() ? buffer.readVarInt() : 0);
-    }
 }

@@ -1,5 +1,18 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
+import net.methanium.veiled.hosting.protocol.admission.SecretToken;
+import net.methanium.veiled.hosting.protocol.admission.TicketPurpose;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.session.AttemptId;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.PeerId;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.voice.VoiceDatagrams;
+import net.methanium.veiled.hosting.protocol.voice.VoiceGrant;
+
 import java.io.*;
 import java.net.*;
 import java.util.UUID;
@@ -10,7 +23,7 @@ import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.relay.RelayControl;
 import net.methanium.veiled.hosting.transport.*;
 import net.minecraft.network.Connection;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 
 public final class GuestAttempt implements AutoCloseable {
     private final OwnedResources resources=new OwnedResources();

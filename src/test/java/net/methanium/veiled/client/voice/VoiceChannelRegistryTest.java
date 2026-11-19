@@ -13,6 +13,7 @@ class VoiceChannelRegistryTest {
             new Class<?>[]{ClientReceiveSoundEvent.EntitySound.class}, (ignored, method, arguments) -> switch (method.getName()) {
                 case "getId" -> channel;
                 case "getEntityId" -> speaker;
+                case "getDistance" -> 30F;
                 default -> throw new AssertionError("PCM must not be read: " + method.getName());
             });
     }

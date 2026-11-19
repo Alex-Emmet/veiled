@@ -1,13 +1,16 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.contract.*;
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchPresentation;
-import net.methanium.veiled.game.meeting.VoteIntent;
-import net.methanium.veiled.game.presentation.PublicLifeState;
-import net.methanium.veiled.game.player.GamePlayer;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.contract.MatchPresentation;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.game.knowledge.presentation.PublicLifeState;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,9 +22,9 @@ import net.minecraft.sounds.SoundSource;
 import net.methanium.veiled.Veiled;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
-import net.methanium.veiled.voice.VoicePolicyService;
+import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
 import net.methanium.veiled.network.notice.UiNoticePriority;
-import net.methanium.veiled.config.VeiledTicks;
+import net.methanium.veiled.config.model.VeiledTicks;
 
 public final class MinecraftPresentation implements MatchPresentation {
     private static final String MATCH_TEAM_NAME = "veiled_game";
@@ -32,6 +35,9 @@ public final class MinecraftPresentation implements MatchPresentation {
     private static final float VOTE_YES_PITCH = (float) Math.pow(2.0, 7.0 / 12.0);
 
     private final GameSession session;
+    private final net.methanium.veiled.presentation.recap.MatchRecapCapture recap;
+    private net.methanium.veiled.presentation.recap.ending.MatchEndPlan matchEndPlan;
+    private net.methanium.veiled.game.history.output.FinalHistorySnapshot finalHistory;
     private final MinecraftServer server;
     private final MinecraftMatchHost minecraft;
     private final VoicePolicyService voice;
@@ -41,10 +47,56 @@ public final class MinecraftPresentation implements MatchPresentation {
     public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft,
             VoicePolicyService voice) {
         this.session = session;
+        this.recap = new net.methanium.veiled.presentation.recap.MatchRecapCapture(session);
         this.server = server;
         this.minecraft = minecraft;
         this.voice = voice;
     }
+
+    @Override public void matchEndPreparationFailed(RuntimeException failure) {
+        net.methanium.veiled.Veiled.LOGGER.error("Could not prepare live match result", failure);
+    }
+    @Override public void sealHistory(net.methanium.veiled.game.history.output.FinalHistorySnapshot history) {
+        finalHistory = history;
+        recap.seal(history);
+    }
+    @Override public boolean historySealed() { return recap.recap() != null; }
+    public net.methanium.veiled.presentation.recap.model.MatchRecap sealedRecap() { return recap.recap(); }
+    public boolean recapHistoryFailed() { return recap.historyFailed(); }
+
+    @Override
+    public boolean finalHistoryAvailable() {
+        return session.journal() instanceof net.methanium.veiled.presentation.journal.storage.MatchJournal journal && journal.path() != null;
+    }
+
+    @Override
+    public net.methanium.veiled.game.history.output.DetachedHistoryWork prepareFinalHistory() {
+        var recap = this.recap.recap();
+        try {
+            return net.methanium.veiled.presentation.journal.storage.PendingNarrativeWrite.capture(finalHistory, session.content(), recap, ((net.methanium.veiled.presentation.journal.storage.MatchJournal) session.journal()).path());
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Could not capture final journal for match {}", session.matchId(), failure);
+            return new net.methanium.veiled.presentation.journal.storage.PendingNarrativeWrite(
+                net.methanium.veiled.presentation.journal.storage.JournalPaths.narrativeBeside(((net.methanium.veiled.presentation.journal.storage.MatchJournal) session.journal()).path()),
+                "The selective narrative could not be prepared. See the separate recap history.\n", null, java.util.Map.of(), recap);
+        }
+    }
+
+    @Override
+    public net.methanium.veiled.game.session.ending.MatchEndPresentation prepareMatchEnd() {
+        net.methanium.veiled.presentation.recap.ending.MatchEndPlan plan;
+        try {
+            plan = net.methanium.veiled.presentation.recap.ending.MatchEndPlan.prepare(recap.recap());
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Could not prepare detailed match result", failure);
+            plan = net.methanium.veiled.presentation.recap.ending.MatchEndPlan.fallback(recap.recap());
+        }
+        matchEndPlan = plan;
+        return new net.methanium.veiled.game.session.ending.MatchEndPresentation(plan.contentHash(),
+            plan.recap().story().subtitles().size(), plan.complete());
+    }
+
+    public net.methanium.veiled.presentation.recap.ending.MatchEndPlan matchEndPlan() { return matchEndPlan; }
 
     public void beginMatch() {
         publicLife.clear();
@@ -161,7 +213,6 @@ public final class MinecraftPresentation implements MatchPresentation {
         splash(id, title, subtitle, argument, net.methanium.veiled.network.notice.UiNoticePriority.INFORMATION, "information");
     }
 
-    @Override
     public void splash(UUID id, String title, String subtitle, String argument,
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
         sendSplash(id, new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
@@ -191,7 +242,6 @@ public final class MinecraftPresentation implements MatchPresentation {
         splashAll(title, subtitle, argument, UiNoticePriority.INFORMATION, "information");
     }
 
-    @Override
     public void splashAll(String title, String subtitle, String argument,
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
         var payload = new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
@@ -201,5 +251,28 @@ public final class MinecraftPresentation implements MatchPresentation {
         if (manager != null) for (var entry : manager.observers().entries()) {
             if (entry.matchId().equals(session.matchId())) sendSplash(entry.playerId(), payload);
         }
+    }
+    @Override
+    public void notice(UUID recipient, net.methanium.veiled.game.session.contract.MatchNotice notice) {
+        splash(recipient, notice.titleKey(), notice.subtitleKey(), notice.argument(), priority(notice.kind()), notice.group());
+    }
+
+    @Override
+    public void noticeAll(net.methanium.veiled.game.session.contract.MatchNotice notice) {
+        splashAll(notice.titleKey(), notice.subtitleKey(), notice.argument(), priority(notice.kind()), notice.group());
+    }
+
+    private static UiNoticePriority priority(net.methanium.veiled.game.session.contract.MatchNotice.Kind kind) {
+        return switch (kind) {
+            case INFORMATION -> UiNoticePriority.INFORMATION;
+            case PHASE -> UiNoticePriority.PHASE;
+            case NOMINATION -> UiNoticePriority.NOMINATION;
+            case ROLE_ASSIGNMENT -> UiNoticePriority.ROLE_ASSIGNMENT;
+            case PUBLIC_DECLARATION -> UiNoticePriority.PUBLIC_DECLARATION;
+            case LIFE_EVENT -> UiNoticePriority.LIFE_EVENT;
+            case REQUIRED_CHOICE -> UiNoticePriority.REQUIRED_CHOICE;
+            case GAME_END -> UiNoticePriority.GAME_END;
+            case ERROR -> UiNoticePriority.ERROR;
+        };
     }
 }

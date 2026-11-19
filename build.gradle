@@ -88,6 +88,8 @@ processGametestResources {
 }
 
 dependencies {
+    implementation project(':engine')
+    include project(':engine')
 	implementation project(':shared-hosting')
 	include project(':shared-hosting')
 	implementation project(':telemetry')
@@ -126,30 +128,18 @@ test {
 	systemProperty "fabric.modsFolder", layout.buildDirectory.dir("unit-test-mods").get().asFile.absolutePath
 }
 
-tasks.register("verifySourceSizes") {
-	group = "verification"
-	description = "Reports Java source files larger than 1.3% of total Java source lines."
-	doLast {
-		def sizes = fileTree("src").matching { include "**/*.java" }
-			.collectEntries { file -> [(file): file.readLines().size()] }
-		def total = sizes.values().sum()
-		def oversized = sizes.findAll { file, lines -> lines * 1000 > total * 13 }
-		if (!oversized.isEmpty()) {
-			logger.lifecycle("Java source files exceed 1.3% of ${total} lines:\n" +
-				oversized.collect { file, lines -> "${project.relativePath(file)}: ${lines} lines" }.join("\n"))
-		}
-	}
-}
+apply from: 'gradle/quality.gradle'
+apply from: 'gradle/asset-layout.gradle'
 
 tasks.register("verifyEngineBoundary") {
 	group = "verification"
 	description = "Rejects Minecraft and Fabric dependencies in the authoritative rules engine."
 	doLast {
-		def violations = fileTree("src/java/net/methanium/veiled/game").matching { include "**/*.java" }
+		def violations = fileTree("engine/src/main/java/net/methanium/veiled/game").matching { include "**/*.java" }
 			.findAll { it.text =~ /net\.(minecraft|fabricmc)\./ }
 		if (!violations.isEmpty()) throw new GradleException("Rules engine depends on Minecraft/Fabric:\n" +
 			violations.collect { project.relativePath(it) }.sort().join("\n"))
-		def sentry = files(fileTree('src/java/net/methanium/veiled/game') { include '**/*.java' },
+		def sentry = files(fileTree('engine/src/main/java/net/methanium/veiled/game') { include '**/*.java' },
 			fileTree('shared-hosting/src/main/java') { include '**/*.java' }).findAll { it.text =~ /import\s+io\.sentry\./ }
 		if (!sentry.isEmpty()) throw new GradleException('Sentry dependency crosses the domain boundary:\n' + sentry.collect { project.relativePath(it) }.sort().join('\n'))
 	}
@@ -160,7 +150,7 @@ tasks.register("verifyDomainInfrastructureBoundary") {
 	description = "Rejects filesystem and image-processing implementations in the rules engine."
 	doLast {
 		def forbidden = [~/import\s+java\.awt\./, ~/import\s+javax\.imageio\./, ~/import\s+java\.nio\.file\./]
-		def violations = fileTree("src/java/net/methanium/veiled/game").matching { include "**/*.java" }
+		def violations = fileTree("engine/src/main/java/net/methanium/veiled/game").matching { include "**/*.java" }
 			.findAll { file -> forbidden.any { pattern -> file.text =~ pattern } }
 		if (!violations.isEmpty()) throw new GradleException("Domain infrastructure violations:\n" +
 			violations.collect { project.relativePath(it) }.sort().join("\n"))
@@ -172,11 +162,12 @@ tasks.register("generateConfigDocumentation", JavaExec) {
 	description = "Regenerates the settings reference from validated setting descriptors."
 	dependsOn "classes"
 	classpath = sourceSets.main.runtimeClasspath
-	mainClass = "net.methanium.veiled.config.ConfigDocumentation"
+	mainClass = "net.methanium.veiled.config.settings.ConfigDocumentation"
 	args layout.projectDirectory.file("docs/settings-reference.md").asFile.absolutePath
 }
 
 tasks.named("check") {
+	dependsOn ":engine:check"
 	dependsOn "verifySourceSizes"
 	dependsOn "verifyEngineBoundary"
 	dependsOn "verifyDomainInfrastructureBoundary"
@@ -220,7 +211,7 @@ processResources {
 	def hostingSources = project.files(fileTree('src/java') {
 		include '**/*.java'
 		exclude 'net/methanium/veiled/client/**', 'net/methanium/veiled/mixin/client/**'
-	}, fileTree('shared-hosting/src/main/java') { include '**/*.java' }, fileTree('telemetry/src/main/java') { include '**/*.java' },
+	}, fileTree('engine/src/main/java') { include '**/*.java' }, fileTree('shared-hosting/src/main/java') { include '**/*.java' }, fileTree('telemetry/src/main/java') { include '**/*.java' },
 		fileTree('src/resources') { include 'data/**', 'fabric.mod.json', 'veiled*.mixins.json', 'veiled-diagnostics-build.properties' },
 		file('gradle.properties'), file('shared-hosting/gradle.lockfile'), file('telemetry/build.gradle'), file('telemetry/gradle.lockfile'))
 	inputs.files(hostingSources)

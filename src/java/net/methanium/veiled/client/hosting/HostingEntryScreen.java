@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.hosting;
 
-import net.methanium.veiled.hosting.protocol.AdmissionPolicy;
-import net.methanium.veiled.hosting.protocol.SharingMode;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
 import net.methanium.veiled.server.hosting.RoomProfileRepository;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;

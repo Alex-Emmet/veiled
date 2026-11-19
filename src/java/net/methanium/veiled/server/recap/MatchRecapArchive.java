@@ -5,14 +5,14 @@ import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.*;
 import net.methanium.veiled.network.recap.RecapCodec;
-import net.methanium.veiled.recap.model.*;
+import net.methanium.veiled.presentation.recap.model.*;
 
 /** Bounded terminal archive. Entries contain values only, never sessions or world objects. */
 public final class MatchRecapArchive implements AutoCloseable {
-    public record BallotHistory(List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.BallotCheckpointRecord>> checkpoints,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.VoteLockedRecord>> locks,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.BallotCloseRecord>> closes,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.VoteOutcomeRecord>> outcomes) {
+    public record BallotHistory(List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.BallotCheckpointRecord>> checkpoints,
+            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.VoteLockedRecord>> locks,
+            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.BallotCloseRecord>> closes,
+            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.VoteOutcomeRecord>> outcomes) {
         public BallotHistory { checkpoints = List.copyOf(checkpoints); locks = List.copyOf(locks); closes = List.copyOf(closes); outcomes = List.copyOf(outcomes); }
     }
     public enum State { PREPARING, READY, FAILED }

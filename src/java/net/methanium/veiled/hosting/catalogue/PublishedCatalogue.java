@@ -1,5 +1,19 @@
 package net.methanium.veiled.hosting.catalogue;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.json.BoundedHttpBody;
+import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifest;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifestCodec;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
@@ -7,8 +21,7 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.cartography.*;
-import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 
 public final class PublishedCatalogue implements AutoCloseable {
     private final URI origin;

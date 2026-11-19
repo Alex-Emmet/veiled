@@ -1,6 +1,6 @@
 package net.methanium.veiled.item;
 
-import net.methanium.veiled.network.PhotographyNetworking;
+import net.methanium.veiled.network.receiver.photography.PhotographyNetworking;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;

@@ -1,0 +1,113 @@
+package net.methanium.veiled.server.runtime;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.*;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.map.runtime.MapEditorWorldController;
+import net.methanium.veiled.map.persistence.MapSaveRecovery;
+
+public final class RuntimeDiagnostics {
+    public record OperationalStatus(Map<String, Integer> failures, String lastFailure, UUID faultedMatchId, String faultedMatchReason) {}
+    private final WorldHost worldHost;
+    private final MapEditorWorldController editorWorlds;
+    private final MapPreviewCoordinator previews;
+    private final MapSaveRecovery recovery;
+    private final MatchStartupCoordinator startup;
+    private final MatchShutdownCoordinator shutdown;
+    private final Supplier<GameSession> session;
+    private final BooleanSupplier waiting;
+    private final IntSupplier queuedTasks;
+    private final Supplier<OperationalStatus> operationalStatus;
+
+    public RuntimeDiagnostics(WorldHost worldHost, MapEditorWorldController editorWorlds, MapPreviewCoordinator previews,
+            MapSaveRecovery recovery, MatchStartupCoordinator startup, MatchShutdownCoordinator shutdown,
+            Supplier<GameSession> session, BooleanSupplier waiting, IntSupplier queuedTasks, Supplier<OperationalStatus> operationalStatus) {
+        this.worldHost = worldHost; this.editorWorlds = editorWorlds; this.previews = previews; this.recovery = recovery;
+        this.startup = startup; this.shutdown = shutdown; this.session = session; this.waiting = waiting;
+        this.queuedTasks = queuedTasks; this.operationalStatus = operationalStatus;
+    }
+
+    public net.methanium.veiled.debug.performance.PerformanceRegistry performance() {
+        return net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+    }
+    public java.util.concurrent.CompletableFuture<java.nio.file.Path> exportPerformance(
+            net.methanium.veiled.debug.performance.PerformanceSnapshot snapshot) {
+        var directory = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("debug/veiled/performance");
+        return worldHost.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.DEFERRED_CLEANUP,
+            () -> net.methanium.veiled.debug.performance.PerformanceReportWriter.write(directory, snapshot));
+    }
+    public List<String> memoryDiagnostics() {
+        var operational = operationalStatus.get();
+        List<String> lines = new java.util.ArrayList<>(net.methanium.veiled.debug.MemoryDiagnostics.jvmLines());
+        var worlds = worldHost.diagnostics();
+        var backend = worlds.backend();
+        var editors = editorWorlds.diagnostics();
+        var preview = previews.diagnostics();
+        lines.add("match active=" + (session.get() != null) + ", pending-start=" + startup.matchPreparationProgress().isPresent()
+            + ", failed-start-cleanup=" + shutdown.failedStartCleanupStatus().isPresent());
+        lines.add("shutdown detached-cleanups=" + shutdown.pendingDetachedCleanupCount());
+        lines.add("operational tick failures=" + operational.failures() + ", last failure=" + operational.lastFailure());
+        if (operational.faultedMatchId() != null) lines.add("faulted match=" + operational.faultedMatchId() + ", reason=" + operational.faultedMatchReason());
+        startup.matchPreparationProgress().ifPresent(progress -> lines.add("match preparation stage=" + progress.stage()
+            + ", progress=" + progress.completed() + "/" + progress.total() + ", detail=" + progress.detail()));
+        lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
+            + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases() + ", lobby=" + worlds.lobbyLeases()
+            + ", preparation=" + worlds.preparationLeases());
+        lines.add("acoustic jobs=" + worlds.acousticJobs() + ", cache=" + worlds.acousticCache());
+        lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
+            + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
+             + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
+        lines.add("backend recovery=" + backend.recoveryState() + ", map-recovery=" + recovery.report());
+        if (session.get() != null) {
+            var resolution = session.get().resolution();
+            lines.add("resolution state=" + resolution.status() + ", batches=" + resolution.pendingBatches()
+                + ", events=" + resolution.cascadeEvents() + ", candidates=" + resolution.cascadeCandidates()
+                + ", failure=" + resolution.failure());
+            lines.add("views " + session.get().views().diagnostics());
+        }
+        lines.add("editor pending=" + editors.pending() + ", active=" + editors.active() + ", deferred=" + editors.deferred());
+        lines.addAll(editorWorlds.saveDiagnostics());
+        lines.add("preview pending=" + preview.pending() + ", active=" + preview.active()
+            + ", deferred=" + preview.deferred() + ", cancelled=" + preview.cancelled());
+        lines.add("next-tick queued=" + queuedTasks.getAsInt());
+        for (var runtime : backend.runtimes()) {
+            lines.add("runtime " + runtime.id() + " state=" + runtime.releaseState() + ", players=" + runtime.players()
+                + ", loaded-chunks=" + runtime.loadedChunks() + ", active-tickets=" + runtime.activeTickets());
+        }
+        return List.copyOf(lines);
+    }
+
+    public void verifyWaitingOwnership(String reason) {
+        if (!net.methanium.veiled.debug.MemoryDiagnostics.enabled() || !waiting.getAsBoolean()) return;
+        var diagnostics = worldHost.diagnostics();
+        if (diagnostics.matchLeases() != 0) {
+            net.methanium.veiled.Veiled.LOGGER.error("[MEM] {}: waiting state still owns {} match runtime(s)",
+                reason, diagnostics.matchLeases());
+        }
+        var backend = diagnostics.backend();
+        if (backend.registeredRuntimeLevels() != backend.activeRuntimes()) {
+            net.methanium.veiled.Veiled.LOGGER.error(
+                "[MEM] {}: backend active runtime count {} differs from registered runtime-level count {}",
+                reason, backend.activeRuntimes(), backend.registeredRuntimeLevels());
+        }
+        if (diagnostics.preparationLeases() != 0 && diagnostics.leases() == 0) {
+            net.methanium.veiled.Veiled.LOGGER.error("[MEM] {}: {} preparation lease(s) exist without world leases",
+                reason, diagnostics.preparationLeases());
+        }
+    }
+
+
+
+
+
+
+}

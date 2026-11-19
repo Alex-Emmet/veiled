@@ -1,5 +1,31 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,12 +35,12 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.map.CircularPlayArea;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapEditorStatus;
-import net.methanium.veiled.map.PlayerSlot;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.authoring.MapEditorStatus;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.validation.ValidationReport;
 
 class MapEditorViewProjectorTest {

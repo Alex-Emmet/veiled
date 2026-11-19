@@ -1,17 +1,46 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.map.cartography.CartographyFixtures;
+
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import io.netty.buffer.Unpooled;
-import net.methanium.veiled.map.MapEditorAction;
-import net.methanium.veiled.map.cartography.*;
+import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.network.payload.cartography.*;
 import net.methanium.veiled.network.payload.documents.*;
-import net.methanium.veiled.network.payload.gameplay.*;
 import net.methanium.veiled.network.payload.inventory.*;
 import net.methanium.veiled.network.payload.match.*;
 import net.methanium.veiled.network.payload.photography.*;
-import net.methanium.veiled.network.payload.setup.*;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
@@ -20,10 +49,10 @@ class CartographyCodecTest {
     @Test void familyCatalogueFieldsRoundTripWithoutChangingLegacyLocalEntries() {
         var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
         try {
-            var family=new net.methanium.veiled.hosting.catalogue.MapFamilyKey(UUID.randomUUID(),"publisher","map");
-            var entries=List.of(new net.methanium.veiled.network.view.CartographyCatalogueEntry("remote","map","Map",null,
+            var family=new net.methanium.veiled.hosting.catalogue.release.MapFamilyKey(UUID.randomUUID(),"publisher","map");
+            var entries=List.of(new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("remote","map","Map",null,
                     true,true,true,false,family,"Release 2",2,true),
-                new net.methanium.veiled.network.view.CartographyCatalogueEntry("local","map","Map",null,true,true,false,false));
+                new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("local","map","Map",null,true,true,false,false));
             var catalogue=new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(),4,0,1,entries);
             PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer,catalogue);
             assertEquals(catalogue,PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
@@ -91,7 +120,7 @@ class CartographyCodecTest {
         List<MapEditorAction> actions = List.of(new MapEditorAction.CreateMap(), new MapEditorAction.DisableMap(),
             new MapEditorAction.StartWorldBrush("base", 0xFF123456, 4, true, true, -64, 320),
             new MapEditorAction.ControlWorldBrush(MapEditorAction.ControlWorldBrush.Command.CLOSE),
-            new MapEditorAction.SetPlayArea(new net.methanium.veiled.map.RectangleArea(-32, -16, 32, 16)),
+            new MapEditorAction.SetPlayArea(new net.methanium.veiled.map.model.geometry.RectangleArea(-32, -16, 32, 16)),
             new MapEditorAction.AddPage("floor", "Floor", 1024, 256, new MapProjection(-200, -500, 512, 128, 1, 1)),
             new MapEditorAction.SetPageDimensions("base", 1024, 256, MapEditorAction.SetPageDimensions.Mode.RESAMPLE),
             new MapEditorAction.PaintMapPixels("base", PixelPainting.line(0, 0, 511, 511, 0xFF493426)),

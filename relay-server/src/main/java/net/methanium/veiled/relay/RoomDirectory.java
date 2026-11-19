@@ -1,5 +1,13 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
+import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
+import net.methanium.veiled.hosting.protocol.session.Compatibility;
+import net.methanium.veiled.hosting.protocol.session.HostedSessionId;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.security.SecureRandom;
 import java.time.*;
 import java.util.*;
@@ -70,25 +78,26 @@ public final class RoomDirectory {
         expire();
         if (owners.containsKey(authenticatedControl) || rooms.containsKey(key)) throw new IllegalStateException("Control or session already owns a room");
         if (rooms.size() >= maximumRooms) throw new Unavailable("Room capacity reached");
-        for (int attempt = 0; attempt < allocationAttempts; attempt++) {
-            JoinCode code = JoinCode.generate(random);
-            if (codes.containsKey(code)) continue;
-            Room room = new Room(key, code, authenticatedControl, compatibility, name, map, digest, clock.getAsLong());
-            rooms.put(key, room);
-            codes.put(code, room);
-            owners.put(authenticatedControl, room);
-            return new Reservation(key, code);
-        }
-        throw new Unavailable("Code allocation retry required");
+        JoinCode code = allocateCode();
+        Room room = new Room(key, code, authenticatedControl, compatibility, name, map, digest, clock.getAsLong());
+        rooms.put(key, room);
+        codes.put(code, room);
+        owners.put(authenticatedControl, room);
+        return new Reservation(key, code);
     }
 
     public synchronized JoinCode regenerate(Object control, SessionKey key) {
         Room room = rooms.get(key);
         if (room == null || room.owner != control || expired(room)) throw new Unavailable("Room is unavailable");
+        JoinCode code = allocateCode();
+        codes.remove(room.code,room); room.code = code; codes.put(code,room);
+        return code;
+    }
+
+    private JoinCode allocateCode() {
         for (int attempt = 0; attempt < allocationAttempts; attempt++) {
             JoinCode code = JoinCode.generate(random);
             if (codes.containsKey(code)) continue;
-            codes.remove(room.code,room); room.code = code; codes.put(code,room);
             return code;
         }
         throw new Unavailable("Code allocation retry required");

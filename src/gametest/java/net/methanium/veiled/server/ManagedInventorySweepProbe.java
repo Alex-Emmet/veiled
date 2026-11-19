@@ -18,9 +18,9 @@ public final class ManagedInventorySweepProbe {
 
     public static void start(GameManager manager, ServerPlayer player) {
         if (coordinator != null) throw new IllegalStateException("Inventory sweep probe already active");
-        if (!manager.installedSources() || !manager.privateWaitingRestricted(player) || !manager.inventoryRestricted(player)
+        if (!manager.installedSources() || !manager.privateWaitingRestricted(player) || !manager.worldAccess().inventoryRestricted(player)
                 || manager.session() != null && manager.session().findPlayer(player.getUUID()) != null
-                || manager.startup.pendingMatchStart != null && manager.startup.pendingMatchStart.participants().contains(player.getUUID()))
+                || manager.matchRuntime.pending() != null && manager.matchRuntime.pending().participants().contains(player.getUUID()))
             throw new AssertionError("Owner is not in the managed private waiting branch");
         ManagedInventorySweepProbe.manager = manager;
         coordinator = manager.connections;

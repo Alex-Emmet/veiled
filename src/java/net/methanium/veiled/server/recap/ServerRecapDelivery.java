@@ -1,16 +1,18 @@
 package net.methanium.veiled.server.recap;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.history.BallotCheckpointRecord;
-import net.methanium.veiled.game.history.BallotCloseRecord;
-import net.methanium.veiled.game.history.VoteLockedRecord;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.history.meeting.BallotCheckpointRecord;
+import net.methanium.veiled.game.history.meeting.BallotCloseRecord;
+import net.methanium.veiled.game.history.meeting.VoteLockedRecord;
 import net.methanium.veiled.game.history.RecordedFact;
-import net.methanium.veiled.game.history.VoteOutcomeRecord;
+import net.methanium.veiled.game.history.meeting.VoteOutcomeRecord;
 import net.methanium.veiled.network.recap.*;
-import net.methanium.veiled.recap.model.RecapKey;
+import net.methanium.veiled.presentation.recap.model.RecapKey;
 import net.methanium.veiled.server.GameManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,6 +27,10 @@ public final class ServerRecapDelivery implements AutoCloseable {
     private final Map<TransferKey, RecapDeliveryPurpose> purposes = new HashMap<>();
     private final Map<UUID, Long> requestedAt = new HashMap<>();
 
+    private record LiveDelivery(UUID match, UUID admission, String hash, MatchEndPayload.Purpose purpose) {}
+    private final Map<ServerPlayer, LiveDelivery> liveDeliveries = new IdentityHashMap<>();
+    private final Map<ServerPlayer, Long> liveRequestedAt = new IdentityHashMap<>();
+
     public ServerRecapDelivery(GameManager manager, MinecraftServer server) { this.manager = manager; this.server = server; }
 
     public void capture(GameSession session, boolean shuttingDown) {
@@ -32,8 +38,8 @@ public final class ServerRecapDelivery implements AutoCloseable {
         if (shuttingDown && session.phase() != MatchPhase.GAME_END) session.beginGameEnd();
         var key = new RecapKey(manager.roomEpoch(), session.matchId().value());
         if (archive.entries().stream().anyMatch(entry -> entry.key().equals(key))) return;
-        if (session.sealedRecap() == null) session.sealRecapHistory();
-        if (session.sealedRecap() == null) return;
+        if (!session.historySealed()) session.sealRecapHistory();
+        if (!session.historySealed()) return;
         Set<UUID> audience = new HashSet<>();
         session.players().forEach(player -> audience.add(player.id()));
         audience.addAll(manager.observers().recapAudience(session.matchId()));
@@ -48,14 +54,17 @@ public final class ServerRecapDelivery implements AutoCloseable {
             else if (fact.value() instanceof BallotCloseRecord close) closes.add(new RecordedFact<>(fact.id(), fact.context(), close));
             else if (fact.value() instanceof VoteOutcomeRecord outcome) outcomes.add(new RecordedFact<>(fact.id(), fact.context(), outcome));
         }
-        archive.capture(key, session.sealedRecap(), audience, session.recapHistoryFailed(),
+        archive.capture(key, ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).sealedRecap(), audience, ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).recapHistoryFailed(),
             new MatchRecapArchive.BallotHistory(List.copyOf(checkpoints.values()), locks, closes, outcomes));
         manager.observers().forgetRecapAudience(session.matchId());
     }
 
     public void tick() {
         var active = manager.session();
-        if (active != null && active.sealedRecap() != null) capture(active, false);
+        if (active == null || active.phase() != MatchPhase.GAME_END) { liveDeliveries.clear(); liveRequestedAt.clear(); }
+        if (active != null && active.phase() == MatchPhase.GAME_END && active.matchEnd().plan() != null
+                && !manager.matchTerminating()) publishLiveResult(active);
+        if (active != null && active.historySealed()) capture(active, false);
         for (var entry : archive.entries()) {
             var state = entry.state();
             if (published.put(entry.key(), state) == state) continue;
@@ -68,12 +77,72 @@ public final class ServerRecapDelivery implements AutoCloseable {
         purposes.keySet().removeIf(key -> !published.containsKey(key.recap()));
     }
 
+    private void publishLiveResult(GameSession session) {
+        long elapsed = Math.max(0, session.currentTick() - session.matchEnd().startedTick());
+        var plan = ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).matchEndPlan();
+        var schedule = session.matchEnd().schedule();
+        String hash = plan.contentHash();
+        var recap = ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).sealedRecap();
+        if (recap == null) return;
+        var recipients = new LinkedHashMap<UUID, UUID>();
+        session.players().forEach(player -> recipients.put(player.id(), null));
+        manager.observers().entries().stream().filter(entry -> entry.matchId().equals(session.matchId()))
+            .forEach(entry -> recipients.put(entry.playerId(), entry.observerSessionId()));
+        recipients.forEach((id, admission) -> {
+            var player = server.getPlayerList().getPlayer(id);
+            if (player == null || !ServerPlayNetworking.canSend(player, MatchEndPayload.TYPE)) return;
+            var previous = liveDeliveries.get(player);
+            boolean first = previous == null || !previous.match().equals(session.matchId().value())
+                || !Objects.equals(previous.admission(), admission) || !previous.hash().equals(hash);
+            var purpose = first ? admission == null && elapsed <= 1 ? MatchEndPayload.Purpose.LIVE : MatchEndPayload.Purpose.RESUME : previous.purpose();
+            liveDeliveries.put(player, new LiveDelivery(session.matchId().value(), admission, hash, purpose));
+            var personal = admission != null ? net.methanium.veiled.presentation.recap.model.PersonalResult.OBSERVER
+                : recap.players().stream().filter(entry -> entry.id().equals(id)).map(net.methanium.veiled.presentation.recap.model.RecapPlayer::result)
+                    .findFirst().orElse(net.methanium.veiled.presentation.recap.model.PersonalResult.NO_CONTEST);
+            ServerPlayNetworking.send(player, new MatchEndPayload(manager.roomEpoch(), session.matchId().value(), admission,
+                elapsed, schedule.titleOffset(), schedule.firstEntryOffset(), schedule.entryGapTicks(), schedule.durationTicks(),
+                plan.recap().story().subtitles().size(), plan.complete(), hash, personal, recap.winningTeam(), purpose));
+            if (first) sendLiveContent(player, session, admission);
+        });
+    }
+
+    public void completeLivePresentation(GameSession session) {
+        if (session.finished() && !session.matchEnd().terminationAdmitted() && session.matchEnd().plan() != null
+                && session.phase() == MatchPhase.GAME_END) publishLiveResult(session);
+    }
+
+    public void requestLiveContent(ServerPlayer player, RequestMatchEndContentPayload request) {
+        var session = manager.session();
+        var delivery = liveDeliveries.get(player);
+        if (session == null || manager.matchTerminating() || session.phase() != MatchPhase.GAME_END
+                || session.matchEnd().plan() == null || !manager.roomEpoch().equals(request.room())
+                || !session.matchId().value().equals(request.match()) || delivery == null
+                || !Objects.equals(delivery.admission(), request.admission()) || !delivery.hash().equals(request.contentHash())) return;
+        boolean authorized = request.admission() == null ? session.findPlayer(player.getUUID()) != null
+            : manager.observers().entries().stream().anyMatch(entry -> entry.playerId().equals(player.getUUID())
+                && entry.matchId().equals(session.matchId()) && entry.observerSessionId().equals(request.admission()));
+        if (!authorized) return;
+        long tick = server.getTickCount();
+        Long previous = liveRequestedAt.get(player);
+        if (previous != null && tick - previous < 20) return;
+        liveRequestedAt.put(player, tick);
+        sendLiveContent(player, session, request.admission());
+    }
+
+    private void sendLiveContent(ServerPlayer player, GameSession session, UUID admission) {
+        var plan = ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).matchEndPlan();
+        ServerPlayNetworking.send(player, new MatchEndContentPayload(manager.roomEpoch(), session.matchId().value(),
+            admission, plan.contentHash(), plan.content()));
+    }
+
     public void connected(ServerPlayer player) {
         var entry = archive.latest(player.getUUID());
         if (entry != null) header(player, entry, RecapDeliveryPurpose.ARCHIVE_RESPONSE);
     }
 
-    public void disconnected(UUID player) { requestedAt.remove(player); purposes.keySet().removeIf(key -> key.player().equals(player)); }
+    public void disconnected(UUID player) {
+        liveDeliveries.keySet().removeIf(connection -> connection.getUUID().equals(player));
+        liveRequestedAt.keySet().removeIf(connection -> connection.getUUID().equals(player)); requestedAt.remove(player); purposes.keySet().removeIf(key -> key.player().equals(player)); }
 
     public void request(ServerPlayer player, RequestRecapPayload request) {
         var entry = archive.find(request.key(), player.getUUID());

@@ -1,9 +1,13 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
+
 import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.hosting.VeiledStoragePaths;
-import net.methanium.veiled.hosting.catalogue.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 

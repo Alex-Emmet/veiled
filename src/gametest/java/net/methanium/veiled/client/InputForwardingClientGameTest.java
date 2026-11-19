@@ -1,5 +1,13 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.server.item.inventory.*;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.photography.*;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
 import java.util.List;
 import java.util.UUID;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -8,14 +16,22 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.methanium.veiled.client.hud.ClientUiState;
-import net.methanium.veiled.client.screen.BookAndLetterScreen;
-import net.methanium.veiled.client.screen.VeiledScreen;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.ability.ChoiceRequirement;
-import net.methanium.veiled.game.ability.TargetSpec;
-import net.methanium.veiled.game.action.NightDecisionState;
-import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen;
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -33,7 +49,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             context.runOnClient(client -> checkCameraInput(client));
             context.runOnClient(client -> {
                 ClientGameState.update(view(client.player.getUUID()));
-                var screen = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                var screen = new VeiledScreen(new net.methanium.veiled.server.item.inventory.VeiledInventoryMenu(
                     client.player.containerMenu.containerId, client.player.getInventory()), client.player,
                     Component.translatable("screen.veiled.main"));
                 client.gui.setScreen(screen);
@@ -67,13 +83,13 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 client.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {}, Component.literal("Confirm"), Component.empty()));
                 if (VeiledMenuInput.allowMovement(client, client.gui.screen()) || VeiledMenuInput.allowGameplayHotkeys(client, client.gui.screen()))
                     throw new AssertionError("Confirmation forwarded gameplay input");
-                var screen = new VeiledScreen(new net.methanium.veiled.server.item.VeiledInventoryMenu(
+                var screen = new VeiledScreen(new net.methanium.veiled.server.item.inventory.VeiledInventoryMenu(
                     client.player.containerMenu.containerId, client.player.getInventory()), client.player,
                     Component.translatable("screen.veiled.main"));
                 client.gui.setScreen(screen);
                 for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
                     screen.resize(size[0], size[1]);
-                    assertBounds(screen);
+                    net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
                     var selector = screen.children().stream().filter(child -> child instanceof Button button
                         && button.getMessage().getString().equals(Component.translatable("gui.veiled.actions").getString()))
                         .map(AbstractWidget.class::cast).findFirst();
@@ -81,14 +97,14 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                         click(screen, selector.orElseThrow(() -> new AssertionError("Compact layout has no action selector")));
                         var modal = client.gui.screen();
                         if (modal == screen) throw new AssertionError("Compact action selector did not open");
-                        assertBounds(modal);
+                        net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(modal, "Action widget outside viewport");
                         var choice = modal.children().stream().filter(AbstractWidget.class::isInstance)
                             .map(AbstractWidget.class::cast).filter(widget -> widget.active && widget.getY() >= 36
                                 && widget.getY() < modal.height - 48)
                             .findFirst().orElseThrow();
                         click(modal, choice);
                         if (client.gui.screen() != screen) throw new AssertionError("Choosing an action did not return to the diagram");
-                        assertBounds(screen);
+                        net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
                         continue;
                     }
                     var action = screen.children().stream().filter(child -> child.getClass().getSimpleName().equals("ActionButton"))
@@ -100,16 +116,16 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                             + ", action " + action.active + "/" + action.visible + "@" + action.getX() + "," + action.getY() + ": "
                             + screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
                                 .map(widget -> widget.getMessage().getString() + "@" + widget.getX() + "," + widget.getY()).toList());
-                    assertBounds(screen);
+                    net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
                     var pager = screen.children().stream().filter(child -> child instanceof Button button
                         && List.of("‹", "›").contains(button.getMessage().getString()) && button.active)
                         .map(AbstractWidget.class::cast).findFirst();
                     if (size[1] == 240 && pager.isEmpty()) throw new AssertionError("Long action list has no pager");
                     pager.ifPresent(button -> click(screen, button));
-                    assertBounds(screen);
+                    net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
                 }
                 screen.resize(320, 110);
-                assertBounds(screen);
+                net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
                 var compact = screen.children().stream().filter(child -> child instanceof Button button
                     && button.getMessage().getString().equals(Component.translatable("gui.veiled.actions").getString()))
                     .map(AbstractWidget.class::cast).findFirst().orElseThrow(() -> new AssertionError("Missing compact selector at "
@@ -117,7 +133,7 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                             .map(AbstractWidget.class::cast).map(widget -> widget.getMessage().getString() + "@" + widget.getY()).toList()));
                 click(screen, compact);
                 if (client.gui.screen() == screen) throw new AssertionError("Compact selector did not open");
-                assertBounds(client.gui.screen());
+                net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(client.gui.screen(), "Action widget outside viewport");
                 client.gui.screen().onClose();
                 ClientUiState.showPopup(Component.literal("old match popup"), 100);
                 ClientUiState.showSplash(Component.literal("old match splash"), Component.empty(), 100);
@@ -200,10 +216,10 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             ClientPhotographCapture.captureRejected(request);
             CameraViewfinderState.localCaptureFailed(request);
 
-            ClientGameState.update(view(client.player.getUUID(), MatchPhase.NIGHT_SELECTION));
+            ClientGameState.clear();
             KeyMapping.click(InputConstants.getKey("key.keyboard.p"));
             handleKeybinds(client);
-            if (pendingCameraRequest() != null) throw new AssertionError("Unavailable phase reserved an exposure");
+            if (pendingCameraRequest() != null) throw new AssertionError("Missing match context reserved an exposure");
         } finally {
             client.options.keyUse.setDown(false);
             client.options.keyAttack.setDown(false);
@@ -239,9 +255,5 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
             new net.minecraft.client.input.MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
     }
 
-    private static void assertBounds(Screen screen) {
-        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible
-                && (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
-                    || widget.getY() + widget.getHeight() > screen.height)) throw new AssertionError("Action widget outside viewport");
-    }
+
 }

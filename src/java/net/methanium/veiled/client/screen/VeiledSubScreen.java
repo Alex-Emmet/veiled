@@ -1,4 +1,5 @@
 package net.methanium.veiled.client.screen;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -10,6 +11,12 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
     protected VeiledSubScreen(Screen back, Component title) {
         super(title);
         this.back = back;
+        net.methanium.veiled.client.observer.ObserverReferenceNavigation.child(back, this);
+    }
+
+    @Override public void tick() {
+        if (!net.methanium.veiled.client.observer.ObserverReferenceNavigation.authorized(this))
+            minecraft.gui.setScreen(null);
     }
 
     @Override
@@ -25,7 +32,7 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
         if (minecraft != null) RoomNavigation.back(back);
     }
 
-    protected final Screen backScreen() {
+    public final Screen backScreen() {
         return back;
     }
 

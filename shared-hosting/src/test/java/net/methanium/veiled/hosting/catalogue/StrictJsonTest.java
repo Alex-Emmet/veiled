@@ -1,5 +1,9 @@
 package net.methanium.veiled.hosting.catalogue;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageFile;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;

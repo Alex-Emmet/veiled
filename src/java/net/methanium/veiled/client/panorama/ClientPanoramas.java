@@ -1,5 +1,20 @@
 package net.methanium.veiled.client.panorama;
 
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaFace;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifest;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifestCodec;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaValidator;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
@@ -11,8 +26,8 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.panorama.minecraft.*;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.network.payload.setup.PanoramaProtocol.*;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.client.Minecraft;
 
 public final class ClientPanoramas {

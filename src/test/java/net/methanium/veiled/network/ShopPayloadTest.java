@@ -1,16 +1,44 @@
 package net.methanium.veiled.network;
 
+import net.methanium.veiled.game.items.item.model.*;
+
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import io.netty.buffer.Unpooled;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.game.item.ItemKind;
-import net.methanium.veiled.network.payload.gameplay.PublicShopOrderStatus;
-import net.methanium.veiled.network.payload.gameplay.ShopAction;
-import net.methanium.veiled.network.payload.gameplay.ShopOrderResultPayload;
-import net.methanium.veiled.network.payload.gameplay.ShopResultCode;
-import net.methanium.veiled.network.payload.gameplay.ShopViewPayload;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.network.payload.gameplay.shop.PublicShopOrderStatus;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopAction;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopOrderResultPayload;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopResultCode;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
@@ -24,12 +52,7 @@ class ShopPayloadTest {
                 new ShopViewPayload.Offer("long", "veiled:lens_long", ItemKind.LENS, 100)),
             List.of(new ShopViewPayload.Order(orderId, "telephoto", "veiled:lens_telephoto", 65, 4,
                 PublicShopOrderStatus.PENDING, true)));
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
-        try {
-            ShopViewPayload.CODEC.encode(buffer, payload);
-            assertEquals(payload, ShopViewPayload.CODEC.decode(buffer));
-            assertEquals(0, buffer.readableBytes());
-        } finally { buffer.release(); }
+        assertViewRoundTrips(payload);
     }
 
     @Test
@@ -57,6 +80,10 @@ class ShopPayloadTest {
     }
     @Test void unavailableProjectionRoundTripsWithoutPrivateData() {
         var payload = new ShopViewPayload(UUID.randomUUID(), UUID.randomUUID(), 2, false, 0, 3, List.of(), List.of());
+        assertViewRoundTrips(payload);
+    }
+
+    private static void assertViewRoundTrips(ShopViewPayload payload) {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             ShopViewPayload.CODEC.encode(buffer, payload);

@@ -1,11 +1,13 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.server.audience.ObserverMode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -34,11 +36,22 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
                     var state = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST);
                     server.overworld().setBlock(door, state, 2);
                     server.overworld().setBlock(door.above(), state.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 2);
-                    manager.observe(server.getPlayerList().getPlayer(id), ObserverMode.NORMAL);
+                    manager.observerLifecycle().observe(server.getPlayerList().getPlayer(id), ObserverMode.NORMAL);
                 });
                 context.waitFor(client -> ClientAudienceState.inObservedMatch() && client.level.getBlockState(door).is(Blocks.OAK_DOOR));
                 context.runOnClient(client -> {
                     var player = client.player;
+                    var tag = client.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK)
+                        .get(net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
+                        .orElseThrow(() -> new AssertionError("Observer passage tag was not synchronized"));
+                    if (tag.size() != 0) throw new AssertionError("Default observer passage tag must be empty");
+                    var before = client.level.getBlockState(door);
+                    var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(door), Direction.UP, door, false);
+                    var result = net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker().interact(
+                        player, client.level, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+                    if (result != net.minecraft.world.InteractionResult.FAIL) throw new AssertionError("Observer door use was not cancelled");
+                    assertPassageFeedback();
+                    if (!client.level.getBlockState(door).equals(before)) throw new AssertionError("Passage hint changed the door");
                     player.setPos(.5, -60, .5);
                     player.input.keyPresses = net.minecraft.world.entity.player.Input.EMPTY;
                     player.move(MoverType.SELF, new Vec3(1, 0, 0));
@@ -52,6 +65,10 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
                     if (player.getX() < 1.7) throw new AssertionError("Uncrouching inside a doorway blocked exit");
                 });
                 world.runOnServer(server -> {
+                    var tag = server.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK)
+                        .get(net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
+                        .orElseThrow(() -> new AssertionError("Observer passage tag is missing on server"));
+                    if (tag.size() != 0) throw new AssertionError("Default observer passage tag must be empty");
                     var player = server.getPlayerList().getPlayer(id);
                     player.setPos(.5, -60, .5);
                     player.setShiftKeyDown(true);
@@ -66,4 +83,21 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
             }
         }
     }
+    private static void assertPassageFeedback() {
+        try {
+            var field = net.methanium.veiled.client.hud.ClientUiState.class.getDeclaredField("interactionFeedback");
+            field.setAccessible(true);
+            var feedback = field.get(null);
+            if (feedback == null) throw new AssertionError("No passage feedback was shown");
+            var text = feedback.getClass().getDeclaredMethod("text");
+            var remaining = feedback.getClass().getDeclaredMethod("remainingVisibleTicks");
+            text.setAccessible(true); remaining.setAccessible(true);
+            var component = (net.minecraft.network.chat.Component) text.invoke(feedback);
+            if (!(component.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents translation)
+                    || !translation.getKey().equals("message.veiled.observe.sneak_through")
+                    || !remaining.invoke(feedback).equals(net.methanium.veiled.config.model.VeiledTicks.seconds(3)))
+                throw new AssertionError("Incorrect passage hint or duration");
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
 }

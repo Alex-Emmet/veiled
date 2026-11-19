@@ -1,5 +1,20 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapAdministrationService;
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorService;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.publication.MapValidationService;
+import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
+import net.methanium.veiled.map.runtime.MapEditorWorldController;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
 import java.lang.reflect.Proxy;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -7,8 +22,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
-import net.methanium.veiled.server.ServerNextTickQueue;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.server.runtime.ServerNextTickQueue;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 
@@ -39,7 +54,7 @@ public final class WorkspacePreparationGameTests {
                 case "releasePreparation" -> null;
                 case "lobby", "recoveryLocation" -> new WorldLocation(helper.getLevel(), spawn);
                 case "leaveScene" -> null;
-                case "enterLobby" -> { net.methanium.veiled.server.MinecraftPlayerAdapter.teleport((net.minecraft.server.level.ServerPlayer) arguments[0], helper.getLevel(), spawn); yield null; }
+                case "enterLobby" -> { net.methanium.veiled.server.connection.MinecraftPlayerAdapter.teleport((net.minecraft.server.level.ServerPlayer) arguments[0], helper.getLevel(), spawn); yield null; }
                 case "release" -> { releases.incrementAndGet(); yield null; }
                 default -> throw new UnsupportedOperationException(method.getName());
             });

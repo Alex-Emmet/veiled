@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.payload.spatial;
 
+import net.methanium.veiled.map.cartography.validation.*;
+
 import java.util.UUID;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -7,7 +9,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record LiveCartographyFragmentPayload(UUID contextId, long sequence, String hash, int index, byte[] bytes) implements CustomPacketPayload {
     public LiveCartographyFragmentPayload {
-        if (sequence < 0 || index < 0 || index >= net.methanium.veiled.map.cartography.CartographyLimits.FRAGMENTS
+        if (sequence < 0 || index < 0 || index >= net.methanium.veiled.map.cartography.validation.CartographyLimits.FRAGMENTS
                 || bytes.length < 1 || bytes.length > 16384 || !hash.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid live document fragment");
         bytes = bytes.clone();
     }

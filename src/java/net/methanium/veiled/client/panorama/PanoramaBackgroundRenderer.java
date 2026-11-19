@@ -2,7 +2,7 @@ package net.methanium.veiled.client.panorama;
 
 import java.util.IdentityHashMap;
 import net.methanium.veiled.client.panorama.minecraft.PanoramaTextures;
-import net.methanium.veiled.hosting.catalogue.MapPanoramaRef;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.CubeMap;

@@ -1,34 +1,41 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.contract.*;
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchViews;
-import net.methanium.veiled.game.player.GamePlayer;
-import net.methanium.veiled.network.PlayerViewService;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.contract.MatchViews;
+import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.network.projection.gameplay.PlayerViewService;
 import net.methanium.veiled.network.payload.match.PublicMatchViewPayload;
 import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
-import net.methanium.veiled.network.view.PublicMatchView;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
 import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.debug.performance.*;
 
-public final class MatchViewPublisher implements MatchViews {
+public final class MatchViewPublisher implements MatchViews, net.methanium.veiled.server.observer.PublicSnapshotSource {
     private final GameSession session;
     private final MinecraftMatchHost minecraft;
     private final PlayerViewService views = new PlayerViewService();
     private PublicMatchView shared;
+    private final net.methanium.veiled.server.observer.ObserverViewPublisher observerViews;
     private long revision;
     private long publicSnapshots;
     private long privateSnapshots;
     private final java.util.Map<UUID, Long> deliveredPublic = new java.util.HashMap<>();
     private final java.util.Set<UUID> deliveredLocator = new java.util.HashSet<>();
-    private final java.util.Map<UUID, net.methanium.veiled.network.view.MatchClockView> deliveredClocks = new java.util.HashMap<>();
+    private final java.util.Map<UUID, net.methanium.veiled.network.view.gameplay.publicview.MatchClockView> deliveredClocks = new java.util.HashMap<>();
 
-    public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft) {
+    public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft,
+            net.methanium.veiled.server.observer.ObserverAccessSource observerAccess,
+            java.util.function.Function<UUID, net.methanium.veiled.server.observer.ObserverToolkitService.Binding> bindings) {
         this.session = session;
         this.minecraft = minecraft;
+        observerViews = new net.methanium.veiled.server.observer.ObserverViewPublisher(session, this, observerAccess, bindings);
     }
 
     public void publish(UUID playerId) {
@@ -43,11 +50,11 @@ public final class MatchViewPublisher implements MatchViews {
             }
             deliveredPublic.put(playerId, shared.revision());
             publicSnapshots++;
-            deliveredClocks.put(playerId, new net.methanium.veiled.network.view.MatchClockView(shared));
+            deliveredClocks.put(playerId, new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared));
         } else {
             publishClock(player);
         }
-        net.methanium.veiled.network.view.PrivatePlayerView privateView;
+        net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView privateView;
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PRIVATE_BUILD)) {
             privateView = views.buildPrivate(session, playerId, ++revision, shared);
         }
@@ -63,6 +70,7 @@ public final class MatchViewPublisher implements MatchViews {
     }
 
     public void publishObservers(java.util.Collection<ServerPlayer> observers) {
+        observerViews.publish(observers);
         if (observers.isEmpty()) return;
         if (shared == null || session.currentTick() - shared.sampledTick() >= 20
                 || observers.stream().anyMatch(player -> !deliveredPublic.containsKey(player.getUUID()))) rebuildPublic();
@@ -71,22 +79,27 @@ public final class MatchViewPublisher implements MatchViews {
             if (java.util.Objects.equals(deliveredPublic.get(observer.getUUID()), shared.revision())) continue;
             ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.match.ObserverMatchViewPayload(shared));
             deliveredPublic.put(observer.getUUID(), shared.revision());
-            deliveredClocks.put(observer.getUUID(), new net.methanium.veiled.network.view.MatchClockView(shared));
+            deliveredClocks.put(observer.getUUID(), new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared));
         }
         for (var observer : observers) publishClock(observer);
     }
 
-    public void forgetObserver(UUID id) { deliveredPublic.remove(id); deliveredClocks.remove(id); deliveredLocator.remove(id); }
+    public void forgetObserver(UUID id) { observerViews.forget(id); forgetDeliveryState(id); }
+
+    public void refreshObserver(UUID id) {
+        observerViews.refresh(id);
+        forgetDeliveryState(id);
+    }
 
     private void publishLocator(ServerPlayer player) {
         if (deliveredLocator.contains(player.getUUID())) return;
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.LocatorPresentationPayload(
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload(
             session.matchId().value(), session.config().locatorBarMode(), session.map().playArea().radius() * 2.0));
         deliveredLocator.add(player.getUUID());
     }
 
     private void publishClock(ServerPlayer player) {
-        var clock = new net.methanium.veiled.network.view.MatchClockView(shared);
+        var clock = new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared);
         if (clock.equals(deliveredClocks.get(player.getUUID()))) return;
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.MatchClockPayload(clock));
         deliveredClocks.put(player.getUUID(), clock);
@@ -95,9 +108,16 @@ public final class MatchViewPublisher implements MatchViews {
     public String diagnostics() { return "revision=" + revision + ", public=" + publicSnapshots + ", private=" + privateSnapshots; }
 
     @Override public void refreshActionBindings(java.util.Set<UUID> players) {
-        var handles = net.methanium.veiled.network.ClientActionHandles.forSession(session);
+        var handles = net.methanium.veiled.network.receiver.gameplay.ClientActionHandles.forSession(session);
         players.forEach(player -> handles.refresh(session, player));
     }
+
+    @Override public PublicMatchView samplePublic() {
+        rebuildPublic();
+        return shared;
+    }
+
+    public net.methanium.veiled.server.observer.ObserverViewPublisher observerViews() { return observerViews; }
 
     private void rebuildPublic() {
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PUBLIC_BUILD)) {

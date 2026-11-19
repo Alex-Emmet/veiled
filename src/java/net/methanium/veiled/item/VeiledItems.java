@@ -1,5 +1,7 @@
 package net.methanium.veiled.item;
 
+import net.methanium.veiled.game.items.item.model.*;
+
 import java.util.EnumMap;
 import java.util.Map;
 import net.minecraft.core.Registry;
@@ -10,7 +12,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.core.component.DataComponentType;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.item.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemKind;
 
 public final class VeiledItems {
     private VeiledItems() {}
@@ -41,6 +43,7 @@ public final class VeiledItems {
     private static final Map<String, Item> DEFINITIONS = new java.util.HashMap<>();
     private static final Map<Item, ItemKind> KINDS = new java.util.IdentityHashMap<>();
 
+    public static final Item GRIMOIRE = register(ItemKind.GRIMOIRE, "grimoire");
     public static final Item NOTEBOOK = register(ItemKind.NOTEBOOK, "notebook");
     public static final Item TORN_PAGE = register(ItemKind.TORN_PAGE, "torn_page");
     public static final Item SEAL = register(ItemKind.SEAL, "seal");

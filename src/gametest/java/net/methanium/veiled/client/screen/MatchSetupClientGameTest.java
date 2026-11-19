@@ -1,12 +1,48 @@
 package net.methanium.veiled.client.screen;
 
+import static net.methanium.veiled.client.screen.setup.room.RoomTestAccess.assertBounds;
+import static net.methanium.veiled.client.screen.setup.room.RoomTestAccess.checkBack;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupConfirmScreen;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen;
+import net.methanium.veiled.client.screen.cartography.editor.MapOverrideChoiceScreen;
+
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
+
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest;
+import net.methanium.veiled.client.screen.book.workspace.LocalBookAndLetterScreen;
+
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+import net.methanium.veiled.client.screen.setup.room.RoomOptionsScreen;
+
+import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
+
+import net.methanium.veiled.client.screen.setup.roster.RoleSetupIssueScreen;
+import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
+
+import net.methanium.veiled.client.screen.widgets.UiRect;
+
 import java.util.List;
+import net.methanium.veiled.client.screen.setup.settings.SettingsScreenTestAccess;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.*;
-import net.methanium.veiled.config.*;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -20,11 +56,10 @@ import net.minecraft.network.chat.Component;
 public final class MatchSetupClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
+            var operator = new net.methanium.veiled.fixtures.OperatorElevation();
             try {
             context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
-            world.getServer().runOnServer(server -> server.getPlayerList().op(
-                new net.minecraft.server.players.NameAndId(server.getPlayerList().getPlayers().getFirst().getGameProfile()),
-                java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty()));
+            world.getServer().runOnServer(server -> operator.grant(server, server.getPlayerList().getPlayers().getFirst()));
             context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
             context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
             context.waitFor(client -> client.gui.screen() instanceof SetupDashboardScreen && ClientRosterSetupState.view() != null);
@@ -79,27 +114,12 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 ClientGameSettingsState.update(new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
                 atomicFixture(ClientMatchSetupState.view());
                 checkLoadingRecovery(client);
-                var previousLanguage = net.minecraft.locale.Language.getInstance();
-                try {
-                    for (String locale : List.of("en_us", "de_de")) {
-                        var translations = new java.util.HashMap<String, String>();
-                        try (var stream = getClass().getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {
-                            net.minecraft.locale.Language.loadFromJson(java.util.Objects.requireNonNull(stream), translations::put);
-                        } catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
-                        net.minecraft.locale.Language.inject(new net.minecraft.locale.Language() {
-                            @Override public String getOrDefault(String key, String fallback) {
-                                return translations.getOrDefault(key, previousLanguage.getOrDefault(key, fallback));
-                            }
-                            @Override public boolean has(String key) { return translations.containsKey(key) || previousLanguage.has(key); }
-                            @Override public boolean isDefaultRightToLeft() { return false; }
-                            @Override public net.minecraft.util.FormattedCharSequence getVisualOrder(net.minecraft.network.chat.FormattedText text) {
-                                return previousLanguage.getVisualOrder(text);
-                            }
-                        });
+                for (String locale : List.of("en_us", "de_de")) {
+                    net.methanium.veiled.client.support.ClientTestLanguage.withLanguage(getClass(), locale, () -> {
                         for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480}))
                             checkLayoutAndNavigation(client, size[0], size[1]);
-                    }
-                } finally { net.minecraft.locale.Language.inject(previousLanguage); }
+                    });
+                }
                 checkOwnerPrivateNavigation(client);
                 checkContextualRoomNavigation(client);
                 checkRulesEditorState(client);
@@ -109,7 +129,8 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 client.gui.setScreen(null);
             });
             } finally {
-                context.runOnClient(client -> SetupDashboardModel.clear());
+                try { world.getServer().runOnServer(operator::restore); }
+                finally { context.runOnClient(client -> SetupDashboardModel.clear()); }
             }
         }
     }
@@ -200,7 +221,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             settings.setFocused(field); field.setValue("6m30s"); field.setCursorPosition(2);
             var players = new java.util.ArrayList<>(view.players());
             players.add(new RoomPlayerView(java.util.UUID.randomUUID(), "Routing fixture",
-                net.methanium.veiled.server.JoinState.values()[0], true, false, false, true));
+                net.methanium.veiled.server.connection.JoinState.values()[0], true, false, false, true));
             var next = privateProjection(view, view.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
             acceptNavigation(next);
             if (client.gui.screen() != settings || settings.getFocused() != field || field.getCursorPosition() != 2
@@ -222,15 +243,15 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             acceptNavigation(afterConfirm);
             if (client.gui.screen() != confirmation) throw new AssertionError("Preparation replaced setup confirmation");
             confirmation.onClose();
-            var release = new net.methanium.veiled.hosting.catalogue.MapRelease("a".repeat(64), "Fixture", "", 4,
-                new net.methanium.veiled.hosting.catalogue.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
+            var release = new net.methanium.veiled.hosting.catalogue.release.MapRelease("a".repeat(64), "Fixture", "", 4,
+                new net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
                 net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld")), null);
             var launch = new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
                 net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
                 net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE);
             var host = new net.methanium.veiled.client.hosting.HostController(launch,
-                net.methanium.veiled.hosting.protocol.SharingMode.LAN_ONLY,
-                net.methanium.veiled.hosting.protocol.AdmissionPolicy.values()[0], dashboard);
+                net.methanium.veiled.hosting.protocol.session.SharingMode.LAN_ONLY,
+                net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy.values()[0], dashboard);
             var sharing = RoomNavigation.child(dashboard, new net.methanium.veiled.client.hosting.HostControlsScreen(dashboard, host));
             var stop = RoomNavigation.child(sharing, new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {},
                 Component.literal("Stop"), Component.literal("Confirm")));
@@ -268,7 +289,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 throw new AssertionError("Private room did not use a container-independent root");
             client.gui.setScreen(null);
             if (client.gui.screen() != root) throw new AssertionError("Null screen escaped the private room guard");
-            var layout = RoomLayout.measure(320, 240);
+            var layout = net.methanium.veiled.client.screen.setup.room.RoomTestAccess.measure(320, 240);
             if (layout.header().bottom() != layout.navigation().top() || layout.navigation().bottom() != layout.body().top()
                     || layout.body().bottom() != layout.status().top() || layout.actions().bottom() != layout.voice().top())
                 throw new AssertionError("Room regions overlap or leave gaps");
@@ -364,7 +385,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             var editor = java.util.Objects.requireNonNull(findSettingsEditor(root));
             var search = editor.children().stream().filter(child -> child instanceof EditBox box && box.getY() == 56)
                 .map(EditBox.class::cast).findFirst().orElseThrow();
-            var body = RoomLayout.measure(root.width, root.height).body();
+            var body = net.methanium.veiled.client.screen.setup.room.RoomTestAccess.measure(root.width, root.height, view.capabilities().manageSharing()).body();
             root.mouseClicked(BookAndLetterClientGameTest.click(body.left() + search.getX() + 2,
                 body.top() + search.getY() + 2), false);
             search.setValue("timing");
@@ -414,7 +435,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         }
         var panel = new Panel();
         panel.init(100, 80);
-        var viewport = new RoomPanelViewport(new UiRect(20, 30, 120, 110), panel);
+        var viewport = net.methanium.veiled.client.screen.setup.room.RoomTestAccess.viewport(new UiRect(20, 30, 120, 110), panel);
         viewport.init(200, 160);
         if (!viewport.mouseClicked(BookAndLetterClientGameTest.click(25, 36), false)
                 || panel.pressedX != 5 || panel.pressedY != 6)
@@ -441,7 +462,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             ClientRoomSession.bind(replacement);
             if(!ClientRoomSession.ownsAttempt(next,nextAttempt))throw new AssertionError("Binding invalidated the initiating attempt");
             client.gui.setScreen(null);
-            if(!(client.gui.screen() instanceof RoomJoiningScreen))throw new AssertionError("Delayed room projection exposed gameplay");
+            if(!(net.methanium.veiled.client.screen.setup.room.RoomTestAccess.joining(client.gui.screen())))throw new AssertionError("Delayed room projection exposed gameplay");
         } finally {
             ClientRoomSession.disconnected(replacement);ClientRoomSession.bind(actual);
             ClientRoomState.update(projection);ClientRoomSession.accept(projection);RoomNavigation.clear();
@@ -451,10 +472,10 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
 
     private static void atomicFixture(MatchSetupView view) {
         var current = ClientSetupSnapshotState.current();
-        ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(
-            net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), ClientRoomState.view().configRevision(),
+        ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(
+            net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch(), ClientRoomState.view().configRevision(),
             ClientRoomState.view().editorContextRevision(), ClientRoomState.view().rosterRevision(),
-            net.methanium.veiled.network.payload.setup.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
+            net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
             view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of(), false));
     }
 
@@ -483,20 +504,20 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         screen.tick();
         var current = pendingRequest();
         if (first.equals(current)) throw new AssertionError("Retry reused an old request ID");
-        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(first, "error.veiled.setup.unavailable"));
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload(first, "error.veiled.setup.unavailable"));
         if (!current.equals(pendingRequest())) throw new AssertionError("Stale failure cancelled the current request");
         ClientSetupSnapshotState.update(cached);
         ClientSetupRecovery.accepted(cached); screen.tick();
         if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Equal-revision response did not release loading");
-        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(current, "error.veiled.setup.unavailable"));
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload(current, "error.veiled.setup.unavailable"));
         if (!button(screen, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Late failure replaced a successful snapshot");
         var rejected = new SetupDashboardScreen();
         ClientSetupSnapshotState.clear(); ClientSetupRecovery.clear();
         client.gui.setScreen(rejected);
         ClientSetupRecovery.tick(client); rejected.tick();
-        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.SetupSnapshotFailurePayload(pendingRequest(), "error.veiled.setup.unavailable"));
+        ClientSetupRecovery.failed(new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload(pendingRequest(), "error.veiled.setup.unavailable"));
         rejected.tick();
         button(rejected, Component.translatable("screen.veiled.setup.retry").getString());
         rejected.keyPressed(escape());
@@ -513,14 +534,14 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         settings.refreshFromGameSettings();
         if (!(settings.getFocused() instanceof EditBox refreshed) || !refreshed.getValue().equals("6m30s") || refreshed.getCursorPosition() != 2)
             throw new AssertionError("Live settings refresh lost pending text or cursor");
-        var pending = settings.draft.changes();
+        var pending = SettingsScreenTestAccess.changes(settings);
         EditBox search = settings.children().stream().filter(child -> child instanceof EditBox box && box.getY() == 56)
             .map(EditBox.class::cast).findFirst().orElseThrow();
         settings.setFocused(search); search.setValue("no_matching_setting");
         ((EditBox) settings.getFocused()).setCursorPosition(3);
         settings.refreshFromGameSettings();
         if (!(settings.getFocused() instanceof EditBox refreshedSearch) || refreshedSearch.getCursorPosition() != 3
-                || !refreshedSearch.getValue().equals("no_matching_setting") || !pending.equals(settings.draft.changes()))
+                || !refreshedSearch.getValue().equals("no_matching_setting") || !pending.equals(SettingsScreenTestAccess.changes(settings)))
             throw new AssertionError("Setting search lost focus, cursor, query, or hidden drafts");
         refreshedSearch.setValue(""); settings.clearFocus();
         for (int i = 0; i < 6; i++) {
@@ -528,33 +549,18 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 .map(Button.class::cast).findFirst().orElseThrow();
             click(settings, category); assertBounds(settings);
         }
-        if (!pending.equals(settings.draft.changes())) throw new AssertionError("Category navigation discarded pending edits");
+        if (!pending.equals(SettingsScreenTestAccess.changes(settings))) throw new AssertionError("Category navigation discarded pending edits");
         settings.clearFocus(); settings.keyPressed(inventory());
-        if (client.gui.screen() != back || !pending.equals(SetupDashboardModel.get().settings.changes()))
+        if (client.gui.screen() != back || !pending.equals(SetupDashboardModel.get().settingsDraft().changes()))
             throw new AssertionError("Returning to the dashboard lost the shared draft");
         var reopened = new SetupGameSettingsScreen(back);
         client.gui.setScreen(reopened); reopened.resize(width, height);
-        if (!pending.equals(reopened.draft.changes())) throw new AssertionError("Reopening settings lost the shared draft");
+        if (!pending.equals(SettingsScreenTestAccess.changes(reopened))) throw new AssertionError("Reopening settings lost the shared draft");
         SetupDashboardModel.get().discard();
-        if (!reopened.draft.empty()) throw new AssertionError("Discard did not clear the shared draft");
+        if (!SettingsScreenTestAccess.empty(reopened)) throw new AssertionError("Discard did not clear the shared draft");
         reopened.onClose();
     }
 
-    private static void checkBack(Minecraft client, Screen screen, Screen back, int width, int height) {
-        client.gui.setScreen(screen); screen.resize(width, height); assertBounds(screen);
-        screen.keyPressed(inventory());
-        if (client.gui.screen() != back) throw new AssertionError("Inventory did not go Back from " + screen.getClass());
-        client.gui.setScreen(screen); screen.resize(width, height); screen.keyPressed(escape());
-        if (client.gui.screen() != back) throw new AssertionError("Escape did not go Back from " + screen.getClass());
-    }
-    private static void assertBounds(Screen screen) {
-        if (screen.isPauseScreen()) throw new AssertionError("Setup must not pause server-side configuration updates");
-        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible) {
-            if (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
-                    || widget.getY() + widget.getHeight() > screen.height)
-                throw new AssertionError("Widget outside " + screen.width + "x" + screen.height + " in " + screen.getClass());
-        }
-    }
     private static Button button(Screen screen, String text) {
         return screen.children().stream().filter(child -> child instanceof Button b && b.getMessage().getString().equals(text))
             .map(Button.class::cast).findFirst().orElseThrow();

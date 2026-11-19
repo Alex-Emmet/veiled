@@ -1,6 +1,8 @@
 package net.methanium.veiled.mixin.compat;
 
-import net.methanium.veiled.server.item.ItemPhysicCompatPolicy;
+import net.methanium.veiled.server.item.physical.*;
+
+import net.methanium.veiled.server.item.physical.ItemPhysicCompatPolicy;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;

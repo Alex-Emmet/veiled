@@ -1,5 +1,11 @@
 package net.methanium.veiled.hosting.lan;
 
+import net.methanium.veiled.hosting.protocol.lan.LanProtocol;
+import net.methanium.veiled.hosting.protocol.lan.LanSessionPacket;
+import net.methanium.veiled.hosting.protocol.relay.RelayFrame;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+
 import java.io.*;
 import java.net.*;
 import java.util.*;
@@ -21,15 +27,21 @@ public final class LanDiscovery implements AutoCloseable {
     private final Map<UUID,Probe> pending=new HashMap<>();
     private final Map<InetSocketAddress,Seen> seen=new HashMap<>();
     private final Map<InetSocketAddress,Long> queried=new HashMap<>();
-    private final Compatibility compatibility;
+    private final java.util.Set<String> failedInterfaces = new java.util.LinkedHashSet<>();
+    public java.util.Set<String> failedInterfaces() { return java.util.Set.copyOf(failedInterfaces); }
     private final Consumer<List<LocalSession>> consumer;
-    public LanDiscovery(Compatibility compatibility,Consumer<List<LocalSession>> consumer) throws IOException {
-        this.compatibility=compatibility; this.consumer=consumer;
+    private final Consumer<Throwable> failure;
+    public LanDiscovery(Consumer<List<LocalSession>> consumer, Consumer<Throwable> failureHandler) throws IOException {
+        this.consumer=consumer; this.failure=failureHandler;
         multicast=new MulticastSocket(null); DatagramSocket candidate=null;
         try {
             multicast.setReuseAddress(true); multicast.bind(new InetSocketAddress(LanProtocol.PORT));
-            memberships=LanInterfaces.ipv4();
-            for (var network : memberships) multicast.joinGroup(new InetSocketAddress(InetAddress.getByName(LanProtocol.GROUP),LanProtocol.PORT),network);
+            var joined = new ArrayList<NetworkInterface>();
+            var group = new InetSocketAddress(InetAddress.getByName(LanProtocol.GROUP), LanProtocol.PORT);
+            for (var network : LanInterfaces.ipv4()) try { multicast.joinGroup(group, network); joined.add(network); }
+            catch (IOException failure) { failedInterfaces.add(network.getName()); net.methanium.veiled.Veiled.LOGGER.debug("Veiled LAN multicast join failed on {}", network.getName(), failure); }
+            if (joined.isEmpty()) throw new IOException("No eligible IPv4 multicast interface");
+            memberships = List.copyOf(joined);
             candidate=new DatagramSocket(); probes=candidate;
         } catch (IOException failure) { multicast.close(); if (candidate!=null) candidate.close(); state.shutdownNow(); receivers.shutdownNow(); throw failure; }
         state.setRemoveOnCancelPolicy(true);
@@ -46,7 +58,7 @@ public final class LanDiscovery implements AutoCloseable {
                 InetSocketAddress source=(InetSocketAddress)packet.getSocketAddress();
                 try { state.execute(() -> { try { process(owned,source,at,announcement); } finally { queued.release(); } }); }
                 catch (RejectedExecutionException stopped) { queued.release(); }
-            } catch (IOException stopped) { if (!closed.get()) close(); }
+            } catch (IOException stopped) { if (!closed.get()) { failure.accept(stopped); close(); } }
         }
     }
     private void process(byte[] bytes,InetSocketAddress source,long at,boolean announcement) {
@@ -55,7 +67,6 @@ public final class LanDiscovery implements AutoCloseable {
             RelayFrame frame=LanProtocol.decode(bytes);
             if (frame.kind()!=(announcement?LanProtocol.ANNOUNCE:LanProtocol.REPLY)) return;
             var value=LanProtocol.session(frame);
-            if (!compatibility.accepts(value.descriptor().compatibility(),JoinRoute.DIRECT_LAN)) return;
             if (announcement) {
                 InetSocketAddress endpoint=new InetSocketAddress(source.getAddress(),value.probePort());
                 long last=queried.getOrDefault(endpoint,0L);
@@ -79,7 +90,7 @@ public final class LanDiscovery implements AutoCloseable {
     }
     private void publish() {
         var grouped=new LinkedHashMap<SessionKey,List<Seen>>();
-        for (var value : seen.values()) if (value.descriptor().acceptingPlayers()) grouped.computeIfAbsent(value.descriptor().key(),ignored -> new ArrayList<>()).add(value);
+        for (var value : seen.values()) grouped.computeIfAbsent(value.descriptor().key(),ignored -> new ArrayList<>()).add(value);
         consumer.accept(grouped.values().stream().map(values -> new LocalSession(values.getLast().descriptor(),values.stream().map(Seen::endpoint).toList(),values.stream().mapToLong(Seen::at).min().orElseThrow())).toList());
     }
     @Override public void close() {

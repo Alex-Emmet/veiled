@@ -1,7 +1,20 @@
 package net.methanium.veiled.client.diagnostics;
+import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasEditorScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
+import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
+import net.methanium.veiled.client.screen.book.screen.BookSurface;
 
-import net.methanium.veiled.client.ClientRoomSession;
-import net.methanium.veiled.client.ClientRoomState;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+import net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+import net.methanium.veiled.client.screen.setup.room.RoomOptionsScreen;
+
+import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
+
+import net.methanium.veiled.client.session.ClientRoomSession;
+import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.client.screen.*;
 import net.methanium.veiled.debug.client.DiagnosticWorkload;
 import net.minecraft.client.Minecraft;
@@ -40,7 +53,7 @@ public final class RoomDiagnosticScene {
         var room = ClientRoomState.view();
         return room != null && ClientRoomSession.phase() == ClientRoomSession.Phase.PRIVATE_ROOM
             && !net.methanium.veiled.client.panorama.ClientPanoramaPresentation.replacing()
-            && room.surface() == net.methanium.veiled.network.view.PlayerSurface.PRIVATE_ROOM
+            && room.surface() == net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.PRIVATE_ROOM
             && RoomNavigation.route(client.gui.screen()) == client.gui.screen();
     }
     public static void contentChanged(DiagnosticWorkload content) {

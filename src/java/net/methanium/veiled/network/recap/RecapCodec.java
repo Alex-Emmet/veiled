@@ -5,11 +5,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.util.*;
-import net.methanium.veiled.game.meeting.EffectiveVoteState;
-import net.methanium.veiled.game.meeting.VoteIntent;
-import net.methanium.veiled.game.role.Team;
-import net.methanium.veiled.game.history.HistoricalIdentity;
-import net.methanium.veiled.recap.model.*;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.history.role.HistoricalIdentity;
+import net.methanium.veiled.presentation.recap.model.*;
 
 /** Versioned value encoding. No class names, callbacks, or ledger objects cross the wire. */
 public final class RecapCodec {
@@ -112,7 +112,7 @@ public final class RecapCodec {
             List<RecapRole> roles = new ArrayList<>(); Set<String> roleIds = new HashSet<>();
             for (int n = count(in, 512); n > 0; n--) {
                 var role = new RecapRole(text(in), text(in), text(in), text(in), text(in), enumeration(in, Team.values()),
-                    enumeration(in, net.methanium.veiled.game.role.RoleArchetype.values()), text(in));
+                    enumeration(in, net.methanium.veiled.game.content.role.definition.RoleArchetype.values()), text(in));
                 if (!roleIds.add(role.id())) throw new IllegalArgumentException("Duplicate recap role");
                 roles.add(role);
             }
@@ -185,7 +185,7 @@ public final class RecapCodec {
 
     private static void message(DataOutputStream out, RecapMessage value, int depth) throws IOException {
         depth(depth);
-        if (depth == 0) net.methanium.veiled.recap.RecapPresentationRegistry.validate(value);
+        if (depth == 0) net.methanium.veiled.presentation.recap.RecapPresentationRegistry.validate(value);
         text(out, value.key()); count(out, value.arguments().size(), 32);
         for (var arg : value.arguments()) {
             switch (arg) {
@@ -214,13 +214,13 @@ public final class RecapCodec {
                 case 4 -> new RecapMessage.Nested(message(in, depth + 1));
                 case 5 -> new RecapMessage.Sequence(messages(in, depth + 1));
                 case 6 -> new RecapMessage.TeamRef(enumeration(in, Team.values()));
-                case 7 -> new RecapMessage.ArchetypeRef(enumeration(in, net.methanium.veiled.game.role.RoleArchetype.values()));
+                case 7 -> new RecapMessage.ArchetypeRef(enumeration(in, net.methanium.veiled.game.content.role.definition.RoleArchetype.values()));
                 case 8 -> new RecapMessage.TermRef(text(in));
                 default -> throw new IllegalArgumentException("Unknown recap argument");
             });
         }
         var message = new RecapMessage(key, args);
-        if (depth == 0) net.methanium.veiled.recap.RecapPresentationRegistry.validate(message);
+        if (depth == 0) net.methanium.veiled.presentation.recap.RecapPresentationRegistry.validate(message);
         return message;
     }
 

@@ -1,10 +1,12 @@
 package net.methanium.veiled.client.hosting.minecraft;
 
+import net.methanium.veiled.client.setup.*;
+
 import java.net.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import net.methanium.veiled.client.ClientLobbySetupAccessState;
+import net.methanium.veiled.client.setup.ClientLobbySetupAccessState;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.hosting.*;
 import net.minecraft.client.Minecraft;
@@ -93,9 +95,9 @@ public final class Minecraft263HostingAdapter {
             return;
         }
         if (!ready.isDone() && server != null && client.getSingleplayerServer() == server && client.player != null
-                && net.methanium.veiled.client.ClientRoomState.view() != null && ServerRuntime.find(server) != null
-                && net.methanium.veiled.client.ClientRoomState.view().roomEpoch().equals(ServerRuntime.get(server).roomEpoch())
-                && net.methanium.veiled.client.ClientRoomState.view().capabilities().manageSharing()
+                && net.methanium.veiled.client.setup.ClientRoomState.view() != null && ServerRuntime.find(server) != null
+                && net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch().equals(ServerRuntime.get(server).roomEpoch())
+                && net.methanium.veiled.client.setup.ClientRoomState.view().capabilities().manageSharing()
                 && HostedServerContexts.get(server) == context && client.player.getUUID().equals(context.owner())) {
             ready.complete(server);
         }
@@ -118,7 +120,7 @@ public final class Minecraft263HostingAdapter {
     }
     public static InetSocketAddress publish(IntegratedServer server) throws java.io.IOException {
         try {
-            if (!net.methanium.veiled.mixin.HostingLoginAccess.class.isAssignableFrom(net.minecraft.server.network.ServerLoginPacketListenerImpl.class)) {
+            if (!net.methanium.veiled.mixin.hosting.HostingLoginAccess.class.isAssignableFrom(net.minecraft.server.network.ServerLoginPacketListenerImpl.class)) {
                 throw new java.io.IOException("The private login adapter is unavailable");
             }
             Class.forName("net.minecraft.server.network.ServerLoginPacketListenerImpl$1");

@@ -1,11 +1,11 @@
 package net.methanium.veiled.server.spatial;
 
 import java.util.*;
-import net.methanium.veiled.acoustic.AcousticVoiceSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot;
 import net.methanium.veiled.spatial.SpatialContextId;
-import net.methanium.veiled.voice.SpatialVoiceSnapshot;
-import net.methanium.veiled.voice.SpatialVoiceSnapshot.*;
-import net.methanium.veiled.voice.VeiledVoiceRouting;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.*;
+import net.methanium.veiled.infrastructure.voice.VeiledVoiceRouting;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -26,7 +26,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
     private final Map<SpatialContextId, Lease> owners = new HashMap<>();
     private final Map<SpatialContextId, Contribution> contributions = new HashMap<>();
     private Set<UUID> muted = Set.of();
-    private net.methanium.veiled.voice.RoomVoiceRoutingSnapshot room = net.methanium.veiled.voice.RoomVoiceRoutingSnapshot.publicLobby();
+    private net.methanium.veiled.infrastructure.voice.RoomVoiceRoutingSnapshot room = net.methanium.veiled.infrastructure.voice.RoomVoiceRoutingSnapshot.publicLobby();
     private long epoch;
     private boolean closed;
     private SpatialVoiceSnapshot published;
@@ -72,6 +72,12 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
     }
 
     public long attach(Object connection, UUID playerId, SpatialContextId context, Status status, Role role) {
+        long attached = attachWithoutPublication(connection, playerId, context, status, role);
+        publish();
+        return attached;
+    }
+
+    private long attachWithoutPublication(Object connection, UUID playerId, SpatialContextId context, Status status, Role role) {
         requireThread();
         Objects.requireNonNull(connection); Objects.requireNonNull(playerId); Objects.requireNonNull(status); Objects.requireNonNull(role);
         if ((status == Status.ACTIVE || status == Status.PENDING) && context == null) throw new IllegalArgumentException("Active voice membership requires a context");
@@ -80,7 +86,6 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
         connections.entrySet().removeIf(entry -> entry.getKey() != connection && entry.getValue().playerId().equals(playerId));
         var next = new Endpoint(playerId, old == null ? UUID.randomUUID() : old.connectionId(), context, ++epoch, status, role);
         connections.put(connection, next);
-        publish();
         return next.epoch();
     }
 
@@ -95,7 +100,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
         if (connections.remove(player) != null) publish();
     }
     public void mute(Set<UUID> values) { requireThread(); muted = Set.copyOf(values); publish(); }
-    public void room(net.methanium.veiled.voice.RoomVoiceRoutingSnapshot value) { requireThread(); room = Objects.requireNonNull(value); publish(); }
+    public void room(net.methanium.veiled.infrastructure.voice.RoomVoiceRoutingSnapshot value) { requireThread(); room = Objects.requireNonNull(value); publish(); }
 
     public VoiceAudience synchronize(SpatialContextId id, Collection<ServerPlayer> players,
             Collection<ServerPlayer> observers, Collection<ServerPlayer> administrators) {
@@ -108,7 +113,7 @@ public final class VoiceRoutingRegistry implements AutoCloseable {
             var member = connections.get(player);
             var role = roles.get(i);
             if (member == null || !id.equals(member.contextId()) || member.status() != Status.ACTIVE || member.role() != role) {
-                attach(player, player.getUUID(), id, Status.ACTIVE, role);
+                attachWithoutPublication(player, player.getUUID(), id, Status.ACTIVE, role);
                 member = connections.get(player);
             }
             epochs.put(player.getUUID(), member.epoch());

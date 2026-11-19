@@ -1,5 +1,16 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.error.GameRuleException;
+
+import net.methanium.veiled.server.item.inventory.*;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.item.*;
+import net.methanium.veiled.server.runtime.*;
+import net.methanium.veiled.server.setup.*;
+
 import java.util.List;
 import java.util.UUID;
 import java.util.HashMap;
@@ -8,24 +19,52 @@ import java.util.Map;
 import java.util.Set;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.meeting.HandState;
-import net.methanium.veiled.game.player.GamePlayer;
-import net.methanium.veiled.world.WorldLocation;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
+import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.network.payload.inventory.HandStatePayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 
 import net.methanium.veiled.server.GameManager.WaitingPlayerStatus;
 
-final class PlayerConnectionCoordinator {
+public final class PlayerConnectionCoordinator {
     private final GameManager manager;
     final Map<UUID, Long> pendingConnections = new HashMap<>();
     final Set<UUID> pendingHandDownBroadcasts = new HashSet<>();
 
     PlayerConnectionCoordinator(GameManager manager) { this.manager = manager; }
 
-    void toggleHand(UUID playerId, HandState gesture) {
+    public void toggleHand(UUID playerId, HandState gesture) {
+        if (manager.session() != null) {
+            manager.requireSession().requirePlayerInputs();
+            if (!manager.healthyMatch(manager.session())) throw new GameRuleException("MATCH_FAULTED");
+        }
+        toggleHandState(playerId, gesture);
+    }
+
+    public int waitingPlayerCount() {
+        return (int) waitingPlayerStatuses().stream().filter(status -> status.online() && status.included()).count();
+    }
+
+    public void resynchronize(UUID playerId) {
+        ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
+        if (player != null) manager.voice.synchronize(player);
+        if (player != null) manager.lifecycle().send(player);
+        if (player != null) manager.configuration.publishBookReference(player);
+        if (player != null && manager.observers().observing(playerId)) {
+            manager.observerLifecycle().resynchronize(player);
+            return;
+        }
+        if (manager.session() != null) {
+            manager.session().views().resynchronize(playerId);
+            if (manager.session().host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
+                host.resynchronizeCartography(playerId);
+        }
+    }
+
+    private void toggleHandState(UUID playerId, HandState gesture) {
         if (manager.session() != null) manager.session().requireParticipant(playerId);
         HandState state = manager.hands.toggle(playerId, gesture);
         broadcastHandState(playerId, state);
@@ -47,17 +86,17 @@ final class PlayerConnectionCoordinator {
         }
     }
 
-    List<UUID> lobbyPlayers() {
+    public List<UUID> lobbyPlayers() {
         return manager.session() == null ? waitingParticipants() : manager.session().players().stream().map(GamePlayer::id).toList();
     }
 
-    List<UUID> waitingParticipants() {
+    public List<UUID> waitingParticipants() {
         return waitingRosterSnapshot().participants();
     }
 
     JoinState waitingJoinState(UUID playerId) { return manager.waitingRoster.state(playerId); }
 
-    void setWaitingJoinState(UUID playerId, String knownName, JoinState state) {
+    public void setWaitingJoinState(UUID playerId, String knownName, JoinState state) {
         manager.requireWaiting();
         boolean online = manager.server.getPlayerList().getPlayer(playerId) != null;
         boolean before = manager.waitingRoster.participates(playerId, online);
@@ -67,15 +106,15 @@ final class PlayerConnectionCoordinator {
         if (changed || before != after) manager.configuration.markRoleSetupDirty();
     }
 
-    void explicitlyJoin(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES); }
+    public void explicitlyJoin(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES); }
 
-    void explicitlyLeave(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_NO); }
+    public void explicitlyLeave(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_NO); }
 
-    void resetJoinState(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.UNDECIDED); }
+    public void resetJoinState(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.UNDECIDED); }
 
-    List<WaitingRoster.Entry> waitingRosterEntries() { return manager.waitingRoster.entries(); }
+    public List<WaitingRoster.Entry> waitingRosterEntries() { return manager.waitingRoster.entries(); }
 
-    UUID resolveKnownPlayer(String value) {
+    public UUID resolveKnownPlayer(String value) {
         try { return UUID.fromString(value); } catch (IllegalArgumentException ignored) {}
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
             if (player.getGameProfile().name().equalsIgnoreCase(value)) {
@@ -87,13 +126,13 @@ final class PlayerConnectionCoordinator {
             .orElseThrow(() -> new GameRuleException("UNKNOWN_PLAYER", java.util.List.of(value)));
     }
 
-    String knownPlayerName(UUID playerId) {
+    public String knownPlayerName(UUID playerId) {
         ServerPlayer online = manager.server.getPlayerList().getPlayer(playerId);
         if (online != null) return online.getGameProfile().name();
         return manager.waitingRoster.find(playerId).map(WaitingRoster.Entry::lastKnownName).orElse(playerId.toString());
     }
 
-    List<WaitingPlayerStatus> waitingPlayerStatuses() {
+    public List<WaitingPlayerStatus> waitingPlayerStatuses() {
         Map<UUID, String> online = onlinePlayerNames();
         java.util.LinkedHashSet<UUID> ids = new java.util.LinkedHashSet<>();
         manager.waitingRoster.entries().forEach(entry -> ids.add(entry.playerId()));
@@ -114,7 +153,7 @@ final class PlayerConnectionCoordinator {
         return result;
     }
 
-    WaitingRoster.Snapshot waitingRosterSnapshot() {
+    public WaitingRoster.Snapshot waitingRosterSnapshot() {
         var requested = manager.waitingRoster.snapshot(onlinePlayerNames());
         var participants = requested.participants().stream().filter(manager::eligibleForNextMatch).toList();
         return new WaitingRoster.Snapshot(participants, requested.connectedParticipants().stream().filter(participants::contains)
@@ -122,18 +161,18 @@ final class PlayerConnectionCoordinator {
             .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue)));
     }
 
-    boolean veiledParticipant(ServerPlayer player) {
+    public boolean veiledParticipant(ServerPlayer player) {
         GameSession active = manager.session();
         return active != null ? active.findPlayer(player.getUUID()) != null : manager.waitingRoster.participates(player.getUUID(), true);
     }
 
-    boolean inventoryRestricted(ServerPlayer player) { return veiledParticipant(player); }
+    public boolean inventoryRestricted(ServerPlayer player) { return veiledParticipant(player); }
 
     void enforceInventories() {
         for (ServerPlayer player : manager.server.getPlayerList().getPlayers()) {
-            if (!manager.inventoryRestricted(player)) continue;
+            if (!manager.worldAccess().inventoryRestricted(player)) continue;
             GameSession session = manager.session();
-            var pending = manager.startup.pendingMatchStart;
+            var pending = manager.matchRuntime.pending();
             if (manager.privateWaitingRestricted(player) && (session == null || session.findPlayer(player.getUUID()) == null)
                     && (pending == null || !pending.participants().contains(player.getUUID()))) {
                 InventoryPolicy.enforce(player); continue;
@@ -151,13 +190,13 @@ final class PlayerConnectionCoordinator {
         }
     }
 
-    boolean restrictedPlayer(ServerPlayer player) {
+    public boolean restrictedPlayer(ServerPlayer player) {
         if (manager.privateWaitingRestricted(player)) return true;
         if (player.isCreative() || player.isSpectator()) return false;
         return veiledParticipant(player);
     }
 
-    void queuePlayerInitialization(ServerPlayer player) {
+    public void queuePlayerInitialization(ServerPlayer player) {
         net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(manager.server).transitioning(player);
         if (manager.installedSources()) manager.roomPresence.beginWaitingPlacement(player.getUUID());
         net.methanium.veiled.Veiled.LOGGER.debug(
@@ -192,8 +231,8 @@ final class PlayerConnectionCoordinator {
         boolean identityChanged = manager.waitingRoster.remember(playerId, player.getGameProfile().name());
         if (identityChanged) manager.waitingRosterStore.save(manager.waitingRoster);
         boolean after = state.participates(true);
-        if (manager.startup.pendingMatchStart == null && manager.session() == null && before != after) manager.configuration.markRoleSetupDirty();
-        MatchStartupCoordinator.PendingMatchStart pending = manager.startup.pendingMatchStart;
+        if (manager.matchRuntime.pending() == null && manager.session() == null && before != after) manager.configuration.markRoleSetupDirty();
+        MatchStartupCoordinator.PendingMatchStart pending = manager.matchRuntime.pending();
         if (pending != null && pending.session() != null) {
             GamePlayer pendingPlayer = pending.session().findPlayer(playerId);
             if (pendingPlayer != null) pendingPlayer.setConnected(true);
@@ -204,10 +243,10 @@ final class PlayerConnectionCoordinator {
         manager.roomPresence.publish(player);
         manager.voice.synchronize(player);
         manager.tabs.send(player);
-        manager.sendLifecycle(player);
+        manager.lifecycle().send(player);
         manager.recaps().connected(player);
         manager.configuration.publishBookReference(player);
-        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(manager.waitingPlayerCount()));
+        ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(waitingPlayerCount()));
         GameSession active = manager.session();
         if (!manager.matchMutationsAllowed(active)) {
             prepareWaitingPlayer(player);
@@ -225,7 +264,7 @@ final class PlayerConnectionCoordinator {
         gamePlayer.setConnected(true);
         try {
             active.restoreMatchState(player.getUUID());
-            manager.reanchorPausedParticipant(player.getUUID());
+            manager.matchAdministration().reanchorPausedParticipant(player.getUUID());
             manager.roomPresence.activated(playerId, active.matchId().value());
         } catch (RuntimeException failure) {
             gamePlayer.setConnected(false);
@@ -240,8 +279,8 @@ final class PlayerConnectionCoordinator {
     }
 
     void prepareWaitingPlayer(ServerPlayer player) {
-        if (!manager.installedSources()) { manager.enterLobby(player); return; }
-        manager.leaveScene(player);
+        if (!manager.installedSources()) { manager.scenes().enterLobby(player); return; }
+        manager.scenes().leave(player);
         manager.roomPresence.beginWaitingPlacement(player.getUUID());
         player.stopRiding();
         player.setInvisible(false);
@@ -291,7 +330,7 @@ final class PlayerConnectionCoordinator {
                 active.photography().cancelPlayerExposures(playerId);
             }
         }
-        MatchStartupCoordinator.PendingMatchStart pending = manager.startup.pendingMatchStart;
+        MatchStartupCoordinator.PendingMatchStart pending = manager.matchRuntime.pending();
         if (pending != null && pending.session() != null) {
             GamePlayer gamePlayer = pending.session().findPlayer(playerId);
             if (gamePlayer != null) gamePlayer.setConnected(false);
@@ -301,7 +340,7 @@ final class PlayerConnectionCoordinator {
         if (previous != HandState.DOWN) pendingHandDownBroadcasts.add(playerId);
         manager.previews.deferDisconnectedPreview(playerId);
         manager.editorWorlds.deferDisconnected(playerId);
-        if (active == null && manager.startup.pendingMatchStart == null) {
+        if (active == null && manager.matchRuntime.pending() == null) {
             JoinState state = manager.waitingRoster.state(playerId);
             if (state.participates(true) != state.participates(false)) manager.configuration.markRoleSetupDirty();
         }

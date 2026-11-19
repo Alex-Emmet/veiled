@@ -1,5 +1,11 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,7 +55,7 @@ final class MapGeometryValidatorTest {
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
             new CircularPlayArea(0, 0, 50), new VerticalPlayBounds(50, 70), outside,
             List.of(new PlayerSlot(outside, outside)), List.of(outside),
-            net.methanium.veiled.config.GameConfigs.standard(), 1, outside);
+            net.methanium.veiled.config.model.GameConfigs.standard(), 1, outside);
         var paths = validator.validate(map).issues().stream()
             .filter(issue -> issue.code().equals("map.position.outside_vertical_bounds"))
             .map(issue -> issue.path()).toList();
@@ -61,7 +67,7 @@ final class MapGeometryValidatorTest {
         List<PlayerSlot> slots = seats.stream().map(seat -> new PlayerSlot(seat, seat)).toList();
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "minecraft:overworld",
             new CircularPlayArea(0, 0, 50), region(0, 0), slots, executions,
-            net.methanium.veiled.config.GameConfigs.standard(), 1);
+            net.methanium.veiled.config.model.GameConfigs.standard(), 1);
     }
 
     private static PositionRegion region(double x, double z) {

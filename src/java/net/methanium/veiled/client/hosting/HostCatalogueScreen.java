@@ -1,13 +1,25 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.hosting.catalogue.release.IndexedMapRelease;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
+
 import java.nio.file.Files;
 import java.util.*;
-import net.methanium.veiled.client.screen.MapViewerScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.hosting.protocol.*;
-import net.methanium.veiled.map.cartography.CartographyLimits;
-import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.screens.Screen;
@@ -28,6 +40,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
     private Map<String,Installation> installed=Map.of();
     private SharingMode sharing=SharingMode.LAN_ONLY;
     private AdmissionPolicy admission=AdmissionPolicy.HOST_APPROVAL;
+    private boolean allowOfflineAccounts;
     private boolean requested,busy;
     private String status="hosting.veiled.loading_maps";
     private int page;
@@ -35,7 +48,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
     private long generation;
     private HostController launch;
     private net.methanium.veiled.hosting.transport.OwnedResources contentWork;
-    private net.methanium.veiled.map.cartography.CartographyDefinition previewDocument;
+    private net.methanium.veiled.map.cartography.model.CartographyDefinition previewDocument;
     private MapRelease previewRelease;
     private Button start,preview,panoramaPreview,repair;
     private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
@@ -48,7 +61,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
     public boolean roomSelection() { return roomSelection; }
     private boolean displayed() {
         return minecraft.gui.screen() == this || embedded
-            && minecraft.gui.screen() instanceof net.methanium.veiled.client.screen.PrivateRoomScreen room && room.ownsEditor(this);
+            && minecraft.gui.screen() instanceof net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen room && room.ownsEditor(this);
     }
     @Override public boolean isPauseScreen() { return false; }
     @Override protected void init() {
@@ -75,19 +88,21 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         addRenderableWidget(Button.builder(Component.literal(">"),ignored -> { page++; rebuildWidgets(); }).bounds(x+w-30,bottom,30,20).build()).active=first+rows<releases.size()&&!busy;
         preview=addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.preview"),ignored -> preview()).bounds(x+36,bottom,(w-76)/2,20).build());
         panoramaPreview=addRenderableWidget(Button.builder(Component.translatable("panorama.veiled.preview"),ignored -> {
-            var release=selected();if(release!=null && release.panorama()!=null)minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(
+            var release=selected();if(release!=null && release.panorama()!=null)minecraft.gui.setScreen(net.methanium.veiled.client.screen.setup.room.RoomNavigation.child(
                 new net.methanium.veiled.client.panorama.PanoramaPreviewScreen(this,release.panorama().reference(),false,release)));
         }).bounds(x+40+(w-76)/2,bottom,(w-76)/2,20).build());
         if (!roomSelection) {
-        addRenderableWidget(Button.builder(modeLabel(),ignored -> {
-            sharing=SharingMode.values()[(sharing.ordinal()+1)%SharingMode.values().length];
-            if (!PrivateHosting.configuration().relayConfigured()) sharing=SharingMode.LAN_ONLY;
-            rebuildWidgets();
-        }).bounds(x,bottom+24,(w-4)/2,20).build()).active=!busy;
-        addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.policy."+admission.name().toLowerCase(Locale.ROOT)),ignored -> {
-            admission=AdmissionPolicy.values()[(admission.ordinal()+1)%AdmissionPolicy.values().length];
-            rebuildWidgets();
-        }).bounds(x+(w+4)/2,bottom+24,(w-4)/2,20).build()).active=!busy;
+        int optionWidth=(w-8)/3;
+        addRenderableWidget(HostLaunchOptions.sharing(() -> sharing, value -> { sharing = value; rebuildWidgets(); },
+            new net.methanium.veiled.client.screen.widgets.UiRect(x, bottom + 24, x + optionWidth, bottom + 44))).active = !busy;
+        addRenderableWidget(HostLaunchOptions.admission(() -> admission, value -> { admission = value; rebuildWidgets(); },
+            new net.methanium.veiled.client.screen.widgets.UiRect(x + optionWidth + 4, bottom + 24, x + 2 * optionWidth + 4, bottom + 44))).active = !busy;
+        var offline = addRenderableWidget(Button.builder(net.minecraft.network.chat.CommonComponents.optionStatus(
+            Component.translatable("hosting.veiled.allow_offline_accounts"), allowOfflineAccounts), ignored -> {
+                allowOfflineAccounts = !allowOfflineAccounts; rebuildWidgets();
+            }).bounds(x+2*(optionWidth+4),bottom+24,optionWidth,20).build());
+        offline.active = !busy;
+        offline.setTooltip(Tooltip.create(Component.translatable("hosting.veiled.allow_offline_accounts.description")));
         } else addRenderableWidget(Button.builder(Component.translatable(clearOverrides ? "hosting.veiled.clear_overrides" : "hosting.veiled.preserve_overrides"), ignored -> {
             clearOverrides = !clearOverrides; rebuildWidgets();
         }).bounds(x,bottom+24,w,20).build()).active=!busy;
@@ -97,7 +112,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         if(!roomSelection) {
             start.setWidth((w-8)/3);
             addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.resume_room"),ignored ->
-                minecraft.gui.setScreen(new RoomProfilesScreen(this,sharing,admission))).bounds(x+(w-8)/3+4,bottom+48,(w-8)/3,20).build()).active=!busy;
+                minecraft.gui.setScreen(new RoomProfilesScreen(this,sharing,admission,allowOfflineAccounts))).bounds(x+(w-8)/3+4,bottom+48,(w-8)/3,20).build()).active=!busy;
             cancelButton.setX(x+2*((w-8)/3+4));cancelButton.setWidth((w-8)/3);
         }
         repair=addRenderableWidget(Button.builder(Component.translatable(roomSelection?"hosting.veiled.cancel_selection":"hosting.veiled.repair"),ignored -> {
@@ -108,30 +123,34 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         addRenderableWidget(policyText);
         update();
     }
-    private Component modeLabel() { return Component.translatable("hosting.veiled.sharing."+sharing.name().toLowerCase(Locale.ROOT)); }
     private void update() {
         MapRelease selected=selected();
         var mismatches=selected==null?List.<MapCompatibility.Mismatch>of():selected.compatibility().mismatches(HostCompatibility.current(selected.compatibility().requiredStemIds()));
-        boolean compatible=selected!=null && mismatches.isEmpty();
+        boolean compatible=selected!=null && selected.compatibility().canLoadOn(HostCompatibility.current(selected.compatibility().requiredStemIds()));
+        boolean trial=compatible && !mismatches.isEmpty();
         startBlocker=busy || !roomSelection && PrivateHosting.busy()?Component.translatable("hosting.veiled.busy")
+            : !roomSelection && sharing != SharingMode.LAN_ONLY && !PrivateHosting.configuration().relayConfigured()
+                ? Component.translatable("hosting.veiled.resume.relay_unconfigured")
             : !minecraft.allowsMultiplayer()?Component.translatable("hosting.veiled.multiplayer_disabled")
             : selected==null?Component.translatable("hosting.veiled.no_selected_map")
             : !compatible?Component.translatable("hosting.veiled.compatibility_mismatch",Component.translatable("hosting.veiled.compatibility."+mismatches.getFirst().category())):null;
         start.active=startBlocker==null;
+        if (!roomSelection) start.setMessage(Component.translatable(trial ? "hosting.veiled.try_version" : "hosting.veiled.host_this_version"));
         if (roomSelection) {
-            var model = net.methanium.veiled.client.screen.SetupDashboardModel.get();
-            var room = net.methanium.veiled.client.ClientRoomState.view();
-            if (room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
-                    || room.stage() != net.methanium.veiled.network.view.RoomStage.WAITING || !room.capabilities().editSetup())
+            var model = net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.get();
+            var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+            if (room == null || room.mode() != net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM
+                    || room.stage() != net.methanium.veiled.network.view.setup.room.RoomStage.WAITING || !room.capabilities().editSetup())
                 startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
             else if (model.dirty()) startBlocker = Component.translatable("screen.veiled.room.map_draft_blocked");
             else if (model.busy()) startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
-            else if (!net.methanium.veiled.client.ClientSetupSnapshotState.revisionsCurrent())
+            else if (!net.methanium.veiled.client.setup.ClientSetupSnapshotState.revisionsCurrent())
                 startBlocker = Component.translatable("screen.veiled.setup.loading");
             if (ClientHostedMapSelection.busy()) startBlocker = Component.translatable("screen.veiled.setup.operation_pending");
             start.active = startBlocker == null;
             boolean cached = selected != null && installation(selected)==Installation.INSTALLED_VALID;
             start.setMessage(Component.translatable(ClientHostedMapSelection.awaitingResult() ? "hosting.veiled.retry_selection"
+                : trial ? cached ? "hosting.veiled.try_version" : "hosting.veiled.download_and_try"
                 : cached ? "hosting.veiled.select_installed" : "hosting.veiled.download_and_select"));
             if (ClientHostedMapSelection.awaitingResult()) start.active = true;
         }
@@ -144,6 +163,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
             repair.active=active && ClientHostedMapProgress.view().cancellable();
         }
         var explanation=startBlocker==null?Component.translatable("hosting.veiled.choose_map"):startBlocker.copy();
+        if (trial) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_trial"));
         for (var mismatch:mismatches) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_detail",
             Component.translatable("hosting.veiled.compatibility."+mismatch.category()),mismatch.required(),mismatch.installed()));
         start.setTooltip(Tooltip.create(explanation));
@@ -166,7 +186,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         var release=selected();if(release==null)return;
         var family=catalogueModel.family(release);
         if(family==null)return;
-        minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(new MapVersionsScreen(this,family,chosen -> {
+        minecraft.gui.setScreen(net.methanium.veiled.client.screen.setup.room.RoomNavigation.child(new MapVersionsScreen(this,family,chosen -> {
             catalogueModel.choose(family,chosen);selectedId=chosen.releaseId();releases=catalogueModel.rows();
         })));
     }
@@ -179,7 +199,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
             for (var release : local) {
                 var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
                 var state=Installation.INSTALLED_UNVERIFIED;
-                if(release.compatibility().equals(expected)) {
+                if(release.compatibility().canLoadOn(expected)) {
                     try(var lease=PrivateHosting.packages().acquire(release.selection(),expected)){state=Installation.INSTALLED_VALID;}
                     catch(java.io.IOException | RuntimeException damaged){state=Installation.INSTALLED_DAMAGED;}
                 }
@@ -241,8 +261,11 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
     }
     private void start() {
         if (roomSelection) { selectInRoom(); return; }
-        MapRelease release=selected(); if (release==null || busy) return;
-        PrivateHosting.startHost(release,sharing,admission,this); launch=PrivateHosting.host(); busy=launch!=null; update();
+        MapRelease release=selected(); if (release==null || busy || sharing != SharingMode.LAN_ONLY && !PrivateHosting.configuration().relayConfigured()) return;
+        PrivateHosting.startHost(new net.methanium.veiled.hosting.HostLaunchRequest(UUID.randomUUID(),
+            net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
+            net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE, allowOfflineAccounts),sharing,admission,this);
+        launch=PrivateHosting.host(); busy=launch!=null; update();
     }
     private void selectInRoom() {
         if (ClientHostedMapSelection.awaitingResult()) {
@@ -252,10 +275,10 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         update();
         if (startBlocker != null) return;
         var release = selected();
-        var room = net.methanium.veiled.client.ClientRoomState.view();
-        if (release == null || room == null || room.mode() != net.methanium.veiled.network.view.WaitingMode.PRIVATE_ROOM
-                || room.stage() != net.methanium.veiled.network.view.RoomStage.WAITING || !room.capabilities().editSetup()) return;
-        var request = new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload(room.roomEpoch(), UUID.randomUUID(),
+        var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+        if (release == null || room == null || room.mode() != net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM
+                || room.stage() != net.methanium.veiled.network.view.setup.room.RoomStage.WAITING || !room.capabilities().editSetup()) return;
+        var request = new net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload(room.roomEpoch(), UUID.randomUUID(),
             room.selectionRevision(), room.configRevision(), release.releaseId(), release.selection(), clearOverrides);
         if (ClientHostedMapSelection.submit(request, release)) status = "hosting.veiled.selecting";
         update();
@@ -288,7 +311,7 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
         busy=true; status="hosting.veiled.state.installing"; update(); long request=++generation;
         PrivateHosting.content().supply(() -> {
             var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
-            if (!release.compatibility().equals(expected)) throw new java.io.IOException("Incompatible map release");
+            if (!release.compatibility().canLoadOn(expected)) throw new java.io.IOException("Incompatible map release");
             try (var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
                 resources.own(catalogue);
                 MapRelease pinned=catalogue.authenticate(release);
@@ -319,13 +342,13 @@ public final class HostCatalogueScreen extends Screen implements net.minecraft.c
     @Override public void tick() {
         if(previewDocument!=null && displayed()) {
             var document=previewDocument;var release=previewRelease;previewDocument=null;previewRelease=null;
-            minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomNavigation.child(MapViewerScreen.catalogue(document,release.preview().sha256(),this)));
+            minecraft.gui.setScreen(net.methanium.veiled.client.screen.setup.room.RoomNavigation.child(MapViewerScreen.catalogue(document,release.preview().sha256(),this)));
             return;
         }
         if(voiceFooter!=null)voiceFooter.tick();
         if(roomSelection && ClientHostedMapSelection.result()!=null) {
             var result=ClientHostedMapSelection.result();
-            status=result.status()==net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.APPLIED
+            status=result.status()==net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.Status.APPLIED
                 ? (ClientHostedMapSelection.busy() ? "hosting.veiled.selecting" : "hosting.veiled.selection_committed")
                 : (result.errorKey().isEmpty() ? "hosting.veiled.selection_failed" : result.errorKey());
         }

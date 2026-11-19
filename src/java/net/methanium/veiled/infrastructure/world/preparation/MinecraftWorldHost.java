@@ -1,0 +1,469 @@
+package net.methanium.veiled.infrastructure.world.preparation;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
+import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.WorldHostDiagnostics;
+import net.methanium.veiled.infrastructure.world.WorldLease;
+import net.methanium.veiled.infrastructure.world.WorldLocation;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.WorldSource;
+import net.methanium.veiled.infrastructure.world.WorldState;
+import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+
+public final class MinecraftWorldHost implements WorldHost {
+    @Override public WorldLocation waitingAnchor() {
+        return net.methanium.veiled.server.hosting.HostedServerContexts.get(server) == null ? lobby()
+            : new WorldLocation(server.overworld(), net.methanium.veiled.server.hosting.ManagedHostBootstrap.ANCHOR);
+    }
+    private final WorldIoExecutor geometryTasks;
+    private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
+    private final MinecraftServer server;
+    private final DynamicDimensionBackend backend;
+    private final VeiledWorldConfig config;
+    private final WorldPreparationService preparation;
+    private final AcousticCompilationCoordinator acoustics;
+    private final java.util.concurrent.ExecutorService acousticWorkers;
+    private final net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts;
+    private final RuntimeArtifactResidency artifactResidency;
+    private final RuntimePreparationCoordinator preparations;
+    public ArtifactResidency.Status artifactMemory() { return artifactResidency.status(); }
+    private final Map<String, ResolvedMatchSource> matchSources = new HashMap<>();
+    private final EditorWorldOwner editors;
+    private final PreviewWorldOwner previews;
+    private final PublicationWorldOwner publication;
+    private final EditorAcousticInspections inspections;
+    private final net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases;
+    private final java.util.concurrent.ThreadPoolExecutor acousticRuntimeWorkers = VeiledWorkerScheduler.boundedPool(
+        VeiledWorkerScheduler.WorkerDomain.ACOUSTIC_RUNTIME, 2, 32);
+
+    private final net.methanium.veiled.infrastructure.world.hosting.MatchWorldOwner matches;
+    private final Map<net.methanium.veiled.spatial.SpatialContextId, String> lobbyCreations = new HashMap<>();
+    private final SpatialArtifactPins artifactPins = new SpatialArtifactPins();
+    private net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes;
+    public void configureScenes(net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {
+        if (this.scenes != null) throw new IllegalStateException("Scene ownership already configured");
+        this.scenes = java.util.Objects.requireNonNull(scenes);
+    }
+    @Override public void enterLobby(ServerPlayer player) {
+        if (scenes == null) WorldHost.super.enterLobby(player); else scenes.enterLobby(player);
+    }
+    @Override public void leaveScene(ServerPlayer player) {
+        if (scenes != null) scenes.leave(player);
+    }
+    @Override public SpatialArtifactPins artifactPins() { return artifactPins; }
+
+    @Override public CompletableFuture<RuntimeMap> createLobbyWorldAsync(MapDefinition map, net.methanium.veiled.spatial.SpatialContextId id) {
+        if (map.kind() != net.methanium.veiled.map.model.MapKind.LOBBY) throw new IllegalArgumentException("Lobby map required");
+        String runtimeId = "lobby_" + id.value().toString().replace("-", "");
+        lobbyCreations.put(id, runtimeId);
+        return acquireAsync(runtimeId, WorldPurpose.LOBBY, id.value(), map, WorldSource.runtimeTemplate(map.worldTemplateId(), map.artifactRevision()))
+            .whenCompleteAsync((world, failure) -> lobbyCreations.remove(id, runtimeId), server);
+    }
+    @Override public void cancelLobbyWorldCreation(net.methanium.veiled.spatial.SpatialContextId id) {
+        var runtimeId = lobbyCreations.get(id);
+        if (runtimeId != null) backend.cancelClone(runtimeId);
+    }
+    @Override public CompletableFuture<PreparedSpatialRuntime> prepareLobbyWorld(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        return preparations.prepareSpatialWorld(runtime, release, new net.methanium.veiled.spatial.SpatialContextId(leases.require(runtime, WorldPurpose.LOBBY).owner()), sink);
+    }
+    @Override public CompletableFuture<PreparedSpatialRuntime> prepareCompiledPreview(RuntimeMap runtime,
+            net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId context,
+            net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        return previews.prepareCompiledPreview(runtime, release, context, sink);
+    }
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config) {
+        this(server, backend, config, new net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore(
+            net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/acoustics")));
+    }
+
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore artifacts) {
+        this(server, backend, config, new WorldPreparationService(config.preparationLimits().outstandingChunks()), artifacts);
+    }
+
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            WorldPreparationService preparation) {
+        this(server, backend, config, preparation, new net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore(
+            net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/acoustics")));
+    }
+
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            WorldPreparationService preparation, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore artifacts) {
+        this.server = server;
+        this.leases = new net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry(server);
+        this.backend = backend;
+        this.matches = new net.methanium.veiled.infrastructure.world.hosting.MatchWorldOwner(server, backend, leases,
+            matchSources, (id, definition, source) -> acquireAsync(id, WorldPurpose.MATCH, null, definition, source));
+        this.config = config;
+        this.artifactResidency = new RuntimeArtifactResidency(config.artifactRetentionBytes(), backend, artifacts,
+            this::submitArtifact, server, matchSources::get);
+        this.preparation = preparation;
+        acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,
+            config.preparationLimits().geometryWorkers(), config.preparationLimits().geometryQueueCapacity());
+        geometryTasks = new WorldIoExecutor((java.util.concurrent.ThreadPoolExecutor) acousticWorkers);
+        preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, acousticRuntimeWorkers);
+        acousticArtifacts = artifacts;
+        acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode());
+        inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
+            runtime -> leases.require(runtime, WorldPurpose.EDIT));
+        editors = new EditorWorldOwner(server, leases, config, preparations, preparation, inspections, this::acquireAsync);
+        previews = new PreviewWorldOwner(preparations, leases, this::acquireAsync);
+        publication = new PublicationWorldOwner(server, backend, leases, config, preparations, artifactPins, artifacts, artifactResidency, this::acquireAsync, this::release);
+    }
+
+    @Override
+    public void tick() {
+        backend.tick();
+        publication.tick();
+        acoustics.tick(config.acousticScanMode());
+        preparations.tick();
+    }
+
+    @Override
+    public void shutdown() {
+        var drained = artifactIo.drain();
+        server.managedBlock(drained::isDone);
+        drained.handle((ignored, failure) -> null).join();
+        matches.cancelAll();
+        for (String runtimeId : java.util.List.copyOf(lobbyCreations.values())) backend.cancelClone(runtimeId);
+        for (WorldLease lease : java.util.List.copyOf(leases.values())) {
+            acoustics.invalidateRuntime(lease.id());
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.release(lease.level());
+        }
+        preparations.shutdown();
+        inspections.cancelAll();
+        geometryTasks.drain().handle((ignored, failure) -> null).join();
+        artifactResidency.clear();
+        backend.shutdown();
+        for (var source : matchSources.values()) source.close();
+        matchSources.clear();
+        geometryTasks.terminate();
+        acousticRuntimeWorkers.shutdownNow();
+    }
+
+    @Override
+    public <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
+            java.util.concurrent.Callable<T> operation) {
+        long submitted = System.nanoTime();
+        var work = artifactIo.submit(() -> {
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
+            return net.methanium.veiled.debug.performance.PerformanceTimer.measure(stage, operation);
+        });
+        var owned = work.workerFinished().thenCompose(ignored -> work.completion());
+        owned.whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - submitted));
+        return owned.copy();
+    }
+
+    @Override
+    public WorldLocation lobby() {
+        ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, Identifier.parse(config.lobbyLevelId()));
+        ServerLevel level = server.getLevel(key);
+        if (level == null) throw new IllegalStateException("Permanent lobby level is not loaded: " + config.lobbyLevelId());
+        return new WorldLocation(level, config.lobbySpawn());
+    }
+
+    @Override
+    public WorldHostDiagnostics diagnostics() {
+        int match = 0;
+        int edit = 0;
+        int preview = 0;
+        int lobby = 0;
+        for (WorldLease lease : leases.values()) {
+            switch (lease.purpose()) {
+                case MATCH -> match++;
+                case EDIT -> edit++;
+                case PREVIEW -> preview++;
+                case LOBBY -> lobby++;
+            }
+        }
+        return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.count(),
+            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount(), lobby, artifactResidency.status(), artifactResidency.loadCount());
+    }
+
+    @Override
+    public WorldState templateState(MapDefinition map) {
+        return backend.templateState(map.worldTemplateId(), map.artifactRevision());
+    }
+
+    @Override
+    public WorldState templateState(MapDefinition map, WorldPurpose purpose) {
+        return backend.templateState(map.worldTemplateId(), map.artifactRevision(), purpose == WorldPurpose.EDIT);
+    }
+
+    @Override
+    public RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId) {
+        return await(createMatchWorldAsync(map, matchId));
+    }
+
+    @Override public CompletableFuture<RuntimeMap> createMatchWorldAsync(MapDefinition map, MatchId matchId) {
+        return matches.create(map, matchId);
+    }
+    @Override public CompletableFuture<RuntimeMap> createMatchWorldAsync(ResolvedMatchSource source, MatchId matchId) {
+        return matches.create(source, matchId);
+    }
+    @Override public void cancelMatchWorldCreation(MatchId matchId) { matches.cancel(matchId); }
+
+    @Override
+    public RuntimeMap createEditorWorld(MapDefinition map, UUID editor) {
+        return await(createEditorWorldAsync(map, editor));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
+        return editors.createEditorWorldAsync(map, editor);
+    }
+
+    @Override
+    public RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer) {
+        return await(createPreviewWorldAsync(map, viewer));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer) {
+        return previews.createPreviewWorldAsync(map, viewer);
+    }
+
+    @Override
+    public RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius) {
+        return createNewEditorWorldFrom(templateId, editor, initialRadius, new WorldSource.Generated(config.newMapStemId()));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius) {
+        return editors.createNewEditorWorldAsync(templateId, editor, initialRadius);
+    }
+
+    @Override
+    public RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source) {
+        return await(createNewEditorWorldAsync(templateId, editor, initialRadius, source));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius, WorldSource source) {
+        return editors.createNewEditorWorldAsync(templateId, editor, initialRadius, source);
+    }
+
+    @Override
+    public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) {
+        return editors.prepareEditorWorld(runtime);
+    }
+
+    @Override
+    public net.methanium.veiled.map.model.position.PositionRegion finishNewEditorWorld(RuntimeMap runtime) {
+        return editors.finishNewEditorWorld(runtime);
+    }
+
+    @Override public CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime) {
+        return preparations.prepareMatchWorld(runtime, ignored -> {});
+    }
+
+    @Override public CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime, java.util.function.Consumer<MatchPreparationProgress> progress) {
+        return preparations.prepareMatchWorld(runtime, progress);
+    }
+
+    @Override
+    public boolean hasCompiledAcoustics(MapDefinition map) {
+        return acousticArtifacts.exists(map.worldTemplateId(), map.artifactRevision());
+    }
+
+    @Override
+    public boolean hasRuntimeTemplate(MapDefinition map) {
+        return backend.hasMatchTemplate(map.worldTemplateId(), map.artifactRevision());
+    }
+
+    @Override
+    public void publishCompiledAcoustics(MapDefinition definition, AcousticTopology topology) {
+        // Publication warms no optional cache; the first load includes its encoded navigation payload.
+    }
+
+    @Override
+    public void invalidatePublishedAcoustics(String templateId, long revision) {
+        artifactResidency.invalidate(templateId, revision);
+    }
+
+    public void invalidateEditorAcoustics(String runtimeId) {
+        editors.invalidateEditorAcoustics(runtimeId);
+    }
+
+    @Override public void invalidateEditorGeometry() {
+        editors.invalidateEditorGeometry();
+    }
+
+    @Override
+    public CompletableFuture<AcousticTopology> inspectEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key) {
+        return compileEditorAcoustics(runtime, definition, key);
+    }
+
+    @Override
+    public CompletableFuture<AcousticTopology> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key) {
+        return editors.compileEditorAcoustics(runtime, definition, key);
+    }
+
+    @Override
+    public java.util.Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key) {
+        return editors.editorAcousticProgress(key);
+    }
+
+    @Override
+    public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) {
+        return previews.preparePreviewWorld(runtime);
+    }
+
+    @Override public void releasePreparation(RuntimeMap runtime) { preparations.releasePreparation(runtime); }
+    @Override public void activatePreparedRuntime(RuntimeMap runtime) { preparations.activatePreparedRuntime(runtime); }
+
+    @Override
+    public PreparationTimeouts preparationTimeouts() { return config.preparationTimeouts(); }
+    @Override public PreparationLimits preparationLimits() { return config.preparationLimits(); }
+
+    @Override
+    public void cancelPreparation(RuntimeMap runtime) {
+        preparations.cancelPreparation(runtime);
+        inspections.cancel(runtime.runtimeId());
+    }
+
+    @Override
+    public RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor) {
+        return await(createForkEditorWorldAsync(source, newId, editor));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition source, String newId, UUID editor) {
+        return editors.createForkEditorWorldAsync(source, newId, editor);
+    }
+
+    @Override
+    public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) {
+        return await(createMigrationWorldAsync(legacyMap, administrator));
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition legacyMap, UUID administrator) {
+        return editors.createMigrationWorldAsync(legacyMap, administrator);
+    }
+
+
+    @Override
+    public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
+        publication.publishEditorWorld(editorWorld, definition);
+    }
+
+    @Override
+    public CompletableFuture<Void> publishEditorWorldAsync(RuntimeMap editorWorld, MapDefinition definition) {
+        return publication.publishEditorWorldAsync(editorWorld, definition);
+    }
+
+    @Override
+    public CompletableFuture<Void> publishEditorWorldAsync(RuntimeMap editorWorld, MapDefinition definition,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return publication.publishEditorWorldAsync(editorWorld, definition, progress);
+    }
+
+
+    @Override
+    public CompletableFuture<Void> publishMatchTemplateAsync(MapDefinition definition, AcousticTopology topology) {
+        return publication.publishMatchTemplateAsync(definition, topology);
+    }
+
+
+    @Override
+    public void discardPublishedRevision(MapDefinition definition) {
+        publication.discardPublishedRevision(definition);
+    }
+
+    @Override
+    public void release(RuntimeMap runtimeMap) {
+        WorldLease lease = leases.require(runtimeMap, runtimeMap.purpose());
+        if (!lease.level().players().isEmpty()) {
+            String occupants = lease.level().players().stream()
+                .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
+                .collect(java.util.stream.Collectors.joining(", "));
+            throw new IllegalStateException("Runtime world " + runtimeMap.runtimeId()
+                + " still contains players [" + occupants + "]");
+        }
+        cancelPreparation(runtimeMap);
+        preparations.releaseLobbyResidency(runtimeMap);
+        net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.release(runtimeMap.level());
+        backend.deleteWorld(lease.id());
+        artifactResidency.releaseRuntime(runtimeMap.runtimeId());
+        net.methanium.veiled.map.runtime.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
+        if (lease.purpose() == WorldPurpose.EDIT) editors.released(lease);
+        // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
+        leases.remove(lease);
+        matches.releaseSource(lease.id());
+    }
+
+    @Override
+    public void pruneTemplateHistory(java.util.Collection<MapDefinition> liveDefinitions,
+            int retainedUnreferencedRevisions) {
+        publication.pruneTemplateHistory(liveDefinitions, retainedUnreferencedRevisions);
+    }
+
+    private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) {
+        // Lease maps are server-thread confined, regardless of the backend's completion thread.
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("World host mutation outside server thread");
+        }
+        if (leases.contains(id)) throw new IllegalStateException("World already leased: " + id);
+        return backend.cloneWorldAsync(source, id).thenApplyAsync(level -> {
+            WorldLease lease = new WorldLease(id, purpose, owner, map.worldTemplateId(), level);
+            boolean leaseInstalled = false;
+            try {
+                leases.install(lease);
+                leaseInstalled = true;
+                if (purpose == WorldPurpose.LOBBY && !map.verticalBounds().equals(map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY())))
+                    throw new IllegalArgumentException("Lobby compiled bounds exceed dimension stem");
+                MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
+                    map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
+                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial(), map.panorama());
+                return new RuntimeMap(bounded, id, level, purpose);
+            } catch (RuntimeException failure) {
+                if (leaseInstalled) {
+                    try { leases.remove(lease); }
+                    catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+                }
+                try { backend.rollbackClone(id); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+                throw failure;
+            }
+        }, server);
+    }
+
+    private RuntimeMap await(CompletableFuture<RuntimeMap> ready) {
+        server.managedBlock(ready::isDone);
+        return ready.join();
+    }
+
+    private static String safeId(String value) {
+        return value.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_");
+    }
+}

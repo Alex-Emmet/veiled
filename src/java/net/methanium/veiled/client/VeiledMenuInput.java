@@ -1,5 +1,7 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.HashSet;
 import java.util.Set;
 
@@ -25,7 +27,7 @@ public final class VeiledMenuInput {
         ScreenEvents.BEFORE_INIT.register((client, screen, width, height) -> {
             ScreenKeyboardEvents.allowKeyPress(screen).register((ignored, event) ->
                 !(allowGameplayHotkeys(client, screen)
-                    && screen instanceof net.methanium.veiled.client.screen.VeiledScreen inventory
+                    && screen instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
                     && VeiledKeyMappings.matchesBookAndLetter(event) && inventory.openBookAndLetters()));
             ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
                 if (!HELD_KEYS.add(InputConstants.getKey(event))) {
@@ -34,11 +36,14 @@ public final class VeiledMenuInput {
 
                 if (allowMovement(client, screen)) setMovementKeyState(client, event, true);
                 else releaseMovement(client);
-                if (allowGameplayHotkeys(client, screen)) VeiledKeyMappings.onScreenKeyPressed(client, event);
+                if (allowGameplayHotkeys(client, screen)
+                        && !net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(screen))
+                    VeiledKeyMappings.onScreenKeyPressed(client, event);
             });
             ScreenMouseEvents.allowMouseClick(screen).register((ignored, event) -> {
                 if (!allowGameplayHotkeys(client, screen)) return true;
-                if (screen instanceof net.methanium.veiled.client.screen.VeiledScreen inventory
+                if (net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(screen)) return true;
+                if (screen instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
                         && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters()) return false;
                 return !VeiledKeyMappings.onScreenMousePressed(client, event);
             });

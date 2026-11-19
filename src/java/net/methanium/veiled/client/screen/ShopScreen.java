@@ -1,11 +1,13 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.ClientShopState;
-import net.methanium.veiled.network.payload.gameplay.CancelShopOrderPayload;
-import net.methanium.veiled.network.payload.gameplay.PlaceShopOrderPayload;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientShopState;
+import net.methanium.veiled.network.payload.gameplay.shop.CancelShopOrderPayload;
+import net.methanium.veiled.network.payload.gameplay.shop.PlaceShopOrderPayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -99,6 +101,7 @@ public final class ShopScreen extends Screen {
             var loading = Component.translatable(view == null ? "screen.veiled.shop.loading" : "screen.veiled.shop.result.shop_unavailable");
             graphics.text(font, loading, width / 2 - font.width(loading) / 2, 65, 0xFFCEC9BB, false);
         } else {
+            net.methanium.veiled.client.onboarding.OnboardingExposure.shopVisible();
             var coins = Component.translatable("screen.veiled.shop.balance", view.coins());
             graphics.text(font, coins, width / 2 - font.width(coins) / 2, 53, 0xFFFFD66B, false);
             graphics.text(font, Component.translatable("screen.veiled.shop.pending_title"), left + 4, 72, 0xFFCEC9BB, false);
@@ -108,6 +111,9 @@ public final class ShopScreen extends Screen {
             graphics.text(font, Component.translatable("screen.veiled.shop.available"), left + 4, productTop - 13, 0xFFCEC9BB, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, delta);
+        if (children().stream().anyMatch(child -> child instanceof PendingShopOrderButton button && button.active
+                && (button.isMouseOver(mouseX, mouseY) || getFocused() == button)))
+            net.methanium.veiled.client.onboarding.OnboardingExposure.shopCancellationVisible();
         if (view != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
     }
 

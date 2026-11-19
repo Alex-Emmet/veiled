@@ -1,13 +1,25 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.publication.MapValidationService;
+
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-import net.methanium.veiled.acoustic.AcousticArtifactStore;
-import net.methanium.veiled.map.*;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.map.spatial.SpatialDestinations;
-import net.methanium.veiled.navigation.*;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.infrastructure.world.*;
 
 public final class LobbyReleaseStore {
     private final Path directory, worldRoot;
@@ -84,7 +96,7 @@ public final class LobbyReleaseStore {
         var topology = acoustics.load(template, revision);
         var graph = acoustics.navigationArtifacts().load(template, revision);
         if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()
-                || !new net.methanium.veiled.acoustic.AcousticMapValidator().validate(map, topology).valid())
+                || !new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator().validate(map, topology).valid())
             throw new IOException("Lobby compiled capabilities are invalid");
         NavigationGraphValidator.validateDestinations(graph, SpatialDestinations.required(map));
     }

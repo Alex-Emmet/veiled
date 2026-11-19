@@ -1,16 +1,18 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.game.ability.AbilityTarget;
-import net.methanium.veiled.game.ability.PlayerRoleGuess;
-import net.methanium.veiled.network.view.AbilityTargetData;
-import net.methanium.veiled.network.payload.gameplay.AnswerPromptPayload;
-import net.methanium.veiled.network.payload.gameplay.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.ClearAbilityDecisionPayload;
-import net.methanium.veiled.network.payload.gameplay.PassAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.NominatePayload;
+import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.ability.target.PlayerRoleGuess;
+import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
+import net.methanium.veiled.network.payload.gameplay.action.AnswerPromptPayload;
+import net.methanium.veiled.network.payload.gameplay.action.SelectAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.action.ClearAbilityDecisionPayload;
+import net.methanium.veiled.network.payload.gameplay.action.PassAbilityPayload;
+import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 
 public final class VeiledClientActions {
@@ -34,7 +36,7 @@ public final class VeiledClientActions {
 
     public static void confirmNightResponse() {
         var view = ClientGameState.view();
-        ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.ConfirmNightResponsePayload(
+        ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.action.ConfirmNightResponsePayload(
             matchId(), view.round(), view.nightResponse().requiredRevision()));
     }
 

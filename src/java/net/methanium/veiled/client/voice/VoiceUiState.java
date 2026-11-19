@@ -1,6 +1,6 @@
 package net.methanium.veiled.client.voice;
 
-import net.methanium.veiled.voice.ClientVoiceStatusBridge;
+import net.methanium.veiled.infrastructure.voice.ClientVoiceStatusBridge;
 
 record VoiceUiState(boolean supported, boolean pushToTalk, boolean muted, boolean disabled,
                     boolean talking, boolean microphoneAvailable, boolean voiceAvailable) {

@@ -1,5 +1,20 @@
 package net.methanium.veiled.hosting.catalogue;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageFile;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaDescriptor;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaFace;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifest;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifestCodec;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaValidator;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.charset.StandardCharsets;

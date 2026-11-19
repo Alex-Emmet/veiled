@@ -22,7 +22,7 @@
 			"net.methanium.veiled.client.VeiledClient"
 		],
 		"voicechat": [
-			"net.methanium.veiled.voice.VeiledVoicechatPlugin"
+			"net.methanium.veiled.infrastructure.voice.VeiledVoicechatPlugin"
 		]
 	},
 	"depends": {

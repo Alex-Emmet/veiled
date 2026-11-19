@@ -2,7 +2,7 @@ package net.methanium.veiled.game.development;
 
 import java.util.UUID;
 
-import net.methanium.veiled.game.memory.MemoryKey;
+import net.methanium.veiled.game.knowledge.memory.MemoryKey;
 
 public final class DevelopmentMemoryKeys {
     private DevelopmentMemoryKeys() {}

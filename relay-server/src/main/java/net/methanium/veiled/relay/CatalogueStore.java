@@ -1,5 +1,17 @@
 package net.methanium.veiled.relay;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.panorama.PanoramaManifestCodec;
+import net.methanium.veiled.hosting.catalogue.release.IndexedMapRelease;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapFamilyKey;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;

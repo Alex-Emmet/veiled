@@ -1,0 +1,64 @@
+package net.methanium.veiled.game.items.item.model;
+
+import net.methanium.veiled.game.items.item.*;
+
+import java.util.UUID;
+
+public sealed interface ItemLocation permits ItemLocation.Held, ItemLocation.Contained,
+        ItemLocation.Ground, ItemLocation.Cursor, ItemLocation.Mail, ItemLocation.Delivery,
+        ItemLocation.Placed, ItemLocation.Consumed {
+
+    record Held(UUID playerId, int slot) implements ItemLocation {
+        public Held {
+            if (playerId == null || slot < 0) throw new IllegalArgumentException("Invalid held location");
+        }
+    }
+
+    record Contained(UUID parentItemId, int slot) implements ItemLocation {
+        public Contained {
+            if (parentItemId == null || slot < 0) throw new IllegalArgumentException("Invalid contained location");
+        }
+    }
+
+    record Ground(UUID entityId) implements ItemLocation {
+        public Ground {
+            if (entityId == null) throw new IllegalArgumentException("Missing ground entity ID");
+        }
+    }
+
+    record Cursor(UUID playerId, int containerId) implements ItemLocation {
+        public Cursor {
+            if (playerId == null || containerId < 0) throw new IllegalArgumentException("Invalid cursor location");
+        }
+    }
+
+    record Mail(UUID recipientId) implements ItemLocation {
+        public Mail {
+            if (recipientId == null) throw new IllegalArgumentException("Missing mail recipient");
+        }
+    }
+
+    record Delivery(UUID recipientId, DeliveryTarget target) implements ItemLocation {
+        public Delivery(UUID recipientId) {
+            this(recipientId, new DeliveryTarget.AtHouse(recipientId));
+        }
+
+        public Delivery {
+            if (recipientId == null || target == null) throw new IllegalArgumentException("Missing delivery target");
+            UUID targetPlayer = switch (target) {
+                case DeliveryTarget.AtPlayer atPlayer -> atPlayer.playerId();
+                case DeliveryTarget.AtHouse atHouse -> atHouse.playerId();
+                case DeliveryTarget.ReservedSlot reserved -> reserved.playerId();
+            };
+            if (!recipientId.equals(targetPlayer)) throw new IllegalArgumentException("Delivery recipient mismatch");
+        }
+    }
+
+    record Placed(String worldId, int x, int y, int z) implements ItemLocation {
+        public Placed {
+            if (worldId == null || worldId.isBlank()) throw new IllegalArgumentException("Missing placed-item world");
+        }
+    }
+
+    record Consumed() implements ItemLocation {}
+}

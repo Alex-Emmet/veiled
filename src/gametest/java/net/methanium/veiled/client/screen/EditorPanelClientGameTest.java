@@ -1,4 +1,10 @@
 package net.methanium.veiled.client.screen;
+import net.methanium.veiled.client.screen.cartography.editor.MapEditorTestAccess;
+
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest;
 
 import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -6,8 +12,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.hud.ClientUiState;
-import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.network.payload.gameplay.ActionResultPayload;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -21,26 +27,32 @@ import net.minecraft.network.chat.Component;
 public final class EditorPanelClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
+            var operator = new net.methanium.veiled.fixtures.OperatorElevation();
+            try {
             context.waitFor(client -> client.player != null && ClientInventoryPolicyState.restricted());
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayers().getFirst();
-                ServerRuntime.get(server).explicitlyLeave(player.getUUID(), player.getPlainTextName());
+                ServerRuntime.get(server).connections().explicitlyLeave(player.getUUID(), player.getPlainTextName());
             });
             context.waitFor(client -> !ClientInventoryPolicyState.restricted());
             context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
             context.waitTick();
             context.runOnClient(client -> {
-                if (!(client.gui.screen() instanceof InventoryScreen)) throw new AssertionError("Nonparticipant lost vanilla inventory");
+                if (!(client.gui.screen() instanceof InventoryScreen)) throw new AssertionError(
+                    "Nonparticipant lost vanilla inventory: screen=" + (client.gui.screen() == null ? "null" : client.gui.screen().getClass().getName())
+                    + ", restricted=" + ClientInventoryPolicyState.restricted()
+                    + ", setupAllowed=" + ClientLobbySetupAccessState.canOpen()
+                    + ", ordinaryObserver=" + ClientAudienceState.isLocalOrdinaryObserver()
+                    + ", inGame=" + ClientGameState.inGame() + ", creative=" + client.player.isCreative());
                 client.gui.setScreen(null);
             });
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayers().getFirst();
-                ServerRuntime.get(server).explicitlyJoin(player.getUUID(), player.getPlainTextName());
-                server.getPlayerList().op(new net.minecraft.server.players.NameAndId(player.getGameProfile()),
-                    java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
+                ServerRuntime.get(server).connections().explicitlyJoin(player.getUUID(), player.getPlainTextName());
+                operator.grant(server, player);
             });
             context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
-            world.runOnServer(server -> ServerRuntime.get(server).createMapEditor(
+            world.runOnServer(server -> ServerRuntime.get(server).mapOperations().createMapEditor(
                 server.getPlayerList().getPlayers().getFirst(), "ui_editor_" + java.util.UUID.randomUUID().toString().replace("-", ""), 3));
             context.waitFor(client -> ClientMapEditorState.view() != null && client.player.isCreative() && !ClientInventoryPolicyState.restricted());
             context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
@@ -137,11 +149,11 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 if (!firstField(panel).getValue().equals("Unfinished local HN draft")) throw new AssertionError("Rebase discarded local value");
                 for (int[] size : List.of(new int[] {320, 240}, new int[] {426, 240}, new int[] {640, 360}, new int[] {854, 480})) {
                     panel.resize(size[0], size[1]);
-                    for (var tab : MapEditorTab.values()) {
-                        click(panel, tab.translationKey());
+                    for (var tab : MapEditorTestAccess.tabs()) {
+                        click(panel, tab);
                         for (int step = 0; step < 18; step++) {
-                            assertBounds(panel);
-                            panel.mouseScrolled(size[0] / 2.0, MapEditorLayout.calculate(size[0], size[1]).content().top() + 4, 0, -1);
+                            net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(panel, "Editor widget outside viewport");
+                            panel.mouseScrolled(size[0] / 2.0, MapEditorTestAccess.contentTop(size[0], size[1]) + 4, 0, -1);
                         }
                     }
                 }
@@ -174,7 +186,7 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
             context.waitFor(client -> ClientMapEditorState.view().slots().size() == 1);
             context.runOnClient(client -> {
                 var panel = ClientMapEditorState.panel(); panel.tick();
-                ClientMapEditorState.select(new EditorTarget(net.methanium.veiled.map.EditorTargetKind.HOUSE, 0));
+                ClientMapEditorState.select(new EditorTarget(net.methanium.veiled.map.authoring.target.EditorTargetKind.HOUSE, 0));
                 click(panel, "screen.veiled.map_editor.tab.ordering");
                 click(panel, "screen.veiled.map_editor.remove_slot");
                 if (!(client.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen)) throw new AssertionError("Slot removal needs confirmation");
@@ -224,7 +236,7 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 if (inbox.selectedNoticeId() != other) throw new AssertionError("Inbox did not select the expected error");
                 for (int[] size : new int[][]{{320, 240}, {426, 240}, {640, 360}}) {
                     inbox.resize(size[0], size[1]);
-                    assertBounds(inbox);
+                    net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(inbox, "Editor widget outside viewport");
                     inbox.mouseScrolled(50, 50, 0, -100);
                 }
                 click(inbox, "hud.veiled.notification.dismiss");
@@ -233,8 +245,11 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 click(inbox, "hud.veiled.notification.dismiss");
                 if (ClientUiState.errorCount() != 0) throw new AssertionError("Final error was not acknowledged");
             });
-            world.runOnServer(server -> ServerRuntime.get(server).cancelMapEditor(server.getPlayerList().getPlayers().getFirst()));
+            world.runOnServer(server -> ServerRuntime.get(server).mapOperations().cancelMapEditor(server.getPlayerList().getPlayers().getFirst()));
             context.waitFor(client -> ClientMapEditorState.view() == null && ClientInventoryPolicyState.restricted());
+            } finally {
+                world.runOnServer(operator::restore);
+            }
         }
     }
 
@@ -249,7 +264,7 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
         for (int i = 0; i < 30; i++) {
             var button = button(screen, key);
             if (button.visible) { click(screen, key); return; }
-            screen.mouseScrolled(screen.width / 2.0, MapEditorLayout.calculate(screen.width, screen.height).content().top() + 2, 0, -1);
+            screen.mouseScrolled(screen.width / 2.0, MapEditorTestAccess.contentTop(screen.width, screen.height) + 2, 0, -1);
         }
         throw new AssertionError("Could not scroll to " + key);
     }
@@ -262,9 +277,5 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
         if (!button.visible) throw new AssertionError("Button is clipped: " + key);
         screen.mouseClicked(BookAndLetterClientGameTest.click(button.getX() + button.getWidth() / 2, button.getY() + button.getHeight() / 2), false);
     }
-    private static void assertBounds(Screen screen) {
-        for (var child : screen.children()) if (child instanceof AbstractWidget widget && widget.visible
-                && (widget.getX() < 0 || widget.getY() < 0 || widget.getX() + widget.getWidth() > screen.width
-                    || widget.getY() + widget.getHeight() > screen.height)) throw new AssertionError("Editor widget outside viewport");
-    }
+
 }

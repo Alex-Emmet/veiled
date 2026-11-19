@@ -1,6 +1,6 @@
 package net.methanium.veiled.server.hosting;
 
-import net.methanium.veiled.hosting.protocol.SessionKey;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
 
 public record RelayEpoch(long localGeneration, SessionKey remoteSession) {
     public RelayEpoch {

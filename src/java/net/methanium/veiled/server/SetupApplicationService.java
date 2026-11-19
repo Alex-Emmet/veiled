@@ -1,12 +1,45 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.error.GameRuleException;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.config.model.GameConfigOverrides;
+import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+
+import net.methanium.veiled.server.runtime.*;
+import net.methanium.veiled.server.setup.*;
+
 import java.util.*;
-import net.methanium.veiled.config.*;
-import net.methanium.veiled.network.payload.setup.*;
-import net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status;
+import net.methanium.veiled.network.codec.cartography.*;
+import net.methanium.veiled.network.codec.common.*;
+import net.methanium.veiled.network.codec.gameplay.*;
+import net.methanium.veiled.network.codec.reference.*;
+import net.methanium.veiled.network.codec.setup.*;
+import net.methanium.veiled.network.payload.gameplay.action.*;
+import net.methanium.veiled.network.payload.gameplay.feedback.*;
+import net.methanium.veiled.network.payload.gameplay.meeting.*;
+import net.methanium.veiled.network.payload.gameplay.shop.*;
+import net.methanium.veiled.network.payload.gameplay.spatial.*;
+import net.methanium.veiled.network.payload.setup.map.*;
+import net.methanium.veiled.network.payload.setup.room.*;
+import net.methanium.veiled.network.payload.setup.roster.*;
+import net.methanium.veiled.network.payload.setup.settings.*;
+import net.methanium.veiled.network.payload.setup.snapshot.*;
+import net.methanium.veiled.network.projection.gameplay.*;
+import net.methanium.veiled.network.projection.reference.*;
+import net.methanium.veiled.network.receiver.documents.*;
+import net.methanium.veiled.network.receiver.gameplay.*;
+import net.methanium.veiled.network.receiver.inventory.*;
+import net.methanium.veiled.network.receiver.mapeditor.*;
+import net.methanium.veiled.network.receiver.photography.*;
+import net.methanium.veiled.network.receiver.setup.*;
+import net.methanium.veiled.network.receiver.spatial.*;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.Status;
 import net.minecraft.server.level.ServerPlayer;
 
-final class SetupApplicationService {
+public final class SetupApplicationService {
     private record Operation(UUID actor, UUID id) {}
     private record Outcome(String digest, SetupApplyResultPayload result) {}
     private final GameManager manager;
@@ -19,7 +52,7 @@ final class SetupApplicationService {
     private final Map<UUID, Integer> requests = new HashMap<>();
 
     SetupApplicationService(GameManager manager) { this.manager = manager; }
-    SetupApplyResultPayload start(ServerPlayer actor, net.methanium.veiled.network.payload.match.StartMatchPayload command) {
+    public SetupApplyResultPayload start(ServerPlayer actor, net.methanium.veiled.network.payload.match.StartMatchPayload command) {
         var key = new Operation(actor.getUUID(), command.operationId());
         if (!command.roomEpoch().equals(manager.roomEpoch()) || !SetupAuthority.mayEdit(manager.server, actor, true))
             return new SetupApplyResultPayload(manager.roomEpoch(), command.operationId(), Status.FORBIDDEN,
@@ -34,22 +67,20 @@ final class SetupApplicationService {
             if (manager.installedSources()) {
                 var room=manager.roomPresence.view(actor);
                 var unready=room.players().stream().filter(player -> player.included() && player.online() && !player.ready())
-                    .map(net.methanium.veiled.network.view.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+                    .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
                 var offline=room.players().stream().filter(player -> player.included() && !player.online())
-                    .map(net.methanium.veiled.network.view.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
+                    .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
                 if (command.expectedConfigRevision()!=room.configRevision() || !room.readyToken().equals(command.reviewedContext())
                         || !unready.equals(command.acknowledgedUnreadyPlayers()) || !offline.equals(command.acknowledgedOfflineReservations()))
                     throw VeiledOperationException.translated("error.veiled.setup.review_start");
             }
-            manager.startGame(actor.getUUID(), command.expectedSetupRevision());
+            manager.startup().startGame(actor.getUUID(), command.expectedSetupRevision());
         }
-        catch (VeiledOperationException failure) {
+        catch (GameRuleException | VeiledOperationException failure) {
             status = manager.isWaitingOperational() ? Status.INVALID : Status.NOT_WAITING;
-            error = failure.translationKey().orElse("error.veiled.match.start_blocked");
-            arguments=failure.translationArguments();
-            if (!failure.details().isEmpty()) {
-                var issue=failure.details().getFirst(); error=issue.translationKey(); arguments=issue.arguments();
-            }
+            var notice = failureNotice(failure, "error.veiled.match.start_blocked");
+            error = notice.key();
+            arguments = notice.arguments();
             if (failure instanceof GameRuleException rule && rule.code().equals("CONFIGURATION_STALE")) {
                 status=Status.CONFLICT; error="error.veiled.setup.conflict";
             }
@@ -64,16 +95,16 @@ final class SetupApplicationService {
         return result;
     }
 
-    net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result preview(ServerPlayer actor,
-            net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Request request) {
+    public net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result preview(ServerPlayer actor,
+            net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request request) {
         var command = request.command();
         String error = "";
         List<String> arguments=List.of();
-        net.methanium.veiled.network.view.GameSettingsView settings = null;
-        net.methanium.veiled.network.view.RosterSetupView rosterView = null;
-        net.methanium.veiled.network.view.BookReferenceView book = null;
-        net.methanium.veiled.network.view.PublicMatchSettingsView publicSettings = null;
-        var differences = new ArrayList<net.methanium.veiled.network.view.MatchPresetSettingDifferenceView>();
+        net.methanium.veiled.network.view.setup.settings.GameSettingsView settings = null;
+        net.methanium.veiled.network.view.setup.roster.RosterSetupView rosterView = null;
+        net.methanium.veiled.network.view.reference.BookReferenceView book = null;
+        net.methanium.veiled.network.view.reference.PublicMatchSettingsView publicSettings = null;
+        var differences = new ArrayList<net.methanium.veiled.network.view.setup.settings.MatchPresetSettingDifferenceView>();
         if (!manager.roomEpoch().equals(command.roomEpoch()) || !SetupAuthority.mayEdit(manager.server, actor, manager.isWaitingOperational()))
             error = "error.veiled.setup.unavailable";
         else if (!allowRequest(actor.getUUID())) error = "error.veiled.setup.rate_limited";
@@ -89,53 +120,64 @@ final class SetupApplicationService {
             var selected = configuration.possibleRoleIds();
             var roles = manager.content.allRoles().stream().filter(role -> !role.id().equals("goon_burdener"))
                 .map(role -> {
-                    var variants = role.id().equals("goon") ? net.methanium.veiled.game.role.RoleFamilies.GOON : Set.of(role.id());
-                    return new net.methanium.veiled.network.view.RoleSetupEntryView(net.methanium.veiled.network.RoleViewProjector.project(role),
+                    var variants = role.id().equals("goon") ? net.methanium.veiled.game.content.role.definition.RoleFamilies.GOON : Set.of(role.id());
+                    return new net.methanium.veiled.network.view.setup.roster.RoleSetupEntryView(net.methanium.veiled.network.projection.gameplay.RoleViewProjector.project(role),
                         variants.stream().anyMatch(selected::contains), variants.stream().allMatch(validation.impossibleRoles()::contains),
                         variants.stream().anyMatch(validation.guaranteedRoles()::contains));
                 }).toList();
-            var archetypes = Arrays.stream(net.methanium.veiled.game.role.RoleArchetype.values()).map(a ->
-                new net.methanium.veiled.network.view.RoleSetupArchetypeView(a.name(), configuration.publicCounts().get(a),
+            var archetypes = Arrays.stream(net.methanium.veiled.game.content.role.definition.RoleArchetype.values()).map(a ->
+                new net.methanium.veiled.network.view.setup.roster.RoleSetupArchetypeView(a.name(), configuration.publicCounts().get(a),
                     (int) roles.stream().filter(r -> r.enabled() && r.role().archetype().equals(a.name())).count())).toList();
-            var presets = manager.content.presets().values().stream().map(p -> new net.methanium.veiled.network.view.RosterPresetOptionView(
+            var presets = manager.content.presets().values().stream().map(p -> new net.methanium.veiled.network.view.setup.roster.RosterPresetOptionView(
                 p.id(), p.supports(count), p.countsByPlayerCount().keySet().stream().sorted().toList())).toList();
-            rosterView = new net.methanium.veiled.network.view.RosterSetupView(0, candidate.roster().sourcePresetId(), count, presets, archetypes, roles,
-                validation.issues().stream().map(i -> new net.methanium.veiled.network.view.RoleSetupIssueView(
-                    net.methanium.veiled.network.view.RoleSetupIssueSeverity.ERROR, i.code(), i.arguments())).toList());
-            var rules = List.<net.methanium.veiled.network.view.PublicRoleRuleView>of();
+            rosterView = new net.methanium.veiled.network.view.setup.roster.RosterSetupView(0, candidate.roster().sourcePresetId(), count, presets, archetypes, roles,
+                validation.issues().stream().map(net.methanium.veiled.network.projection.setup.RosterIssueProjector::project).toList());
+            var rules = List.<net.methanium.veiled.network.view.reference.PublicRoleRuleView>of();
             if (candidate.mapId() != null) {
                 settings = manager.configuration.gameSettingsView(candidate, count);
-                var effective = manager.configuration.resolveGameConfig(manager.requireMatchMap(candidate.mapId()), candidate.gameOverrides());
-                var parameters = net.methanium.veiled.game.MatchParameters.resolveRoleRules(effective, configuration);
-                rules = net.methanium.veiled.game.core.CoreRolePublicRules.resolve(parameters);
-                publicSettings = net.methanium.veiled.network.PublicMatchSettingsProjector.project(
+                var effective = manager.configuration.resolveGameConfig(manager.matchMapSources().requireMatchMap(candidate.mapId()), candidate.gameOverrides());
+                var parameters = net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(effective, configuration);
+                rules = net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(parameters));
+                publicSettings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(
                     net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, effective);
-                if (manager.waitingConfig().mapId() != null) {
+                if (manager.configuration().waitingConfig().mapId() != null) {
                     var before = manager.configuration.gameSettingsView().settings().stream().collect(
-                        java.util.stream.Collectors.toMap(net.methanium.veiled.network.view.GameSettingEntryView::id, java.util.function.Function.identity()));
+                        java.util.stream.Collectors.toMap(net.methanium.veiled.network.view.setup.settings.GameSettingEntryView::id, java.util.function.Function.identity()));
                     for (var after : settings.settings()) {
                         var original = before.get(after.id());
                         if (original != null && (!original.effectiveValue().equals(after.effectiveValue()) || !Objects.equals(original.overrideValue(), after.overrideValue())))
-                            differences.add(new net.methanium.veiled.network.view.MatchPresetSettingDifferenceView(after.id(), original.effectiveValue(), after.effectiveValue()));
+                            differences.add(new net.methanium.veiled.network.view.setup.settings.MatchPresetSettingDifferenceView(after.id(), original.effectiveValue(), after.effectiveValue()));
                     }
                 }
             }
-            book = net.methanium.veiled.network.BookReferenceProjector.project(0, manager.content, configuration, Set.of(), rules, manager.rosterAnalysis);
-        } catch (VeiledOperationException failure) {
-            error = failure.translationKey().orElse("error.veiled.setup.invalid_patch");
-            arguments=failure.translationArguments();
-            if (!failure.details().isEmpty()) {
-                var issue=failure.details().getFirst(); error=issue.translationKey(); arguments=issue.arguments();
-            }
+            book = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(0, manager.content, configuration, Set.of(), rules, manager.rosterAnalysis);
+        } catch (GameRuleException | VeiledOperationException failure) {
+            var notice = failureNotice(failure, "error.veiled.setup.invalid_patch");
+            error = notice.key();
+            arguments = notice.arguments();
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error("Unexpected preview failure for operation {}", command.operationId(), failure);
             error = "error.veiled.setup.unexpected";
         }
-        return new net.methanium.veiled.network.payload.setup.SetupPreviewProtocol.Result(manager.roomEpoch(), command.operationId(), request.editGeneration(),
+        return new net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result(manager.roomEpoch(), command.operationId(), request.editGeneration(),
             manager.roomPresence.rosterRevision(), settings, rosterView, book, publicSettings, differences, error,arguments);
     }
 
-    java.util.concurrent.CompletableFuture<SetupApplyResultPayload> apply(ServerPlayer actor, ApplySetupPayload command) {
+    private record FailureNotice(String key, List<String> arguments) {}
+    private static FailureNotice failureNotice(RuntimeException failure, String fallback) {
+        if (failure instanceof GameRuleException rule) {
+            var view = net.methanium.veiled.network.ActionFailureProjector.project(rule);
+            return new FailureNotice(view.messageKey(), view.arguments());
+        }
+        var operation = (VeiledOperationException) failure;
+        if (!operation.details().isEmpty()) {
+            var issue = operation.details().getFirst();
+            return new FailureNotice(issue.translationKey(), issue.arguments());
+        }
+        return new FailureNotice(operation.translationKey().orElse(fallback), operation.translationArguments());
+    }
+
+    public java.util.concurrent.CompletableFuture<SetupApplyResultPayload> apply(ServerPlayer actor, ApplySetupPayload command) {
         if (!manager.roomEpoch().equals(command.roomEpoch())
                 || !SetupAuthority.mayEdit(manager.server, actor, true))
             return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.FORBIDDEN, "error.veiled.setup.unavailable"));
@@ -189,7 +231,7 @@ final class SetupApplicationService {
     }
 
     WaitingConfig candidate(SetupPatch patch) {
-        var candidate = manager.waitingConfig();
+        var candidate = manager.configuration().waitingConfig();
         int count = manager.connections.waitingParticipants().size();
         if (patch.matchPresetId() != null) {
             var preset = manager.matchPresets.require(patch.matchPresetId());
@@ -225,7 +267,7 @@ final class SetupApplicationService {
         var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), manager.server.registryAccess());
         try {
             ApplySetupPayload.CODEC.encode(buffer, command);
-            return net.methanium.veiled.network.CartographyCodec.hash(io.netty.buffer.ByteBufUtil.getBytes(buffer));
+            return net.methanium.veiled.network.codec.cartography.CartographyCodec.hash(io.netty.buffer.ByteBufUtil.getBytes(buffer));
         } finally { buffer.release(); }
     }
     void disconnected(UUID actor) { windows.remove(actor); requests.remove(actor); }

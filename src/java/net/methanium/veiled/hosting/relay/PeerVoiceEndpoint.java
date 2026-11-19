@@ -1,5 +1,9 @@
 package net.methanium.veiled.hosting.relay;
 
+import net.methanium.veiled.hosting.protocol.voice.VoiceCipher;
+import net.methanium.veiled.hosting.protocol.voice.VoiceDatagrams;
+import net.methanium.veiled.hosting.protocol.voice.VoiceGrant;
+
 import java.io.IOException;
 import java.net.*;
 import java.util.Arrays;

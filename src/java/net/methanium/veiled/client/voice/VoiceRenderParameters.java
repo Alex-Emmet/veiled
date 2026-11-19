@@ -4,7 +4,14 @@ import net.minecraft.world.phys.Vec3;
 
 public record VoiceRenderParameters(Vec3 apparentPosition, double pathLength, double transmissionGain,
                                     double directionalGain, long geometryRevision, long routeId, String routeKey,
-                                    long endpointsObservedNanos, long geometryCapturedNanos) {
+                                    long endpointsObservedNanos, long geometryCapturedNanos, boolean portalCrossed) {
+    public VoiceRenderParameters(Vec3 apparentPosition, double pathLength, double transmissionGain,
+            double directionalGain, long geometryRevision, long routeId, String routeKey,
+            long endpointsObservedNanos, long geometryCapturedNanos) {
+        this(apparentPosition, pathLength, transmissionGain, directionalGain, geometryRevision, routeId, routeKey,
+            endpointsObservedNanos, geometryCapturedNanos, false);
+    }
+
     public VoiceRenderParameters(Vec3 apparentPosition, double pathLength, double transmissionGain,
                                  double directionalGain, long geometryRevision, long routeId) {
         this(apparentPosition, pathLength, transmissionGain, directionalGain, geometryRevision, routeId,

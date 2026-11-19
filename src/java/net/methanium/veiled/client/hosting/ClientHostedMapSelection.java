@@ -1,16 +1,19 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.ClientRoomSession;
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.client.ClientSetupSnapshotState;
-import net.methanium.veiled.client.screen.SetupDashboardModel;
+import net.methanium.veiled.client.session.ClientRoomSession;
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
 import net.methanium.veiled.hosting.HostCompatibility;
-import net.methanium.veiled.network.payload.setup.SelectHostedMapPayload;
-import net.methanium.veiled.network.payload.setup.SetupApplyResultPayload;
-import net.methanium.veiled.network.view.RoomStage;
-import net.methanium.veiled.network.view.WaitingMode;
+import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
+import net.methanium.veiled.network.view.setup.room.RoomStage;
+import net.methanium.veiled.network.view.setup.room.WaitingMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
 
@@ -53,13 +56,13 @@ public final class ClientHostedMapSelection {
         return synchronizing;
     }
 
-    public static boolean submit(SelectHostedMapPayload request, net.methanium.veiled.hosting.catalogue.MapRelease release) {
+    public static boolean submit(SelectHostedMapPayload request, net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
         reconcile();
         var room = ClientRoomState.view();
         var model = SetupDashboardModel.get();
         if (release == null || !release.releaseId().equals(request.releaseId()) || !release.selection().equals(request.selection())
                 || !Minecraft.getInstance().allowsMultiplayer()
-                || !release.compatibility().mismatches(HostCompatibility.current(release.compatibility().requiredStemIds())).isEmpty()
+                || !release.compatibility().canLoadOn(HostCompatibility.current(release.compatibility().requiredStemIds()))
                 || busy() || model.dirty() || model.busy() || !ClientSetupSnapshotState.revisionsCurrent()
                 || room == null || !request.roomEpoch().equals(room.roomEpoch())
                 || request.expectedConfigRevision() != room.configRevision()

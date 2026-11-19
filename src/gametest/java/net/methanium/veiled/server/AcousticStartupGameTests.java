@@ -1,13 +1,15 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.map.CircularPlayArea;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.PlayerSlot;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
@@ -19,13 +21,12 @@ public final class AcousticStartupGameTests {
         String id = "timeout_" + UUID.randomUUID().toString().replace("-", "");
         var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 1),
-            new net.methanium.veiled.map.VerticalPlayBounds(80, 80), origin, List.of(), List.of(),
-            net.methanium.veiled.config.GameConfigs.standard(), 1, null);
-        var grid = new net.methanium.veiled.acoustic.AcousticGrid(-1, 1, 80, 80, -1, 1);
-        manager.acousticArtifacts.save(id, 1, new net.methanium.veiled.acoustic.AcousticTopology(grid,
-            net.methanium.veiled.acoustic.NightRoomIndexBuilder.buildAll(grid), List.of(), List.of()));
-        manager.worldHost.createNewEditorWorldAsync(id, UUID.randomUUID(), 1).thenCompose(editor ->
-            manager.worldHost.prepareEditorWorld(editor).thenApply(ignored -> editor)).thenCompose(editor -> {
+            new net.methanium.veiled.map.model.geometry.VerticalPlayBounds(80, 80), origin, List.of(), List.of(),
+            net.methanium.veiled.config.model.GameConfigs.standard(), 1, null);
+        var grid = new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid(-1, 1, 80, 80, -1, 1);
+        manager.acousticArtifacts.save(id, 1, new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology(grid,
+            net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder.buildAll(grid), List.of(), List.of()));
+        EditorWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 1).thenCompose(editor -> {
                 manager.worldHost.publishEditorWorld(editor, map);
                 manager.worldHost.release(editor);
                 return manager.worldHost.createMatchWorldAsync(map, MatchId.create());
@@ -34,9 +35,9 @@ public final class AcousticStartupGameTests {
                 try {
                     int baseline = manager.worldHost.diagnostics().preparationLeases();
                     int baselineJobs = manager.worldHost.diagnostics().acousticJobs();
-                    var never = new java.util.concurrent.CompletableFuture<net.methanium.veiled.world.PreparedMatchRuntime>();
-                    var worlds = (net.methanium.veiled.world.WorldHost) java.lang.reflect.Proxy.newProxyInstance(
-                        net.methanium.veiled.world.WorldHost.class.getClassLoader(), new Class<?>[]{net.methanium.veiled.world.WorldHost.class},
+                    var never = new java.util.concurrent.CompletableFuture<net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime>();
+                    var worlds = (net.methanium.veiled.infrastructure.world.WorldHost) java.lang.reflect.Proxy.newProxyInstance(
+                        net.methanium.veiled.infrastructure.world.WorldHost.class.getClassLoader(), new Class<?>[]{net.methanium.veiled.infrastructure.world.WorldHost.class},
                         (proxy, method, arguments) -> switch (method.getName()) {
                             case "createMatchWorldAsync" -> java.util.concurrent.CompletableFuture.completedFuture(runtime);
                             case "prepareMatchWorld" -> {
@@ -51,12 +52,12 @@ public final class AcousticStartupGameTests {
                     pending.prepare(worlds, map, () -> false, Runnable::run, ignored -> {
                         throw new AssertionError("Unresolved preparation created a session");
                     }, () -> tick);
-                    manager.startup.pendingMatchStart = pending;
+                    manager.matchRuntime.replacePendingForFixture(pending);
                     helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() == baseline + 1,
                         "Pending chunk work must be registered immediately");
                     clock.set(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(manager.worldHost.preparationTimeouts().chunkLoadMillis()) + 1);
                     manager.startup.finishPendingMatchStart(tick);
-                    helper.assertTrue(manager.startup.pendingMatchStart == null && manager.startup.activeMatch == null,
+                    helper.assertTrue(manager.matchRuntime.pending() == null && manager.matchRuntime.active() == null,
                         "Timeout must clear pending and active matches");
                     helper.assertTrue(manager.server.getLevel(runtime.level().dimension()) == null, "Timeout must release its runtime");
                     helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() == baseline, "Timeout must release preparation handles");
@@ -71,8 +72,7 @@ public final class AcousticStartupGameTests {
     public void invalidHouseRejectsSessionAndReleasesFailedMatchClone(GameTestHelper helper) {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         String id = "invalid_acoustic_" + UUID.randomUUID().toString().replace("-", "");
-        manager.worldHost.createNewEditorWorldAsync(id, UUID.randomUUID(), 3).thenCompose(editor ->
-            manager.worldHost.prepareEditorWorld(editor).thenApply(ignored -> editor))
+        EditorWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 3)
             .whenComplete((editor, failure) -> helper.runAfterDelay(1, () -> {
                 try {
                     if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);
@@ -81,9 +81,9 @@ public final class AcousticStartupGameTests {
                     editor.level().setBlockAndUpdate(BlockPos.containing(blocked.x(), blocked.y(), blocked.z()), Blocks.STONE.defaultBlockState());
                     var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                         new CircularPlayArea(spawn.x(), spawn.z(), 3), spawn, List.of(new PlayerSlot(blocked, spawn)), List.of(spawn),
-                        net.methanium.veiled.config.GameConfigs.standard(), 1);
+                        net.methanium.veiled.config.model.GameConfigs.standard(), 1);
                     manager.worldHost.compileEditorAcoustics(editor, map,
-                        net.methanium.veiled.acoustic.AcousticCompilationKey.editor(editor.runtimeId(), 0, 0))
+                        net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(editor.runtimeId(), 0, 0))
                         .thenAccept(topology -> {
                     manager.acousticArtifacts.save(map.worldTemplateId(), map.revision(), topology);
                     manager.worldHost.publishEditorWorld(editor, map);
@@ -95,7 +95,7 @@ public final class AcousticStartupGameTests {
                     pending.ready().whenComplete((ignored, preparationFailure) -> helper.runAfterDelay(1, () -> {
                         try {
                              helper.assertTrue(preparationFailure != null, "Solid house anchor must reject preparation");
-                             helper.assertTrue(pending.progress().stage() == net.methanium.veiled.world.MatchPreparationStage.VALIDATING_ACOUSTICS,
+                             helper.assertTrue(pending.progress().stage() == net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.VALIDATING_ACOUSTICS,
                                  "Failure must retain the validating stage");
                             helper.assertTrue(pending.session() == null && manager.session() == null, "Failed preparation must not start a session");
                             helper.assertTrue(pending.runtime() != null, "Cleanup must retain the cloned runtime");

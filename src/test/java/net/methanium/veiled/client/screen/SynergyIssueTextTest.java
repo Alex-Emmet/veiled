@@ -1,26 +1,37 @@
 package net.methanium.veiled.client.screen;
+import net.methanium.veiled.client.screen.setup.dashboard.MatchSetupIssueText;
+
+import net.methanium.veiled.game.content.*;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.presentation.*;
+import net.methanium.veiled.client.setup.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
-import net.methanium.veiled.client.ClientText;
-import net.methanium.veiled.client.RoleSetupIssueText;
-import net.methanium.veiled.game.role.synergy.*;
+import net.methanium.veiled.client.presentation.ClientText;
+import net.methanium.veiled.client.setup.RoleSetupIssueText;
+import net.methanium.veiled.game.content.role.synergy.*;
 import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
 class SynergyIssueTextTest {
     @Test void everyEmittedRuleHasAnEnglishAndGermanMessageAndTitle() throws Exception {
-        net.methanium.veiled.game.ability.AbilityRegistry.initialize();
-        net.methanium.veiled.game.core.CoreAbilities.initialize();
-        net.methanium.veiled.game.role.RoleRegistry.initialize();
-        net.methanium.veiled.game.core.CoreRoles.initialize();
-        var content = net.methanium.veiled.game.ContentCatalog.fromRegistries();
-        var configuration = new net.methanium.veiled.game.role.RosterConfiguration(
-            new net.methanium.veiled.game.role.RosterCounts(3, 0, 0, 1), content.roles().keySet());
-        var values = net.methanium.veiled.game.MatchParameters.resolveRoleRules(
-            net.methanium.veiled.config.GameConfigs.standard(), configuration);
+        var content = net.methanium.veiled.game.fixtures.TestSessionFactory.initializeCoreContent();
+        var configuration = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(
+            new net.methanium.veiled.game.content.role.roster.model.RosterCounts(3, 0, 0, 1), content.roles().keySet());
+        var values = net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(
+            net.methanium.veiled.config.model.GameConfigs.standard(), configuration);
         var rules = RoleSynergyRules.forContext(new RoleSynergyContext(content, configuration, values));
         var codes = new java.util.HashSet<String>();
         for (var rule : rules) {
@@ -45,7 +56,7 @@ class SynergyIssueTextTest {
     @Test void hunterSnitchLocalizesBothRoleArguments() throws Exception {
         for (String locale : List.of("en_us", "de_de")) {
             try (var translations = new LetterTranslations(locale)) {
-                String text = net.methanium.veiled.client.SynergyIssueText.message(
+                String text = net.methanium.veiled.client.setup.SynergyIssueText.message(
                     "roster.synergy.hunter_snitch.interaction_risk.possible", List.of("hunter", "snitch")).getString();
                 assertTrue(text.startsWith(ClientText.role("hunter").getString()
                     + (locale.equals("en_us") ? " and " : " und ") + ClientText.role("snitch").getString()));

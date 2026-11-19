@@ -1,9 +1,19 @@
 package net.methanium.veiled.network.payload.cartography;
 
+import net.methanium.veiled.map.cartography.validation.*;
+
 import java.util.*;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.map.cartography.CartographyLimits;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -34,7 +44,7 @@ public final class PublishedCartographyProtocol {
             var entries = new ArrayList<CartographyCatalogueEntry>(count);
             for (int i = 0; i < count; i++) entries.add(new CartographyCatalogueEntry(b.readUtf(256), b.readUtf(256), b.readUtf(128),
                 b.readBoolean() ? readKey(b) : null, b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(),
-                b.readBoolean()?new net.methanium.veiled.hosting.catalogue.MapFamilyKey(b.readUUID(),b.readUtf(128),b.readUtf(128)):null,
+                b.readBoolean()?new net.methanium.veiled.hosting.catalogue.release.MapFamilyKey(b.readUUID(),b.readUtf(128),b.readUtf(128)):null,
                 b.readUtf(128),b.readVarLong(),b.readBoolean()));
             return new Catalogue(epoch, revision, page, pages, entries);
         });

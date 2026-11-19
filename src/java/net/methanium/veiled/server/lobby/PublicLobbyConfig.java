@@ -3,7 +3,7 @@ package net.methanium.veiled.server.lobby;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.Properties;
-import net.methanium.veiled.world.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 public record PublicLobbyConfig(boolean enabled, String release) {
     public static PublicLobbyConfig load(Path path) {

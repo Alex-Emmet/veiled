@@ -10,10 +10,6 @@ public final class VeiledNotificationRenderer {
     public static void render(GuiGraphicsExtractor graphics) {
         int y = graphics.guiHeight() / 2 - 40;
         switch (ClientUiState.currentNotice()) {
-            case NoticeContent.Instruction instruction -> {
-                int bottom = draw(graphics, instruction.title(), y, 0xFFFFFFFF);
-                draw(graphics, instruction.subtitle(), bottom + 4, 0xFFDDDDDD);
-            }
             case NoticeContent.Popup popup -> draw(graphics, popup.text(), y, 0xFFFFFFFF);
             case NoticeContent.Splash splash -> {
                 int bottom = draw(graphics, splash.title(), y, 0xFFFFFFFF);

@@ -1,11 +1,17 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.hosting.protocol.session.SessionDescriptor;
+
 import java.time.Instant;
 import java.util.Optional;
 import net.methanium.veiled.hosting.HostingConfiguration;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.hosting.relay.RelayControl;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 
 public final class RelayDirectoryClient {
     private RelayDirectoryClient() {}

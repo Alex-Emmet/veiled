@@ -1,12 +1,15 @@
 package net.methanium.veiled.client.item;
 
+import net.methanium.veiled.client.photography.*;
+import net.methanium.veiled.client.session.*;
+
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.CameraViewfinderState;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.photography.CameraViewfinderState;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload;
 import net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload;
 import net.minecraft.client.Minecraft;
@@ -48,6 +51,7 @@ public final class VeiledItemInputController {
         matchId = view.matchId();
         token = ++nextToken;
         chargeTicks = 0;
+        net.methanium.veiled.client.onboarding.OnboardingExposure.itemThrowStarted(matchId);
         ClientPlayNetworking.send(new BeginItemThrowPayload(matchId, token, selectedSlot));
         return true;
     }
@@ -74,12 +78,7 @@ public final class VeiledItemInputController {
                 || CameraViewfinderState.isAiming() || ClientAudienceState.observing() || view == null
                 || !view.matchId().equals(matchId)) return false;
         if (client.player.getInventory().getSelectedSlot() != selectedSlot) return false;
-        return sameStack(original, client.player.getMainHandItem());
-    }
-
-    private static boolean sameStack(ItemStack expected, ItemStack current) {
-        return !expected.isEmpty() && !current.isEmpty() && expected.getItem() == current.getItem()
-            && expected.getCount() == current.getCount() && expected.getComponents().equals(current.getComponents());
+        return net.methanium.veiled.item.ItemThrowState.sameStack(original, client.player.getMainHandItem());
     }
 
     private static void finish(Minecraft client, boolean commit, boolean entireStack) {

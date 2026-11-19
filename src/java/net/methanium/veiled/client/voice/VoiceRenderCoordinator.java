@@ -14,7 +14,7 @@ import net.methanium.veiled.client.performance.WorkSlice;
 import net.methanium.veiled.client.voice.geometry.*;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.client.DiagnosticStage;
-import net.methanium.veiled.voice.VoiceTelemetry;
+import net.methanium.veiled.infrastructure.voice.VoiceTelemetry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -28,7 +28,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
                              int expandedNodes, long solveNanos, double speakerAlignment,
                              double listenerAlignment, String cache) {}
     private record Request(UUID speaker, long generation, long revision, Vec3 source, Vec3 listener,
-                           VoiceGeometrySnapshot geometry, VoicePath previous, long endpointsObservedNanos,
+                           VoiceGeometrySnapshot geometry, VoicePath previous, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile, long endpointsObservedNanos,
                            long geometryCapturedNanos) {}
     private record Completed(Request request, VoicePathSolver.Result result, long finishedNanos) {}
     private static final class VisibilityCheck {
@@ -54,6 +54,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     private final Map<UUID, VisibilityCheck> visibilityChecks = new HashMap<>();
     private UUID visibilityNext;
     private ClientLevel level;
+    private net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile = net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT;
     private long generation, revision;
     private VoiceSceneCapture capture;
     private UUID capturingSpeaker;
@@ -71,6 +72,9 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     }
 
     public void tick(Minecraft client, Set<UUID> speakers, boolean enabled) {
+        var requested = net.methanium.veiled.infrastructure.voice.ClientVoiceListeningState.profile();
+        var currentProfile = requested == null ? net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT : requested;
+        if (profile != currentProfile) { reset(); profile = currentProfile; }
         if (level != client.level) {
             reset();
             level = client.level;
@@ -113,7 +117,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             var speaker = level.getPlayerByUUID(id);
             if (speaker == null || speaker == client.player) { published.remove(id); continue; }
             Vec3 source = speaker.getEyePosition();
-            Boolean visible = directlyVisible(id, source, listener, visibilitySlice);
+            Boolean visible = profile.transmitsThroughPortalPanels() ? Boolean.FALSE : directlyVisible(id, source, listener, visibilitySlice);
             if (visible == null) { visibilityNext = id; break; }
             published.remove(id);
             if (visible) {
@@ -128,9 +132,10 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             boolean expandBoundary = entry != null && entry.result().boundaryReached()
                 && padding < Math.max(settings.capturePadding(), settings.maximumSpan() / 2);
             boolean valid = entry != null && entry.matches(generation, source, listener, settings.movementThreshold())
-                && !invalidation.containsKey(id) && !expandBoundary && endpointsClear(entry, source, listener);
+                && !invalidation.containsKey(id) && !expandBoundary && endpointsClear(entry, source, listener, profile);
             if (!valid) needingWork.put(id, source);
             else cacheHits++;
+            if (!valid && profile.transmitsThroughPortalPanels()) continue;
             // Keep the accepted source stationary while a replacement is calculated.
             // The audio adapter fades between accepted topologies instead of panning through a wall.
             if (entry == null || entry.worldGeneration() != generation
@@ -147,7 +152,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             published.put(id, new VoiceRenderParameters(apparent, Math.max(0, length),
                 path == null ? settings.obstructedGain() : path.transmissionGain(), directional,
                 entry.geometryRevision(), path == null ? -1 : path.routeId(), path == null ? "incomplete" : path.routeKey(),
-                entry.endpointsObservedNanos(), entry.geometryCapturedNanos()));
+                entry.endpointsObservedNanos(), entry.geometryCapturedNanos(), path == null || !path.crossedPanels().isEmpty()));
             if (settings.debug()) diagnostics.put(id, new Diagnostic(entry.result().status(), path, entry.geometryRevision(),
                 entry.result().expandedNodes(), entry.result().solveNanos(),
                 VoiceDirectionality.alignment(speaker.getLookAngle(), first.subtract(source)),
@@ -164,7 +169,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             if (previous != null && !previous.result().boundaryReached() && !invalidation.containsKey(nextSpeaker)
                     && interior(previous.scene(), nextSource) && interior(previous.scene(), listener)) {
                 submit(new Request(nextSpeaker, generation, revision, nextSource, listener,
-                    previous.scene(), previous.result().path(), endpointsObserved, previous.geometryCapturedNanos()));
+                    previous.scene(), previous.result().path(), profile, endpointsObserved, previous.geometryCapturedNanos()));
             } else {
                 capture = new VoiceSceneCapture(nextSource, listener,
                     paddingBySpeaker.getOrDefault(nextSpeaker, settings.capturePadding()), settings.maximumSpan(), sharedGeometry);
@@ -218,8 +223,10 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         return scene.contains(pos.offset(-2, -2, -2)) && scene.contains(pos.offset(2, 2, 2));
     }
 
-    private static boolean endpointsClear(VoicePathCache.Entry entry, Vec3 source, Vec3 listener) {
+    private static boolean endpointsClear(VoicePathCache.Entry entry, Vec3 source, Vec3 listener,
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile) {
         if (entry.speaker().equals(source) && entry.listener().equals(listener)) return true;
+        if (profile.transmitsThroughPortalPanels()) return false;
         var path = entry.result().path();
         if (path == null) return true;
         if (path.direct()) return AcousticVisibility.test(entry.scene(), source, listener) == AcousticVisibility.Visibility.CLEAR;
@@ -255,7 +262,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             ClientDiagnostics.finish(DiagnosticStage.VOICE_FINALIZE, finalizeStarted, capture.capturedCells());
         }
         var request = new Request(capturingSpeaker, generation, revision, capturedSource, capturedListener,
-            snapshot, previous == null ? null : previous.result().path(), captureStartedNanos, captureStartedNanos);
+            snapshot, previous == null ? null : previous.result().path(), profile, captureStartedNanos, captureStartedNanos);
         captureNanos = System.nanoTime() - started;
         capture = null;
         submit(request);
@@ -271,7 +278,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_QUEUE, started - submitted);
             try {
                 var result = new VoicePathSolver().solve(request.geometry(), request.source(), request.listener(),
-                    maximumNodes, request.previous(), hysteresis);
+                    maximumNodes, request.previous(), hysteresis, request.profile());
                 return new Completed(request, result, System.nanoTime());
             } finally { VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_EXECUTION, System.nanoTime() - started); }
         });
@@ -283,7 +290,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             var completed = pending.get();
             var request = completed.request();
             VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_APPLY, System.nanoTime() - completed.finishedNanos());
-            if (request.generation() == generation && request.revision() == revision && speakers.contains(request.speaker())) {
+            if (request.generation() == generation && request.revision() == revision && request.profile() == profile && speakers.contains(request.speaker())) {
                 cache.put(request.speaker(), new VoicePathCache.Entry(generation, revision, request.source(), request.listener(),
                     request.geometry(), completed.result(), request.geometryCapturedNanos(), request.endpointsObservedNanos()));
                 VoiceTelemetry.count(VoiceTelemetry.Decision.SOLVE_ACCEPTED, false);
@@ -326,6 +333,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     }
 
     public void geometryChanged(BlockPos position) {
+        state.clear();
         visibilityChecks.clear();
         acceptedPresentation.clear();
         sharedGeometry.remove(position);
@@ -342,6 +350,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     }
 
     public void chunksChanged(int x, int z) {
+        state.clear();
         visibilityChecks.clear();
         acceptedPresentation.clear();
         long started = ClientDiagnostics.start();

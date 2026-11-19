@@ -1,5 +1,13 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
+import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
@@ -8,7 +16,7 @@ import java.time.Duration;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.world.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 
 /** Blocking installation work. Call from a bounded content worker, never a Minecraft thread. */
 public final class MapPackageInstaller implements AutoCloseable {
@@ -43,7 +51,7 @@ public final class MapPackageInstaller implements AutoCloseable {
     }
     public PreparedPackage prepare(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
             LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
-        if (!release.compatibility().equals(expected)) throw new IncompatibleReleaseException();
+        if (!release.compatibility().canLoadOn(expected)) throw new IncompatibleReleaseException();
         Files.createDirectories(packages);
         try (var cancellation=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
                 Thread.ofPlatform().daemon().name("Veiled-Install-Cancellation").factory());

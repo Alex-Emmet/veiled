@@ -5,15 +5,9 @@ import io.sentry.transport.ITransport;
 import io.sentry.transport.RateLimiter;
 import java.io.*;
 import java.net.HttpURLConnection;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.security.MessageDigest;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 // Storage mutations are serialized; the HTTP worker never owns or mutates outbox files.
 final class DurableTransport implements ITransport {
@@ -22,16 +16,11 @@ final class DurableTransport implements ITransport {
     private final TelemetryLimits limits;
     private final Path directory;
     private final boolean deliveryEnabled;
-    private FileChannel lockChannel;
-    private FileLock lock;
+    private final TelemetrySpoolStore spool;
     private final NavigableMap<Long, MemoryEntry> memory = new TreeMap<>();
-    private long memorySequence, memoryCursor;
-    private final java.util.function.LongSupplier wallMillis, monotonicNanos;
-    private final MaintenanceBudget maintenanceBudget;
-    private DirectoryStream<Path> maintenanceStream;
-    private Iterator<Path> maintenanceIterator;
-    private int diskItems;
-    private long diskBytes;
+    private long memorySequence;
+    private final java.util.function.LongSupplier wallMillis;
+    private final TelemetrySpoolMaintenance maintenance;
     private boolean totalsReliable = true;
     private PendingSettlement pendingSettlement;
     private PendingSettlement pendingRetirement;
@@ -55,12 +44,8 @@ final class DurableTransport implements ITransport {
     private volatile int memoryPending;
     private volatile String lastFailure = "";
     private volatile String storageState = "MEMORY_ONLY";
-    private volatile long rateDeadline;
-    private final Map<String, Long> categoryDeadlines = new HashMap<>();
-    private static final Set<String> CATEGORIES = Set.of("error", "transaction", "attachment", "session", "profile",
-        "replay", "monitor", "default", "internal", "log_item", "trace_metric", "span");
+    private final TelemetryDeliveryPolicy deliveryPolicy;
     private boolean closed;
-    private boolean directoryForceSupported = true;
     private final java.util.concurrent.ExecutorService http = java.util.concurrent.Executors.newSingleThreadExecutor(
         Thread.ofPlatform().daemon().name("veiled-telemetry-http").factory());
     interface StorageFaults {
@@ -90,31 +75,56 @@ final class DurableTransport implements ITransport {
     DurableTransport(SentryOptions options, RequestDetails request, Path root, TelemetryPolicy policy,
             java.util.function.LongSupplier wallMillis, java.util.function.LongSupplier monotonicNanos,
             MaintenanceBudget budget) {
-        this.wallMillis = wallMillis; this.monotonicNanos = monotonicNanos; maintenanceBudget = budget;
-        serializer = options.getSerializer(); this.request = request; limits = policy.limits();
+        this.wallMillis = wallMillis;
+        serializer = options.getSerializer();
+        deliveryPolicy = new TelemetryDeliveryPolicy(serializer, wallMillis);
+        this.request = request; limits = policy.limits();
         deliveryEnabled = !policy.dsn().isEmpty();
         try {
             var digest = MessageDigest.getInstance("SHA-256").digest(policy.dsn().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             directory = root.resolve(HexFormat.of().formatHex(digest, 0, 12));
         } catch (java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException(failure); }
+        spool = new TelemetrySpoolStore(directory, () -> storageFaults.directoryForce(), () -> storageFailures++);
+        maintenance = new TelemetrySpoolMaintenance(directory, spool, limits, budget, monotonicNanos,
+            new TelemetrySpoolMaintenance.Entries() {
+                public TelemetrySpoolMaintenance.MemoryCandidate nextMemory(long after) {
+                    var next = memory.higherEntry(after);
+                    if (next == null) return null;
+                    var entry = next.getValue();
+                    return new TelemetrySpoolMaintenance.MemoryCandidate(next.getKey(), entry.created,
+                        entry.attempts, protectedMemory(entry));
+                }
+                public void expireMemory(long sequence) {
+                    var entry = memory.remove(sequence);
+                    memoryBytes -= entry.bytes.length;
+                    lost++; lastFailure = "UNPERSISTED_EXPIRED";
+                }
+                public boolean protectedPath(Path path) { return DurableTransport.this.protectedPath(path); }
+                public boolean retirementPending() { return pendingRetirement != null; }
+                public void retire(Path path, long bytes) {
+                    lost++; lastFailure = "EXPIRED_OR_EVICTED";
+                    pendingRetirement = new PendingSettlement(path, null, bytes);
+                    finishSettlement();
+                }
+                public void missing() { totalsReliable = false; }
+                public void failed() { storageFailures++; storageState = "DEGRADED"; lastFailure = "OUTBOX_IO_FAILED"; }
+                public void closeFailed() { storageFailures++; }
+            });
         try {
-            Files.createDirectories(directory);
-            if (Files.isSymbolicLink(directory)) throw new IOException("Symlink outbox");
-            lockChannel = FileChannel.open(directory.resolve("owner.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            try { lock = lockChannel.tryLock(); } catch (java.nio.channels.OverlappingFileLockException ignored) { }
-            if (lock == null) { storageState = "LOCK_UNAVAILABLE"; lastFailure = "OUTBOX_LOCK_UNAVAILABLE"; }
+            spool.open();
+            if (!spool.available()) { storageState = "LOCK_UNAVAILABLE"; lastFailure = "OUTBOX_LOCK_UNAVAILABLE"; }
             else {
                 storageState = "DURABLE";
-                try { forceDirectory(); }
+                try { spool.forceDirectory(); }
                 catch (IOException | UnsupportedOperationException unavailable) {
-                    directoryForceSupported = false;
+                    spool.disableDirectoryForce();
                     storageState = "DEGRADED_DIRECTORY_DURABILITY";
                     lastFailure = "DIRECTORY_FORCE_UNAVAILABLE";
                     storageFailures++;
                 }
                 readState(); refresh();
             }
-        } catch (IOException | RuntimeException failure) { storageFailures++; lastFailure = "PERSISTENCE_FAILED"; releaseLock(); }
+        } catch (IOException | RuntimeException failure) { storageFailures++; lastFailure = "PERSISTENCE_FAILED"; spool.close(); }
     }
 
     @Override public synchronized void send(SentryEnvelope envelope, Hint hint) {
@@ -147,7 +157,7 @@ final class DurableTransport implements ITransport {
         } catch (Exception ignored) { }
         int itemLimit = terminal ? limits.outboxItems() : limits.outboxItems() - 1;
         long byteLimit = terminal ? limits.outboxBytes() : limits.outboxBytes() - limits.itemBytes();
-        if (lock != null) {
+        if (spool.available()) {
             try {
                 maintenanceStep(wallMillis.getAsLong());
                 refresh();
@@ -155,13 +165,13 @@ final class DurableTransport implements ITransport {
                     lost++; lastFailure = "OUTBOX_FULL"; saveState(); return false;
                 }
                 String name = wallMillis.getAsLong() + "-" + UUID.randomUUID() + "-0-0.env";
-                try { writeAtomic(directory.resolve(name), bytes); }
-                catch (PublishedButNotForced failure) {
+                try { spool.writeAtomic(directory.resolve(name), bytes); }
+                catch (TelemetrySpoolStore.PublishedButNotForced failure) {
                     storageFailures++; storageState = "DEGRADED"; lastFailure = "DIRECTORY_FORCE_FAILED";
                     try { refresh(); } catch (IOException ignored) { storageFailures++; }
                     return false;
                 }
-                persisted++; refresh(); return directoryForceSupported;
+                persisted++; refresh(); return spool.directoryForceSupported();
             } catch (IOException failure) { storageFailures++; storageState = "DEGRADED"; lastFailure = "PERSISTENCE_FAILED"; }
         }
         if (memory.size() >= itemLimit || bytes.length > byteLimit - memoryBytes) {
@@ -176,10 +186,10 @@ final class DurableTransport implements ITransport {
         if (inFlight != null && inFlight.response().isDone()) settleDelivery();
         maintenanceStep(wallMillis.getAsLong());
         if (!deliveryEnabled || inFlight != null || pendingSettlement != null
-                || wallMillis.getAsLong() < rateDeadline) return;
+                || wallMillis.getAsLong() < deliveryPolicy.globalDeadline()) return;
         for (var entry : memory.values()) {
             try {
-                if (entry.deadline <= wallMillis.getAsLong() && limitedUntil(entry.bytes) <= wallMillis.getAsLong()) {
+                if (entry.deadline <= wallMillis.getAsLong() && deliveryPolicy.limitedUntil(entry.bytes) <= wallMillis.getAsLong()) {
                     retryMemory(entry); return;
                 }
             } catch (IOException | RuntimeException invalid) {
@@ -187,9 +197,9 @@ final class DurableTransport implements ITransport {
                 lost++; lastFailure = "CORRUPT_MEMORY_ENTRY"; updateMemoryStatus(); return;
             }
         }
-        if (lock == null) return;
+        if (!spool.available()) return;
         try {
-            for (Path path : entries()) {
+            for (Path path : spool.entries(limits.outboxItems())) {
                 String name = path.getFileName().toString();
                 String[] parts = name.substring(0, name.length() - 4).split("-");
                 long created, deadline; int attempts;
@@ -212,16 +222,16 @@ final class DurableTransport implements ITransport {
                         terminal(path, "CORRUPT_OUTBOX_ENTRY"); return;
                     }
                 } catch (RuntimeException invalid) { terminal(path, "CORRUPT_OUTBOX_ENTRY"); return; }
-                if (limitedUntil(bytes) > wallMillis.getAsLong()) continue;
+                if (deliveryPolicy.limitedUntil(bytes) > wallMillis.getAsLong()) continue;
                 String prefix = String.join("-", Arrays.copyOfRange(parts, 0, 6));
-                long next = backoff(attempts);
+                long next = deliveryPolicy.backoff(attempts);
                 Path attemptedPath = path.resolveSibling(prefix + "-" + (attempts + 1) + "-" + next + ".env");
                 Files.move(path, attemptedPath, StandardCopyOption.ATOMIC_MOVE);
-                forceDirectory();
+                spool.forceDirectory();
                 beginDelivery(bytes, attemptedPath, null);
                 refresh(); return;
             }
-        } catch (IOException | RuntimeException failure) { storageFailures++; storageState = "DEGRADED"; lastFailure = "OUTBOX_IO_FAILED"; rateDeadline = Math.max(rateDeadline, wallMillis.getAsLong() + 5000); }
+        } catch (IOException | RuntimeException failure) { storageFailures++; storageState = "DEGRADED"; lastFailure = "OUTBOX_IO_FAILED"; deliveryPolicy.storageFailure(); }
     }
 
     private void retryMemory(MemoryEntry entry) {
@@ -229,14 +239,10 @@ final class DurableTransport implements ITransport {
         if (expired(entry.created, wallMillis.getAsLong(), limits.retentionMillis()) || entry.attempts >= limits.maxAttempts()) {
             lost++; lastFailure = "UNPERSISTED_EXPIRED"; memory.values().remove(entry); memoryBytes -= entry.bytes.length;
         } else {
-            entry.deadline = backoff(entry.attempts++);
+            entry.deadline = deliveryPolicy.backoff(entry.attempts++);
             beginDelivery(entry.bytes, null, entry);
         }
         saveState(); updateMemoryStatus();
-    }
-
-    private long backoff(int attempts) {
-        return wallMillis.getAsLong() + Math.min(300000L, 1000L << Math.min(attempts, 8)) + ThreadLocalRandom.current().nextLong(500);
     }
 
     private void beginDelivery(byte[] bytes, Path path, MemoryEntry entry) {
@@ -253,28 +259,7 @@ final class DurableTransport implements ITransport {
             response = new Response(0, null, null);
         }
         int code = response.status();
-        String rate = response.rateLimits();
-        if (rate != null) for (String limit : rate.split(",")) {
-            try {
-                String[] fields = limit.trim().split(":", -1);
-                if (fields.length < 2) continue;
-                long until = deadline(Double.parseDouble(fields[0]));
-                if (fields[1].isEmpty()) rateDeadline = Math.max(rateDeadline, until);
-                else for (var category : fields[1].split(";")) {
-                    if (CATEGORIES.contains(category)) categoryDeadlines.merge(category, until, Math::max);
-                }
-            }
-            catch (RuntimeException ignored) { }
-        }
-        if (code == 429 && rate == null) {
-            long until;
-            try { until = deadline(Double.parseDouble(response.retryAfter())); }
-            catch (RuntimeException invalid) {
-                try { until = ZonedDateTime.parse(response.retryAfter(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli(); }
-                catch (RuntimeException ignored) { until = wallMillis.getAsLong() + 60000; }
-            }
-            rateDeadline = Math.max(rateDeadline, until);
-        }
+        deliveryPolicy.response(code, response.rateLimits(), response.retryAfter());
         boolean acceptedResponse = code >= 200 && code < 300;
         boolean permanent = code >= 300 && code < 500 && code != 408 && code != 429;
         if (acceptedResponse) { accepted++; lastAccepted = wallMillis.getAsLong(); }
@@ -301,20 +286,19 @@ final class DurableTransport implements ITransport {
         if (pending == null) return true;
         try {
             if (!pending.stateSaved) {
-                if (lock != null && !saveState()) return false;
+                if (spool.available() && !saveState()) return false;
                 pending.stateSaved = true;
             }
             if (!pending.deleted) {
                 if (pending.path != null) {
                     storageFaults.delete(pending.path);
                     Files.deleteIfExists(pending.path);
-                    diskItems = Math.max(0, diskItems - 1);
-                    diskBytes = Math.max(0, diskBytes - pending.bytes);
+                    spool.retired(pending.bytes);
                 }
                 if (pending.memory != null && memory.values().remove(pending.memory)) memoryBytes -= pending.memory.bytes.length;
                 pending.deleted = true;
             }
-            if (pending.path != null) forceDirectory();
+            if (pending.path != null) spool.forceDirectory();
             updateMemoryStatus(); return true;
         } catch (IOException | RuntimeException failure) {
             storageFailures++; storageState = "DEGRADED"; lastFailure = "SETTLEMENT_FAILED"; return false;
@@ -338,86 +322,8 @@ final class DurableTransport implements ITransport {
 
     private void maintenanceStep(long now) {
         finishSettlement();
-        long start = monotonicNanos.getAsLong();
-        int examined = 0, deleted = 0;
-        while (examined < maintenanceBudget.entries() && deleted < maintenanceBudget.deletions()
-                && monotonicNanos.getAsLong() - start < maintenanceBudget.nanos()) {
-            var next = memory.higherEntry(memoryCursor);
-            if (next == null) { memoryCursor = 0; break; }
-            memoryCursor = next.getKey(); examined++;
-            var entry = next.getValue();
-            if (!protectedMemory(entry) && (expired(entry.created, now, limits.retentionMillis())
-                    || entry.attempts >= limits.maxAttempts())) {
-                memory.remove(next.getKey()); memoryBytes -= entry.bytes.length;
-                lost++; lastFailure = "UNPERSISTED_EXPIRED"; deleted++;
-            }
-        }
-        if (lock != null) try {
-            if (maintenanceIterator == null) {
-                maintenanceStream = Files.newDirectoryStream(directory);
-                maintenanceIterator = maintenanceStream.iterator();
-            }
-            while (examined < maintenanceBudget.entries() && deleted < maintenanceBudget.deletions()
-                    && monotonicNanos.getAsLong() - start < maintenanceBudget.nanos()) {
-                if (!maintenanceIterator.hasNext()) { closeMaintenance(); break; }
-                Path path = maintenanceIterator.next(); examined++;
-                if (!path.getFileName().toString().endsWith(".env") || protectedPath(path)) continue;
-                try {
-                    var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    if (!attributes.isRegularFile()) continue;
-                    String[] parts = path.getFileName().toString().replaceFirst("\\.env$", "").split("-");
-                    boolean retire;
-                    try {
-                        if (parts.length != 7 && parts.length != 8) throw new IllegalArgumentException();
-                        long created = Long.parseLong(parts[0]);
-                        UUID.fromString(String.join("-", Arrays.copyOfRange(parts, 1, 6)));
-                        int attempts = Integer.parseInt(parts[6]);
-                        long deadline = parts.length == 8 ? Long.parseLong(parts[7]) : 0;
-                        if (created < 0 || attempts < 0 || deadline < 0) throw new IllegalArgumentException();
-                        retire = expired(created, now, limits.retentionMillis()) || attempts >= limits.maxAttempts();
-                    } catch (RuntimeException invalid) { retire = true; }
-                    if (retire && pendingRetirement == null) {
-                        lost++; lastFailure = "EXPIRED_OR_EVICTED";
-                        pendingRetirement = new PendingSettlement(path, null, attributes.size());
-                        finishSettlement(); deleted++;
-                    }
-                } catch (NoSuchFileException missing) { totalsReliable = false; }
-            }
-        } catch (IOException | RuntimeException failure) {
-            closeMaintenance(); storageFailures++; storageState = "DEGRADED"; lastFailure = "OUTBOX_IO_FAILED";
-        }
+        maintenance.step(now);
         updateMemoryStatus();
-    }
-
-    private void closeMaintenance() {
-        if (maintenanceStream != null) try { maintenanceStream.close(); }
-        catch (IOException failure) { storageFailures++; }
-        maintenanceStream = null; maintenanceIterator = null;
-    }
-
-    private long limitedUntil(byte[] bytes) throws IOException {
-        var envelope = serializer.deserializeEnvelope(new ByteArrayInputStream(bytes));
-        if (envelope == null) throw new IOException("Invalid envelope");
-        long until = rateDeadline;
-        for (var item : envelope.getItems()) {
-            String category = switch (item.getHeader().getType()) {
-                case Event -> "error";
-                case Transaction -> "transaction";
-                case Attachment -> "attachment";
-                case Session -> "session";
-                case Profile, ProfileChunk -> "profile";
-                case ReplayEvent, ReplayRecording, ReplayVideo -> "replay";
-                case CheckIn -> "monitor";
-                case Log -> "log_item";
-                case TraceMetric -> "trace_metric";
-                case Span -> "span";
-                case ClientReport -> "internal";
-                case UserFeedback, Feedback -> "default";
-                case Unknown -> "unknown";
-            };
-            until = Math.max(until, categoryDeadlines.getOrDefault(category, 0L));
-        }
-        return until;
     }
 
     private Response sendHttp(byte[] bytes) {
@@ -435,10 +341,6 @@ final class DurableTransport implements ITransport {
         } catch (IOException | RuntimeException failure) { return new Response(0, null, null); }
         finally { if (connection != null) connection.disconnect(); }
     }
-    private long deadline(double seconds) {
-        if (!Double.isFinite(seconds) || seconds < 0) throw new IllegalArgumentException();
-        return wallMillis.getAsLong() + (long)(Math.min(seconds, 86400 * 7) * 1000);
-    }
     private void terminal(Path path, String reason) throws IOException {
         if (protectedPath(path) || pendingRetirement != null) return;
         long size = Files.size(path);
@@ -447,65 +349,21 @@ final class DurableTransport implements ITransport {
         finishSettlement();
     }
 
-    private List<Path> entries() throws IOException {
-        var oldest = new PriorityQueue<Path>(Comparator.reverseOrder());
-        try (var stream = Files.newDirectoryStream(directory, "*.env")) {
-            for (Path path : stream) {
-                oldest.add(path);
-                if (oldest.size() > limits.outboxItems()) oldest.remove();
-            }
-        }
-        var result = new ArrayList<>(oldest); result.sort(Comparator.naturalOrder()); return result;
-    }
     private void refresh() throws IOException {
-        int count = 0; long bytes = 0;
-        try (var stream = Files.newDirectoryStream(directory, "*.env")) {
-            for (var path : stream) {
-                if (count < Integer.MAX_VALUE) count++;
-                var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attributes.isRegularFile()) bytes = attributes.size() > Long.MAX_VALUE - bytes ? Long.MAX_VALUE : bytes + attributes.size();
-            }
-        }
-        diskItems = count; diskBytes = bytes; totalsReliable = true;
+        spool.refresh();
+        totalsReliable = true;
         updateMemoryStatus();
     }
     private void updateMemoryStatus() {
         memoryPending = memory.size();
-        pendingItems = (int)Math.min(Integer.MAX_VALUE, (long)diskItems + memory.size());
-        pendingBytes = memoryBytes > Long.MAX_VALUE - diskBytes ? Long.MAX_VALUE : diskBytes + memoryBytes;
+        pendingItems = (int)Math.min(Integer.MAX_VALUE, (long)spool.items() + memory.size());
+        pendingBytes = memoryBytes > Long.MAX_VALUE - spool.bytes() ? Long.MAX_VALUE : spool.bytes() + memoryBytes;
     }
 
-    private void writeAtomic(Path target, byte[] bytes) throws IOException {
-        Path temporary = Files.createTempFile(directory, "pending-", ".tmp");
-        try {
-            try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
-                var buffer = ByteBuffer.wrap(bytes); while (buffer.hasRemaining()) channel.write(buffer); channel.force(true);
-            }
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            try { forceDirectory(); } catch (IOException failure) { throw new PublishedButNotForced(failure); }
-        } finally { Files.deleteIfExists(temporary); }
-    }
-    private static final class PublishedButNotForced extends IOException {
-        PublishedButNotForced(IOException cause) { super(cause); }
-    }
-    private void forceDirectory() throws IOException {
-        storageFaults.directoryForce();
-        if (!directoryForceSupported) return;
-        try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) { channel.force(true); }
-    }
     private void readState() throws IOException {
-        Path path = directory.resolve("state.properties");
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 4096) throw new IOException("Invalid state");
-        var state = new Properties();
-        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) { state.load(input); }
+        var state = spool.readState();
         try {
-            rateDeadline = Math.max(0, Long.parseLong(state.getProperty("rateDeadline", "0")));
-            for (var category : CATEGORIES) {
-                long until = Long.parseLong(state.getProperty("rate." + category, "0"));
-                if (until < 0) throw new IllegalArgumentException("Invalid category limit");
-                if (until > 0) categoryDeadlines.put(category, until);
-            }
+            deliveryPolicy.restore(state);
             lost = Math.max(0, Long.parseLong(state.getProperty("lost", "0")));
             accepted = Math.max(0, Long.parseLong(state.getProperty("accepted", "0")));
             lastAccepted = Math.max(0, Long.parseLong(state.getProperty("lastAccepted", "0")));
@@ -514,20 +372,20 @@ final class DurableTransport implements ITransport {
         } catch (RuntimeException invalid) { throw new IOException("Invalid state", invalid); }
     }
     private boolean saveState() {
-        if (lock == null) return false;
+        if (!spool.available()) return false;
         try {
             storageFaults.stateWrite();
-            var state = new Properties(); state.setProperty("rateDeadline", Long.toString(rateDeadline));
-            categoryDeadlines.forEach((category, until) -> state.setProperty("rate." + category, Long.toString(until)));
+            var state = new Properties();
+            deliveryPolicy.store(state);
             state.setProperty("lost", Long.toString(lost)); state.setProperty("lastFailure", lastFailure);
             state.setProperty("accepted", Long.toString(accepted)); state.setProperty("lastAccepted", Long.toString(lastAccepted));
-            var output = new ByteArrayOutputStream(); state.store(output, null); writeAtomic(directory.resolve("state.properties"), output.toByteArray());
+            spool.writeState(state);
             return true;
         } catch (IOException failure) { storageFailures++; storageState = "DEGRADED"; lastFailure = "STATE_PERSISTENCE_FAILED"; return false; }
     }
     TelemetryStatus status(long admitted, long rejected, String state, String failure) {
         return new TelemetryStatus(state, admitted, rejected, persisted, attempted, accepted, retries, lost, storageFailures,
-            pendingItems, pendingBytes, lastAttempt, lastAccepted, lastFailure.isEmpty() ? failure : lastFailure, storageState, memoryPending, rateDeadline);
+            pendingItems, pendingBytes, lastAttempt, lastAccepted, lastFailure.isEmpty() ? failure : lastFailure, storageState, memoryPending, deliveryPolicy.globalDeadline());
     }
     @Override public void flush(long timeout) {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeout));
@@ -560,14 +418,9 @@ final class DurableTransport implements ITransport {
         }
         if (inFlight != null) settleDelivery();
         finishSettlement();
-        closeMaintenance();
+        maintenance.close();
         if (!memory.isEmpty()) { lost += memory.size(); lastFailure = "UNPERSISTED_SHUTDOWN_LOSS"; memory.clear(); memoryBytes = 0; }
-        saveState(); updateMemoryStatus(); releaseLock();
+        saveState(); updateMemoryStatus(); spool.close();
         if (interrupted) Thread.currentThread().interrupt();
-    }
-    private void releaseLock() {
-        try { if (lock != null) lock.release(); } catch (IOException ignored) { storageFailures++; }
-        try { if (lockChannel != null) lockChannel.close(); } catch (IOException ignored) { storageFailures++; }
-        lock = null; lockChannel = null;
     }
 }

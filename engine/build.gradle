@@ -1,0 +1,32 @@
+plugins { id 'java-library' }
+
+repositories { mavenCentral() }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+// Do not let javac pick implementation sources outside the declared engine source set.
+tasks.withType(JavaCompile).configureEach { options.sourcepath = files() }
+
+dependencies {
+    api 'com.google.code.gson:gson:2.13.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.0'
+}
+
+test { useJUnitPlatform() }
+
+tasks.register('verifyCompiledArchitecture') {
+    dependsOn tasks.named('classes')
+    doLast {
+        def result = providers.exec {
+            executable = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.file('bin/jdeps').asFile
+            args '--multi-release', '25', '-R', '-verbose:class', '-filter:none', '--class-path', sourceSets.main.compileClasspath.asPath,
+                sourceSets.main.output.classesDirs.singleFile.absolutePath
+        }
+        def forbidden = ~/\s->\s+(net\.minecraft\.|net\.fabricmc\.|com\.mojang\.|io\.sentry\.|net\.methanium\.veiled\.(client|server|network|presentation|infrastructure)\.)/
+        def violations = result.standardOutput.asText.get().readLines().findAll { it =~ forbidden || it.contains('not found') }
+        if (!violations.isEmpty()) throw new GradleException('Engine dependencies cross the boundary:\n' + violations.join('\n'))
+    }
+}
+
+check.dependsOn tasks.named('verifyCompiledArchitecture')

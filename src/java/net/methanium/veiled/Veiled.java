@@ -1,18 +1,22 @@
 package net.methanium.veiled;
 
+import net.methanium.veiled.game.content.*;
+
+import net.methanium.veiled.server.connection.*;
+
 import net.fabricmc.api.ModInitializer;
 import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.methanium.veiled.command.VeiledCommands;
-import net.methanium.veiled.game.ability.AbilityRegistry;
-import net.methanium.veiled.game.ContentValidator;
-import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.status.StatusRegistry;
-import net.methanium.veiled.config.PresetRegistry;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
+import net.methanium.veiled.game.content.ContentValidator;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.mechanics.status.StatusRegistry;
+import net.methanium.veiled.config.presets.PresetRegistry;
 import net.methanium.veiled.network.VeiledNetworking;
-import net.methanium.veiled.server.PlayerRestrictionHooks;
+import net.methanium.veiled.server.connection.PlayerRestrictionHooks;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class Veiled implements ModInitializer {
@@ -33,7 +37,7 @@ public final class Veiled implements ModInitializer {
         net.methanium.veiled.item.VeiledItems.initialize();
         net.methanium.veiled.item.VeiledMenuTypes.initialize();
         VeiledSounds.initialize();
-        net.methanium.veiled.world.WorldPreparationService.initialize();
+        net.methanium.veiled.infrastructure.world.preparation.WorldPreparationService.initialize();
         StatusRegistry.initialize();
         AbilityRegistry.initialize();
         RoleRegistry.initialize();

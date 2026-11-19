@@ -1,5 +1,9 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapFamilyKey;
+
 import java.util.Objects;
 import net.methanium.veiled.hosting.catalogue.*;
 

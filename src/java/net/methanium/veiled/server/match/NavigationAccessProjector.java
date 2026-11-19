@@ -1,12 +1,14 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.HashSet;
 import java.util.UUID;
 import java.util.function.Predicate;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.navigation.NavigationAccessSnapshot;
-import net.methanium.veiled.navigation.NavigationGraph;
-import net.methanium.veiled.navigation.NavigationGuidancePolicy;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationGuidancePolicy;
 import net.minecraft.core.BlockPos;
 
 /** Projects only effective guidance permissions. Ownership-restricted phases have no guidance. */

@@ -1,0 +1,72 @@
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+
+def authoringDirectory = layout.projectDirectory.dir('src/asset-source')
+def manifestFile = layout.projectDirectory.file('src/asset-source/resources.tsv')
+def organizedOutput = layout.buildDirectory.dir('generated/organized-assets')
+
+tasks.register('generateOrganizedAssets') {
+    inputs.dir(authoringDirectory)
+    inputs.file(manifestFile)
+    outputs.dir(organizedOutput)
+
+    doLast {
+        Path sourceRoot = authoringDirectory.asFile.toPath().toRealPath()
+        Path outputRoot = organizedOutput.get().asFile.toPath().toAbsolutePath().normalize()
+        Path manifest = manifestFile.asFile.toPath().toRealPath()
+        def targets = new HashSet<String>()
+        def usedSources = new HashSet<Path>()
+        def entries = []
+
+        manifestFile.asFile.readLines('UTF-8').eachWithIndex { line, index ->
+            if (!line.isBlank() && !line.startsWith('#')) {
+                def fields = line.split('\t', -1)
+                if (fields.length != 2 || fields.any { it.isBlank() || it.contains('\\') }) {
+                    throw new GradleException("Invalid asset row ${index + 1}")
+                }
+                Path relativeSource = Path.of(fields[0])
+                Path relativeTarget = Path.of(fields[1])
+                if (relativeSource.isAbsolute() || relativeTarget.isAbsolute()
+                        || !fields[1].startsWith('assets/veiled/')) {
+                    throw new GradleException("Invalid asset path at row ${index + 1}")
+                }
+                Path source = sourceRoot.resolve(relativeSource).normalize().toRealPath()
+                Path target = outputRoot.resolve(relativeTarget).normalize()
+                if (!source.startsWith(sourceRoot) || !target.startsWith(outputRoot.resolve('assets/veiled'))
+                        || !Files.isRegularFile(source)) {
+                    throw new GradleException("Asset path escapes its owner at row ${index + 1}")
+                }
+                String targetKey = outputRoot.relativize(target).toString()
+                if (!targets.add(targetKey)) throw new GradleException("Repeated asset target ${targetKey}")
+                if (file("src/resources/${fields[1]}").exists()) {
+                    throw new GradleException("Remove the relocated original resource ${fields[1]}")
+                }
+                usedSources.add(source)
+                entries.add([source: source, target: target])
+            }
+        }
+        def walk = Files.walk(sourceRoot)
+        try {
+            def unmapped = walk.filter { Files.isRegularFile(it) }
+                .map { it.toRealPath() }
+                .filter { it != manifest && !usedSources.contains(it) }.toList()
+            if (!unmapped.isEmpty()) throw new GradleException("Unmapped asset sources: ${unmapped}")
+        } finally {
+            walk.close()
+        }
+        // This path is owned generated output. Authoring sources are never deleted.
+        project.delete(outputRoot.toFile())
+        Files.createDirectories(outputRoot)
+        entries.each { entry ->
+            Files.createDirectories(entry.target.parent)
+            Files.copy(entry.source, entry.target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn 'generateOrganizedAssets'
+    from(organizedOutput)
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+}

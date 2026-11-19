@@ -1,20 +1,34 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorDocument;
+import net.methanium.veiled.map.authoring.MapEditorWorkspace;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.UUID;
-import net.methanium.veiled.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import org.junit.jupiter.api.Test;
 
 class MapEditorWorkspaceTest {
-    @Test void compilationDiagnosticsAreImmutableAndRevisionBoundAcrossAttachments() {
+    private static MapEditorWorkspace readyWorkspace() {
         var document = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
         var workspace = new MapEditorWorkspace(UUID.randomUUID(), document);
         workspace.ready(new RuntimeMap(document.draft().build(), "editor_test", null, WorldPurpose.EDIT));
+        return workspace;
+    }
+
+    @Test void compilationDiagnosticsAreImmutableAndRevisionBoundAcrossAttachments() {
+        var workspace = readyWorkspace();
+        var document = workspace.document();
         var issues = new java.util.ArrayList<net.methanium.veiled.map.validation.ValidationIssue>();
         issues.add(new net.methanium.veiled.map.validation.ValidationIssue(
             net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.acoustic.malformed_door", "acoustics.portals",
             java.util.List.of("1", "2", "3"), new net.methanium.veiled.map.validation.IssueLocation(1, 2, 3)));
-        workspace.recordCompilationIssues(4, 7, issues);
+        workspace.recordCompilationIssues(4, 7, new net.methanium.veiled.map.validation.MapCompilationException(issues));
         issues.clear();
         assertEquals(1, workspace.compilationIssues(4, 7).size());
         assertTrue(workspace.compilationIssues(5, 7).isEmpty());
@@ -26,9 +40,8 @@ class MapEditorWorkspaceTest {
     }
 
     @Test void attachmentsShareHistoryButKeepDistinctTokensAndWorldDirtyState() {
-        var document = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));
-        var workspace = new MapEditorWorkspace(UUID.randomUUID(), document);
-        workspace.ready(new RuntimeMap(document.draft().build(), "editor_test", null, WorldPurpose.EDIT));
+        var workspace = readyWorkspace();
+        var document = workspace.document();
         var first = workspace.attach(UUID.randomUUID());
         var second = workspace.attach(UUID.randomUUID());
         assertNotEquals(first.sessionId(), second.sessionId());
@@ -47,7 +60,7 @@ class MapEditorWorkspaceTest {
         workspace.beginSave();
         assertTrue(document.viewRevision() > presentation, "Saving must refresh client presentation");
         assertEquals(revision, document.draftRevision(), "Save status must not change the document revision");
-        assertThrows(net.methanium.veiled.server.VeiledOperationException.class, workspace::requireEditable);
+        assertThrows(net.methanium.veiled.server.runtime.VeiledOperationException.class, workspace::requireEditable);
         workspace.detach(first.administrator());
         assertEquals(1, workspace.participants().size());
         assertEquals(MapEditorWorkspace.State.SAVING, workspace.state());

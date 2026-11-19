@@ -1,5 +1,12 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PositionAnchor;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
+
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 

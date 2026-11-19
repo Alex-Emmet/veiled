@@ -8,11 +8,16 @@ allprojects {
             doLast {
                 if (!baselineRef.isPresent()) return
                 def source = providers.exec {
-                    commandLine 'git', 'show', "${baselineRef.get()}:src/java/net/methanium/veiled/game/role/RosterPlanner.java"
+                    commandLine 'git', 'show', "${baselineRef.get()}:src/java/net/methanium/veiled/game/content/role/RosterPlanner.java"
                 }.standardOutput.asText.get()
                 def target = generated.get().file('BaselineRosterPlanner.java').asFile
                 target.parentFile.mkdirs()
                 target.text = source.replaceAll(/\bRosterPlanner\b/, 'BaselineRosterPlanner')
+                    .replace('package net.methanium.veiled.game.content.role;', '''package net.methanium.veiled.game.content.role.roster.search;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;''')
             }
         }
         def compile = tasks.register('compileRosterBenchmark', JavaCompile) {
@@ -29,7 +34,7 @@ allprojects {
             mainClass = 'RosterBenchmark'
             maxHeapSize = '2G'
             args layout.buildDirectory.file('reports/roster-benchmark.csv').get().asFile.absolutePath
-            if (baselineRef.isPresent()) args 'net.methanium.veiled.game.role.BaselineRosterPlanner'
+            if (baselineRef.isPresent()) args 'net.methanium.veiled.game.content.role.roster.search.BaselineRosterPlanner'
         }
     }
 }

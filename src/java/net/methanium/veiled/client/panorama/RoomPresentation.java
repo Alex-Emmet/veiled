@@ -1,6 +1,6 @@
 package net.methanium.veiled.client.panorama;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
-import net.methanium.veiled.client.screen.RoomNavigation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;

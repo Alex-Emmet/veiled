@@ -1,12 +1,16 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.server.item.physical.*;
+
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.network.ShopNetworking;
-import net.methanium.veiled.network.payload.gameplay.ShopViewPayload;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.network.receiver.gameplay.ShopNetworking;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.server.item.MatchPhysicalAccess;
+import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -23,7 +27,7 @@ public final class ShopViewPublisher {
     private Prepared prepare(GameSession session, ServerPlayer player, boolean revoke) {
         var manager = ServerRuntime.get(player.level().getServer());
         boolean available = !revoke && manager.session() == session && session.findPlayer(player.getUUID()) != null;
-        boolean mutationsAllowed = available && session.shopMutationsAllowed(player.getUUID(), MatchPhysicalAccess.canShop(manager, session, player));
+        boolean mutationsAllowed = available && session.playerActions().shopMutationsAllowed(player.getUUID(), MatchPhysicalAccess.canShop(manager, session, player));
         var inputs = new Inputs(available, mutationsAllowed, session.round(), available ? session.shop().balance(player.getUUID()) : 0,
             available ? session.shop().revision(player.getUUID()) : 0);
         var previous = current.get(player.getUUID());

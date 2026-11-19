@@ -1,14 +1,39 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+import net.methanium.veiled.client.screen.book.workspace.ReferenceProtocolFixture;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLettersPanel;
+import net.methanium.veiled.client.screen.letters.model.LetterKind;
+import net.methanium.veiled.client.screen.letters.model.LetterModel;
+import net.methanium.veiled.client.screen.setup.room.RoomInputRouter;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+
+import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
+import net.methanium.veiled.client.screen.recap.RecapLink;
+import net.methanium.veiled.client.screen.recap.RecapReferenceScreen;
+import net.methanium.veiled.client.screen.recap.RecapTextRenderer;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.methanium.veiled.client.ClientBookReferenceState;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.MatchPhase;
+import net.methanium.veiled.client.setup.ClientBookReferenceState;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.network.payload.documents.BookReferencePayload;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MatchReferenceClientGameTest implements FabricClientGameTest {
@@ -18,8 +43,8 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             context.runOnClient(client -> {
                 var waiting = ClientBookReferenceState.viewForMatch(null);
                 UUID matchId = UUID.randomUUID();
-                var room = net.methanium.veiled.client.ClientRoomState.view();
-                net.methanium.veiled.client.ClientRoomState.update(new RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(),
+                var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+                net.methanium.veiled.client.setup.ClientRoomState.update(new RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(),
                     RoomStage.MATCH_ACTIVE, PlayerSurface.ACTIVE_PARTICIPANT, room.capabilities(), room.configRevision(),
                     room.editorContextRevision(), room.rosterRevision(), room.publicRulesRevision(), room.players(), room.startStatus(),
                     matchId, null, room.waitingCycle(), room.selectionRevision()));
@@ -60,10 +85,10 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 client.gui.setScreen(victory);
                 if (!models(victory).stream().map(LetterModel::kind).toList().equals(List.of(LetterKind.ROSTER, LetterKind.RULES, LetterKind.RESULT_RULES)))
                     throw new AssertionError("Victory book retained a duplicate summary or private live-match letters");
-                var key = new net.methanium.veiled.recap.model.RecapKey(net.methanium.veiled.client.ClientRoomState.view().roomEpoch(), matchId);
+                var key = new net.methanium.veiled.presentation.recap.model.RecapKey(net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch(), matchId);
                 net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
                     key, 999, 1, 1, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,
-                    net.methanium.veiled.recap.model.PersonalResult.WIN, net.methanium.veiled.game.role.Team.GOOD, false, true));
+                    net.methanium.veiled.presentation.recap.model.PersonalResult.WIN, net.methanium.veiled.game.content.role.definition.Team.GOOD, false, true));
                 if (client.gui.screen() instanceof MatchRecapScreen)
                     throw new AssertionError("A header opened the recap before return");
                 victory = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
@@ -82,25 +107,25 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
         var settings = context.computeOnClient(current -> net.methanium.veiled.client.recap.ClientMatchRecapStore.settings());
         String inventoryBinding = context.computeOnClient(current -> current.options.keyInventory.saveString());
         UUID match = UUID.randomUUID();
-        var key = new net.methanium.veiled.recap.model.RecapKey(context.computeOnClient(current -> net.methanium.veiled.client.ClientRoomState.view().roomEpoch()), match);
+        var key = new net.methanium.veiled.presentation.recap.model.RecapKey(context.computeOnClient(current -> net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch()), match);
         try {
           var data = context.computeOnClient(client -> {
             net.methanium.veiled.client.recap.ClientMatchRecapStore.settings(new net.methanium.veiled.client.recap.RecapPresentationSettings(
                  java.time.Duration.ofSeconds(30), java.time.Duration.ofSeconds(30), true));
-            var player = new net.methanium.veiled.recap.model.RecapPlayer(client.player.getUUID(), "[[role:saint|Saint]]", 0,
-                "chef", "chef", net.methanium.veiled.game.role.Team.GOOD, true, net.methanium.veiled.recap.model.PersonalResult.WIN);
-            return new net.methanium.veiled.recap.model.MatchRecap(match, 1,
-                new net.methanium.veiled.recap.model.RecapBounds(1, 1), net.methanium.veiled.game.role.Team.GOOD, false, List.of(player),
-                new net.methanium.veiled.recap.model.VictoryStory(net.methanium.veiled.recap.model.RecapMessage.of(
+            var player = new net.methanium.veiled.presentation.recap.model.RecapPlayer(client.player.getUUID(), "[[role:saint|Saint]]", 0,
+                "chef", "chef", net.methanium.veiled.game.content.role.definition.Team.GOOD, true, net.methanium.veiled.presentation.recap.model.PersonalResult.WIN);
+            return new net.methanium.veiled.presentation.recap.model.MatchRecap(match, 1,
+                new net.methanium.veiled.presentation.recap.model.RecapBounds(1, 1), net.methanium.veiled.game.content.role.definition.Team.GOOD, false, List.of(player),
+                new net.methanium.veiled.presentation.recap.model.VictoryStory(net.methanium.veiled.presentation.recap.model.RecapMessage.of(
                     "result.veiled.ending.standard_good_no_instigator.title"), List.of(), List.of("standard_good_no_instigator")), List.of(
-                    new net.methanium.veiled.recap.model.RecapRow(1, new net.methanium.veiled.recap.model.RecapSectionId(0,
-                        net.methanium.veiled.recap.model.RecapSectionKind.STARTING, 1),
-                        net.methanium.veiled.recap.model.RecapMessage.of("result.veiled.history.start.actual",
-                            new net.methanium.veiled.recap.model.RecapMessage.Player(player.id()), new net.methanium.veiled.recap.model.RecapMessage.Role("chef")),
+                    new net.methanium.veiled.presentation.recap.model.RecapRow(1, new net.methanium.veiled.presentation.recap.model.RecapSectionId(0,
+                        net.methanium.veiled.presentation.recap.model.RecapSectionKind.STARTING, 1),
+                        net.methanium.veiled.presentation.recap.model.RecapMessage.of("result.veiled.history.start.actual",
+                            new net.methanium.veiled.presentation.recap.model.RecapMessage.Player(player.id()), new net.methanium.veiled.presentation.recap.model.RecapMessage.Role("chef")),
                          List.of(), java.util.Optional.empty(), List.of(1L))),
-                  List.of(new net.methanium.veiled.recap.model.RecapRole("chef", "role.veiled.chef.name", "timing.veiled.starting",
-                     "role.veiled.chef.ability", "", net.methanium.veiled.game.role.Team.GOOD,
-                      net.methanium.veiled.game.role.RoleArchetype.VILLAGER, "VILLAGER")), java.util.Map.of("chance.mayor_redirect", "1/7"));
+                  List.of(new net.methanium.veiled.presentation.recap.model.RecapRole("chef", "role.veiled.chef.name", "timing.veiled.starting",
+                     "role.veiled.chef.ability", "", net.methanium.veiled.game.content.role.definition.Team.GOOD,
+                      net.methanium.veiled.game.content.role.definition.RoleArchetype.VILLAGER, "VILLAGER")), java.util.Map.of("chance.mayor_redirect", "1/7"));
           });
           world.getServer().runOnServer(server -> {
               try {
@@ -139,8 +164,8 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             if (!(client.gui.screen() instanceof MatchRecapScreen screen))
                 throw new AssertionError("Transferred recap did not become the active automatic result");
             var renderer = new RecapTextRenderer(entry.recap);
-            var literalName = renderer.message(net.methanium.veiled.recap.model.RecapMessage.of("result.veiled.value.player",
-                new net.methanium.veiled.recap.model.RecapMessage.Player(client.player.getUUID())));
+            var literalName = renderer.message(net.methanium.veiled.presentation.recap.model.RecapMessage.of("result.veiled.value.player",
+                new net.methanium.veiled.presentation.recap.model.RecapMessage.Player(client.player.getUUID())));
             if (!literalName.getString().equals("[[role:saint|Saint]]")) throw new AssertionError("Player name was parsed as markup");
             literalName.getVisualOrderText().accept((index, style, codePoint) -> {
                 if (style.getInsertion() != null) throw new AssertionError("Player name acquired a reference link");
@@ -149,7 +174,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             var wrappedReference = renderer.reference(new RecapLink.Role("chef"), "Historical role reference across wrapped lines");
             var wrapped = client.font.split(wrappedReference, 45);
             if (wrapped.size() < 2) throw new AssertionError("Reference fixture did not wrap");
-            var hitLayout = new RecapLinkLayout();
+            var hitLayout = new net.methanium.veiled.client.screen.recap.RecapLinkLayoutTestAccess();
             var clip = new net.methanium.veiled.client.recap.RecapTooltipViewport.Rect(10, 20, 45, client.font.lineHeight);
             hitLayout.line(client.font, wrapped.get(1), 10, 20, clip, renderer);
             if (!(hitLayout.at(10, 20) instanceof RecapLink.Role) || hitLayout.at(9, 20) != null
@@ -160,7 +185,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             if (entry.recap == null || entry.failed()) throw new AssertionError("Stale failure replaced verified content");
             if (renderer.references().role("saint").isPresent()) throw new AssertionError("Historical reference read a live role catalog");
             if (!renderer.markup("[[chance:mayor_redirect|May]]").getString().contains("1/7")) throw new AssertionError("Historical chance used build constants");
-            var evil = renderer.reference(new RecapLink.Team(net.methanium.veiled.game.role.Team.BAD), null);
+            var evil = renderer.reference(new RecapLink.Team(net.methanium.veiled.game.content.role.definition.Team.BAD), null);
             if (!(renderer.resolve(evil.getStyle().getInsertion()) instanceof RecapLink.Team)) throw new AssertionError("Evil team reference lost its typed link");
             var child = new RecapReferenceScreen(screen, new RecapLink.Role("chef"));
             RoomNavigation.openChild(child);
@@ -211,12 +236,9 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static List<LetterModel> models(BookAndLetterScreen screen) {
         try {
-            var field = BookAndLettersPanel.class.getDeclaredField("letterModels");
-            field.setAccessible(true);
-            return (List<LetterModel>) field.get(screen.panel);
+            return net.methanium.veiled.client.screen.book.workspace.BookWorkspaceTestAccess.models(screen);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 }

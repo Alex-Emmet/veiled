@@ -1,6 +1,6 @@
 package net.methanium.veiled.network.recap;
 
-import net.methanium.veiled.recap.model.RecapLimits;
+import net.methanium.veiled.presentation.recap.model.RecapLimits;
 
 public final class RecapProtocol {
     // Schema 2 and transport v2 require a coordinated client/server update.

@@ -1,8 +1,15 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.*;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.navigation.*;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.spatial.SpatialNavigationDelivery;
 import net.methanium.veiled.spatial.*;
@@ -22,7 +29,7 @@ public final class MatchNavigation {
             new SpatialContextView(host.acoustics().contextId(), SpatialContextKind.MATCH, host.runtimeWorldId(),
                 map.id(), map.revision(), map.artifactRevision()), data);
         projector = new NavigationAccessProjector(pos ->
-            net.methanium.veiled.acoustic.access.MatchPortalStateController.isNightLocked(host.runtimeLevel(), pos));
+            net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController.isNightLocked(host.runtimeLevel(), pos));
     }
     public void tick() {
         var players = session.players().stream().map(participant -> host.player(participant.id()))

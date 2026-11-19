@@ -1,9 +1,11 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import net.methanium.veiled.game.GameSession;
+import net.methanium.veiled.game.session.state.GameSession;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;

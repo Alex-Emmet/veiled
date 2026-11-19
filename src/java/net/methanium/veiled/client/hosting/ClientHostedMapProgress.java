@@ -1,8 +1,11 @@
 package net.methanium.veiled.client.hosting;
 
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.hosting.catalogue.PackageWorkPhase;
-import net.methanium.veiled.network.payload.setup.HostedMapProgressPayload;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
+import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.client.diagnostics.WorkOutcome;
@@ -11,7 +14,7 @@ import net.methanium.veiled.debug.client.DiagnosticStage;
 
 public final class ClientHostedMapProgress {
     private static HostedMapProgressPayload view;
-    private static net.methanium.veiled.client.ClientRoomSession.Token owner;
+    private static net.methanium.veiled.client.session.ClientRoomSession.Token owner;
     private static net.minecraft.network.Connection source;
     private static net.methanium.veiled.client.diagnostics.ClientDiagnostics.WorkToken permission,phaseWork;
     private ClientHostedMapProgress(){}
@@ -19,15 +22,15 @@ public final class ClientHostedMapProgress {
     public static void reconcile(){
         var room=ClientRoomState.view();
         if(view!=null && (room==null || !room.roomEpoch().equals(view.epoch()) || !room.capabilities().editSetup()
-                || !net.methanium.veiled.client.ClientRoomSession.owns(owner,source)))clear();
+                || !net.methanium.veiled.client.session.ClientRoomSession.owns(owner,source)))clear();
     }
     public static void receive(HostedMapProgressPayload incoming){
         reconcile();
         var client=net.minecraft.client.Minecraft.getInstance();
         if(client.player==null)return;
         var incomingSource=client.player.connection.getConnection();
-        var incomingOwner=net.methanium.veiled.client.ClientRoomSession.token(incomingSource);
-        if(!net.methanium.veiled.client.ClientRoomSession.owns(incomingOwner,incomingSource))return;
+        var incomingOwner=net.methanium.veiled.client.session.ClientRoomSession.token(incomingSource);
+        if(!net.methanium.veiled.client.session.ClientRoomSession.owns(incomingOwner,incomingSource))return;
         var room=ClientRoomState.view();if(room==null || !room.capabilities().editSetup() || !room.roomEpoch().equals(incoming.epoch()))return;
         if(view!=null && view.epoch().equals(incoming.epoch()) && view.revision()>=incoming.revision())return;
         if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.operation(),incoming.operation())) {

@@ -1,5 +1,9 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.items.item.model.*;
+
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -9,14 +13,14 @@ import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.photography.ClientCaptureOperations;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.item.ItemKind;
-import net.methanium.veiled.game.item.ItemLocation;
-import net.methanium.veiled.game.photography.CameraState;
-import net.methanium.veiled.game.photography.ExposureStatus;
-import net.methanium.veiled.game.photography.FilmState;
-import net.methanium.veiled.game.photography.LensState;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.photography.CameraState;
+import net.methanium.veiled.game.items.photography.ExposureStatus;
+import net.methanium.veiled.game.items.photography.FilmState;
+import net.methanium.veiled.game.items.photography.LensState;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 
 @SuppressWarnings("UnstableApiUsage")

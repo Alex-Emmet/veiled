@@ -1,10 +1,12 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.editor.*;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.network.view.MapEditorRegionView;
-import net.methanium.veiled.network.view.MapEditorView;
+import net.methanium.veiled.network.view.cartography.MapEditorRegionView;
+import net.methanium.veiled.network.view.cartography.MapEditorView;
 import org.junit.jupiter.api.Test;
 
 class MapEditorMarkersTest {

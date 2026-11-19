@@ -3,9 +3,9 @@ package net.methanium.veiled.map.validation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntFunction;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.PlayerSlot;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
 
 public final class MapGeometryValidator {
     public ValidationReport validate(MapDefinition map) {
@@ -25,7 +25,7 @@ public final class MapGeometryValidator {
                 issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.outside_vertical_bounds", path));
             }
         }
-        if (map.kind() == net.methanium.veiled.map.MapKind.LOBBY) return new ValidationReport(issues);
+        if (map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY) return new ValidationReport(issues);
         requireInside(map, map.meetingArea(), "meetingArea", issues);
         for (int index = 0; index < map.playerSlots().size(); index++) {
             PlayerSlot slot = map.playerSlots().get(index);
@@ -56,12 +56,12 @@ public final class MapGeometryValidator {
         }
     }
 
-    private static boolean containsVolume(net.methanium.veiled.map.PlayArea area,
+    private static boolean containsVolume(net.methanium.veiled.map.model.geometry.PlayArea area,
             net.methanium.veiled.map.spatial.TriggerVolume volume) {
         if (!area.contains(volume.minX(), volume.minZ()) || !area.contains(volume.maxX(), volume.minZ())
                 || !area.contains(volume.maxX(), volume.maxZ()) || !area.contains(volume.minX(), volume.maxZ())) return false;
         // A concave orthogonal boundary can cross the rectangle even when all four corners are inside.
-        if (area instanceof net.methanium.veiled.map.PolygonArea polygon) {
+        if (area instanceof net.methanium.veiled.map.model.geometry.PolygonArea polygon) {
             for (int i = 0; i < polygon.vertices().size(); i++) {
                 var a = polygon.vertices().get(i);
                 var b = polygon.vertices().get((i + 1) % polygon.vertices().size());

@@ -1,15 +1,17 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.client.setup.*;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.client.screen.UiRect;
-import net.methanium.veiled.hosting.protocol.JoinCode;
-import net.methanium.veiled.network.view.WaitingMode;
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.client.screen.widgets.UiRect;
+import net.methanium.veiled.hosting.protocol.session.JoinCode;
+import net.methanium.veiled.network.view.setup.room.WaitingMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;

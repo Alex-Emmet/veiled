@@ -1,9 +1,13 @@
 package net.methanium.veiled.hosting.protocol;
 
+import net.methanium.veiled.hosting.protocol.relay.RelayControlProtocol;
+import net.methanium.veiled.hosting.protocol.relay.RelayFrame;
+import net.methanium.veiled.hosting.protocol.relay.RelayMessages;
+
 import java.io.IOException;
 import java.util.*;
 import org.junit.jupiter.api.Test;
-import static net.methanium.veiled.hosting.protocol.RelayMessages.*;
+import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RelayControlProtocolTest {

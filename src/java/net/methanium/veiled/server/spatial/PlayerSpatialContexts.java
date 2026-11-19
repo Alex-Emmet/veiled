@@ -4,7 +4,7 @@ import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.spatial.*;
 import net.methanium.veiled.spatial.*;
-import net.methanium.veiled.map.PositionTarget;
+import net.methanium.veiled.map.model.position.PositionTarget;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PlayerSpatialContexts {

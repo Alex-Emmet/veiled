@@ -1,18 +1,38 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.map.cartography.model.*;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.acoustic.*;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.role.*;
-import net.methanium.veiled.map.*;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.transition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.search.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.position.RuntimePositionPlan;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerLevel;
 
 /** A short-lived active match for exercising real server and client adapters. */
@@ -20,7 +40,7 @@ final class ObserverTestMatch implements AutoCloseable {
     final GameManager manager;
     final GameSession session;
     final RuntimeMap world;
-    private final MatchStartupCoordinator.ActiveMatch previous;
+    private final net.methanium.veiled.server.lifecycle.ActiveMatch previous;
     private final AcousticRuntime acoustics;
 
     ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants) {
@@ -32,9 +52,9 @@ final class ObserverTestMatch implements AutoCloseable {
     }
 
     ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned,
-            net.methanium.veiled.map.cartography.CartographyDefinition cartography) {
+            net.methanium.veiled.map.cartography.model.CartographyDefinition cartography) {
         this.manager = manager;
-        previous = manager.startup.activeMatch;
+        previous = manager.matchRuntime.active();
         var slots = participants.stream().map(id -> new PlayerSlot(spawn,
             new PositionRegion(spawn.x() + 20, spawn.y(), spawn.z(), 0, 0, 1))).toList();
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "observer-test", "Observer test", "test",
@@ -53,13 +73,13 @@ final class ObserverTestMatch implements AutoCloseable {
         var counts = new RosterCounts(participants.size(), 0, 0, 0);
         session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
             new RosterConfiguration(counts, Set.of("soldier")), participants, Set.copyOf(participants), Map.of(), prepared,
-            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
         for (int i = 0; i < participants.size(); i++) {
             session.player(participants.get(i)).setRole(new RoleInstance(manager.content.role("soldier")));
             session.player(participants.get(i)).setSeatIndex(i);
         }
-        net.methanium.veiled.game.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
-        manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
+        net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
+        manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared));
     }
 
     static net.minecraft.server.level.ServerPlayer player(GameManager manager, String name) {
@@ -77,12 +97,12 @@ final class ObserverTestMatch implements AutoCloseable {
             manager.observerCoordinator.evacuateMatch(session.matchId());
             for (var participant : session.players()) {
                 var player = manager.server.getPlayerList().getPlayer(participant.id());
-                if (player != null && !player.isRemoved()) manager.enterLobby(player);
+                if (player != null && !player.isRemoved()) manager.scenes().enterLobby(player);
             }
         }
         finally {
             acoustics.release();
-            manager.startup.activeMatch = previous;
+            manager.matchRuntime.replaceForFixture(previous);
             manager.tabs.publish(true);
         }
     }

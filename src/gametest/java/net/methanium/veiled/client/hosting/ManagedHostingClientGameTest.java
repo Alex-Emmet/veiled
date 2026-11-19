@@ -1,18 +1,23 @@
 package net.methanium.veiled.client.hosting;
 
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.server.runtime.*;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.methanium.veiled.client.InventorySweepBarrierClient;
-import net.methanium.veiled.client.screen.RoomNavigation;
-import net.methanium.veiled.client.ClientSetupSnapshotState;
-import net.methanium.veiled.client.ClientRoomState;
-import net.methanium.veiled.client.screen.SetupDashboardScreen;
-import net.methanium.veiled.client.screen.SetupGameSettingsScreen;
-import net.methanium.veiled.hosting.protocol.AdmissionPolicy;
-import net.methanium.veiled.hosting.protocol.SharingMode;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen;
+import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
 import net.methanium.veiled.server.ManagedInventorySweepProbe;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.client.gui.components.Button;
@@ -22,7 +27,7 @@ import net.minecraft.network.chat.Component;
 public final class ManagedHostingClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         var fixture = new ManagedHostingFixture();
-        net.methanium.veiled.hosting.catalogue.MapRelease release;
+        net.methanium.veiled.hosting.catalogue.release.MapRelease release;
         try (var world = context.worldBuilder().create()) {
             var publication = new AtomicReference<CompletableFuture<Void>>();
             world.getServer().runOnServer(server -> publication.set(fixture.publish(server)));
@@ -50,7 +55,7 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
                 if (owner == null) throw new AssertionError("Managed owner did not join");
                 if (!manager.installedSources() || !manager.privateWaitingRestricted(owner))
                     throw new AssertionError("Managed host did not use installed sources and private waiting restrictions");
-                if (owner.containerMenu != owner.inventoryMenu || !net.methanium.veiled.server.InventoryPolicy.isEmpty(owner)
+                if (owner.containerMenu != owner.inventoryMenu || !net.methanium.veiled.server.runtime.InventoryPolicy.isEmpty(owner)
                         || !owner.inventoryMenu.getCarried().isEmpty()) throw new AssertionError("Owner inventory was not compliant");
                 ManagedInventorySweepProbe.start(manager, owner);
             }, server));
@@ -125,27 +130,27 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
         }
     }
-    private static void checkMapSelection(net.minecraft.client.Minecraft client, net.methanium.veiled.hosting.catalogue.MapRelease release) {
+    private static void checkMapSelection(net.minecraft.client.Minecraft client, net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
         var room = ClientRoomState.view();
         var snapshot = ClientSetupSnapshotState.current();
-        var request = new net.methanium.veiled.network.payload.setup.SelectHostedMapPayload(room.roomEpoch(), java.util.UUID.randomUUID(),
+        var request = new net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload(room.roomEpoch(), java.util.UUID.randomUUID(),
             room.selectionRevision(), room.configRevision(), release.releaseId(), release.selection(), false);
-        var applied = new net.methanium.veiled.network.payload.setup.SetupApplyResultPayload(room.roomEpoch(), request.operationId(),
-            net.methanium.veiled.network.payload.setup.SetupApplyResultPayload.Status.APPLIED, room.configRevision() + 1, "");
-        var projectedRoom = new net.methanium.veiled.network.view.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
+        var applied = new net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload(room.roomEpoch(), request.operationId(),
+            net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.Status.APPLIED, room.configRevision() + 1, "");
+        var projectedRoom = new net.methanium.veiled.network.view.setup.room.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
             room.surface(), room.capabilities(), room.configRevision() + 1, room.editorContextRevision(), room.rosterRevision(),
             room.publicRulesRevision(), room.players(), room.startStatus(), room.matchId(), room.resultMatchId(), room.waitingCycle(), room.selectionRevision());
-        var projectedSnapshot = new net.methanium.veiled.network.payload.setup.SetupSnapshotPayload(snapshot.roomEpoch(), snapshot.configRevision() + 1,
+        var projectedSnapshot = new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(snapshot.roomEpoch(), snapshot.configRevision() + 1,
             snapshot.editorContextRevision(), snapshot.rosterRevision(), snapshot.requestId(), snapshot.revision() + 1,
             snapshot.matchSetup(), snapshot.rosterSetup(), snapshot.gameSettings(), snapshot.matchPresets(), snapshot.matchPresetLoadFailed());
         try {
-            var model = net.methanium.veiled.client.screen.SetupDashboardModel.get();
-            model.stage(new net.methanium.veiled.network.payload.setup.SetupPatch(
-                new net.methanium.veiled.network.payload.setup.SetupPatch.MapSelection(release.selection().mapId(), false),
+            var model = net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.get();
+            model.stage(new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch(
+                new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch.MapSelection(release.selection().mapId(), false),
                 null, null, null, null, java.util.List.of(), false, java.util.List.of()));
             if (!model.dirty() || ClientHostedMapSelection.submit(request, release))
                 throw new AssertionError("Dirty draft did not block map submission");
-            net.methanium.veiled.client.screen.SetupDashboardModel.clear();
+            net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.clear();
             setStatic(ClientSetupSnapshotState.class, "current", null);
             if (ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Missing snapshot did not block submission");
             setStatic(ClientSetupSnapshotState.class, "current", snapshot);
@@ -178,13 +183,13 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             setStatic(ClientRoomState.class, "view", room);
             setStatic(ClientSetupSnapshotState.class, "current", snapshot);
             if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Third map submission rejected");
-            setStatic(ClientHostedMapSelection.class, "owner", new net.methanium.veiled.client.ClientRoomSession.Token(-1));
+            setStatic(ClientHostedMapSelection.class, "owner", new net.methanium.veiled.client.session.ClientRoomSession.Token(-1));
             ClientHostedMapSelection.receive(applied);
             if (ClientHostedMapSelection.submitted() != null) throw new AssertionError("Stale connection retained operation");
 
             if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Fourth map submission rejected");
-            var revoked = new net.methanium.veiled.network.view.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
-                room.surface(), new net.methanium.veiled.network.view.SetupCapabilities(true, false, false, false), room.configRevision(),
+            var revoked = new net.methanium.veiled.network.view.setup.room.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
+                room.surface(), new net.methanium.veiled.network.view.setup.room.SetupCapabilities(true, false, false, false), room.configRevision(),
                 room.editorContextRevision(), room.rosterRevision(), room.publicRulesRevision(), room.players(), room.startStatus(),
                 room.matchId(), room.resultMatchId(), room.waitingCycle(), room.selectionRevision());
             setStatic(ClientRoomState.class, "view", revoked);
@@ -209,19 +214,8 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
         return future.join();
     }
     private static void checkHostLayouts(net.minecraft.client.Minecraft client) {
-        var previousLanguage=net.minecraft.locale.Language.getInstance();
-        try {
-            for(var locale:java.util.List.of("en_us","de_de")) {
-                var translations=new java.util.HashMap<String,String>();
-                try(var stream=ManagedHostingClientGameTest.class.getResourceAsStream("/assets/veiled/lang/"+locale+".json")) {
-                    net.minecraft.locale.Language.loadFromJson(java.util.Objects.requireNonNull(stream),translations::put);
-                } catch(java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
-                net.minecraft.locale.Language.inject(new net.minecraft.locale.Language() {
-                    @Override public String getOrDefault(String key,String fallback) { return translations.getOrDefault(key,previousLanguage.getOrDefault(key,fallback)); }
-                    @Override public boolean has(String key) { return translations.containsKey(key)||previousLanguage.has(key); }
-                    @Override public boolean isDefaultRightToLeft() { return false; }
-                    @Override public net.minecraft.util.FormattedCharSequence getVisualOrder(net.minecraft.network.chat.FormattedText text) { return previousLanguage.getVisualOrder(text); }
-                });
+        for (var locale : java.util.List.of("en_us", "de_de")) {
+            net.methanium.veiled.client.support.ClientTestLanguage.withLanguage(ManagedHostingClientGameTest.class, locale, () -> {
                 for(var size:java.util.List.of(new int[]{320,240},new int[]{426,240},new int[]{640,360},new int[]{854,480})) {
                     RoomNavigation.openRoot();
                     var root=RoomNavigation.root();
@@ -250,8 +244,8 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
                     setupControls.onClose();
                     if(client.gui.screen()!=dashboard)throw new AssertionError("Host controls lost setup parent");
                 }
-            }
-        } finally { net.minecraft.locale.Language.inject(previousLanguage); }
+            });
+        }
     }
     private static void assertLayout(net.minecraft.client.gui.screens.Screen screen) {
         var widgets=Screens.getWidgets(screen).stream().filter(widget -> widget.visible).toList();

@@ -1,9 +1,9 @@
 package net.methanium.veiled.mixin.client.panorama;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.methanium.veiled.client.panorama.*;
-import net.methanium.veiled.client.screen.RoomNavigation;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;

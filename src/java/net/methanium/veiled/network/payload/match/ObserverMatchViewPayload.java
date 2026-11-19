@@ -1,8 +1,8 @@
 package net.methanium.veiled.network.payload.match;
 
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.network.PlayerGameViewCodec;
-import net.methanium.veiled.network.view.PublicMatchView;
+import net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

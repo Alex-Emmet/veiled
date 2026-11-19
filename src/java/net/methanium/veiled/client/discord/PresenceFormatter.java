@@ -1,10 +1,15 @@
 package net.methanium.veiled.client.discord;
 
-import net.methanium.veiled.client.ClientBookReferenceState;
-import net.methanium.veiled.client.ClientText;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.network.view.PlayerGameView;
-import net.methanium.veiled.network.view.PlayerPublicView;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.presentation.*;
+import net.methanium.veiled.client.setup.*;
+
+import net.methanium.veiled.client.setup.ClientBookReferenceState;
+import net.methanium.veiled.client.presentation.ClientText;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
 import net.minecraft.network.chat.Component;
 
 final class PresenceFormatter {

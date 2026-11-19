@@ -1,9 +1,13 @@
 package net.methanium.veiled.command;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.runtime.*;
+
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.server.GameRuleException;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class AdminParticipantResolver {
     private AdminParticipantResolver() {}
@@ -11,7 +15,7 @@ public final class AdminParticipantResolver {
     public static UUID resolveKnown(net.minecraft.commands.CommandSourceStack source, String raw) {
         var manager = net.methanium.veiled.server.ServerRuntime.get(source.getServer());
         var known = new java.util.LinkedHashMap<UUID, String>();
-        manager.waitingRosterEntries().forEach(entry -> known.put(entry.playerId(), entry.lastKnownName()));
+        manager.connections().waitingRosterEntries().forEach(entry -> known.put(entry.playerId(), entry.lastKnownName()));
         if (manager.session() != null) manager.session().players().forEach(player ->
             known.put(player.id(), manager.session().playerName(player.id())));
         source.getServer().getPlayerList().getPlayers().forEach(player -> known.put(player.getUUID(), player.getGameProfile().name()));

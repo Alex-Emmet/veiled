@@ -2,9 +2,9 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.HashMap;
 import java.util.Map;
-import net.methanium.veiled.navigation.NavigationAccessSnapshot;
-import net.methanium.veiled.navigation.NavigationBlockPolicy;
-import net.methanium.veiled.navigation.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.block.DoorBlock;

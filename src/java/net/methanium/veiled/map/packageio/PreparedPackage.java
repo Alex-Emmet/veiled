@@ -1,9 +1,11 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.world.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 
 /** Staging belongs to this object until a durable repair journal takes ownership. */
 public final class PreparedPackage implements AutoCloseable {

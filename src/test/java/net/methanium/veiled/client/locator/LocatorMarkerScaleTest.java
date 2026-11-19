@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.locator;
 
 import static org.junit.jupiter.api.Assertions.*;
-import net.methanium.veiled.config.LocatorBarMode;
+import net.methanium.veiled.config.model.LocatorBarMode;
 import org.junit.jupiter.api.Test;
 
 class LocatorMarkerScaleTest {

@@ -1,5 +1,10 @@
 package net.methanium.veiled.map.cartography;
 
+import net.methanium.veiled.map.cartography.editing.*;
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.*;
 import java.util.stream.IntStream;

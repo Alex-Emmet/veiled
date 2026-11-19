@@ -1,11 +1,14 @@
 package net.methanium.veiled.client.item;
 
+import net.methanium.veiled.client.photography.*;
+import net.methanium.veiled.client.session.*;
+
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.methanium.veiled.client.CameraViewfinderState;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.client.ClientGameState;
+import net.methanium.veiled.client.photography.CameraViewfinderState;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;

@@ -1,13 +1,23 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.game.session.state.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import net.methanium.veiled.network.notice.UiNoticePriority;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.view.*;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import net.methanium.veiled.network.view.gameplay.*;
+import net.methanium.veiled.network.view.gameplay.publicview.*;
+import net.methanium.veiled.network.view.gameplay.participant.*;
+import net.methanium.veiled.network.view.setup.settings.*;
+import net.methanium.veiled.network.view.setup.roster.*;
+import net.methanium.veiled.network.view.setup.room.*;
+import net.methanium.veiled.network.view.cartography.*;
+import net.methanium.veiled.network.view.reference.*;
+import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.network.chat.Component;
 
 class UiNoticeQueueTest {

@@ -1,9 +1,11 @@
 package net.methanium.veiled.server.spatial;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.validation.*;
+
 import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.map.cartography.*;
-import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.payload.spatial.*;
 import net.methanium.veiled.spatial.*;
 import net.minecraft.server.MinecraftServer;

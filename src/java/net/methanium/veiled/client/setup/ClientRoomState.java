@@ -1,0 +1,79 @@
+package net.methanium.veiled.client.setup;
+
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.client.*;
+
+import net.methanium.veiled.network.view.setup.room.RoomView;
+
+public final class ClientRoomState {
+    private static volatile RoomView view;
+    private static volatile long generation;
+    private static net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload pendingReady;
+    private static net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload readyFeedback;
+    private static String readyContextChange;
+    private ClientRoomState() {}
+    public static RoomView view() { return view; }
+    public static long generation() { return generation; }
+    public static boolean update(RoomView incoming) {
+        return update(incoming, null);
+    }
+    public static boolean update(RoomView incoming, java.util.UUID viewer) {
+        if (view != null && (!view.roomEpoch().equals(incoming.roomEpoch()) || incoming.roomRevision() <= view.roomRevision())) return false;
+        boolean codeChanged = view == null ? incoming.joinCode() != null : !java.util.Objects.equals(view.joinCode(), incoming.joinCode());
+        if (viewer != null) {
+            var before = view == null ? null : view.players().stream().filter(value -> value.playerId().equals(viewer)).findFirst().orElse(null);
+            var after = incoming.players().stream().filter(value -> value.playerId().equals(viewer)).findFirst().orElse(null);
+            if (after == null || !after.included()) readyContextChange = null;
+            else if (view != null && view.roomEpoch().equals(incoming.roomEpoch()) && before != null && before.ready() && !after.ready()) {
+                var oldToken = view.readyToken(); var newToken = incoming.readyToken();
+                if (oldToken.selectionRevision() != newToken.selectionRevision()) readyContextChange = "screen.veiled.room.readiness.map_changed";
+                else if (oldToken.publicRulesRevision() != newToken.publicRulesRevision()) readyContextChange = "screen.veiled.room.readiness.rules_changed";
+                else if (oldToken.rosterRevision() != newToken.rosterRevision()) readyContextChange = "screen.veiled.room.readiness.roster_changed";
+            }
+        }
+        view = incoming;
+        ClientAudienceState.roomUpdated();
+        if (codeChanged) {
+            net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.referencesChanged();
+            ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LETTERS));
+        }
+        if (pendingReady != null && !pendingReady.token().equals(incoming.readyToken())) pendingReady = null;
+        if (readyFeedback != null && !readyFeedback.current().equals(incoming.readyToken())) readyFeedback = null;
+        ClientBookReferenceState.authorize(incoming);
+        if (net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.authorizationChanged())
+            ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LETTERS));
+        if (incoming.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT)
+            net.methanium.veiled.client.screen.diagram.ClientDiagramModels.clear();
+        if (incoming.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
+                || ClientShopState.view() != null && !java.util.Objects.equals(incoming.matchId(), ClientShopState.view().matchId())) ClientShopState.clear();
+        if (!incoming.capabilities().editSetup()) {
+            ClientSetupSnapshotState.clear();
+            ClientSetupRecovery.clear();
+            ClientSetupOperations.clear();
+            ClientMatchSetupState.clear();
+            ClientRosterSetupState.clear();
+            ClientGameSettingsState.clear();
+            net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.clear();
+        }
+        return true;
+    }
+    public static String readyContextChange() { return readyContextChange; }
+    public static boolean readyPending() { return pendingReady!=null; }
+    public static net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload readyFeedback() { return readyFeedback; }
+    public static void setReady(boolean ready) {
+        if (view==null) return;
+        if (pendingReady==null) pendingReady=new net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload(view.readyToken(),ready);
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(pendingReady);
+    }
+    public static void readyResult(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload result) {
+        if (view==null || pendingReady==null || !view.roomEpoch().equals(result.current().roomEpoch()) || !pendingReady.operationId().equals(result.operationId())) return;
+        pendingReady=null;
+        if (result.status() == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED) readyContextChange = null;
+        readyFeedback = result.status() == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED ? null : result;
+        if (result.status()!=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED)
+            net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
+                "screen.veiled.room.ready_result."+result.status().name().toLowerCase(java.util.Locale.ROOT)),100);
+    }
+    public static void clear() { view = null; pendingReady=null; readyFeedback=null; readyContextChange=null; generation++; }
+}

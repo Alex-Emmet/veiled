@@ -1,5 +1,12 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.protocol.HostingProtocol;
+import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
+import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
+import net.methanium.veiled.hosting.protocol.admission.PeerStage;
+import net.methanium.veiled.hosting.protocol.session.SessionKey;
+import net.methanium.veiled.hosting.protocol.session.SharingMode;
+
 import com.mojang.authlib.GameProfile;
 import java.io.*;
 import java.time.Duration;
@@ -7,7 +14,7 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.networking.v1.*;
 import net.methanium.veiled.hosting.protocol.*;
-import net.methanium.veiled.mixin.HostingCommonConnectionAccess;
+import net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess;
 import net.methanium.veiled.network.payload.hosting.*;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
@@ -25,7 +32,7 @@ public final class HostedAdmissions {
     private static final Map<MinecraftServer, Set<UUID>> ADMITTED = new IdentityHashMap<>();
     private static long arrivalSequence;
     private static final Set<MinecraftServer> LOCKED = Collections.newSetFromMap(new IdentityHashMap<>());
-    private static final Map<MinecraftServer,net.methanium.veiled.world.WorldIoExecutor> SAVES=new IdentityHashMap<>();
+    private static final Map<MinecraftServer,net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor> SAVES=new IdentityHashMap<>();
     private static final class TrustSaveState {
         CompletableFuture<Void> latest;
         boolean failed;
@@ -89,6 +96,15 @@ public final class HostedAdmissions {
     public static synchronized boolean isVerified(MinecraftServer server, Connection connection, GameProfile profile) {
         Entry entry = entry(server, connection);
         return entry != null && profile.equals(entry.verified);
+    }
+
+    public static synchronized void identifyOffline(MinecraftServer server, Connection connection, GameProfile profile) {
+        var context = HostedServerContexts.get(server);
+        if (context == null || !context.launch().allowOfflineAccounts()
+                || !profile.equals(net.minecraft.core.UUIDUtil.createOfflineProfile(profile.name()))) return;
+        var owner = server.getSingleplayerProfile();
+        if (owner != null && owner.name().equalsIgnoreCase(profile.name())) return;
+        verified(server, connection, profile);
     }
 
     private static synchronized void configure(MinecraftServer server, Connection connection, ServerConfigurationPacketListenerImpl listener) {
@@ -205,7 +221,7 @@ public final class HostedAdmissions {
     private static void persistRemembered(MinecraftServer server,HostedServerContext context,Set<UUID> accounts,
             CompletableFuture<DecisionResult> result) {
         var state=TRUST_SAVES.computeIfAbsent(server,ignored -> new TrustSaveState());
-        var saving=SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.world.WorldIoExecutor("Veiled-Approved-Players",32))
+        var saving=SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Approved-Players",32))
             .run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),accounts));
         state.latest=saving; state.failed=false;
         saving.whenComplete((ignored,failure) -> {
@@ -292,7 +308,7 @@ public final class HostedAdmissions {
         PeerBindingRegistry.clear(server);
     }
     public static void release(MinecraftServer server) {
-        net.methanium.veiled.world.WorldIoExecutor saves;
+        net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor saves;
         synchronized (HostedAdmissions.class) {
             stop(server);
             LOCKED.remove(server);

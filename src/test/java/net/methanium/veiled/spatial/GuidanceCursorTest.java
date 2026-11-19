@@ -2,7 +2,7 @@ package net.methanium.veiled.spatial;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.Optional;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import org.junit.jupiter.api.Test;
 
 final class GuidanceCursorTest {

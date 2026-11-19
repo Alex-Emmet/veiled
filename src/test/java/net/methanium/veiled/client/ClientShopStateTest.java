@@ -1,9 +1,11 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.session.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.network.payload.gameplay.ShopViewPayload;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 

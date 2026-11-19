@@ -1,5 +1,7 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.session.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.UUID;

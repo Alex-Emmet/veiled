@@ -1,4 +1,10 @@
 package net.methanium.veiled.client.diagnostics;
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
+import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen;
+import net.methanium.veiled.client.screen.book.screen.BookSurface;
+
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
 
 import java.util.*;
 import net.methanium.veiled.client.*;

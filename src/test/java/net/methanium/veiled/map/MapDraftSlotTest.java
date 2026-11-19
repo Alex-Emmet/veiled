@@ -1,13 +1,18 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorDocument;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PositionRegion;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.GameConfigEditor;
-import net.methanium.veiled.config.GameSettingKey;
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigEditor;
+import net.methanium.veiled.config.settings.GameSettingKey;
 
 final class MapDraftSlotTest {
     @Test

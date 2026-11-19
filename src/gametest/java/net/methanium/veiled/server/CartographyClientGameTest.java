@@ -1,5 +1,29 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.map.cartography.editing.*;
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+import net.methanium.veiled.client.screen.cartography.support.CartographyWorkspaceLayout;
+import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasEditorScreen;
+import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
+import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.MapLoadingScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
+import net.methanium.veiled.client.screen.cartography.editor.MapEditorScreen;
+
+import net.methanium.veiled.client.cartography.*;
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+
+import net.methanium.veiled.client.screen.widgets.UiRect;
+
 import java.util.*;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -7,8 +31,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.screen.*;
-import net.methanium.veiled.map.*;
-import net.methanium.veiled.map.cartography.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.Button;
@@ -62,20 +84,20 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                 });
                 context.waitTick(); context.takeScreenshot("cartography-viewer");
-                world.runOnServer(server -> ServerRuntime.get(server).resynchronize(self));
+                world.runOnServer(server -> ServerRuntime.get(server).connections().resynchronize(self));
                 context.waitFor(client -> ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
                 var lobbyMap = new MapDefinition[1];
-                world.runOnServer(server -> { lobbyMap[0] = match[0].session.map(); match[0].session.views().sessionEnded(self); match[0].close(); match[0] = null; });
+                world.runOnServer(server -> { lobbyMap[0] = match[0].world.definition(); match[0].session.views().sessionEnded(self); match[0].close(); match[0] = null; });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
-                var waiting = new net.methanium.veiled.config.WaitingConfig[1];
+                var waiting = new net.methanium.veiled.config.model.WaitingConfig[1];
                 world.runOnServer(server -> {
-                    var manager = ServerRuntime.get(server); waiting[0] = manager.waitingConfig();
+                    var manager = ServerRuntime.get(server); waiting[0] = manager.configuration().waitingConfig();
                     var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
                     String id = "cartography_preview_" + UUID.randomUUID().toString().replace("-", "");
                     lobbyMap[0] = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90),
-                        origin, List.of(new PlayerSlot(origin, origin)), List.of(origin), net.methanium.veiled.config.GameConfigs.standard(), 1, origin, lobbyMap[0].cartography());
+                        origin, List.of(new PlayerSlot(origin, origin)), List.of(origin), net.methanium.veiled.config.model.GameConfigs.standard(), 1, origin, lobbyMap[0].cartography());
                     manager.maps().save(lobbyMap[0]);
-                    manager.configuration.replaceWaitingConfigForTest(new net.methanium.veiled.config.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides()));
+                    manager.configuration.replaceWaitingConfigForTest(new net.methanium.veiled.config.model.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides()));
                 });
                 context.waitFor(client -> !ClientGameState.inGame() && ClientCartographyState.preview() && ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
                 context.runOnClient(client -> { pressG(client); if (!(client.gui.screen() instanceof PublishedCartographyScreen)) throw new AssertionError("G did not open the published waiting-map browser"); });
@@ -91,7 +113,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     var player = server.getPlayerList().getPlayer(self);
                     server.getPlayerList().op(new net.minecraft.server.players.NameAndId(player.getGameProfile()),
                         Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), Optional.empty());
-                    ServerRuntime.get(server).createMapEditor(player, "cartography_ui_" + UUID.randomUUID().toString().replace("-", ""), 3);
+                    ServerRuntime.get(server).mapOperations().createMapEditor(player, "cartography_ui_" + UUID.randomUUID().toString().replace("-", ""), 3);
                 });
                 context.waitFor(client -> ClientMapEditorState.view() != null && client.gui.screen() == null
                     && client.level.dimension().identifier().toString().equals(ClientMapEditorState.view().levelId()));
@@ -145,6 +167,8 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                         throw new AssertionError("Painting mouse coordinates differ after zoom and pan: " + actual);
                     }
                 });
+                // Reconcile the published draft before sending the next gesture.
+                context.waitTick();
                 context.runOnClient(client -> {
                     var screen = (MapCanvasEditorScreen) client.gui.screen();
                     var position = screenPoint(screen, new MapPoint(300.5, 300.5));
@@ -237,6 +261,8 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     && ClientMapEditorState.cartography().pages().getFirst().drawing().elements().stream()
                         .anyMatch(element -> element instanceof MapElement.Label label && label.text().equals("Color picker label")));
                 context.waitFor(client -> !CartographyEditClient.pending());
+                // Reconcile the accepted label form before opening another form.
+                context.waitTick();
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.map.pages");
                     click(client.gui.screen(), "screen.veiled.cartography.add_page");
@@ -280,13 +306,14 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.map_editor.redo"));
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
                     && ClientMapEditorState.cartography().pages().stream().allMatch(page -> page.hotspots().size() == 1));
+                context.waitTick();
                 var workspace = context.computeOnClient(client -> client.gui.screen());
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.cartography.world_regions");
                     field(client.gui.screen(), "region_name").setValue("Tower landing");
                     click(client.gui.screen(), "screen.veiled.cartography.capture_first");
-                    if (client.gui.screen() != null) throw new AssertionError("First corner did not return to world movement");
                 });
+                context.waitFor(client -> client.gui.screen() == null);
                 context.waitTicks(3);
                 context.runOnClient(client -> {
                     pressG(client);
@@ -319,7 +346,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending());
                     context.waitTick(); context.takeScreenshot("cartography-pixel-workspace-scale-" + scale);
                 }
-                world.runOnServer(server -> ServerRuntime.get(server).cancelMapEditor(server.getPlayerList().getPlayer(self)));
+                world.runOnServer(server -> ServerRuntime.get(server).mapOperations().cancelMapEditor(server.getPlayerList().getPlayer(self)));
                 context.waitFor(client -> ClientMapEditorState.view() == null);
             } finally {
                 world.runOnServer(server -> {
@@ -362,14 +389,26 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
         if (first != second || client.gui.screen() != null) throw new AssertionError("G retained an old return destination");
         client.gui.setScreen(ClientMapEditorState.cartographyPanel(parent)); first.onClose();
         if (client.gui.screen() != parent) throw new AssertionError("Map editor retained the G return destination");
-        var issue = new net.methanium.veiled.network.view.MapEditorIssueView(net.methanium.veiled.map.validation.IssueSeverity.WARNING,
+        var issue = new net.methanium.veiled.network.view.cartography.MapEditorIssueView(net.methanium.veiled.map.validation.IssueSeverity.WARNING,
             "cartography.projection", "cartography.pages[0].projection", List.of(), "cartography", null, null, new CartographyIssueTarget("base", "", "projection"));
+        var current = ClientMapEditorState.view();
+        var pass = net.methanium.veiled.map.authoring.diagnostic.ValidationPass.CARTOGRAPHY;
+        var stamp = new net.methanium.veiled.map.authoring.diagnostic.ValidationStamp(current.draftRevision(),
+            current.evidence().current().worldRevision(), current.cartography().revision());
+        var evidence = new net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence(
+            stamp, java.util.Map.of(pass, stamp), List.of(pass), current.evidence().positionalGeneration());
+        ClientMapEditorState.update(new net.methanium.veiled.network.view.cartography.MapEditorView(current.sessionId(), current.draftRevision(),
+            current.viewRevision(), current.mapId(), current.displayName(), current.levelId(), current.playArea(), current.verticalBounds(),
+            current.daySpawn(), current.slots(), current.executionPositions(), List.of(issue), current.meetingArea(), current.dirty(),
+            current.canUndo(), current.canRedo(), current.gameDefaults(), current.editorNames(), current.saving(), current.undoAuthor(),
+            current.cartography(), current.kind(), current.spatial(), current.panorama(), evidence, current.saveProgress()));
         try {
-            var focus = MapEditorScreen.class.getDeclaredMethod("focusIssue", net.methanium.veiled.network.view.MapEditorIssueView.class); focus.setAccessible(true); focus.invoke(parent, issue);
+            var focus = MapEditorScreen.class.getDeclaredMethod("focusIssue", net.methanium.veiled.network.view.cartography.MapEditorIssueView.class); focus.setAccessible(true); focus.invoke(parent, issue);
             client.gui.screen().tick(); field(client.gui.screen(), "blocks_per_pixel");
             if (!"base".equals(ClientMapEditorState.cartographyPage())) throw new AssertionError("Validation opened the wrong page");
+            click(client.gui.screen(), "screen.veiled.cartography.draw");
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-        click(client.gui.screen(), "screen.veiled.cartography.draw");
+        finally { ClientMapEditorState.update(current); }
     }
     private static void checkSnapshotBeforeFirstTick(Minecraft client) throws ReflectiveOperationException {
         var snapshot = ClientMapEditorState.class.getDeclaredField("cartography");

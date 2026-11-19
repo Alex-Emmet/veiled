@@ -1,12 +1,29 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.map.cartography.raster.*;
+
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.authoring.MapEditorService;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.publication.MapValidationService;
+import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
 import java.util.*;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.map.cartography.*;
-import net.methanium.veiled.server.VeiledOperationException;
-import net.methanium.veiled.world.WorldPurpose;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 

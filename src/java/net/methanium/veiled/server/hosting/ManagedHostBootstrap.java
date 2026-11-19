@@ -1,5 +1,9 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.Properties;
@@ -11,7 +15,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Blocks;
 
 public final class ManagedHostBootstrap {
-    public static final net.methanium.veiled.map.PositionRegion ANCHOR = new net.methanium.veiled.map.PositionRegion(.5, 100, .5, 0, 0, 1);
+    public static final net.methanium.veiled.map.model.position.PositionRegion ANCHOR = new net.methanium.veiled.map.model.position.PositionRegion(.5, 100, .5, 0, 0, 1);
     private ManagedHostBootstrap() {}
     public static void prepare(MinecraftServer server, HostedServerContext context) {
         try {

@@ -1,9 +1,12 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.config.model.GameConfigOverrides;
+import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.config.model.WaitingRosterConfig;
+
 import java.nio.file.*;
 import java.util.UUID;
-import net.methanium.veiled.config.*;
-import net.methanium.veiled.hosting.catalogue.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;

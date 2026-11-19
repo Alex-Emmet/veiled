@@ -179,22 +179,22 @@ public final class ClientFlightRecorder {
 
     private static long[] copy(long[] source, int next, int count) {
         long[] result = new long[count];
-        int start = next - count;
-        if (start < 0) start += source.length;
-        int first = Math.min(count, source.length - start);
-        System.arraycopy(source, start, result, 0, first);
-        System.arraycopy(source, 0, result, first, count - first);
+        copyRing(source, result, source.length, next, count);
         return result;
     }
 
     private static int[] copy(int[] source, int next, int count) {
         int[] result = new int[count];
+        copyRing(source, result, source.length, next, count);
+        return result;
+    }
+
+    private static void copyRing(Object source, Object result, int capacity, int next, int count) {
         int start = next - count;
-        if (start < 0) start += source.length;
-        int first = Math.min(count, source.length - start);
+        if (start < 0) start += capacity;
+        int first = Math.min(count, capacity - start);
         System.arraycopy(source, start, result, 0, first);
         System.arraycopy(source, 0, result, first, count - first);
-        return result;
     }
 
     private record RawSnapshot(long[] frameStarts, long[] frameDurations, int[] frameWorkloads, int[] spanStages,

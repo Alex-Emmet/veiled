@@ -1,5 +1,11 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.game.content.*;
+
+import net.methanium.veiled.config.model.WaitingRosterConfig;
+import net.methanium.veiled.config.model.WaitingRosterConfigurationEditor;
+import net.methanium.veiled.config.presets.PresetRegistry;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -7,18 +13,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.game.ContentCatalog;
-import net.methanium.veiled.game.ability.AbilityRegistry;
-import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.role.RosterConfigurationValidator;
-import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.game.role.RosterPlanner;
+import net.methanium.veiled.game.content.ContentCatalog;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.content.role.roster.search.RosterConfigurationValidator;
+import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
+import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
 
 class WaitingRosterConfigurationEditorTest {
     @Test void roleFamiliesCanBeEnabledAndDisabledThroughOneVisibleEntry() {
         var empty = editor.disableAll(editor.applyPreset("auto_standard", 10));
-        for (var family : java.util.List.of(net.methanium.veiled.game.role.RoleFamilies.GOON,
-                net.methanium.veiled.game.role.RoleFamilies.POTENTIAL_MAN)) {
+        for (var family : java.util.List.of(net.methanium.veiled.game.content.role.definition.RoleFamilies.GOON,
+                net.methanium.veiled.game.content.role.definition.RoleFamilies.POTENTIAL_MAN)) {
             var id = family.stream().sorted().findFirst().orElseThrow();
             var enabled = editor.setRoleEnabled(empty, id, true);
             assertTrue(enabled.configuration().possibleRoleIds().containsAll(family));
@@ -32,10 +38,7 @@ class WaitingRosterConfigurationEditorTest {
 
     @BeforeEach
     void setUp() {
-        AbilityRegistry.initialize();
-        RoleRegistry.initialize();
-        PresetRegistry.initialize();
-        ContentCatalog content = ContentCatalog.fromRegistries();
+        ContentCatalog content = net.methanium.veiled.game.fixtures.TestSessionFactory.catalogWithPresets();
         editor = new WaitingRosterConfigurationEditor(content);
         validator = new RosterConfigurationValidator(content, new RosterPlanner(content));
     }

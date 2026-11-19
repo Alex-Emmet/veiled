@@ -1,15 +1,25 @@
 package net.methanium.veiled.server.item;
 
+import net.methanium.veiled.game.items.item.model.*;
+import net.methanium.veiled.game.items.item.transaction.*;
+
 import java.util.UUID;
-import net.methanium.veiled.game.item.ItemKind;
-import net.methanium.veiled.game.item.ItemService;
-import net.methanium.veiled.game.item.MatchItem;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.transaction.ItemService;
+import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.world.item.ItemStack;
 
 public final class ItemStackAdapter {
     public enum StackIdentity { MATCH_ITEM, OTHER_ITEM, INVALID_MATCH_ITEM }
     public record IdentityResult(StackIdentity identity, MatchItem item) {}
+    public record IdentityPair(IdentityResult first, IdentityResult second) {
+        public boolean valid() { return first.identity() != StackIdentity.INVALID_MATCH_ITEM && second.identity() != StackIdentity.INVALID_MATCH_ITEM; }
+    }
+
+    public IdentityPair inspectCurrentPair(ItemStack first, ItemStack second, UUID matchId, ItemService items) {
+        return new IdentityPair(inspectCurrent(first, matchId, items), inspectCurrent(second, matchId, items));
+    }
 
     public ItemStack create(MatchItem item) {
         ItemStack stack = new ItemStack(VeiledItems.get(item.definitionId()));

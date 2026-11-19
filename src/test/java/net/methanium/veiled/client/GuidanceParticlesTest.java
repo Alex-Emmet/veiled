@@ -1,10 +1,14 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.presentation.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.map.PositionKind;
-import net.methanium.veiled.navigation.NavigationRoute;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.map.model.position.PositionKind;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 

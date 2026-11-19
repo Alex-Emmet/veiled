@@ -1,23 +1,42 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.publication.MapValidationService;
+
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import net.methanium.veiled.acoustic.*;
 import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.*;
-import net.methanium.veiled.navigation.*;
-import net.methanium.veiled.network.CartographyCodec;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.position.*;
-import net.methanium.veiled.world.WorldTemplateStore;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
 public final class MapPackageValidator {
     private MapPackageValidator() {}
 
     public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
-        if (!release.compatibility().equals(expected)) throw new IOException("Incompatible host profile");
+        if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
         PackageManifest manifest = PackageArchive.validate(root, release, PackageLimits.DEFAULT);
         if (expected.mapSchema() != MapDefinition.CURRENT_SCHEMA || expected.acousticFormat() != AcousticTopologyCodec.FORMAT_VERSION
                 || expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION

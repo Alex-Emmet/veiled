@@ -1,5 +1,12 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.hosting.catalogue.release.IndexedMapRelease;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapFamily;
+import net.methanium.veiled.hosting.catalogue.release.MapFamilyKey;
+import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Path;
 import java.util.*;

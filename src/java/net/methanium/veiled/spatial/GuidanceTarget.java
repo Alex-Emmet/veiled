@@ -1,7 +1,7 @@
 package net.methanium.veiled.spatial;
 
 import java.util.Objects;
-import net.methanium.veiled.map.PositionTarget;
+import net.methanium.veiled.map.model.position.PositionTarget;
 
 public record GuidanceTarget(SpatialContextId contextId, String targetId, long targetRevision,
         PositionTarget destination) {

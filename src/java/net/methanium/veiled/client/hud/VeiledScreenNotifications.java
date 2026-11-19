@@ -17,9 +17,9 @@ public final class VeiledScreenNotifications {
             if (screen instanceof VeiledErrorScreen) return;
             final Button[] controls = new Button[2];
             final long[] shown = {0};
-            if (screen instanceof net.methanium.veiled.client.screen.LocalBookAndLetterScreen
-                    || screen instanceof net.methanium.veiled.client.screen.BookAndLetterScreen<?>
-                    || screen instanceof net.methanium.veiled.client.screen.MapViewerScreen) {
+            if (screen instanceof net.methanium.veiled.client.screen.book.workspace.LocalBookAndLetterScreen
+                    || screen instanceof net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen<?>
+                    || screen instanceof net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen) {
                 ScreenMouseEvents.allowMouseClick(screen).register((current, event) -> {
                     for (var button : controls) {
                         if (button != null && button.mouseClicked(event, false)) return false;

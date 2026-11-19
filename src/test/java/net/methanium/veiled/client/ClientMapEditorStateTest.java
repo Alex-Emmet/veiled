@@ -1,5 +1,9 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.map.cartography.model.*;
+
+import net.methanium.veiled.client.editor.*;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -9,9 +13,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.network.view.MapEditorView;
-import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.map.EditorTargetKind;
+import net.methanium.veiled.network.view.cartography.MapEditorView;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.map.authoring.target.EditorTargetKind;
 
 class ClientMapEditorStateTest {
     @AfterEach
@@ -50,7 +54,7 @@ class ClientMapEditorStateTest {
         ClientMapEditorState.select(EditorTarget.daySpawn());
         ClientMapEditorState.togglePointing();
         ClientMapEditorState.cartographyPage("bridge");
-        ClientMapEditorState.pendingStroke(List.of(new net.methanium.veiled.map.cartography.MapPoint(1, 2)));
+        ClientMapEditorState.pendingStroke(List.of(new net.methanium.veiled.map.cartography.model.MapPoint(1, 2)));
         ClientMapEditorState.capturedRegion("region", "bridge", 1);
 
         UUID next = UUID.randomUUID();
