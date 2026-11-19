@@ -1,4 +1,4 @@
-package net.methanium.veiled.server.observer;
+package net.methanium.veiled.world.spatial;
 
 import java.util.HashMap;
 import java.util.Map;

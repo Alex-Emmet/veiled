@@ -9,7 +9,7 @@ import net.methanium.veiled.client.locator.ClientLocatorBarState;
 import net.methanium.veiled.config.model.LocatorBarMode;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;

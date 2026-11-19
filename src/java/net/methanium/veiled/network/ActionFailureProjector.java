@@ -63,6 +63,20 @@ public final class ActionFailureProjector {
             return new View("error.veiled.map.compilation_invalid", List.of(),
                 compilation.issues().stream().map(DiagnosticIssue::from).toList(), true);
         }
+        if (cause instanceof net.methanium.veiled.map.persistence.MapStorageException storage) {
+            String key = switch (storage.kind()) {
+                case NOT_FOUND -> "error.veiled.map.unknown_id";
+                case MIGRATION_UNAVAILABLE -> "error.veiled.map.migration_unavailable";
+                case INVALID_CONTENT -> "error.veiled.map.publish_blocked";
+                case STORAGE_FAILURE -> "error.veiled.operation_failed";
+                case RECONCILIATION_REQUIRED -> "error.veiled.map.publication_reconciliation_required";
+                case COMMITTED_CLEANUP_FAILED -> "error.veiled.map.checkpoint_committed_cleanup_failed";
+            };
+            return new View(key, switch (storage.kind()) {
+                case NOT_FOUND, MIGRATION_UNAVAILABLE -> List.of(storage.mapId());
+                default -> List.of();
+            }, storage.issues().stream().filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR).map(DiagnosticIssue::from).toList(), true);
+        }
         if (cause instanceof VeiledOperationException operation) {
             return operation.translationKey().map(key -> new View(key, operation.translationArguments(), operation.details(), true))
                 .orElseGet(View::generic);

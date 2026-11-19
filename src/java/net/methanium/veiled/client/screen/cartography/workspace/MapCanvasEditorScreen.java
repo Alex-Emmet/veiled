@@ -29,7 +29,7 @@ import java.util.function.Predicate;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.client.editor.CartographyEditClient;
 import net.methanium.veiled.map.authoring.MapEditorAction;
-import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasToolController.Tool;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.*;
@@ -46,10 +46,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         jobs, this, this::source, message -> this.error = message, this::refreshWidgets);
     private final CartographyCanvasRenderer canvasRenderer = new CartographyCanvasRenderer();
     private final CartographyPageList pages = new CartographyPageList();
-    private CartographyWorkspaceLayout layout;
-    private MapCanvasTransform transform;
-    private final Map<String, MapCanvasTransform> transforms = new HashMap<>();
-    private String transformedPage;
+    private final CartographyViewport viewport = new CartographyViewport();
     private boolean configured, rebuildPages;
     private ClientMapEditorState.CartographyStatus seenStatus;
     private long seenRevision = -1;
@@ -57,82 +54,55 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private final CartographyInspectorFormHost formHost = new CartographyInspectorFormHost(
         (draft, key, initial, limit, valid) -> this.inspectorWidgets.addInspectorField(draft, key, initial, limit, valid), this::submitTracked, this::setInspectorError, this::refreshWidgets);
     private final CartographyInspectorWidgets inspectorWidgets = new CartographyInspectorWidgets(formHost, this::addRenderableWidget);
-    private final CartographyInspectorAdapter inspectorHost = new CartographyInspectorAdapter(ClientMapEditorState.cartographyWorkspace(), new CartographyInspectorAdapter.Port() {
-        public void caption(String text) { inspectorWidgets.caption(text); }
-        public void action(String key, Runnable callback) { inspectorWidgets.action(key, callback); }
-        public void actionLiteral(String text, Runnable callback) { inspectorWidgets.actionLiteral(text, callback); }
-        public void checked(Runnable callback) { MapCanvasEditorScreen.this.checked(callback); }
-        public void rebuild() { refreshWidgets(); }
-        public boolean submitAction(MapEditorAction action) { return MapCanvasEditorScreen.this.submitAction(action); }
-        public void confirmAction(String key, MapEditorAction action) { confirm(key, action); }
-        public MapPage page() { return source(); }
-        public EditBox localField(String key, String initial, int maxLength, Predicate<String> validator) { return inspectorWidgets.localField(key, initial, maxLength, validator); }
-        public String value(String key) { return MapCanvasEditorScreen.this.value(key); }
-        public int number(String key) { return MapCanvasEditorScreen.this.number(key); }
-        public boolean creatingPage() { return inspectorController.creatingPage(); }
-        public void confirmDiscard(Runnable confirmed) {
+    private final CartographyInspectorAdapter inspectorHost = new CartographyInspectorAdapter(ClientMapEditorState.cartographyWorkspace(), new CartographyInspectorPort(inspectorWidgets, viewport, tools, () -> this.elementInspector,
+        ClientMapEditorState.cartographyWorkspace(), () -> this.inspectorController, () -> this.pageRemoval,
+        () -> this.gesture, () -> this.input, this::refreshWidgets, new CartographyInspectorPort.Commands(
+            (callback) -> { MapCanvasEditorScreen.this.checked(callback); },
+            () -> { refreshWidgets(); },
+            (action) -> { return MapCanvasEditorScreen.this.submitAction(action); },
+            (key, action) -> { confirm(key, action); },
+            (key) -> { return MapCanvasEditorScreen.this.value(key); },
+            (key) -> { return MapCanvasEditorScreen.this.number(key); },
+            (confirmed) -> {
             minecraft.gui.setScreen(new ConfirmScreen(yes -> {
                 if (yes) confirmed.run();
                 minecraft.gui.setScreen(MapCanvasEditorScreen.this);
             }, Component.translatable("screen.veiled.cartography.local_drafts"), Component.translatable("screen.veiled.cartography.discard_draft_confirm")) {
                 @Override public boolean isPauseScreen() { return false; }
             });
-        }
-        public void removePage(MapPage page) { pageRemoval.removePage(page); }
-        public boolean hasIncomingLinks(String pageId) { return !pageRemoval.incomingLinks(pageId).isEmpty(); }
-        public void inspectIncomingLinks(MapPage page) { pageRemoval.inspectIncomingLinks(page); }
-        public void startRedirect(MapPage page) { inspectorController.beginRedirect(page.id()); refreshWidgets(); }
-        public void startCopy() { inspectorController.startCopy(); refreshWidgets(); }
-        public void setNewPageId(String pageId) { inspectorController.pageCreationSubmitted(pageId); }
-        public String brushDiameter() { return brushDiameterBox == null ? Integer.toString(paint.diameter()) : brushDiameterBox.getValue(); }
-        public void startWorldBrush(MapEditorAction action) { if (commit(action)) { acceptingWorldBrush = false; returnTo(null); minecraft.gui.setScreen(null); } }
-        public void openColorPicker(CartographyPaintSettings.Slot slot) { MapCanvasEditorScreen.this.openColorPicker(slot); }
-        public void cancelGesture() { MapCanvasEditorScreen.this.cancelGesture(); }
-        public void openLinkGraph() {
+        },
+            () -> { return this.brushDiameterBox == null ? Integer.toString(paint.diameter()) : this.brushDiameterBox.getValue(); },
+            (action) -> { if (commit(action)) { this.acceptingWorldBrush = false; returnTo(null); minecraft.gui.setScreen(null); } },
+            (slot) -> { MapCanvasEditorScreen.this.openColorPicker(slot); },
+            () -> {
             minecraft.gui.setScreen(new CartographyLinksScreen(MapCanvasEditorScreen.this, (pageId, hotspotId) -> {
                 ClientMapEditorState.cartographyFocus().direct(ClientMapEditorState.view(),
                     new CartographyIssueTarget(pageId, hotspotId == null ? "" : hotspotId, hotspotId == null ? "page" : "hotspots"));
             }));
-        }
-        public void focusIssue(net.methanium.veiled.network.view.cartography.MapEditorIssueView issue) { MapCanvasEditorScreen.this.focusIssue(issue); }
-        public void previewAtPlayer() { input.openPreviewAtPlayer(MapCanvasEditorScreen.this); }
-        public void selectPreviewPosition() { input.selectPreviewPosition(); inspectorController.hidePanels(); refreshWidgets(); }
-        public void openElementColorPicker(int color, java.util.function.IntConsumer onApply) { minecraft.gui.setScreen(new MapColorPickerScreen(MapCanvasEditorScreen.this, color, onApply)); }
-        public void deleteSelection() { MapCanvasEditorScreen.this.deleteSelection(); }
-        public boolean selectionRevisionCurrent() { return inspectorController.selectionRevision() == documentRevision(); }
-        public void openLinkInspector() { inspectorController.setInspector(Inspector.LINK); }
-        public void chooseLinkDestination() { inspectorController.showPages(); refreshWidgets(); }
-        public void useLabelInspector() { inspectorController.setInspector(Inspector.LABEL); }
-        public void useDrawingInspector() { inspectorController.setInspector(Inspector.DRAWING); }
-        public boolean isEditingLabel(String id) { return inspectorController.inspector() == Inspector.LABEL && (Objects.equals(tools.selection.id(), id) || Objects.equals(elementInspector.creatingLabelId(), id)); }
-        public boolean isEditingLink(String id) { return inspectorController.inspector() == Inspector.LINK && elementInspector.selectedHotspot() != null && Objects.equals(elementInspector.selectedHotspot().id(), id); }
-        public void centerCanvas(MapPoint point) { var bounds = layout.canvas(); transform = transform.center(point, (bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0); }
-        public boolean arrivalSelecting() { return elementInspector.choosingArrival(); }
-        public boolean captureSubmissionPending() { return pendingSecondCapture != null; }
-        public void captureRegion() { MapCanvasEditorScreen.this.captureRegion(); }
-        public void beginCapture(String id, int priority, String name) {
+        },
+            (issue) -> { MapCanvasEditorScreen.this.focusIssue(issue); },
+            () -> { this.input.openPreviewAtPlayer(MapCanvasEditorScreen.this); },
+            (color, onApply) -> { minecraft.gui.setScreen(new MapColorPickerScreen(MapCanvasEditorScreen.this, color, onApply)); },
+            () -> { MapCanvasEditorScreen.this.deleteSelection(); },
+            () -> { return this.pendingSecondCapture != null; },
+            () -> { MapCanvasEditorScreen.this.captureRegion(); },
+            (id, priority, name) -> {
             ClientMapEditorState.capturedRegion(id, source().id(), priority);
             ClientMapEditorState.capturedRegionName(name);
             if (minecraft.player != null) ClientMapEditorState.capturedRegionCorner(minecraft.player.blockPosition());
             inspectorWidgets.resetScroll(); minecraft.gui.setScreen(null);
-        }
-        public boolean gridVisible() { return showGrid; }
-        public void toggleGrid() { showGrid = !showGrid; refreshWidgets(); }
-        public void colorSlot(CartographyPaintSettings.Slot slot, int color) {
-            var bounds = layout.inspector(); int y = inspectorWidgets.row();
+        },
+            (slot, color) -> {
+            var bounds = viewport.layout.inspector(); int y = inspectorWidgets.row();
             Component label = Component.translatable(slot == CartographyPaintSettings.Slot.PRIMARY ? "screen.veiled.cartography.primary_color" : "screen.veiled.cartography.secondary_color");
             inspectorWidgets.addRow(new CartographyColorButton(bounds.left() + 6, y, bounds.width() - 12, color, label, () -> openColorPicker(slot)));
-        }
-        public void assignPalette(String name, int color, CartographyPaintSettings.Slot slot) { MapCanvasEditorScreen.this.assignPalette(name, color, slot); }
-        public void setEyedropper() { tools.eyedropper = true; }
-        public void addGridOpacity() {
-            var bounds = layout.inspector(); int y = inspectorWidgets.row();
-            inspectorWidgets.addRow(new CartographyGridOpacitySlider(bounds.left() + 6, y, bounds.width() - 12, 20, gridOpacity, value -> gridOpacity = value));
-        }
-        public void finishPolygon() { MapCanvasEditorScreen.this.finishPolygon(); }
-        public boolean paletteVisible() { return showPalette; }
-        public void setPaletteVisible(boolean visible) { showPalette = visible; }
-    }, formHost, geometryPreview, tools, paint);
+        },
+            (name, color, slot) -> { MapCanvasEditorScreen.this.assignPalette(name, color, slot); },
+            () -> {
+            var bounds = viewport.layout.inspector(); int y = inspectorWidgets.row();
+            inspectorWidgets.addRow(new CartographyGridOpacitySlider(bounds.left() + 6, y, bounds.width() - 12, 20, viewport.gridOpacity, value -> viewport.gridOpacity = value));
+        },
+            () -> { MapCanvasEditorScreen.this.finishPolygon(); })), formHost, geometryPreview, tools, paint);
     private final CartographyPageInspector pageInspector = new CartographyPageInspector(inspectorHost.pageUi());
     private final CartographyWorldBrushInspector worldBrushInspector = new CartographyWorldBrushInspector(inspectorHost.pageUi());
     private final CartographySettingsInspector settingsInspector = new CartographySettingsInspector(inspectorHost.pageUi());
@@ -140,61 +110,23 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private final CartographyProjectionInspector projectionInspector = new CartographyProjectionInspector(inspectorHost.projectionUi());
     private final CartographyRegionInspector regionInspector = new CartographyRegionInspector(inspectorHost.regionUi());
     private final CartographyDrawingInspector drawingInspector = new CartographyDrawingInspector(inspectorHost.drawingUi());
-    private final CartographyInputAdapter input = new CartographyInputAdapter(ClientMapEditorState.cartographyWorkspace(), new CartographyInputAdapter.Port() {
-        public MapPage page() { return MapCanvasEditorScreen.this.page(); }
-        public MapPage source() { return MapCanvasEditorScreen.this.source(); }
-        public MapCanvasTransform transform() { return transform; }
-        public void transform(MapCanvasTransform value) { transform = value; }
-        public CartographyWorkspaceLayout layout() { return layout; }
-        public Inspector inspector() { return inspectorController.inspector(); }
-        public boolean showPages() { return inspectorController.showingPages(); }
-        public boolean brushFocused() { return brushDiameterBox != null && getFocused() == brushDiameterBox; }
-        public boolean fieldFocused() { return getFocused() instanceof EditBox; }
-        public boolean outsideBrush(double x, double y) { return x < brushDiameterBox.getX() || x >= brushDiameterBox.getX() + brushDiameterBox.getWidth()
-            || y < brushDiameterBox.getY() || y >= brushDiameterBox.getY() + brushDiameterBox.getHeight(); }
-        public void clearFocus() { setFocused(null); }
-        public void applyBrushDiameter() { MapCanvasEditorScreen.this.applyBrushDiameter(); }
-        public void setInspector(Inspector value) { inspectorController.setInspector(value); }
-        public void refresh() { refreshWidgets(); }
-        public void cancelGesture() { MapCanvasEditorScreen.this.cancelGesture(); }
-        public void deleteSelection() { MapCanvasEditorScreen.this.deleteSelection(); }
-        public void checked(Runnable action) { MapCanvasEditorScreen.this.checked(action); }
-        public boolean commit(MapEditorAction action) { return MapCanvasEditorScreen.this.commit(action); }
-        public void error(String message) { error = message; }
-        public void previewAt(MapPoint point) {
-            var world = page().projection().unproject(point);
-            input.openPreview(new CartographyViewSource.WorldPosition(world.x(), minecraft.player == null ? 0 : minecraft.player.getY(),
-                world.z(), minecraft.player == null ? 0 : minecraft.player.getYRot()), MapCanvasEditorScreen.this);
-        }
-        public void openReference(CartographyReferenceMarker marker) {
-            ClientMapEditorState.select(marker.target()); minecraft.gui.setScreen(ClientMapEditorState.panel());
-        }
-        public void confirmPageWindow(MapPageWindow window, boolean discardOutside) { MapCanvasEditorScreen.this.confirmPageWindow(window, discardOutside); }
-        public void finishPolygon() { MapCanvasEditorScreen.this.finishPolygon(); }
-        public MapPage overlayPage(MapPage page, boolean labels, boolean links) { return MapCanvasEditorScreen.this.overlayPage(page, true, labels, links); }
-    }, tools, paint, jobs, pages, inspectorWidgets, pageInspector, regionInspector, projectionInspector, elementInspector, settingsInspector);
+    private final CartographyInputAdapter input = new CartographyInputAdapter(ClientMapEditorState.cartographyWorkspace(), new CartographyEditorInputPort(viewport, elementInspector, () -> this.inspectorController,
+        () -> this.gesture, () -> this.brushDiameterBox, this::getFocused,
+        new CartographyEditorInputPort.Commands(() -> setFocused(null), this::applyBrushDiameter, this::refreshWidgets,
+            this::deleteSelection, this::checked, this::commit, message -> this.error = message, point -> {
+                var world = page().projection().unproject(point);
+                this.input.openPreview(new CartographyViewSource.WorldPosition(world.x(), minecraft.player == null ? 0 : minecraft.player.getY(),
+                    world.z(), minecraft.player == null ? 0 : minecraft.player.getYRot()), this);
+            }, marker -> { ClientMapEditorState.select(marker.target()); minecraft.gui.setScreen(ClientMapEditorState.panel()); },
+            this::confirmPageWindow, this::finishPolygon, (page, labels, links) -> overlayPage(page, true, labels, links))), tools, paint, jobs, pages, inspectorWidgets, pageInspector, regionInspector, projectionInspector, elementInspector, settingsInspector);
+    private final CartographyGestureController gesture = new CartographyGestureController(
+        geometryPreview, tools, jobs, () -> this.input, regionInspector);
     private final CartographyInspectorController inspectorController = new CartographyInspectorController(
-        this::source, formHost, tools, elementInspector, regionInspector, projectionInspector, new CartographyInspectorController.Navigation() {
-            public long documentRevision() { return MapCanvasEditorScreen.this.documentRevision(); }
-            public void documentRevision(long revision) { MapCanvasEditorScreen.this.documentRevision(revision); }
-            public void resetScroll() { inspectorWidgets.resetScroll(); }
-            public void clearError() { error = ""; }
-            public void refresh() { refreshWidgets(); }
-            public void cancelGesture() { MapCanvasEditorScreen.this.cancelGesture(); }
-            public void syncTransform() { MapCanvasEditorScreen.this.syncTransform(); }
-            public void centerCanvas(MapPoint point) {
-                if (layout != null) transform = transform.center(point, (layout.canvas().left() + layout.canvas().right()) / 2.0,
-                    (layout.canvas().top() + layout.canvas().bottom()) / 2.0);
-            }
-            public void confirmRedirect(String pageId, String destinationId) { pageRemoval.confirmRedirect(pageId, destinationId); }
-            public void commit(MapEditorAction action) { MapCanvasEditorScreen.this.commit(action); }
-            public void confirm(String key, MapEditorAction action) { MapCanvasEditorScreen.this.confirm(key, action); }
-        });
+        this::source, formHost, tools, elementInspector, regionInspector, projectionInspector, new CartographyInspectorNavigation(
+            ClientMapEditorState.cartographyWorkspace(), inspectorWidgets, gesture, () -> this.pageRemoval,
+            () -> this.error = "", this::refreshWidgets, this::syncTransform, viewport::center, this::commit, this::confirm));
     private final CartographyWorkspaceRenderer workspaceRenderer = new CartographyWorkspaceRenderer(canvasRenderer, pages,
         inspectorWidgets, tools, paint, settingsInspector, pageInspector, elementInspector, regionInspector, projectionInspector);
-    private boolean showPalette;
-    private int gridOpacity = 48;
-    private boolean showGrid = true;
     private WorldXZ pendingWorldFocus;
     private String error = "";
     private final CartographyCanvasToolbar toolbar = new CartographyCanvasToolbar(new CartographyCanvasToolbar.Port() {
@@ -203,13 +135,13 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         public void close() { onClose(); }
         public void commit(MapEditorAction action) { MapCanvasEditorScreen.this.commit(action); }
         public void save(MapEditorAction action) { MapCanvasEditorScreen.this.save(action); }
-        public void fit() { if (page() != null) transform = MapCanvasEditorScreen.this.fit(); }
+        public void fit() { if (page() != null) viewport.transform = MapCanvasEditorScreen.this.fit(); }
         public void more() { openHeaderActions(); }
         public void drafts() { openLocalDrafts(); }
         public boolean sizeFailed() { return documentSize.failed(); }
         public void retrySize() { documentSize.retry(); refreshWidgets(); }
         public Tool selectedTool() { return tools.tool; }
-        public void selectTool(Tool tool) { cancelGesture(); tools.selectTool(tool); inspectorController.setInspector(Inspector.DRAWING); }
+        public void selectTool(Tool tool) { gesture.cancel(); tools.selectTool(tool); inspectorController.setInspector(Inspector.DRAWING); }
         public void brushDiameter(int x) { addBrushDiameterControl(x); }
         public boolean showPages() { return inspectorController.showingPages(); }
         public boolean showInspector() { return inspectorController.showingInspector(); }
@@ -217,7 +149,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         public void pages() { inspectorController.showPages(); refreshWidgets(); }
         public void inspector(Inspector tab) { inspectorController.setInspector(tab); }
         public CartographyPageList pageList() { return pages; }
-        public UiRect pageBounds() { return layout.pages(); }
+        public UiRect pageBounds() { return viewport.layout.pages(); }
         public MapPage source() { return MapCanvasEditorScreen.this.source(); }
         public boolean choosingDestination() { return elementInspector.choosingDestination(); }
         public String destinationPageId() { return elementInspector.destinationPageId(); }
@@ -270,25 +202,18 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         return elementInspector.canvasPage(book, source());
     }
     private MapCanvasTransform fit() {
-        var page = page(); var bounds = layout.canvas();
+        var page = page(); var bounds = viewport.layout.canvas();
         return MapCanvasTransform.fit(page.width(), page.height(), bounds.left(), bounds.top(), bounds.width(), bounds.height());
     }
     @Override protected void init() {
-        var previous = layout;
-        layout = CartographyWorkspaceLayout.calculate(width, height, inspectorController.showingPages(), inspectorController.showingInspector());
-        if (previous != null && !previous.canvas().equals(layout.canvas())) {
-            double dx = (layout.canvas().left() + layout.canvas().right() - previous.canvas().left() - previous.canvas().right()) / 2.0;
-            double dy = (layout.canvas().top() + layout.canvas().bottom() - previous.canvas().top() - previous.canvas().bottom()) / 2.0;
-            if (transform != null) transform = transform.pan(dx, dy);
-            transforms.replaceAll((id, saved) -> saved.pan(dx, dy));
-        }
+        viewport.resize(width, height, inspectorController.showingPages(), inspectorController.showingInspector());
         inspectorWidgets.clear(); brushDiameterBox = null;
         var view = ClientMapEditorState.view(); if (view == null) return;
         configured = view.cartography().configured();
         toolbar.build(width, height, configured, !formHost.forms().dirtyKeys().isEmpty(), view);
         if (!configured || ClientMapEditorState.cartography() == null || source() == null) return;
         inspectorController.initialize(view.cartography().revision());
-        if (layout.inspector() != null) {
+        if (viewport.layout.inspector() != null) {
             buildInspector();
             var focusedField = inspectorWidgets.focusedField();
             if (focusedField != null) setFocused(focusedField);
@@ -296,8 +221,8 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         syncTransform();
         if (pendingWorldFocus != null) {
             var projected = source().projection().project(pendingWorldFocus.x(), pendingWorldFocus.z());
-            transform = transform.center(projected, (layout.canvas().left() + layout.canvas().right()) / 2.0,
-                (layout.canvas().top() + layout.canvas().bottom()) / 2.0);
+            viewport.transform = viewport.transform.center(projected, (viewport.layout.canvas().left() + viewport.layout.canvas().right()) / 2.0,
+                (viewport.layout.canvas().top() + viewport.layout.canvas().bottom()) / 2.0);
             pendingWorldFocus = null;
         }
     }
@@ -305,14 +230,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         inspectorWidgets.rememberFocus(getFocused());
         rebuildWidgets();
     }
-    private void syncTransform() {
-        if (page() == null) return;
-        if (!page().id().equals(transformedPage)) {
-            if (transform != null && transformedPage != null) transforms.put(transformedPage, transform);
-            transform = transforms.get(page().id()); transformedPage = page().id();
-        }
-        if (transform == null) transform = fit();
-    }
+    private void syncTransform() { viewport.sync(page(), this::fit); }
     private MapPage overlayPage(MapPage page, boolean paint, boolean labels, boolean links) {
         long revision = ClientMapEditorState.view() == null ? -1 : ClientMapEditorState.view().cartography().revision();
         return canvasRenderer.visiblePage(page, revision, settingsInspector, paint, labels, links);
@@ -324,7 +242,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private void openHeaderActions() {
         minecraft.gui.setScreen(new CartographyHeaderActionsScreen(this, () -> {
             minecraft.gui.setScreen(this);
-            if (page() != null) transform = fit();
+            if (page() != null) viewport.transform = fit();
         }, this::openLocalDrafts));
     }
     private void returnToForm(CartographyEditorForms.FormKey key) {
@@ -367,7 +285,8 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private static boolean color(String text) { return MapColorPickerScreen.valid(text); }
     private void checked(Runnable action) {
         try { action.run(); error = ""; }
-        catch (VeiledOperationException failure) { error = failure.messages().getFirst().getString(); }
+        catch (net.methanium.veiled.map.persistence.MapStorageException failure) { var view = net.methanium.veiled.network.ActionFailureProjector.project(failure); error = Component.translatable(view.messageKey(), view.arguments().toArray()).getString(); }
+        catch (MapCompilationException failure) { var issue = failure.issues().getFirst(); error = Component.translatable(issue.translationKey(), issue.arguments().toArray()).getString(); }
         catch (IllegalArgumentException failure) { error = failure.getMessage() == null ? Component.translatable("screen.veiled.cartography.invalid_input").getString() : failure.getMessage(); }
     }
     private boolean submitAction(MapEditorAction action) {
@@ -380,7 +299,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private boolean commit(MapEditorAction action) { return submitAction(action); }
 
     private void buildInspector() {
-        var bounds = layout.inspector(); inspectorWidgets.begin(bounds, font);
+        var bounds = viewport.layout.inspector(); inspectorWidgets.begin(bounds, font);
         formHost.beginBindings();
         switch (inspectorController.inspector()) {
             case DRAWING -> {
@@ -455,13 +374,6 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         });
     }
 
-    private void cancelGesture() {
-        geometryPreview.cancel();
-        tools.cancel(jobs);
-        input.cancelCapture();
-        regionInspector.cancelGesture();
-        ClientMapEditorState.pendingStroke(List.of());
-    }
     private void applyBrushDiameter() {
         if (brushDiameterBox == null) return;
         String input = brushDiameterBox.getValue();
@@ -488,13 +400,13 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     @Override public void tick() {
         super.tick(); var view = ClientMapEditorState.view(); if (view == null) return;
         if (documentSize.sessionChanged(view.sessionId())) {
-            cancelGesture();
+            gesture.cancel();
             jobs.cancelAll();
             documentSize.reset();
         }
         var appliedWindow = geometryPreview.applyPendingPageWindow();
-        if (appliedWindow != null && transform != null) {
-            transform = transform.pan(appliedWindow.left() * transform.scale(), appliedWindow.top() * transform.scale());
+        if (appliedWindow != null && viewport.transform != null) {
+            viewport.transform = viewport.transform.pan(appliedWindow.left() * viewport.transform.scale(), appliedWindow.top() * viewport.transform.scale());
         }
         documentSize.tick(view);
         var brush = net.methanium.veiled.client.editor.ClientWorldBrushState.get();
@@ -535,7 +447,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         if (seenStatus != ClientMapEditorState.cartographyStatus()) { seenStatus = ClientMapEditorState.cartographyStatus(); rebuildPages = true; }
         inspectorController.selectCreatedPage();
         if (seenRevision != view.cartography().revision() && (!view.cartography().configured() || ClientMapEditorState.cartographyReady())) {
-            cancelGesture(); seenRevision = view.cartography().revision();
+            gesture.cancel(); seenRevision = view.cartography().revision();
             inspectorController.reconcile(view.cartography().revision(), documentRevision());
             geometryPreview.cancel();
             rebuildPages = true;
@@ -543,8 +455,8 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         if (configured != view.cartography().configured()) {
             documentRevision(view.draftRevision()); inspectorController.resetForConfigurationChange(); rebuildPages = true;
         }
-        if (page() != null && !page().id().equals(transformedPage)) {
-            cancelGesture();
+        if (viewport.pageChanged(page())) {
+            gesture.cancel();
             geometryPreview.cancel();
             syncTransform(); rebuildPages = true;
         }
@@ -587,11 +499,11 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         MapCanvasRenderer.beginFrame();
-        if (layout == null) return;
+        if (viewport.layout == null) return;
         if (configured) syncTransform();
-        var frame = new CartographyWorkspaceRenderer.Frame(width, height, layout, configured, page(), source(), transform,
+        var frame = new CartographyWorkspaceRenderer.Frame(width, height, viewport.layout, configured, page(), source(), viewport.transform,
             editorSession, ClientMapEditorState.view(), minecraft.player, inspectorController.inspector(), inspectorController.selectionRevision(), documentRevision(),
-            showGrid, gridOpacity, inspectorController.choosingCopy(), inspectorController.choosingRedirect(), error, input.selectingPreviewPosition(), inspectorController.formConflict(),
+            viewport.showGrid, viewport.gridOpacity, inspectorController.choosingCopy(), inspectorController.choosingRedirect(), error, input.selectingPreviewPosition(), inspectorController.formConflict(),
             formHost.forms().anyDirty(), documentSize.bytes());
         workspaceRenderer.render(graphics, font, mouseX, mouseY, frame,
             () -> super.extractRenderState(graphics, mouseX, mouseY, delta));
@@ -599,13 +511,13 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     public void dispose() {
         if (disposed) return;
         disposed = true;
-        cancelGesture();
+        gesture.cancel();
         geometryPreview.dispose();
         documentSize.dispose();
         jobs.close();
     }
     @Override public void onClose() {
-        cancelGesture();
+        gesture.cancel();
         jobs.cancelAll();
         geometryPreview.cancel();
         documentSize.cancel();

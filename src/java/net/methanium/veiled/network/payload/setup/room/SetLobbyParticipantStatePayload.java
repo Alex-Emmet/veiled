@@ -31,7 +31,7 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.server.connection.JoinState;
+import net.methanium.veiled.connection.JoinState;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

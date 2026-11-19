@@ -33,8 +33,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class, WaitingVoiceBindings::connected);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartingEvent.class,
             net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints::starting);
-        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent.class,
-            net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints::stopped);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent.class,
+            event -> VoiceServerReadiness.started(event.getVoicechat()));
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStoppedEvent.class, event -> {
+            VoiceServerReadiness.stopped(event.getVoicechat());
+            net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints.stopped(event);
+        });
         registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,
             net.methanium.veiled.infrastructure.voice.hosting.ClientHostedVoiceBridge::initializing);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent.class,

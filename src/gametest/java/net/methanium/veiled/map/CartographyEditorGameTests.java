@@ -69,7 +69,9 @@ public final class CartographyEditorGameTests {
             helper.assertTrue(service.status(second.getUUID()).definition().cartography().equals(saved.cartography()), "Disable was not undoable");
             long revision = service.status(first.getUUID()).draftRevision();
             try { apply(service, first, new MapEditorAction.RemovePage("bridge")); helper.fail("Deleted a page with incoming links"); }
-            catch (VeiledOperationException expected) {}
+            catch (net.methanium.veiled.map.validation.MapCompilationException expected) {
+                helper.assertTrue(expected.issues().getFirst().code().equals("cartography.incoming"), "Wrong page deletion failure");
+            }
             helper.assertTrue(service.status(first.getUUID()).draftRevision() == revision, "Rejected action changed revision");
             var beforeBrush = service.status(first.getUUID()).definition().cartography();
             apply(service, first, new MapEditorAction.StartWorldBrush("base", 0xFF123456, 3, true, false, 0, 0));
@@ -111,7 +113,9 @@ public final class CartographyEditorGameTests {
                 try {
                     apply(service, first, new MapEditorAction.CaptureMapCorner("base", "capture", false, 0, "Capture"));
                     helper.fail("Reused a captured corner after closing the session");
-                } catch (VeiledOperationException expected) {}
+                } catch (net.methanium.veiled.map.validation.MapCompilationException expected) {
+                    helper.assertTrue(expected.issues().getFirst().code().equals("cartography.region"), "Wrong capture failure");
+                }
             }
             helper.succeed();
         } finally { first.discard(); second.discard(); }

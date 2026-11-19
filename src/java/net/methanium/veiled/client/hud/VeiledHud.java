@@ -46,7 +46,7 @@ public final class VeiledHud {
         }
         var observer = net.methanium.veiled.client.session.ClientAudienceState.view();
         if (observer != null) {
-            var label = Component.translatable(observer.mode() == net.methanium.veiled.server.audience.ObserverMode.ADMIN
+            var label = Component.translatable(observer.mode() == net.methanium.veiled.audience.ObserverMode.ADMIN
                 ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(net.methanium.veiled.client.observer.ObserverPhaseText.label(observer.match()));
             long remaining = net.methanium.veiled.client.session.ClientAudienceState.remainingTicks();
             if (remaining >= 0 && net.methanium.veiled.client.observer.ObserverDisplayPolicy.showPhaseCountdown(observer.match()))

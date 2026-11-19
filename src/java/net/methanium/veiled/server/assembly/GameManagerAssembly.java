@@ -21,9 +21,8 @@ public final class GameManagerAssembly {
             var runtime = new net.methanium.veiled.server.lifecycle.MatchRuntimeOwner(server);
             var nextTick = new net.methanium.veiled.server.runtime.ServerNextTickQueue();
             rollback.prioritize(storageOwner);
-            var manager = new GameManager(server, context);
-            manager.installServices(rollback, content, storage, mapStorage, hostedMaps, world, editor, runtime, nextTick);
-            manager.completeAssembly();
+            var manager = net.methanium.veiled.server.GameManagerComposition.create(server, context, rollback, content, storage, mapStorage, hostedMaps,
+                world, editor, runtime, nextTick);
             rollback.transfer();
             return manager;
         } catch (RuntimeException | Error failure) {

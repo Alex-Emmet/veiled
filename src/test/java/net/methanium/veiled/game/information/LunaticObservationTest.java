@@ -141,18 +141,17 @@ class LunaticObservationTest {
         select(session, 0, "imp_kill", 4);
         select(session, 1, "imp_kill", 5);
         var observer = session.players().get(1);
-        long revision = session.nightResponses().confirmation(observer.id()).revision();
+        long revision = session.nightResponses().revision(observer.id());
         select(session, 0, "imp_kill", 4);
-        assertEquals(revision, session.nightResponses().confirmation(observer.id()).revision());
+        assertEquals(revision, session.nightResponses().revision(observer.id()));
         assertTrue(session.actions().nightReady(observer.id()));
         select(session, 0, "imp_kill", 6);
         assertTrue(session.actions().nightReady(observer.id()));
-        assertThrows(GameRuleException.class, () -> session.nightResponses().confirm(observer.id(), session.round(), revision));
         assertEquals(target(session, 5), session.actions().selectedTarget(observer.id(), ability(observer, "imp_kill").instanceId()));
         session.actions().forceResolveNightDecisions();
-        long finalRevision = session.nightResponses().confirmation(observer.id()).revision();
+        long finalRevision = session.nightResponses().revision(observer.id());
         NightAdmissionTestAccess.lockAllAndSnapshot(session);
-        assertEquals(finalRevision, session.nightResponses().confirmation(observer.id()).revision());
+        assertEquals(finalRevision, session.nightResponses().revision(observer.id()));
         assertTrue(session.actions().nightReady(observer.id()));
     }
 

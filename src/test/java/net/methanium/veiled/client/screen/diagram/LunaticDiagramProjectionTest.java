@@ -67,7 +67,6 @@ class LunaticDiagramProjectionTest {
         session.selectAbility(source.id(), source.abilities().getFirst().instanceId(), new AbilityTarget.PlayerTarget(observer.id()));
         var after = ClientNightInput.from(new PlayerViewService().build(session, observer.id()));
         assertFalse(after.pending());
-        assertFalse(after.confirmationPending());
         assertFalse(after.hasNewInputComparedTo(before));
         var self = new PlayerViewService().build(session, source.id());
         assertFalse(self.roleState().knownLunaticPlayers().contains(source.id()));

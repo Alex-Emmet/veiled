@@ -1,6 +1,7 @@
 package net.methanium.veiled.config.model;
 
 import net.methanium.veiled.config.role.RoleRuleConfig;
+import net.methanium.veiled.config.role.CoreRoleRuleSettings;
 
 public record GameConfig(
     long morningTicks,
@@ -35,6 +36,78 @@ public record GameConfig(
     MatchEndTiming matchEnd,
     MatchEndAudioSettings matchEndAudio
 ) {
+    public record PhaseTiming(
+        long morningTicks,
+        long freeDayTicks,
+        long meetingPositioningTicks,
+        long meetingTicks,
+        long postNominationMinimumTicks,
+        long nominationReturnToSeatsTicks,
+        long returnHomeTicks,
+        long nightMinimumTicks,
+        long positionCorrectionGraceTicks,
+        long gameEndTicks,
+        long nominationDelayTicks,
+        long executionPositioningTicks,
+        long executionIntervalTicks,
+        long triggeredPromptTimeoutTicks,
+        long eventSplashTicks,
+        long votingPopupTicks
+    ) {}
+
+    public record VotingPolicy(
+        long voterTurnMinTicks,
+        long voterTurnMaxTicks,
+        long voterTurnStepTicks,
+        int configuredExecutionSlots,
+        int deadYesVoteLimit,
+        int maxNominationsByPlayer,
+        int maxNominationsOfPlayer,
+        int maxEarlyEndCallsByPlayer,
+        long earlyEndVoteTicks
+    ) {}
+
+    public GameConfig(PhaseTiming timing,
+            VotingPolicy voting,
+            double defenderVoiceGain,
+            LocatorBarMode locatorBarMode,
+            RoleRuleConfig roleRules,
+            net.methanium.veiled.game.items.economy.EconomyConfig economy,
+            MatchEndTiming matchEnd,
+            MatchEndAudioSettings matchEndAudio) {
+        this(timing.morningTicks(),
+            timing.freeDayTicks(),
+            timing.meetingPositioningTicks(),
+            timing.meetingTicks(),
+            timing.postNominationMinimumTicks(),
+            timing.nominationReturnToSeatsTicks(),
+            voting.voterTurnMinTicks(),
+            voting.voterTurnMaxTicks(),
+            voting.voterTurnStepTicks(),
+            timing.returnHomeTicks(),
+            timing.nightMinimumTicks(),
+            timing.positionCorrectionGraceTicks(),
+            voting.configuredExecutionSlots(),
+            voting.deadYesVoteLimit(),
+            timing.gameEndTicks(),
+            timing.nominationDelayTicks(),
+            timing.executionPositioningTicks(),
+            timing.executionIntervalTicks(),
+            timing.triggeredPromptTimeoutTicks(),
+            timing.eventSplashTicks(),
+            timing.votingPopupTicks(),
+            voting.maxNominationsByPlayer(),
+            voting.maxNominationsOfPlayer(),
+            voting.maxEarlyEndCallsByPlayer(),
+            voting.earlyEndVoteTicks(),
+            defenderVoiceGain,
+            locatorBarMode,
+            roleRules,
+            economy,
+            matchEnd,
+            matchEndAudio);
+    }
+
     public GameConfig(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
             long postNominationMinimumTicks, long nominationReturnToSeatsTicks, long voterTurnMinTicks,
             long voterTurnMaxTicks, long voterTurnStepTicks, long returnHomeTicks, long nightMinimumTicks,
@@ -65,17 +138,15 @@ public record GameConfig(
         return net.methanium.veiled.config.role.CoreRoleRuleSettings.defaults();
     }
 
-    private int integerRule(String id) { String value = roleRules.raw(id); return value == null ? 0 : Integer.parseInt(value); }
-    private boolean booleanRule(String id) { String value = roleRules.raw(id); return value == null ? id.equals("hitmanShowProgress") || id.equals("provocateurCopiesNightInformation") : Boolean.parseBoolean(value); }
-    public int generalDayNumber() { return integerRule("generalDayNumber"); }
-    public int hitmanTargetListLength() { return integerRule("hitmanTargetListLength"); }
-    public boolean hitmanPublicTargetList() { return booleanRule("hitmanPublicTargetList"); }
-    public boolean hitmanShowProgress() { return booleanRule("hitmanShowProgress"); }
-    public int hunterTrophyThreshold() { return integerRule("hunterTrophyThreshold"); }
-    public int devourerWinThreshold() { return integerRule("devourerWinThreshold"); }
-    public int plagueInfectionInterval() { return integerRule("plagueInfectionInterval"); }
-    public boolean plagueSpreadBothDirections() { return booleanRule("plagueSpreadBothDirections"); }
-    public int martyrStartDay() { return integerRule("martyrStartDay"); }
-    public int demagogueExecutionThreshold() { return integerRule("demagogueExecutionThreshold"); }
-    public boolean provocateurCopiesNightInformation() { return booleanRule("provocateurCopiesNightInformation"); }
+    public int generalDayNumber() { return CoreRoleRuleSettings.GENERAL_DAY_NUMBER.configuredValue(roleRules); }
+    public int hitmanTargetListLength() { return CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH.configuredValue(roleRules); }
+    public boolean hitmanPublicTargetList() { return CoreRoleRuleSettings.HITMAN_PUBLIC_TARGET_LIST.configuredValue(roleRules); }
+    public boolean hitmanShowProgress() { return CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS.configuredValue(roleRules); }
+    public int hunterTrophyThreshold() { return CoreRoleRuleSettings.HUNTER_TROPHY_THRESHOLD.configuredValue(roleRules); }
+    public int devourerWinThreshold() { return CoreRoleRuleSettings.DEVOURER_WIN_THRESHOLD.configuredValue(roleRules); }
+    public int plagueInfectionInterval() { return CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL.configuredValue(roleRules); }
+    public boolean plagueSpreadBothDirections() { return CoreRoleRuleSettings.PLAGUE_SPREAD_BOTH_DIRECTIONS.configuredValue(roleRules); }
+    public int martyrStartDay() { return CoreRoleRuleSettings.MARTYR_START_DAY.configuredValue(roleRules); }
+    public int demagogueExecutionThreshold() { return CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD.configuredValue(roleRules); }
+    public boolean provocateurCopiesNightInformation() { return CoreRoleRuleSettings.PROVOCATEUR_COPIES_NIGHT_INFORMATION.configuredValue(roleRules); }
 }

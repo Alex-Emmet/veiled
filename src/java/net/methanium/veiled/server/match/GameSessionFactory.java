@@ -21,7 +21,6 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.roster.model.RoleRoster;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
-import net.methanium.veiled.infrastructure.world.WorldHost;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.server.MinecraftServer;
 import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
@@ -29,29 +28,29 @@ import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
 public final class GameSessionFactory {
     private final MinecraftServer server;
     private final HandStateService hands;
-    private final WorldHost worlds;
+    private final java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby;
     private final MatchAuditStore audits;
     private final VoicePolicyService voice;
     private final ContentCatalog content;
     private final net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService rosterAnalysis;
 
-    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
+    public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
             MatchAuditStore audits, VoicePolicyService voice) {
-        this(server, hands, worlds, audits, voice, ContentCatalog.fromRegistries());
+        this(server, hands, enterLobby, audits, voice, ContentCatalog.fromRegistries());
     }
 
-    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
+    public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
             MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content) {
-        this(server, hands, worlds, audits, voice, content, new net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService(
+        this(server, hands, enterLobby, audits, voice, content, new net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService(
             new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content)));
     }
 
-    public GameSessionFactory(MinecraftServer server, HandStateService hands, WorldHost worlds,
+    public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
             MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content,
             net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService rosterAnalysis) {
         this.server = server;
         this.hands = hands;
-        this.worlds = worlds;
+        this.enterLobby = java.util.Objects.requireNonNull(enterLobby);
         this.audits = audits;
         this.voice = voice;
         this.content = content;
@@ -68,7 +67,7 @@ public final class GameSessionFactory {
             player.setConnected(connectedParticipants.contains(id));
             players.put(id, player);
         }
-        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, worlds::enterLobby, participantNames, voice), config, rosterConfiguration,
+        return new GameSession(matchId, new MinecraftMatchHost(server, runtime, enterLobby, participantNames, voice), config, rosterConfiguration,
             runtime.world().definition().matchMap(),
             players, roster, seed, hands, audits, content, setupPlan, rosterAnalysis);
     }

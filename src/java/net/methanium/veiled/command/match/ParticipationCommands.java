@@ -12,7 +12,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.methanium.veiled.server.GameManager;
-import net.methanium.veiled.server.connection.JoinState;
+import net.methanium.veiled.connection.JoinState;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.minecraft.commands.CommandSourceStack;

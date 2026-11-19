@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.validation.*;
-import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.map.validation.MapCompilationException;
 
 public final class CartographyValidator {
     public ValidationReport validate(CartographyDefinition book) {
@@ -183,12 +183,12 @@ public final class CartographyValidator {
 
     public static void requireValid(CartographyDefinition book) {
         var report = new CartographyValidator().validate(book);
-        if (!report.valid()) throw VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
+        if (!report.valid()) throw new MapCompilationException(report.issues());
     }
 
     public static void requireValidMutation(CartographyDefinition previous, CartographyDefinition book) {
         var report = new CartographyValidator().validate(book, previous, false);
-        if (!report.valid()) throw VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
+        if (!report.valid()) throw new MapCompilationException(report.issues());
         for (var target : book.pages()) {
             var old = previous.page(target.id());
             if (old == null || old.width() == target.width() && old.height() == target.height()) continue;
@@ -206,8 +206,8 @@ public final class CartographyValidator {
         if (!validElement(element)) throw invalid("element");
     }
 
-    public static VeiledOperationException invalid(String code) {
-        return VeiledOperationException.translated("validation.veiled.cartography." + code);
+    public static MapCompilationException invalid(String code) {
+        return new MapCompilationException(new ValidationIssue(IssueSeverity.ERROR, "cartography." + code, ""));
     }
 
     private static boolean text(String value, int max) { return value != null && !value.isBlank() && value.length() <= max; }

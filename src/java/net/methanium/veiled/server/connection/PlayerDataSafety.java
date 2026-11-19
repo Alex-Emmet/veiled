@@ -20,12 +20,12 @@ public final class PlayerDataSafety {
     private PlayerDataSafety() {}
 
     public static void repairServerDirectory(net.minecraft.server.MinecraftServer server,
-            net.methanium.veiled.infrastructure.world.WorldHost worldHost) {
+            net.methanium.veiled.infrastructure.world.WorldLocation waitingAnchor) {
         var playerStorage = ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess)
             playerStorage).veiled$playerDirectory().toPath();
-        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(worldHost.waitingAnchor()));
+        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(waitingAnchor));
         if (repaired > 0) {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);

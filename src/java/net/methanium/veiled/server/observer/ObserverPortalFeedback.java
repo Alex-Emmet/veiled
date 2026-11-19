@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.observer;
 
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
+
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.config.model.VeiledTicks;
 import net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload;

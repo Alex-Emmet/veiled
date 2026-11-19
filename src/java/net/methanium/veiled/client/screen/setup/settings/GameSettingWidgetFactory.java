@@ -21,6 +21,7 @@ public final class GameSettingWidgetFactory {
         String value();
         boolean valid();
         AbstractWidget widget();
+        void syncFromModel(String value);
         default void setEnabled(boolean enabled) { widget().active = enabled; }
     }
 
@@ -45,7 +46,9 @@ public final class GameSettingWidgetFactory {
                     .bounds(x, y, width, 20).build();
                 unavailable.active = false;
                 return new SettingValueEditor() {
-                    public String value() { return initialValue; }
+                    private String currentValue = initialValue;
+                    public String value() { return currentValue; }
+                    public void syncFromModel(String value) { currentValue = value; }
                     public boolean valid() { return false; }
                     public AbstractWidget widget() { return unavailable; }
                     @Override public void setEnabled(boolean enabled) { unavailable.active = false; }
@@ -58,18 +61,47 @@ public final class GameSettingWidgetFactory {
             Component.translatable(GameSettingText.labelKey(definition)));
         field.setMaxLength(256);
         field.setValue(initialValue);
-        field.setResponder(onChange);
         GameSettingText.tooltip(definition).ifPresent(text -> field.setTooltip(Tooltip.create(text)));
-        return new SettingValueEditor() {
-            public String value() { return field.getValue(); }
-            public boolean valid() { return validInput(definition, value()); }
-            public AbstractWidget widget() { return field; }
-        };
+        return new TextEditor(definition, field, onChange);
+    }
+
+    private static final class TextEditor implements SettingValueEditor {
+        private final GameSettingDefinition definition;
+        private final EditBox field;
+        private boolean syncing;
+
+        TextEditor(GameSettingDefinition definition, EditBox field, Consumer<String> onChange) {
+            this.definition = definition;
+            this.field = field;
+            field.setResponder(value -> {
+                if (!syncing) onChange.accept(value);
+            });
+        }
+
+        @Override public String value() { return field.getValue(); }
+        @Override public boolean valid() { return validInput(definition, value()); }
+        @Override public AbstractWidget widget() { return field; }
+
+        @Override public void setEnabled(boolean enabled) {
+            field.active = enabled;
+            field.setEditable(enabled);
+        }
+
+        @Override public void syncFromModel(String value) {
+            if (field.getValue().equals(value)) return;
+            syncing = true;
+            try {
+                field.setValue(value);
+            } finally {
+                syncing = false;
+            }
+        }
     }
 
     private static final class CyclingEditor<T> implements SettingValueEditor {
         private final GameSettingDefinition definition;
         private final Button widget;
+        private final CyclingControl<T> control;
         private String value;
 
         CyclingEditor(GameSettingDefinition definition, String initial, List<T> choices,
@@ -77,16 +109,22 @@ public final class GameSettingWidgetFactory {
                 Consumer<String> onChange, UiRect bounds) {
             this.definition = definition;
             value = initial;
-            widget = new CyclingControl<>(choices, () -> parse.apply(value), label, selected -> {
+            control = new CyclingControl<>(choices, () -> parse.apply(value), label, selected -> {
                 value = encode.apply(selected);
                 onChange.accept(value);
-            }, bounds).widget();
+            }, bounds);
+            widget = control.widget();
             GameSettingText.tooltip(definition).ifPresent(text -> widget.setTooltip(Tooltip.create(text)));
         }
 
         public String value() { return value; }
         public boolean valid() { return validInput(definition, value); }
         public AbstractWidget widget() { return widget; }
+        public void syncFromModel(String value) {
+            if (this.value.equals(value)) return;
+            this.value = value;
+            control.refresh();
+        }
     }
 
 }

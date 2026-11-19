@@ -9,7 +9,6 @@ import net.methanium.veiled.client.session.*;
 import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
-import net.methanium.veiled.client.screen.setup.room.RoomOptionsScreen;
 
 import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
 
@@ -43,7 +42,6 @@ public final class RoomDiagnosticScene {
         if (screen instanceof PrivateRoomScreen room) return room.workload();
         if (screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen || screen instanceof PublishedCartographyScreen)
             return DiagnosticWorkload.MAP_CATALOGUE;
-        if (screen instanceof RoomOptionsScreen) return DiagnosticWorkload.ROOM_OPTIONS;
         if (net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(screen)) return DiagnosticWorkload.VOICE_SETTINGS;
         if (RoomNavigation.isSetupScreen(screen)) return DiagnosticWorkload.PRIVATE_ROOM;
         return ClientRoomState.view() == null && ClientRoomSession.requiresPresentation()

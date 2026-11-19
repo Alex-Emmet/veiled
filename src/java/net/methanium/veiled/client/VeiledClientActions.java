@@ -34,12 +34,6 @@ public final class VeiledClientActions {
         ClientPlayNetworking.send(new NominatePayload(matchId(), player));
     }
 
-    public static void confirmNightResponse() {
-        var view = ClientGameState.view();
-        ClientPlayNetworking.send(new net.methanium.veiled.network.payload.gameplay.action.ConfirmNightResponsePayload(
-            matchId(), view.round(), view.nightResponse().requiredRevision()));
-    }
-
     public static void callEarlyEnd() {
         ClientPlayNetworking.send(new CallEarlyEndPayload(matchId()));
     }

@@ -40,6 +40,7 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
         }
 
         try {
+            context.runOnClient(client -> checkReleaseDetails(client, release));
             context.runOnClient(client -> PrivateHosting.startHost(release, SharingMode.LAN_ONLY, AdmissionPolicy.CODE_ONLY, client.gui.screen()));
             context.waitFor(client -> PrivateHosting.host() != null && (PrivateHosting.host().state() == HostController.State.RUNNING
                 || PrivateHosting.host().state() == HostController.State.FAILED));
@@ -62,20 +63,22 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
 
             context.runOnClient(client -> {
                 RoomNavigation.openRoot();
-                click(RoomNavigation.root(), "screen.veiled.dashboard.rules");
+                net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(RoomNavigation.root(), "screen.veiled.dashboard.rules");
                 if (client.gui.screen() != RoomNavigation.root()) throw new AssertionError("Rules replaced the persistent shell");
             });
             context.waitFor(client -> ClientSetupSnapshotState.available() != null);
             context.runOnClient(client -> checkHostLayouts(client));
+            context.runOnClient(client -> checkAdmissionDrawer(client));
             context.runOnClient(client -> RoomNavigation.openRoot());
             context.takeScreenshot("managed-room-invite");
             var settings = context.computeOnClient(client -> {
                 var dashboard = new SetupDashboardScreen();
                 client.gui.setScreen(dashboard);
                 click(dashboard, "screen.veiled.dashboard.rules");
-                click(dashboard, "screen.veiled.setup.game_settings");
-                if (!(client.gui.screen() instanceof SetupGameSettingsScreen)) throw new AssertionError("Game settings did not open");
-                return client.gui.screen();
+                if (client.gui.screen() != dashboard || Screens.getWidgets(dashboard).stream()
+                        .noneMatch(widget -> widget instanceof net.minecraft.client.gui.components.EditBox && widget.visible))
+                    throw new AssertionError("Rules did not mount in the setup dashboard");
+                return dashboard;
             });
             long direct = await(context, CompletableFuture.supplyAsync(ManagedInventorySweepProbe::enforceDirectly, server));
             context.waitFor(client -> InventorySweepBarrierClient.delivered() >= direct);
@@ -130,6 +133,20 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
         }
     }
+    private static void checkReleaseDetails(net.minecraft.client.Minecraft client,
+            net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
+        var parent = client.gui.screen();
+        var details = new MapReleaseDetails(parent, release);
+        try {
+            client.gui.setScreen(details);
+            click(details, "hosting.veiled.copy_full_identifier");
+            if (!release.selection().archiveSha256().equals(client.keyboardHandler.getClipboard()))
+                throw new AssertionError("Release details copied a different archive hash");
+        } finally {
+            details.onClose();
+        }
+    }
+
     private static void checkMapSelection(net.minecraft.client.Minecraft client, net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
         var room = ClientRoomState.view();
         var snapshot = ClientSetupSnapshotState.current();
@@ -213,6 +230,36 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
         context.waitFor(client -> future.isDone());
         return future.join();
     }
+    private static void checkAdmissionDrawer(net.minecraft.client.Minecraft client) {
+        RoomNavigation.openRoot();
+        var root = RoomNavigation.root();
+        root.resize(640, 360);
+        net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
+        var search = root.children().stream().filter(child -> child instanceof net.minecraft.client.gui.components.EditBox box && box.visible)
+            .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
+        root.setFocused(search);
+        search.setValue("voice");
+        search.setCursorPosition(4);
+        search.setHighlightPos(1);
+        click(root, "hosting.veiled.access.requests");
+        if (client.gui.screen() != root || root.children().contains(search))
+            throw new AssertionError("Admission requests did not cover the active Rules input");
+        var escape = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0);
+        try {
+            if (net.methanium.veiled.client.screen.setup.room.RoomInputRouter.consume(root, escape))
+                throw new AssertionError("The first Escape press was consumed before reaching the drawer");
+            root.keyPressed(escape);
+            if (!net.methanium.veiled.client.screen.setup.room.RoomInputRouter.consume(root, escape))
+                throw new AssertionError("Holding Escape traversed more than one room route");
+            if (root.getFocused() != search || search.getCursorPosition() != 4 || !search.getHighlighted().equals("oic"))
+                throw new AssertionError("Closing requests lost the Rules editor state");
+        } finally {
+            net.methanium.veiled.client.screen.setup.room.RoomInputRouter.reset();
+        }
+        search.setValue("");
+        root.setFocused(null);
+    }
+
     private static void checkHostLayouts(net.minecraft.client.Minecraft client) {
         for (var locale : java.util.List.of("en_us", "de_de")) {
             net.methanium.veiled.client.support.ClientTestLanguage.withLanguage(ManagedHostingClientGameTest.class, locale, () -> {
@@ -221,9 +268,9 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
                     var root=RoomNavigation.root();
                     root.resize(size[0],size[1]);
                     assertLayout(root);
-                    click(root,"screen.veiled.dashboard.map");
+                    net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.map");
                     assertLayout(root);
-                    click(root,"screen.veiled.dashboard.players");
+                    net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.players");
                     PrivateHosting.openControls(root);
                     if(!(client.gui.screen() instanceof HostControlsScreen controls)||!RoomNavigation.permitted(controls))
                         throw new AssertionError("Root sharing controls did not register");

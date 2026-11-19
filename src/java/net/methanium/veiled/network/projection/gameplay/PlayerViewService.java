@@ -180,9 +180,7 @@ public final class PlayerViewService {
                         .filter(death -> death.sources().stream().anyMatch(source -> viewerId.equals(source.actor())
                             && source.abilityId().equals("adder_poison")))
                         .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim))
-                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().knownIdentityPlayersFor(viewerId)),
-            new net.methanium.veiled.network.view.gameplay.participant.NightResponseView(session.nightResponses().confirmation(viewerId).required(),
-                session.nightResponses().confirmation(viewerId).revision(), session.nightResponses().confirmation(viewerId).confirmed()));
+                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().knownIdentityPlayersFor(viewerId)));
     }
 
     private List<UUID> hostessNeighbours(GameSession session, GamePlayer viewer) {
@@ -280,8 +278,7 @@ public final class PlayerViewService {
         var presentation = ActionPresentationRegistry.forAbility(ability.definition().id());
         var display = ability.definition();
         return new AbilityView(
-            ClientActionHandles.forSession(session).bind(viewer.id(), viewer.role().apparentDefinition().id(), display.id(),
-                ability.instanceId(), viewer.roleGeneration()), display.id(),
+            ClientActionHandles.forSession(session).bindAbility(session, viewer.id(), ability), display.id(),
             display.nameTranslationKey(),
             session.selectedRoles().borrowed(ability) ? "ability.veiled.grave_robber.borrowed.description" : display.descriptionTranslationKey(),
             presentation.id(), ability.usesRemaining(), targetSpec,
@@ -293,8 +290,7 @@ public final class PlayerViewService {
     }
 
     private AbilityView collectiveAbility(GameSession session, GamePlayer viewer, CollectiveNightActionService.CollectiveDecisionView decision) {
-        return new AbilityView(ClientActionHandles.forSession(session).bind(viewer.id(), viewer.role().apparentDefinition().id(),
-            "hydra_consensus", decision.instanceId(), viewer.roleGeneration()), "hydra_consensus", "ability.veiled.hydra_consensus.name",
+        return new AbilityView(ClientActionHandles.forSession(session).bindCollective(session, viewer.id(), decision.instanceId()), "hydra_consensus", "ability.veiled.hydra_consensus.name",
             "ability.veiled.hydra_consensus.description", ActionPresentationRegistry.KILL, 1,
             CollectiveNightActionService.HYDRA_TARGETS,
             decision.target() == null ? null : AbilityTargetData.from(decision.target()),

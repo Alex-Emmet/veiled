@@ -76,7 +76,7 @@ public final class SetupApplicationGameTests {
                 new ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "bad duration"))));
             helper.assertTrue(await(manager, manager.setupApplications().apply(actor, invalid)).status() == Status.INVALID, "Malformed value accepted");
             helper.assertTrue(committed.equals(manager.configuration().waitingConfig()), "Invalid patch changed committed state");
-            var service = new SetupApplicationService(manager);
+            var service = manager.setupApplications();
             var candidate = service.candidate(SetupPatch.settings(List.of(
                 new ApplyGameSettingOverridesPayload.Change("freeDayTicks", false, "8m"))));
             helper.assertFalse(candidate.equals(committed), "Preview candidate must contain the proposed values");

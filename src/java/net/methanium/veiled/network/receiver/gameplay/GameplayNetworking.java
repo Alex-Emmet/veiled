@@ -36,7 +36,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 import net.methanium.veiled.network.payload.gameplay.action.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.action.ConfirmNightResponsePayload;
 import net.methanium.veiled.network.payload.gameplay.action.ClearAbilityDecisionPayload;
 import net.methanium.veiled.network.payload.gameplay.action.PassAbilityPayload;
 import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
@@ -119,7 +118,6 @@ public final class GameplayNetworking {
                 ClearAbilityDecisionPayload.CODEC
             );
         PayloadTypeRegistry.serverboundPlay().register(PassAbilityPayload.TYPE, PassAbilityPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(ConfirmNightResponsePayload.TYPE, ConfirmNightResponsePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(CallEarlyEndPayload.TYPE, CallEarlyEndPayload.CODEC);
         PayloadTypeRegistry
             .serverboundPlay()
@@ -232,15 +230,6 @@ public final class GameplayNetworking {
                 manager.matchActions().passAbility(payload.matchId(), context.player().getUUID(), SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()));
             } catch (RuntimeException exception) {
                 sendFailure(context.player(), "pass_ability", exception);
-                manager.connections().resynchronize(context.player().getUUID());
-            }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(ConfirmNightResponsePayload.TYPE, (payload, context) -> {
-            var manager = ServerRuntime.get(context.server());
-            try {
-                manager.matchActions().confirmNightResponse(payload.matchId(), context.player().getUUID(), payload.round(), payload.seenRevision());
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "confirm_night_response", exception);
                 manager.connections().resynchronize(context.player().getUUID());
             }
         });

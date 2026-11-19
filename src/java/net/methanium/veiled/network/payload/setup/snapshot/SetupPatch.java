@@ -40,12 +40,14 @@ public record SetupPatch(MapSelection map, String matchPresetId, String rosterPr
     public record RoleChange(String id, boolean enabled) {
         public RoleChange { requireId(id); }
     }
+    public static final int MAX_ROSTER_COUNT = 4096;
+
     public SetupPatch {
         if (matchPresetId != null) requireId(matchPresetId);
         if (rosterPresetId != null) requireId(rosterPresetId);
         if (counts != null) {
             for (var archetype : net.methanium.veiled.game.content.role.definition.RoleArchetype.values()) {
-                if (counts.get(archetype) < 0 || counts.get(archetype) > 4096)
+                if (counts.get(archetype) < 0 || counts.get(archetype) > MAX_ROSTER_COUNT)
                     throw new IllegalArgumentException("Invalid roster count");
             }
         }

@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector;
+import java.util.function.*;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -175,4 +177,107 @@ final class CartographyInspectorAdapter {
         @Override public boolean paletteVisible() { return port.paletteVisible(); }
         @Override public void setPaletteVisible(boolean visible) { port.setPaletteVisible(visible); }
     }
+}
+
+final class CartographyInspectorPort implements CartographyInspectorAdapter.Port {
+    interface BeginCaptureHandler { void call(String id, int priority, String name); }
+    interface AssignPaletteHandler { void call(String name, int color, CartographyPaintSettings.Slot slot); }
+    record Commands(
+        Consumer<Runnable> checked,
+        Runnable rebuild,
+        Predicate<MapEditorAction> submitAction,
+        BiConsumer<String, MapEditorAction> confirmAction,
+        Function<String, String> value,
+        ToIntFunction<String> number,
+        Consumer<Runnable> confirmDiscard,
+        Supplier<String> brushDiameter,
+        Consumer<MapEditorAction> startWorldBrush,
+        Consumer<CartographyPaintSettings.Slot> openColorPicker,
+        Runnable openLinkGraph,
+        Consumer<net.methanium.veiled.network.view.cartography.MapEditorIssueView> focusIssue,
+        Runnable previewAtPlayer,
+        BiConsumer<Integer, java.util.function.IntConsumer> openElementColorPicker,
+        Runnable deleteSelection,
+        BooleanSupplier captureSubmissionPending,
+        Runnable captureRegion,
+        BeginCaptureHandler beginCapture,
+        BiConsumer<CartographyPaintSettings.Slot, Integer> colorSlot,
+        AssignPaletteHandler assignPalette,
+        Runnable addGridOpacity,
+        Runnable finishPolygon
+    ) {}
+    private final CartographyInspectorWidgets widgets;
+    private final CartographyViewport viewport;
+    private final MapCanvasToolController tools;
+    private final Supplier<CartographyElementInspector> elements;
+    private final net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace;
+    private final java.util.function.Supplier<CartographyInspectorController> inspector;
+    private final java.util.function.Supplier<CartographyPageRemoval> pageRemoval;
+    private final java.util.function.Supplier<CartographyGestureController> gesture;
+    private final java.util.function.Supplier<CartographyInputAdapter> input;
+    private final Runnable refresh;
+    private final Commands commands;
+    CartographyInspectorPort(CartographyInspectorWidgets widgets, CartographyViewport viewport, MapCanvasToolController tools,
+            Supplier<CartographyElementInspector> elements, net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace,
+            java.util.function.Supplier<CartographyInspectorController> inspector, java.util.function.Supplier<CartographyPageRemoval> pageRemoval,
+            java.util.function.Supplier<CartographyGestureController> gesture, java.util.function.Supplier<CartographyInputAdapter> input,
+            Runnable refresh, Commands commands) {
+        this.widgets = widgets; this.viewport = viewport; this.tools = tools; this.elements = elements; this.workspace = workspace;
+        this.inspector = inspector; this.pageRemoval = pageRemoval; this.gesture = gesture; this.input = input;
+        this.refresh = refresh; this.commands = commands;
+    }
+    private MapPage source() {
+        var book = net.methanium.veiled.client.editor.ClientMapEditorState.cartography();
+        return book == null ? null : book.page(net.methanium.veiled.client.editor.ClientMapEditorState.cartographyPage());
+    }
+    public void caption(String text) { widgets.caption(text); }
+    public void action(String key, Runnable callback) { widgets.action(key, callback); }
+    public void actionLiteral(String text, Runnable callback) { widgets.actionLiteral(text, callback); }
+    public void checked(Runnable callback) { commands.checked().accept(callback); }
+    public void rebuild() { commands.rebuild().run(); }
+    public boolean submitAction(MapEditorAction action) { return commands.submitAction().test(action); }
+    public void confirmAction(String key, MapEditorAction action) { commands.confirmAction().accept(key, action); }
+    public MapPage page() { return source(); }
+    public EditBox localField(String key, String initial, int maxLength, Predicate<String> validator) { return widgets.localField(key, initial, maxLength, validator); }
+    public String value(String key) { return commands.value().apply(key); }
+    public int number(String key) { return commands.number().applyAsInt(key); }
+    public boolean creatingPage() { return inspector.get().creatingPage(); }
+    public void confirmDiscard(Runnable confirmed) { commands.confirmDiscard().accept(confirmed); }
+    public void removePage(MapPage page) { pageRemoval.get().removePage(page); }
+    public boolean hasIncomingLinks(String pageId) { return !pageRemoval.get().incomingLinks(pageId).isEmpty(); }
+    public void inspectIncomingLinks(MapPage page) { pageRemoval.get().inspectIncomingLinks(page); }
+    public void startRedirect(MapPage page) { inspector.get().beginRedirect(page.id()); refresh.run(); }
+    public void startCopy() { inspector.get().startCopy(); refresh.run(); }
+    public void setNewPageId(String pageId) { inspector.get().pageCreationSubmitted(pageId); }
+    public String brushDiameter() { return commands.brushDiameter().get(); }
+    public void startWorldBrush(MapEditorAction action) { commands.startWorldBrush().accept(action); }
+    public void openColorPicker(CartographyPaintSettings.Slot slot) { commands.openColorPicker().accept(slot); }
+    public void cancelGesture() { gesture.get().cancel(); }
+    public void openLinkGraph() { commands.openLinkGraph().run(); }
+    public void focusIssue(net.methanium.veiled.network.view.cartography.MapEditorIssueView issue) { commands.focusIssue().accept(issue); }
+    public void previewAtPlayer() { commands.previewAtPlayer().run(); }
+    public void selectPreviewPosition() { input.get().selectPreviewPosition(); inspector.get().hidePanels(); refresh.run(); }
+    public void openElementColorPicker(int color, java.util.function.IntConsumer onApply) { commands.openElementColorPicker().accept(color, onApply); }
+    public void deleteSelection() { commands.deleteSelection().run(); }
+    public boolean selectionRevisionCurrent() { return inspector.get().selectionRevision() == workspace.formDraft(); }
+    public void openLinkInspector() { inspector.get().setInspector(Inspector.LINK); }
+    public void chooseLinkDestination() { inspector.get().showPages(); refresh.run(); }
+    public void useLabelInspector() { inspector.get().setInspector(Inspector.LABEL); }
+    public void useDrawingInspector() { inspector.get().setInspector(Inspector.DRAWING); }
+    public boolean isEditingLabel(String id) { return inspector.get().inspector() == Inspector.LABEL && (java.util.Objects.equals(tools.selection.id(), id) || java.util.Objects.equals(elements.get().creatingLabelId(), id)); }
+    public boolean isEditingLink(String id) { return inspector.get().inspector() == Inspector.LINK && elements.get().selectedHotspot() != null && java.util.Objects.equals(elements.get().selectedHotspot().id(), id); }
+    public void centerCanvas(MapPoint point) { viewport.center(point); }
+    public boolean arrivalSelecting() { return elements.get().choosingArrival(); }
+    public boolean captureSubmissionPending() { return commands.captureSubmissionPending().getAsBoolean(); }
+    public void captureRegion() { commands.captureRegion().run(); }
+    public void beginCapture(String id, int priority, String name) { commands.beginCapture().call(id, priority, name); }
+    public boolean gridVisible() { return viewport.showGrid; }
+    public void toggleGrid() { viewport.showGrid = !viewport.showGrid; refresh.run(); }
+    public void colorSlot(CartographyPaintSettings.Slot slot, int color) { commands.colorSlot().accept(slot, color); }
+    public void assignPalette(String name, int color, CartographyPaintSettings.Slot slot) { commands.assignPalette().call(name, color, slot); }
+    public void setEyedropper() { tools.eyedropper = true; }
+    public void addGridOpacity() { commands.addGridOpacity().run(); }
+    public void finishPolygon() { commands.finishPolygon().run(); }
+    public boolean paletteVisible() { return viewport.showPalette; }
+    public void setPaletteVisible(boolean visible) { viewport.showPalette = visible; }
 }

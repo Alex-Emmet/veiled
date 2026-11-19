@@ -340,3 +340,29 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+
+tasks.register('verifyCompiledNetworkBoundary') {
+    group = 'verification'
+    description = 'Checks compiled wire models and codecs for application service dependencies.'
+    dependsOn tasks.named('classes')
+    doLast {
+        def result = providers.exec {
+            executable = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.file('bin/jdeps').asFile
+            args '--multi-release', '25', '-verbose:class', '-filter:none', '--class-path', sourceSets.main.compileClasspath.asPath,
+                sourceSets.main.output.classesDirs.singleFile.absolutePath
+        }
+        def violations = result.standardOutput.asText.get().readLines().findAll { line ->
+            def edge = line =~ /^\s*(\S+)\s+->\s+(\S+)/
+            if (!edge.find()) return false
+            def origin = edge.group(1)
+            def target = edge.group(2)
+            if (!origin.startsWith('net.methanium.veiled.network.view.') &&
+                !origin.startsWith('net.methanium.veiled.network.codec.')) return false
+            return line.contains('not found') || target.startsWith('net.methanium.veiled.server.') ||
+                target.startsWith('net.methanium.veiled.client.') || target.startsWith('net.methanium.veiled.infrastructure.')
+        }
+        if (!violations.isEmpty()) throw new GradleException('Wire dependencies cross the boundary:\n' + violations.join('\n'))
+    }
+}
+check.dependsOn tasks.named('verifyCompiledNetworkBoundary')

@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.connection.JoinState;
+
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 import net.methanium.veiled.game.session.state.*;
@@ -102,15 +104,15 @@ public final class MatchSetupGameTests {
         var manager = ServerRuntime.get(server);
         var first = ObserverTestMatch.player(manager, "LifecycleFirst");
         var second = ObserverTestMatch.player(manager, "LifecycleSecond");
-        var sender = manager.packetSender;
+        var sender = manager.packetSender.get();
         var previousMatch = manager.lifecycle().matchId();
         var firstAttempts = new java.util.concurrent.atomic.AtomicInteger();
         var received = new java.util.HashMap<UUID, net.methanium.veiled.network.payload.match.MatchLifecyclePayload>();
-        manager.packetSender = (player, payload) -> {
+        manager.packetSender.set((player, payload) -> {
             if (!(payload instanceof net.methanium.veiled.network.payload.match.MatchLifecyclePayload lifecycle)) return;
             if (player == first && firstAttempts.incrementAndGet() == 1) throw new IllegalStateException("Injected lifecycle send failure");
             received.put(player.getUUID(), lifecycle);
-        };
+        });
         try {
             var matchId = UUID.randomUUID();
             manager.lifecycle().publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.ACTIVE, matchId);
@@ -124,7 +126,7 @@ public final class MatchSetupGameTests {
             helper.assertTrue(received.get(first.getUUID()).revision() == revision, "Retry must resend the authoritative revision");
             helper.assertTrue(received.get(second.getUUID()).revision() == revision, "Resending must not create a state change");
         } finally {
-            manager.packetSender = sender;
+            manager.packetSender.set(sender);
             manager.lifecycle().publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING, previousMatch);
             server.getPlayerList().remove(first);
             server.getPlayerList().remove(second);
@@ -135,7 +137,7 @@ public final class MatchSetupGameTests {
         var server = helper.getLevel().getServer();
         var manager = ServerRuntime.get(server);
         var previous = manager.configuration().waitingConfig();
-        var sender = manager.packetSender;
+        var sender = manager.packetSender.get();
         var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
         byte[] original = Files.exists(path) ? Files.readAllBytes(path) : null;
         var player = ObserverTestMatch.player(manager, "SetupRetry");
@@ -143,10 +145,10 @@ public final class MatchSetupGameTests {
             java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         var delivered = new java.util.ArrayList<net.minecraft.network.protocol.common.custom.CustomPacketPayload>();
-        manager.packetSender = (recipient, payload) -> {
+        manager.packetSender.set((recipient, payload) -> {
             if (recipient == player && attempts.incrementAndGet() == 1) throw new IllegalStateException("Injected packet failure");
             delivered.add(payload);
-        };
+        });
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
             manager.configuration().applyPreset("auto_standard", 5);
@@ -180,7 +182,7 @@ public final class MatchSetupGameTests {
             }
             helper.assertTrue(expected.equals(manager.configuration().waitingConfig()), "Invalid full presets must leave the entire config unchanged");
         } finally {
-            manager.packetSender = sender;
+            manager.packetSender.set(sender);
             manager.configuration.replaceWaitingConfigForTest(previous);
             if (original == null) Files.deleteIfExists(path); else Files.write(path, original);
             server.getPlayerList().remove(player);

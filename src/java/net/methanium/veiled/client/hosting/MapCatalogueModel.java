@@ -13,14 +13,13 @@ import net.methanium.veiled.hosting.catalogue.*;
 public final class MapCatalogueModel {
     private List<MapFamily> families = List.of();
     private List<MapRelease> unindexed = List.of();
-    private final Map<MapFamilyKey, String> chosen = new HashMap<>();
+    private final Map<MapFamilyKey, MapRelease> chosen = new HashMap<>();
     public void update(List<MapFamily> remote, List<MapRelease> local) {
         unindexed=local.stream().filter(release -> remote.stream().flatMap(f -> f.releases().stream()).noneMatch(v -> v.release().equals(release))).toList();
         families = List.copyOf(remote);
-        chosen.keySet().retainAll(families.stream().map(MapFamily::key).toList());
     }
     public List<MapRelease> rows() {
-        return java.util.stream.Stream.concat(families.stream().map(f -> f.releases().stream().filter(v -> v.release().releaseId().equals(chosen.get(f.key()))).findFirst()
+        return java.util.stream.Stream.concat(families.stream().map(f -> f.releases().stream().filter(v -> v.release().equals(chosen.get(f.key()))).findFirst()
             .or(() -> recommended(f)).orElse(f.releases().getFirst()).release()),unindexed.stream()).toList();
     }
     public static Optional<IndexedMapRelease> recommended(MapFamily family) {
@@ -32,7 +31,7 @@ public final class MapCatalogueModel {
     }
     public void choose(MapFamily family, MapRelease release) {
         if (family.releases().stream().noneMatch(v -> v.release().equals(release))) throw new IllegalArgumentException("Foreign release");
-        chosen.put(family.key(),release.releaseId());
+        chosen.put(family.key(),release);
     }
     public String label(MapRelease release) {
         var family=family(release);

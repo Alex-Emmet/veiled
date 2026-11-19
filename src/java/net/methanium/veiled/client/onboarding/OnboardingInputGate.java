@@ -39,7 +39,7 @@ final class OnboardingInputGate {
                 if (!guided(current)) return true;
                 if (net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) return true;
                 if (event.key() == InputConstants.KEY_ESCAPE) return true;
-                if (VeiledKeyMappings.isGameplayShortcut(event)) return false;
+                if (VeiledKeyMappings.isGameplayShortcut(event)) return net.methanium.veiled.client.BookGameplayInput.permits(current, event);
                 if (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_NUMPADENTER
                         || event.key() == InputConstants.KEY_SPACE) return guidedSelector(current) && focusedNavigation(current);
                 return true;
@@ -54,7 +54,7 @@ final class OnboardingInputGate {
                 }
                 if (!guided(current)) return true;
                 if (net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) return true;
-                if (VeiledKeyMappings.isGameplayShortcut(event)) return false;
+                if (VeiledKeyMappings.isGameplayShortcut(event)) return net.methanium.veiled.client.BookGameplayInput.permits(current, event);
                 return event.button() == InputConstants.MOUSE_BUTTON_LEFT
                     && (guidedSelector(current) && navigationTarget.isMouseOver(event.x(), event.y())
                         || "role.read".equals(hooks.active().get()) && roleLinkHit != null && roleLinkHit.test(event.x(), event.y()));

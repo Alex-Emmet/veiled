@@ -23,7 +23,6 @@ import net.methanium.veiled.network.payload.inventory.HandStatePayload;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.network.payload.setup.roster.RosterSetupPayload;
 import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
-import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.methanium.veiled.network.payload.gameplay.spatial.VoiceGainSnapshotPayload;
 import net.methanium.veiled.infrastructure.voice.ClientVoiceGainState;
@@ -270,10 +269,18 @@ public final class VeiledClientNetworking {
                     if (payload.gameSettings() == null) ClientGameSettingsState.clear();
                     else ClientGameSettingsState.update(payload.gameSettings());
                     ClientSetupRecovery.accepted(payload);
-                    if (changed && context.client().gui.screen() instanceof net.methanium.veiled.client.screen.setup.dashboard.MatchSetupViewConsumer consumer)
-                        consumer.refreshFromMatchSetup();
-                    else if (changed && context.client().gui.screen() instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer)
-                        consumer.refreshFromGameSettings();
+                    if (changed) {
+                        Screen active = context.client().gui.screen();
+                        if (active instanceof net.methanium.veiled.client.screen.LiveVeiledScreen) {
+                            ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
+                        } else if (active instanceof
+                                net.methanium.veiled.client.screen.setup.dashboard.MatchSetupViewConsumer consumer) {
+                            consumer.refreshFromMatchSetup();
+                        } else if (active instanceof
+                                net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer) {
+                            consumer.refreshFromGameSettings();
+                        }
+                    }
                 });
             });
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload.TYPE,
@@ -308,6 +315,8 @@ public final class VeiledClientNetworking {
                 if (!payload.view().equals(ClientGameSettingsState.view())) return;
                 Screen current = context.client().gui.screen();
                 if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen(null));
+                else if (changed && current instanceof net.methanium.veiled.client.screen.LiveVeiledScreen)
+                    ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
                 else if (changed && current instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer) consumer.refreshFromGameSettings();
             }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(RosterSetupPayload.TYPE, (payload, context) ->
@@ -316,8 +325,8 @@ public final class VeiledClientNetworking {
                 if (!payload.view().equals(ClientRosterSetupState.view())) return;
                 Screen current = context.client().gui.screen();
                 if (payload.open()) context.client().gui.setScreen(new RosterSetupScreen());
-                else if (changed && current instanceof RosterSetupScreen screen) screen.refresh();
-                else if (changed && current instanceof RoleInfoScreen info) info.refreshFromView();
+                else if (changed && current instanceof net.methanium.veiled.client.screen.LiveVeiledScreen)
+                    ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
                 else if (changed && current instanceof net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen setup) setup.refreshFromMatchSetup();
             }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(

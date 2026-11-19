@@ -32,7 +32,7 @@ class MapEditorWorldControllerCleanupTest {
         registry.markWorldChanged(first);
         registry.bind(second, runtime);
         org.junit.jupiter.api.Assertions.assertEquals(1L, registry.worldRevision(second));
-        var controller = new MapEditorWorldController(null, null, null, null, new FailingReleaseWorldHost(), null, registry);
+        var controller = new MapEditorWorldController(null, null, null, null, failingReleaseWorlds(), null, registry);
         assertTrue(controller.releaseOrDefer(runtime, first, "Leave shared map"));
         assertFalse(controller.hasDeferredCleanup());
         assertTrue(registry.get(second) == runtime);
@@ -46,7 +46,7 @@ class MapEditorWorldControllerCleanupTest {
         RuntimeMap runtime = new RuntimeMap(null, "runtime-test", null, WorldPurpose.EDIT);
         EditorRuntimeRegistry registry = new EditorRuntimeRegistry();
         registry.bind(editor, runtime);
-        WorldHost worldHost = new FailingReleaseWorldHost();
+        var worldHost = failingReleaseWorlds();
         MapEditorWorldController controller = new MapEditorWorldController(
             null, null, null, null, worldHost, null, registry);
 
@@ -56,24 +56,32 @@ class MapEditorWorldControllerCleanupTest {
         assertTrue(controller.hasDeferredCleanup());
     }
 
-    private static final class FailingReleaseWorldHost implements WorldHost {
-        @Override public WorldLocation lobby() { throw new UnsupportedOperationException(); }
-        @Override public WorldState templateState(MapDefinition map) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createEditorWorld(MapDefinition map, UUID editor) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor) { throw new UnsupportedOperationException(); }
-        @Override public RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator) { throw new UnsupportedOperationException(); }
-        @Override public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
-        @Override public PositionRegion finishNewEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
-        @Override public CompletableFuture<net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
-        @Override public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
-        @Override public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) { throw new UnsupportedOperationException(); }
-        @Override public void discardPublishedRevision(MapDefinition definition) { throw new UnsupportedOperationException(); }
-        @Override public void release(RuntimeMap runtimeMap) { throw new IllegalStateException("release failed"); }
-        @Override public void pruneTemplateHistory(java.util.Collection<MapDefinition> liveDefinitions,
-                int retainedUnreferencedRevisions) { throw new UnsupportedOperationException(); }
+    private static net.methanium.veiled.infrastructure.world.api.EditorWorlds failingReleaseWorlds() {
+        return new net.methanium.veiled.infrastructure.world.api.EditorWorlds() {
+            @Override public WorldState templateState(MapDefinition map) { throw new UnsupportedOperationException(); }
+            @Override public WorldState templateState(MapDefinition map, WorldPurpose purpose) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String id, UUID editor, double radius) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String id, UUID editor, double radius, WorldSource source) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition map, String id, UUID editor) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition map, UUID editor) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
+            @Override public PositionRegion finishNewEditorWorld(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
+            @Override public WorldLocation recoveryLocation() { throw new UnsupportedOperationException(); }
+            @Override public void leaveScene(net.minecraft.server.level.ServerPlayer player) { throw new UnsupportedOperationException(); }
+            @Override public void enterLobby(net.minecraft.server.level.ServerPlayer player) { throw new UnsupportedOperationException(); }
+            @Override public void releasePreparation(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
+            @Override public void release(RuntimeMap runtime) { throw new IllegalStateException("release failed"); }
+            @Override public <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
+                    java.util.concurrent.Callable<T> operation) { throw new UnsupportedOperationException(); }
+            @Override public CompletableFuture<net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology> compileEditorAcoustics(
+                    RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey key) { throw new UnsupportedOperationException(); }
+            @Override public java.util.Optional<net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress> editorAcousticProgress(
+                    net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey key) { throw new UnsupportedOperationException(); }
+            @Override public net.methanium.veiled.infrastructure.world.preparation.PreparationTimeouts preparationTimeouts() { throw new UnsupportedOperationException(); }
+            @Override public boolean hasCompiledAcoustics(MapDefinition map) { throw new UnsupportedOperationException(); }
+            @Override public void invalidateEditorAcoustics(String runtimeId) { throw new UnsupportedOperationException(); }
+            @Override public void cancelPreparation(RuntimeMap runtime) { throw new UnsupportedOperationException(); }
+        };
     }
 }

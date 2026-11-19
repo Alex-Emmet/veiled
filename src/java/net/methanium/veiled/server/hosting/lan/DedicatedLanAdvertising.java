@@ -21,7 +21,11 @@ public final class DedicatedLanAdvertising {
     private final String bindAddress;
     private final java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor(
         Thread.ofPlatform().daemon().name("Veiled-Dedicated-LAN").factory());
-    private CompletableFuture<VanillaLanAdvertiser> pending;
+    private record Publishers(VanillaLanAdvertiser vanilla, net.methanium.veiled.hosting.lan.RichLanPublisher rich) implements AutoCloseable {
+        @Override public void close() { vanilla.close(); rich.close(); }
+    }
+    private CompletableFuture<Publishers> pending;
+    private Publishers publishers;
     private VanillaLanAdvertiser advertiser;
     private long retryAt;
     private boolean disabled;
@@ -42,7 +46,7 @@ public final class DedicatedLanAdvertising {
     }
     private void tick() {
         if (pending != null && pending.isDone()) {
-            try { advertiser = pending.join(); disabled = advertiser == null; }
+            try { publishers = pending.join(); advertiser = publishers == null ? null : publishers.vanilla(); disabled = publishers == null; }
             catch (RuntimeException failure) {
                 retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 net.methanium.veiled.server.ServerRuntime.recordFailure(server,
@@ -51,16 +55,20 @@ public final class DedicatedLanAdvertising {
             }
             pending = null;
         }
-        if (!disabled && advertiser == null && pending == null && System.nanoTime() >= retryAt) {
+        var manager = net.methanium.veiled.server.ServerRuntime.find(server);
+        var listing = manager == null ? null : manager.lanListing();
+        if (!disabled && advertiser == null && pending == null && listing != null && System.nanoTime() >= retryAt) {
+            int port = server.getPort();
             pending = CompletableFuture.supplyAsync(() -> {
-                try { return open(bindAddress); }
+                try { return open(bindAddress, listing, port); }
                 catch (IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
             }, worker);
         }
+        if (publishers != null) publishers.rich().snapshot(listing);
         if (advertiser != null) advertiser.update(VanillaLanAnnouncementCodec.Kind.DEDICATED_SERVER,
             server.getMotd(), server.getPort(), server.getPort() > 0);
     }
-    private static VanillaLanAdvertiser open(String bind) throws IOException {
+    private static Publishers open(String bind, net.methanium.veiled.hosting.protocol.lan.LanListing listing, int port) throws IOException {
         var settings = new Properties();
         var path = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("veiled-lan.properties");
         if (Files.exists(path)) try (var input = Files.newInputStream(path)) { settings.load(input); }
@@ -77,12 +85,14 @@ public final class DedicatedLanAdvertising {
                 throw new IOException("LAN interface does not match the game listener");
             configured = network.getName();
         }
-        return new VanillaLanAdvertiser(configured);
+        var vanilla = new VanillaLanAdvertiser(configured);
+        try { return new Publishers(vanilla, new net.methanium.veiled.hosting.lan.RichLanPublisher(listing, port, configured)); }
+        catch (IOException | RuntimeException failure) { vanilla.close(); throw failure; }
     }
     public static synchronized void stop(MinecraftServer server) {
         var owner = OWNERS.remove(server);
         if (owner == null) return;
-        if (owner.advertiser != null) owner.advertiser.close();
+        if (owner.publishers != null) owner.publishers.close();
         if (owner.pending != null) owner.pending.whenComplete((opened, failure) -> {
             if (opened != null) opened.close();
         });

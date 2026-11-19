@@ -77,6 +77,7 @@ public final class ClientFeatureLifecycles {
         ClientMatchSetupState.clear();
         ClientSetupSnapshotState.clear();
         ClientSetupRecovery.clear();
+        net.methanium.veiled.client.hosting.ClientCatalogueWorkflows.clearRooms();
         ClientSetupOperations.clear();
         net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.clear();
         ClientMapEditorState.clear();

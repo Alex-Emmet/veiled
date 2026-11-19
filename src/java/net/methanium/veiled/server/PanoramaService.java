@@ -29,7 +29,11 @@ import net.minecraft.server.level.ServerPlayer;
 public final class PanoramaService implements AutoCloseable {
     private record Policy(int uploads, int transfers, int queuedRequests, int outcomes, int requestsPerTick, long idleTicks) {}
     private static final Policy POLICY = new Policy(2,4,16,128,4,2400);
-    private final GameManager manager;
+    private final net.minecraft.server.MinecraftServer server;
+    private final net.methanium.veiled.server.presentation.MatchPacketSender packets;
+    private final net.methanium.veiled.server.hosting.map.HostedMapService hostedMaps;
+    private final java.util.function.Supplier<UUID> roomEpoch;
+    private final net.methanium.veiled.server.runtime.AssetSendScheduler assets;
     private final MapEditorService editor;
     private final PanoramaStore store;
     private final Path spool;
@@ -84,8 +88,11 @@ public final class PanoramaService implements AutoCloseable {
         void release() { if (lease!=null) lease.close(); }
     }
 
-    PanoramaService(GameManager manager,MapEditorService editor,PanoramaStore store,Path spool) {
-        this.manager=manager;this.editor=editor;this.store=store;this.spool=spool;
+    PanoramaService(net.minecraft.server.MinecraftServer server, net.methanium.veiled.server.presentation.MatchPacketSender packets,
+            net.methanium.veiled.server.hosting.map.HostedMapService hostedMaps, java.util.function.Supplier<UUID> roomEpoch,
+            net.methanium.veiled.server.runtime.AssetSendScheduler assets, MapEditorService editor, PanoramaStore store, Path spool) {
+        this.server=server;this.packets=packets;this.hostedMaps=hostedMaps;this.roomEpoch=roomEpoch;this.assets=assets;
+        this.editor=editor;this.store=store;this.spool=spool;
         ready=io.run(() -> {
             Files.createDirectories(spool);
             var channel=FileChannel.open(spool.resolve(".lock"),StandardOpenOption.CREATE,StandardOpenOption.WRITE);
@@ -105,11 +112,11 @@ public final class PanoramaService implements AutoCloseable {
         });
         ready.whenComplete((ignored,failure) -> {if(failure!=null)net.methanium.veiled.Veiled.LOGGER.warn("Panorama upload storage is unavailable",failure);});
     }
-    private boolean online(ServerPlayer actor) { return !closed && manager.server.getPlayerList().getPlayer(actor.getUUID())==actor; }
+    private boolean online(ServerPlayer actor) { return !closed && server.getPlayerList().getPlayer(actor.getUUID())==actor; }
     private boolean administrator(ServerPlayer actor) { return online(actor) && VeiledPermissions.canAdminister(actor.createCommandSourceStack()); }
     private boolean send(ServerPlayer actor,net.minecraft.network.protocol.common.custom.CustomPacketPayload packet) {
         if (!online(actor)) return false;
-        try { manager.packetSender.send(actor,packet); return true; }
+        try { packets.send(actor,packet); return true; }
         catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.debug("Optional panorama delivery failed",failure); return false; }
     }
     public void command(ServerPlayer actor,Command command) {
@@ -135,7 +142,7 @@ public final class PanoramaService implements AutoCloseable {
                 outcomes.put(key,new Outcome(command,result));send(actor,result);return;
             }
             if(grants.size()>=POLICY.uploads() || grants.values().stream().anyMatch(g -> g.actor==actor)) throw new IOException("Capture is busy");
-            var grant=new Grant(actor,command,context,spool,manager.server.getTickCount());
+            var grant=new Grant(actor,command,context,spool,server.getTickCount());
             grants.put(grant.id,grant);
             send(actor,new Status(command.operation(),grant.id,Phase.GRANTED,-1,0,null,""));
         } catch(Exception failure) { send(actor,new Status(command.operation(),id,Phase.FAILED,-1,0,null,"error.veiled.map.panorama.unavailable")); }
@@ -157,7 +164,7 @@ public final class PanoramaService implements AutoCloseable {
         if(grant==null || grant.actor!=actor || grant.busy || grant.finishing) return;
         if(!current(grant)) { end(grant,Phase.FAILED,"error.veiled.map.panorama.stale",null);return; }
         if(packet.file()!=grant.file || packet.offset()!=grant.offset) { credit(grant);return; }
-        grant.busy=true; grant.touched=manager.server.getTickCount();
+        grant.busy=true; grant.touched=server.getTickCount();
         byte[] bytes=packet.bytes();
         io.supply(() -> {
             ready.join();
@@ -177,7 +184,7 @@ public final class PanoramaService implements AutoCloseable {
                 file.position(packet.offset());var data=ByteBuffer.wrap(bytes);while(data.hasRemaining())file.write(data);
             }
             return grant.manifest;
-        }).whenComplete((manifest,failure) -> manager.server.execute(() -> {
+        }).whenComplete((manifest,failure) -> server.execute(() -> {
             if (!finishUploadIo(grant, failure)) return;
             grant.manifest=manifest;
             if(grant.file==-1) { grant.file=0;grant.offset=0; }
@@ -197,7 +204,7 @@ public final class PanoramaService implements AutoCloseable {
         if(grant.busy || grant.finishing || grant.file!=6) { credit(grant);return; }
         if(!current(grant)) { end(grant,Phase.FAILED,"error.veiled.map.panorama.stale",null);return; }
         grant.busy=true;grant.finishing=true;credit(grant);
-        io.supply(() -> store.commit(grant.directory)).whenComplete((media,failure) -> manager.server.execute(() -> {
+        io.supply(() -> store.commit(grant.directory)).whenComplete((media,failure) -> server.execute(() -> {
             if (!finishUploadIo(grant, failure)) return;
             try {
                 if(!current(grant))throw new IllegalStateException("Stale capture");
@@ -219,20 +226,20 @@ public final class PanoramaService implements AutoCloseable {
         outcomes.put(new Key(g.actor.getUUID(),g.command.operation()),new Outcome(g.command,result));
         send(g.actor,result);io.run(() -> {FileTreeOps.deleteTree(g.directory);Files.deleteIfExists(spool.resolve(g.id+".upload"));});
     }
-    private MapPanoramaRef selected() { var source=manager.hostedMaps==null?null:manager.hostedMaps.source();return source==null?null:source.definition().panorama(); }
+    private MapPanoramaRef selected() { var source=hostedMaps==null?null:hostedMaps.source();return source==null?null:source.definition().panorama(); }
     private boolean authorized(ServerPlayer actor,String digest) {
         var selected=selected();var draft=editor.panorama(actor.getUUID());
         return online(actor) && (selected!=null && selected.contentDigest().equals(digest) || draft!=null && draft.contentDigest().equals(digest));
     }
     public void request(ServerPlayer actor,Request request) {
-        if(!manager.roomEpoch().equals(request.epoch()) || !online(actor))return;
+        if(!roomEpoch.get().equals(request.epoch()) || !online(actor))return;
         var transfer=transfers.get(actor.getUUID());
         if(request.cancel()) {
             var queued=queuedRequests.get(actor.getUUID());if(queued!=null && queued.request().request().equals(request.request()))queuedRequests.remove(actor.getUUID());
             var credit=deferredCredits.get(actor.getUUID());if(credit!=null && credit.request().request().equals(request.request()))deferredCredits.remove(actor.getUUID());
             if(transfer!=null && transfer.first.request().equals(request.request()))cancel(transfer);return;
         }
-        long tick=manager.server.getTickCount();if(requestTick!=tick){requestTick=tick;requestCounts.clear();}
+        long tick=server.getTickCount();if(requestTick!=tick){requestTick=tick;requestCounts.clear();}
         if(requestCounts.merge(actor.getUUID(),1,Integer::sum)>POLICY.requestsPerTick()){
             if(transfer!=null && transfer.first.request().equals(request.request()))deferredCredits.put(actor.getUUID(),new PendingRequest(actor,request));
             return;
@@ -247,9 +254,9 @@ public final class PanoramaService implements AutoCloseable {
             }
             if(transfer!=null)cancel(transfer);
             // Reserve before queuing disk work, so an untrusted peer cannot fill the executor.
-            var lease=manager.hostedMaps!=null && selected()!=null && selected().contentDigest().equals(request.digest()) ? manager.hostedMaps.source().retain() : null;
+            var lease=hostedMaps!=null && selected()!=null && selected().contentDigest().equals(request.digest()) ? hostedMaps.source().retain() : null;
             Path root=lease==null?store.assetPath(request.digest()):lease.root().resolve("payload/media/panoramas/"+request.digest());
-            transfer=new Transfer(actor,request,root,lease,manager.server.getTickCount());transfers.put(actor.getUUID(),transfer);
+            transfer=new Transfer(actor,request,root,lease,server.getTickCount());transfers.put(actor.getUUID(),transfer);
         }
         var active=transfer;
         if(!active.first.digest().equals(request.digest()) || active.busy || active.pending!=null)return;
@@ -257,7 +264,7 @@ public final class PanoramaService implements AutoCloseable {
             active.pending=active.last;active.advancePending=false;return;
         }
         if(active.file!=request.file() || active.offset!=request.offset()){unavailable(actor,request);return;}
-        active.busy=true;active.touched=manager.server.getTickCount();
+        active.busy=true;active.touched=server.getTickCount();
         io.supply(() -> {
             byte[] manifestBytes;
             try(var input=Files.newInputStream(active.root.resolve("manifest.json"))){manifestBytes=input.readNBytes(PanoramaLimits.MAX_MANIFEST_BYTES+1);}
@@ -272,7 +279,7 @@ public final class PanoramaService implements AutoCloseable {
                 file.position(request.offset());var buffer=ByteBuffer.wrap(bytes);while(buffer.hasRemaining())if(file.read(buffer)<0)throw new IOException("Truncated media");
             }
             return new Chunk(request.request(),request.digest(),request.file(),request.offset(),(int)face.bytes(),bytes,"");
-        }).whenComplete((chunk,failure) -> manager.server.execute(() -> {
+        }).whenComplete((chunk,failure) -> server.execute(() -> {
             active.busy=false;
             if(active.cancelled || closed){retiring.remove(active);active.release();return;}
             if(failure!=null || !authorized(actor,request.digest())){cancel(active);unavailable(actor,request);return;}
@@ -289,7 +296,7 @@ public final class PanoramaService implements AutoCloseable {
     public void tick() {
         if(closed)return;
         retireOutcomes();
-        long tick=manager.server.getTickCount();
+        long tick=server.getTickCount();
         for(var pending:List.copyOf(deferredCredits.values())){
             deferredCredits.remove(pending.actor().getUUID());request(pending.actor(),pending.request());
         }
@@ -300,7 +307,7 @@ public final class PanoramaService implements AutoCloseable {
         for(var transfer:List.copyOf(transfers.values()))if(tick-transfer.touched>POLICY.idleTicks() || !authorized(transfer.actor,transfer.first.digest()))cancel(transfer);
         for(var transfer:List.copyOf(transfers.values())) {
             if(transfer.pending==null)continue;
-            manager.assetSendScheduler().offer(transfer,transfer.actor,() -> PanoramaLimits.MAX_MANIFEST_BYTES+1024,() -> {
+            assets.offer(transfer,transfer.actor,() -> PanoramaLimits.MAX_MANIFEST_BYTES+1024,() -> {
                 if(transfers.get(transfer.actor.getUUID())!=transfer || transfer.pending==null || !authorized(transfer.actor,transfer.first.digest()))return false;
                 var chunk=transfer.pending;
                 if(!send(transfer.actor,chunk))return false;
@@ -312,16 +319,16 @@ public final class PanoramaService implements AutoCloseable {
                 return false;
             });
         }
-        long revision=manager.hostedMaps==null?0:manager.hostedMaps.snapshot().selectionRevision();
-        var info=new Info(manager.roomEpoch(),revision,selected());
-        for(var player:manager.server.getPlayerList().getPlayers()){
+        long revision=hostedMaps==null?0:hostedMaps.snapshot().selectionRevision();
+        var info=new Info(roomEpoch.get(),revision,selected());
+        for(var player:server.getPlayerList().getPlayers()){
             var sent=advertised.get(player.getUUID());if(sent!=null && sent.connection()==player && sent.info().equals(info))continue;
             if(tick<advertisementRetry.getOrDefault(player.getUUID(),0L))continue;
             if(send(player,info)) { advertised.put(player.getUUID(),new Advertisement(player,info));advertisementRetry.remove(player.getUUID()); }
             else advertisementRetry.put(player.getUUID(),tick+20);
         }
-        advertised.keySet().removeIf(id -> manager.server.getPlayerList().getPlayer(id)==null);
-        advertisementRetry.keySet().removeIf(id -> manager.server.getPlayerList().getPlayer(id)==null);
+        advertised.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
+        advertisementRetry.keySet().removeIf(id -> server.getPlayerList().getPlayer(id)==null);
     }
     @Override public void close() {
         closed=true;for(var grant:grants.values())grant.cancelled=true;
@@ -330,7 +337,7 @@ public final class PanoramaService implements AutoCloseable {
         for(var transfer:List.copyOf(transfers.values()))cancel(transfer);
         var paths=grants.values().stream().map(g -> g.directory).toList();
         io.run(() -> {for(var path:paths){FileTreeOps.deleteTree(path);Files.deleteIfExists(spool.resolve(path.getFileName()+".upload"));}});
-        var drained=io.drain();manager.server.managedBlock(drained::isDone);drained.join();
+        var drained=io.drain();server.managedBlock(drained::isDone);drained.join();
         for(var transfer:retiring)transfer.release();retiring.clear();
         grants.clear();
         if(spoolLock!=null)try{spoolLock.close();}catch(IOException failure){throw new IllegalStateException("Could not release panorama spool ownership",failure);}

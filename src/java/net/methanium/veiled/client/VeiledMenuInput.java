@@ -15,7 +15,6 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.KeyEvent;
 
 public final class VeiledMenuInput {
@@ -25,27 +24,48 @@ public final class VeiledMenuInput {
 
     public static void register() {
         ScreenEvents.BEFORE_INIT.register((client, screen, width, height) -> {
-            ScreenKeyboardEvents.allowKeyPress(screen).register((ignored, event) ->
-                !(allowGameplayHotkeys(client, screen)
-                    && screen instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
-                    && VeiledKeyMappings.matchesBookAndLetter(event) && inventory.openBookAndLetters()));
-            ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
-                if (!HELD_KEYS.add(InputConstants.getKey(event))) {
-                    return;
+            var guard = net.methanium.veiled.Veiled.id("onboarding_input_guard");
+            var dispatch = net.methanium.veiled.Veiled.id("menu_gameplay_input");
+            var keys = ScreenKeyboardEvents.allowKeyPress(screen);
+            keys.addPhaseOrdering(guard, dispatch);
+            keys.addPhaseOrdering(dispatch, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+            keys.register(dispatch, (current, event) -> {
+                if (BookGameplayInput.reserves(current, event)
+                        && net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) {
+                    if (HELD_KEYS.add(InputConstants.getKey(event))) net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
+                    return false;
                 }
-
+                if (allowGameplayHotkeys(client, current) && VeiledKeyMappings.isGameplayShortcut(event)
+                        && !net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) {
+                    if (HELD_KEYS.add(InputConstants.getKey(event))) {
+                        if (allowMovement(client, current)) setMovementKeyState(client, event, true);
+                        VeiledKeyMappings.onScreenKeyPressed(client, event);
+                    }
+                    return false;
+                }
+                return !(allowGameplayHotkeys(client, current)
+                    && current instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
+                    && VeiledKeyMappings.matchesBookAndLetter(event) && inventory.openBookAndLetters());
+            });
+            ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
+                if (!HELD_KEYS.add(InputConstants.getKey(event))) return;
                 if (allowMovement(client, screen)) setMovementKeyState(client, event, true);
                 else releaseMovement(client);
-                if (allowGameplayHotkeys(client, screen)
-                        && !net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(screen))
-                    VeiledKeyMappings.onScreenKeyPressed(client, event);
             });
-            ScreenMouseEvents.allowMouseClick(screen).register((ignored, event) -> {
-                if (!allowGameplayHotkeys(client, screen)) return true;
-                if (net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(screen)) return true;
-                if (screen instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
-                        && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters()) return false;
-                return !VeiledKeyMappings.onScreenMousePressed(client, event);
+            var clicks = ScreenMouseEvents.allowMouseClick(screen);
+            clicks.addPhaseOrdering(guard, dispatch);
+            clicks.addPhaseOrdering(dispatch, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+            clicks.register(dispatch, (current, event) -> {
+                if (BookGameplayInput.reserves(current, event)
+                        && net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) {
+                    net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
+                    return false;
+                }
+                if (!allowGameplayHotkeys(client, current)
+                        || net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) return true;
+                if (VeiledKeyMappings.onScreenMousePressed(client, event)) return false;
+                return !(current instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
+                    && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters());
             });
             ScreenKeyboardEvents.beforeKeyRelease(screen).register((ignored, event) -> {
                 HELD_KEYS.remove(InputConstants.getKey(event));
@@ -79,21 +99,13 @@ public final class VeiledMenuInput {
     static boolean allowMovement(Minecraft client, Screen screen) {
         return client.player != null
             && screen instanceof VeiledScreenInputPolicy policy && policy.allowMovement()
-            && !screen.isInputCaptured() && !textInputFocused(screen);
+            && !MenuInputCapture.captured(screen);
     }
 
     static boolean allowGameplayHotkeys(Minecraft client, Screen screen) {
         return client.player != null && ClientGameState.inGame()
             && screen instanceof VeiledScreenInputPolicy policy && policy.allowGameplayHotkeys()
-            && !screen.isInputCaptured() && !textInputFocused(screen);
-    }
-
-    private static boolean textInputFocused(Screen screen) {
-        net.minecraft.client.gui.components.events.GuiEventListener focused = screen.getFocused();
-        while (focused instanceof net.minecraft.client.gui.components.events.ContainerEventHandler container) {
-            focused = container.getFocused();
-        }
-        return focused instanceof EditBox;
+            && !MenuInputCapture.captured(screen);
     }
 
     private static void releaseMovement(Minecraft client) {

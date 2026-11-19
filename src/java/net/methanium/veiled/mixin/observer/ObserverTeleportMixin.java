@@ -1,6 +1,6 @@
 package net.methanium.veiled.mixin.observer;
 
-import net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy;
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;

@@ -213,3 +213,124 @@ final class CartographyInputAdapter {
         return false;
     }
 }
+
+final class CartographyGestureController {
+    private final CartographyGeometryPreviewController preview;
+    private final MapCanvasToolController tools;
+    private final CartographyEditorJobs jobs;
+    private final java.util.function.Supplier<CartographyInputAdapter> input;
+    private final CartographyRegionInspector regions;
+
+    CartographyGestureController(CartographyGeometryPreviewController preview, MapCanvasToolController tools,
+            CartographyEditorJobs jobs, java.util.function.Supplier<CartographyInputAdapter> input, CartographyRegionInspector regions) {
+        this.preview = preview;
+        this.tools = tools;
+        this.jobs = jobs;
+        this.input = input;
+        this.regions = regions;
+    }
+
+    void cancel() {
+        preview.cancel();
+        tools.cancel(jobs);
+        input.get().cancelCapture();
+        regions.cancelGesture();
+        ClientMapEditorState.pendingStroke(java.util.List.of());
+    }
+}
+
+final class CartographyViewport {
+    CartographyWorkspaceLayout layout;
+    MapCanvasTransform transform;
+    boolean showPalette;
+    int gridOpacity = 48;
+    boolean showGrid = true;
+    private final java.util.Map<String, MapCanvasTransform> transforms = new java.util.HashMap<>();
+    private String transformedPage;
+
+    boolean pageChanged(MapPage page) { return page != null && !page.id().equals(transformedPage); }
+
+    void sync(MapPage page, java.util.function.Supplier<MapCanvasTransform> fit) {
+        if (page == null) return;
+        if (!page.id().equals(transformedPage)) {
+            if (transform != null && transformedPage != null) transforms.put(transformedPage, transform);
+            transform = transforms.get(page.id());
+            transformedPage = page.id();
+        }
+        if (transform == null) transform = fit.get();
+    }
+
+    void resize(int width, int height, boolean showPages, boolean showInspector) {
+        var previous = layout;
+        layout = CartographyWorkspaceLayout.calculate(width, height, showPages, showInspector);
+        if (previous == null || previous.canvas().equals(layout.canvas())) return;
+        double dx = (layout.canvas().left() + layout.canvas().right() - previous.canvas().left() - previous.canvas().right()) / 2.0;
+        double dy = (layout.canvas().top() + layout.canvas().bottom() - previous.canvas().top() - previous.canvas().bottom()) / 2.0;
+        if (transform != null) transform = transform.pan(dx, dy);
+        transforms.replaceAll((id, saved) -> saved.pan(dx, dy));
+    }
+
+    void center(MapPoint point) {
+        if (layout == null) return;
+        var bounds = layout.canvas();
+        transform = transform.center(point, (bounds.left() + bounds.right()) / 2.0,
+            (bounds.top() + bounds.bottom()) / 2.0);
+    }
+}
+
+final class CartographyEditorInputPort implements CartographyInputAdapter.Port {
+    record Commands(Runnable clearFocus, Runnable applyBrush, Runnable refresh, Runnable deleteSelection,
+            java.util.function.Consumer<Runnable> checked, java.util.function.Predicate<MapEditorAction> commit,
+            java.util.function.Consumer<String> error, java.util.function.Consumer<MapPoint> preview,
+            java.util.function.Consumer<CartographyReferenceMarker> openReference,
+            java.util.function.BiConsumer<MapPageWindow, Boolean> confirmWindow, Runnable finishPolygon,
+            Overlay overlay) {}
+    interface Overlay { MapPage apply(MapPage page, boolean labels, boolean links); }
+
+    private final CartographyViewport viewport;
+    private final CartographyElementInspector elements;
+    private final java.util.function.Supplier<CartographyInspectorController> inspector;
+    private final java.util.function.Supplier<CartographyGestureController> gesture;
+    private final java.util.function.Supplier<net.minecraft.client.gui.components.EditBox> brush;
+    private final java.util.function.Supplier<net.minecraft.client.gui.components.events.GuiEventListener> focus;
+    private final Commands commands;
+
+    CartographyEditorInputPort(CartographyViewport viewport, CartographyElementInspector elements,
+            java.util.function.Supplier<CartographyInspectorController> inspector,
+            java.util.function.Supplier<CartographyGestureController> gesture,
+            java.util.function.Supplier<net.minecraft.client.gui.components.EditBox> brush,
+            java.util.function.Supplier<net.minecraft.client.gui.components.events.GuiEventListener> focus, Commands commands) {
+        this.viewport = viewport; this.elements = elements; this.inspector = inspector; this.gesture = gesture;
+        this.brush = brush; this.focus = focus; this.commands = commands;
+    }
+    public MapPage source() {
+        var book = ClientMapEditorState.cartography();
+        return book == null ? null : book.page(ClientMapEditorState.cartographyPage());
+    }
+    public MapPage page() { return elements.canvasPage(ClientMapEditorState.cartography(), source()); }
+    public MapCanvasTransform transform() { return viewport.transform; }
+    public void transform(MapCanvasTransform value) { viewport.transform = value; }
+    public CartographyWorkspaceLayout layout() { return viewport.layout; }
+    public net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector inspector() { return inspector.get().inspector(); }
+    public boolean showPages() { return inspector.get().showingPages(); }
+    public boolean brushFocused() { return brush.get() != null && focus.get() == brush.get(); }
+    public boolean fieldFocused() { return focus.get() instanceof net.minecraft.client.gui.components.EditBox; }
+    public boolean outsideBrush(double x, double y) {
+        var field = brush.get();
+        return x < field.getX() || x >= field.getX() + field.getWidth() || y < field.getY() || y >= field.getY() + field.getHeight();
+    }
+    public void clearFocus() { commands.clearFocus().run(); }
+    public void applyBrushDiameter() { commands.applyBrush().run(); }
+    public void setInspector(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector value) { inspector.get().setInspector(value); }
+    public void refresh() { commands.refresh().run(); }
+    public void cancelGesture() { gesture.get().cancel(); }
+    public void deleteSelection() { commands.deleteSelection().run(); }
+    public void checked(Runnable action) { commands.checked().accept(action); }
+    public boolean commit(MapEditorAction action) { return commands.commit().test(action); }
+    public void error(String message) { commands.error().accept(message); }
+    public void previewAt(MapPoint point) { commands.preview().accept(point); }
+    public void openReference(CartographyReferenceMarker marker) { commands.openReference().accept(marker); }
+    public void confirmPageWindow(MapPageWindow window, boolean discardOutside) { commands.confirmWindow().accept(window, discardOutside); }
+    public void finishPolygon() { commands.finishPolygon().run(); }
+    public MapPage overlayPage(MapPage page, boolean labels, boolean links) { return commands.overlay().apply(page, labels, links); }
+}

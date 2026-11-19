@@ -103,4 +103,40 @@ public final class MatchRuntimeOwner {
         if (attempt != null) throw new IllegalStateException("Match start is in progress");
         active = replacement;
     }
+    public static final class Access {
+        private final MatchRuntimeOwner runtime;
+        private final java.util.function.Predicate<net.methanium.veiled.game.session.state.GameSession> terminating;
+        private final java.util.function.BooleanSupplier failedStartCleanup;
+        public Access(MatchRuntimeOwner runtime,
+                java.util.function.Predicate<net.methanium.veiled.game.session.state.GameSession> terminating,
+                java.util.function.BooleanSupplier failedStartCleanup) {
+            this.runtime = Objects.requireNonNull(runtime);
+            this.terminating = Objects.requireNonNull(terminating);
+            this.failedStartCleanup = Objects.requireNonNull(failedStartCleanup);
+        }
+        public net.methanium.veiled.game.session.state.GameSession session() {
+            return runtime.active() == null ? null : runtime.active().session();
+        }
+        public boolean healthy(net.methanium.veiled.game.session.state.GameSession active) {
+            return active != null && active == session() && !active.finished() && !terminating.test(active)
+                && !active.matchId().value().equals(runtime.faultedMatchId())
+                && active.resolution().status() != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED;
+        }
+        public boolean inputsAllowed(net.methanium.veiled.game.session.state.GameSession active) {
+            return healthy(active) && !active.paused();
+        }
+        public boolean terminating() { var active = session(); return active != null && terminating.test(active); }
+        public boolean activeLevel(net.minecraft.world.level.Level level) {
+            return runtime.active() != null && runtime.active().runtimeMap().level() == level;
+        }
+        public boolean waiting() { return session() == null && runtime.pending() == null && !failedStartCleanup.getAsBoolean(); }
+        public net.methanium.veiled.game.session.state.GameSession requireSession() {
+            var active = session();
+            if (active == null) throw new net.methanium.veiled.game.session.error.GameRuleException("NO_ACTIVE_GAME");
+            if (active.finished() || terminating.test(active))
+                throw new net.methanium.veiled.game.session.error.GameRuleException("MATCH_TERMINATING");
+            return active;
+        }
+    }
+
 }

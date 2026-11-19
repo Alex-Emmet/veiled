@@ -11,13 +11,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.WorldDiagnostics;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
 
 public final class RuntimeDiagnostics {
     public record OperationalStatus(Map<String, Integer> failures, String lastFailure, UUID faultedMatchId, String faultedMatchReason) {}
-    private final WorldHost worldHost;
+    private final WorldDiagnostics worldHost;
     private final MapEditorWorldController editorWorlds;
     private final MapPreviewCoordinator previews;
     private final MapSaveRecovery recovery;
@@ -28,7 +28,7 @@ public final class RuntimeDiagnostics {
     private final IntSupplier queuedTasks;
     private final Supplier<OperationalStatus> operationalStatus;
 
-    public RuntimeDiagnostics(WorldHost worldHost, MapEditorWorldController editorWorlds, MapPreviewCoordinator previews,
+    public RuntimeDiagnostics(WorldDiagnostics worldHost, MapEditorWorldController editorWorlds, MapPreviewCoordinator previews,
             MapSaveRecovery recovery, MatchStartupCoordinator startup, MatchShutdownCoordinator shutdown,
             Supplier<GameSession> session, BooleanSupplier waiting, IntSupplier queuedTasks, Supplier<OperationalStatus> operationalStatus) {
         this.worldHost = worldHost; this.editorWorlds = editorWorlds; this.previews = previews; this.recovery = recovery;

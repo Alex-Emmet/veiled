@@ -15,85 +15,101 @@ import net.minecraft.server.MinecraftServer;
 
 /** Runs the ordered operational and independent recovery steps for one server. */
 public final class ServerOperationalSupervisor {
-    public record Operations(Runnable waitingConfinement, Runnable waitingVoice, LongConsumer itemThrows,
+    public record RoomOperations(Runnable waitingConfinement, Runnable waitingVoice, LongConsumer itemThrows,
             Runnable lobbyCartography, Runnable worldHost, Runnable publicLobby, Runnable scenes, LongConsumer maps,
-            LongConsumer startup, Runnable previews, LongConsumer connections, Runnable observers, Runnable setupAccess,
-            Runnable cartography, Runnable inventories, Supplier<GameSession> session, ObjLongConsumer<GameSession> activeTick,
+            Runnable previews, LongConsumer connections, Runnable observers, Runnable setupAccess,
+            Runnable cartography, Runnable inventories, LongConsumer waiting, Runnable waitingCommands) {}
+    public record MatchOperations(LongConsumer startup, Supplier<GameSession> session, ObjLongConsumer<GameSession> activeTick,
             BooleanSupplier hasPauseGuard, Consumer<GameSession> enforcePause, Runnable clearPause,
-            Predicate<GameSession> terminating, LongConsumer waiting, Consumer<GameSession> portals,
-            Consumer<GameSession> boundary, Consumer<GameSession> acoustics, Runnable commands) {}
-    public record Recovery(Runnable waitingPersistence, Runnable hostedPersistence, Runnable photographs, Runnable recap,
-            LongConsumer termination, LongConsumer failedStart, LongConsumer detached, LongConsumer clientState,
-            Runnable panorama, Runnable assets, Runnable mapProgress) {}
+            Predicate<GameSession> terminating, Consumer<GameSession> portals, Consumer<GameSession> boundary,
+            Consumer<GameSession> acoustics, Runnable commands) {}
+    public record Operations(RoomOperations room, MatchOperations match) {}
+    public record PersistenceRecovery(Runnable waitingPersistence, Runnable hostedPersistence, Runnable photographs,
+            Runnable recap, LongConsumer clientState, Runnable panorama, Runnable assets, Runnable mapProgress) {}
+    public record MatchRecovery(LongConsumer terminalClock, LongConsumer termination, LongConsumer failedStart,
+            LongConsumer detached) {}
+    public record Recovery(PersistenceRecovery persistence, MatchRecovery match) {}
 
     private final MinecraftServer server;
     private final ServerDiagnostics diagnostics;
     private final Operations operations;
     private final Recovery recovery;
-    private final Map<String, Integer> failures = new LinkedHashMap<>();
-    private String lastFailure;
+    public static final class Status {
+        private final Map<String, Integer> failures = new LinkedHashMap<>();
+        private String lastFailure;
+        public Map<String, Integer> failures() { return new LinkedHashMap<>(failures); }
+        public String lastFailure() { return lastFailure; }
+        private int record(String name, RuntimeException failure) {
+            lastFailure = summarize(failure);
+            return failures.merge(name, 1, Integer::sum);
+        }
+    }
+    private final Status status;
     private String subsystem = "idle";
 
-    public ServerOperationalSupervisor(MinecraftServer server, ServerDiagnostics diagnostics, Operations operations, Recovery recovery) {
-        this.server = server; this.diagnostics = diagnostics; this.operations = operations; this.recovery = recovery;
+    public ServerOperationalSupervisor(MinecraftServer server, ServerDiagnostics diagnostics, Status status,
+            Operations operations, Recovery recovery) {
+        this.server = server; this.diagnostics = diagnostics; this.status = status;
+        this.operations = operations; this.recovery = recovery;
     }
-    public Map<String, Integer> failures() { return new LinkedHashMap<>(failures); }
-    public String lastFailure() { return lastFailure; }
+    public Map<String, Integer> failures() { return status.failures(); }
+    public String lastFailure() { return status.lastFailure(); }
 
     public void tick() {
         long tick = server.getTickCount();
         try { tickOperational(tick); }
         catch (RuntimeException failure) {
-            failures.merge(subsystem, 1, Integer::sum);
-            lastFailure = summarize(failure);
+            status.record(subsystem, failure);
             net.methanium.veiled.Veiled.LOGGER.error("Veiled operational tick failed in {} at tick {}", subsystem, tick, failure);
         } finally {
-            recover(diagnostics, "waiting-persistence", recovery.waitingPersistence());
-            if (recovery.hostedPersistence() != null) recover(diagnostics, "hosted-persistence", recovery.hostedPersistence());
-            recover(diagnostics, "photograph-completions", recovery.photographs());
-            recover(diagnostics, "match-recap", recovery.recap());
-            recover(diagnostics, "match-termination", () -> recovery.termination().accept(tick));
-            recover(diagnostics, "failed-start-cleanup", () -> recovery.failedStart().accept(tick));
-            recover(diagnostics, "detached-cleanup", () -> recovery.detached().accept(tick));
-            recover(diagnostics, "client-state-reconciliation", () -> recovery.clientState().accept(tick));
-            recover(diagnostics, "optional-panorama", recovery.panorama());
-            recover(diagnostics, "optional-asset-delivery", recovery.assets());
-            if (recovery.mapProgress() != null) recover(diagnostics, "map-selection-progress", recovery.mapProgress());
+            recover(diagnostics, "waiting-persistence", recovery.persistence().waitingPersistence());
+            if (recovery.persistence().hostedPersistence() != null) recover(diagnostics, "hosted-persistence", recovery.persistence().hostedPersistence());
+            recover(diagnostics, "photograph-completions", recovery.persistence().photographs());
+            recover(diagnostics, "match-recap", recovery.persistence().recap());
+            recover(diagnostics, "match-termination", () -> recovery.match().terminalClock().accept(tick));
+            recover(diagnostics, "match-termination", () -> recovery.match().termination().accept(tick));
+            recover(diagnostics, "failed-start-cleanup", () -> recovery.match().failedStart().accept(tick));
+            recover(diagnostics, "detached-cleanup", () -> recovery.match().detached().accept(tick));
+            recover(diagnostics, "client-state-reconciliation", () -> recovery.persistence().clientState().accept(tick));
+            recover(diagnostics, "optional-panorama", recovery.persistence().panorama());
+            recover(diagnostics, "optional-asset-delivery", recovery.persistence().assets());
+            if (recovery.persistence().mapProgress() != null) recover(diagnostics, "map-selection-progress", recovery.persistence().mapProgress());
         }
     }
     private void tickOperational(long tick) {
-        subsystem(PerformanceStage.SERVER_WAITING_CONFINEMENT, operations.waitingConfinement());
-        subsystem(PerformanceStage.SERVER_WAITING_VOICE, operations.waitingVoice());
-        subsystem(PerformanceStage.SERVER_ITEM_THROWS, () -> operations.itemThrows().accept(tick));
-        subsystem(PerformanceStage.SERVER_LOBBY_CARTOGRAPHY, operations.lobbyCartography());
-        subsystem(PerformanceStage.SERVER_WORLD_HOST, operations.worldHost());
-        subsystem(PerformanceStage.SERVER_PUBLIC_LOBBY, operations.publicLobby());
-        subsystem(PerformanceStage.SERVER_SCENE_TRANSITIONS, operations.scenes());
-        subsystem(PerformanceStage.SERVER_MAP_SERVICES, () -> operations.maps().accept(tick));
-        subsystem(PerformanceStage.SERVER_MATCH_STARTUP, () -> operations.startup().accept(tick));
-        subsystem(PerformanceStage.SERVER_PREVIEWS, operations.previews());
-        subsystem(PerformanceStage.SERVER_CONNECTIONS, () -> operations.connections().accept(tick));
-        subsystem(PerformanceStage.SERVER_OBSERVER_COORDINATION, operations.observers());
-        subsystem(PerformanceStage.SERVER_LOBBY_ACCESS_PUBLICATION, operations.setupAccess());
-        subsystem(PerformanceStage.SERVER_PUBLISHED_CARTOGRAPHY, operations.cartography());
-        if (tick % 20 == 0) subsystem(PerformanceStage.SERVER_INVENTORY_ENFORCEMENT, operations.inventories());
-        var active = operations.session().get();
+        subsystem(PerformanceStage.SERVER_WAITING_CONFINEMENT, operations.room().waitingConfinement());
+        subsystem(PerformanceStage.SERVER_WAITING_VOICE, operations.room().waitingVoice());
+        subsystem(PerformanceStage.SERVER_ITEM_THROWS, () -> operations.room().itemThrows().accept(tick));
+        subsystem(PerformanceStage.SERVER_LOBBY_CARTOGRAPHY, operations.room().lobbyCartography());
+        subsystem(PerformanceStage.SERVER_WORLD_HOST, operations.room().worldHost());
+        subsystem(PerformanceStage.SERVER_PUBLIC_LOBBY, operations.room().publicLobby());
+        subsystem(PerformanceStage.SERVER_SCENE_TRANSITIONS, operations.room().scenes());
+        subsystem(PerformanceStage.SERVER_MAP_SERVICES, () -> operations.room().maps().accept(tick));
+        subsystem(PerformanceStage.SERVER_MATCH_STARTUP, () -> operations.match().startup().accept(tick));
+        subsystem(PerformanceStage.SERVER_PREVIEWS, operations.room().previews());
+        subsystem(PerformanceStage.SERVER_CONNECTIONS, () -> operations.room().connections().accept(tick));
+        subsystem(PerformanceStage.SERVER_OBSERVER_COORDINATION, operations.room().observers());
+        subsystem(PerformanceStage.SERVER_LOBBY_ACCESS_PUBLICATION, operations.room().setupAccess());
+        subsystem(PerformanceStage.SERVER_PUBLISHED_CARTOGRAPHY, operations.room().cartography());
+        if (tick % 20 == 0) subsystem(PerformanceStage.SERVER_INVENTORY_ENFORCEMENT, operations.room().inventories());
+        var active = operations.match().session().get();
         if (active == null) {
-            operations.clearPause().run();
-            subsystem(PerformanceStage.SERVER_WAITING_CONFIGURATION, () -> operations.waiting().accept(tick));
+            operations.match().clearPause().run();
+            if (subsystem(PerformanceStage.SERVER_WAITING_CONFIGURATION, () -> operations.room().waiting().accept(tick)))
+                subsystem(PerformanceStage.SERVER_WAITING_COMMAND_VISIBILITY, operations.room().waitingCommands());
             return;
         }
-        operations.activeTick().accept(active, tick);
-        if (operations.hasPauseGuard().getAsBoolean()) {
-            if (active.paused()) subsystem(PerformanceStage.SERVER_PAUSE_MOVEMENT, () -> operations.enforcePause().accept(active));
-            else operations.clearPause().run();
+        operations.match().activeTick().accept(active, tick);
+        if (operations.match().hasPauseGuard().getAsBoolean()) {
+            if (active.paused()) subsystem(PerformanceStage.SERVER_PAUSE_MOVEMENT, () -> operations.match().enforcePause().accept(active));
+            else operations.match().clearPause().run();
         }
         if (tick % 20 == 0) subsystem(PerformanceStage.SERVER_MATCH_PUBLICATION_RETRY, () -> active.views().retryPendingPublications());
-        if (active.finished() || operations.terminating().test(active) || operations.session().get() != active) return;
-        subsystem(PerformanceStage.SERVER_PORTALS, () -> operations.portals().accept(active));
-        if (!active.paused()) subsystem(PerformanceStage.SERVER_MAP_BOUNDARY, () -> operations.boundary().accept(active));
-        subsystem(PerformanceStage.SERVER_ACOUSTICS, () -> operations.acoustics().accept(active));
-        subsystem(PerformanceStage.SERVER_COMMAND_VISIBILITY, operations.commands());
+        if (active.finished() || operations.match().terminating().test(active) || operations.match().session().get() != active) return;
+        subsystem(PerformanceStage.SERVER_PORTALS, () -> operations.match().portals().accept(active));
+        if (!active.paused()) subsystem(PerformanceStage.SERVER_MAP_BOUNDARY, () -> operations.match().boundary().accept(active));
+        subsystem(PerformanceStage.SERVER_ACOUSTICS, () -> operations.match().acoustics().accept(active));
+        subsystem(PerformanceStage.SERVER_COMMAND_VISIBILITY, operations.match().commands());
     }
     public boolean subsystem(PerformanceStage stage, Runnable operation) {
         String name = stage.name();
@@ -101,8 +117,7 @@ public final class ServerOperationalSupervisor {
             operation.run(); return true;
         } catch (RuntimeException failure) {
             if (diagnostics != null) diagnostics.failure(stage, failure);
-            int count = failures.merge(name, 1, Integer::sum);
-            lastFailure = summarize(failure);
+            int count = status.record(name, failure);
             if (count == 1 || count % 100 == 0)
                 net.methanium.veiled.Veiled.LOGGER.error("Veiled subsystem '{}' failed at tick {} (failure {})", name, server.getTickCount(), count, failure);
             return false;

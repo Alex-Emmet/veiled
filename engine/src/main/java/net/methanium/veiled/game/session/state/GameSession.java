@@ -213,13 +213,13 @@ public final class GameSession {
         this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
         this.config = config;
         this.map = map;
-        this.players = players;
+        this.players = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(java.util.Objects.requireNonNull(players)));
         this.roster = preparedRoster;
         this.setupPlan = java.util.Objects.requireNonNull(setupPlan);
         this.seed = seed;
         this.hands = hands;
         this.host = java.util.Objects.requireNonNull(host);
-        var assembly = SessionAssembly.prepare(matchId, config, rosterConfiguration, players, seed, host, rosterAnalysis);
+        var assembly = SessionAssembly.prepare(matchId, config, rosterConfiguration, this.players, seed, host, rosterAnalysis);
         this.matchParameters = assembly.parameters();
         this.publicRosterScenarios = assembly.scenarios();
         this.randomStreams = assembly.random();
@@ -232,7 +232,7 @@ public final class GameSession {
         this.adminDecisionProvenance = new net.methanium.veiled.game.participant.admin.AdminDecisionProvenance(this);
         this.adminDecisions = new net.methanium.veiled.game.participant.admin.AdminDecisionService(this);
         this.houseEntries = new net.methanium.veiled.game.history.query.HouseEntryService(this);
-        this.nightResponses = new net.methanium.veiled.game.mechanics.action.night.NightResponseService(this);
+        this.nightResponses = new net.methanium.veiled.game.mechanics.action.night.NightResponseService(this::phase, player -> views().publish(player));
         this.nightDeferrals = new net.methanium.veiled.game.mechanics.action.night.NightDeferralService(this);
         this.schedule = new net.methanium.veiled.game.mechanics.schedule.MatchSchedule(this);
         this.voteEffects = new net.methanium.veiled.game.mechanics.meeting.MeetingVoteEffects(this);
@@ -465,13 +465,9 @@ public final class GameSession {
 
     public void tick(long currentTick) {
         if (participants.awaitingActivation()) return;
+        if (phase() == MatchPhase.GAME_END) { advanceGameEndClock(currentTick); return; }
         initializeClock(currentTick);
         long matchTick = clock.now();
-        if (phase() == MatchPhase.GAME_END) {
-            clock.resume(currentTick);
-            lifecycle.tick(matchTick);
-            return;
-        }
         if (paused()) return;
         photography().commitStoredExposures(matchTick);
         photography().expireExposures(matchTick);
@@ -484,6 +480,8 @@ public final class GameSession {
         photography().acknowledgeChangedPhotographItems(
             host.synchronizeTransformedItems(this, photography().changedPhotographItems()));
     }
+
+    public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(clock, currentTick, participants.awaitingActivation()); }
 
     public MeetingController meeting() {
         return meeting;

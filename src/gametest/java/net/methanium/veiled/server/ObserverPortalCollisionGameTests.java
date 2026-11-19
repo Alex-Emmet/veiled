@@ -1,10 +1,10 @@
 package net.methanium.veiled.server;
-import net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy;
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
 
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;

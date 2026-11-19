@@ -35,8 +35,10 @@ public final class LanPublisher implements AutoCloseable {
         try {
             byte[] bytes=LanProtocol.announcement(LanProtocol.ANNOUNCE,snapshot.get(),gamePort,probes.getLocalPort(),null);
             for (var network : networks) {
-                announcements.setNetworkInterface(network);
-                announcements.send(new DatagramPacket(bytes,bytes.length,InetAddress.getByName(LanProtocol.GROUP),LanProtocol.PORT));
+                try {
+                    announcements.setNetworkInterface(network);
+                    announcements.send(new DatagramPacket(bytes,bytes.length,InetAddress.getByName(LanProtocol.GROUP),LanProtocol.PORT));
+                } catch (IOException ignored) { /* Continue announcing on the remaining interfaces. */ }
             }
         } catch (IOException ignored) { /* Discovery can be unavailable on an interface without stopping the host. */ }
     }

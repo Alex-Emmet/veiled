@@ -4,7 +4,7 @@ import net.methanium.veiled.command.*;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 
@@ -26,7 +26,10 @@ public final class ObserverCommands {
                 })))
             .then(Commands.literal("leave")
                 .executes(context -> CommandRunner.run(context, "Leave observation", () -> {
-                    ServerRuntime.get(context.getSource().getServer()).observerLifecycle().leave(context.getSource().getPlayerOrException());
+                    var manager = ServerRuntime.get(context.getSource().getServer());
+                    var player = context.getSource().getPlayerOrException();
+                    manager.declineAutomaticObservation(player);
+                    manager.observerLifecycle().leave(player);
                     CommandOutput.sendTranslated(context.getSource(), "command.veiled.observe.left");
                 }))));
     }

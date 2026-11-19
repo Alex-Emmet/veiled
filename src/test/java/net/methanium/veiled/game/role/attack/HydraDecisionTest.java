@@ -91,8 +91,6 @@ class HydraDecisionTest {
         assertThrows(GameRuleException.class, () -> choose(session, 0, 2));
         choose(session, 0, 3);
         choose(session, 1, 3);
-        for (var player : session.players()) if (session.nightResponses().confirmation(player.id()).required())
-            session.nightResponses().confirm(player.id(), session.round(), session.nightResponses().confirmation(player.id()).revision());
         session.tick(1);
         assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
         assertTrue(session.collectiveNightActions().selectionLocked(hydra.id()));

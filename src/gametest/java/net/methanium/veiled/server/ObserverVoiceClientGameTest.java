@@ -18,7 +18,7 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningPro
 import net.methanium.veiled.infrastructure.voice.ClientVoiceEventBridge;
 import net.methanium.veiled.infrastructure.voice.ClientVoiceListeningState;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.world.phys.Vec3;
 
 @SuppressWarnings("UnstableApiUsage")

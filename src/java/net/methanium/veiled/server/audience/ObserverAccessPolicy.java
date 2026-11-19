@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.audience;
 
+import net.methanium.veiled.audience.ObserverMode;
+
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.server.runtime.*;

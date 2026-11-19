@@ -33,7 +33,8 @@ class MapRepositoryTest {
         Files.move(directory, root.resolve("old-maps"));
         Files.writeString(directory, "not a directory");
 
-        assertThrows(IllegalStateException.class, repository::reload);
+        var failure = assertThrows(net.methanium.veiled.map.persistence.MapStorageException.class, repository::reload);
+        assertEquals(net.methanium.veiled.map.persistence.MapStorageException.Kind.STORAGE_FAILURE, failure.kind());
         assertEquals(1L, repository.require("village").revision());
         assertEquals(previousProblems, repository.loadProblems());
     }

@@ -12,7 +12,7 @@ import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStorageCoordinator;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.LobbyWorlds;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class LobbyReleaseAdministration {
@@ -25,14 +25,14 @@ public final class LobbyReleaseAdministration {
     private final MapStorageCoordinator mapStorage;
     private final MapSaveTransactionStore transactions;
     private final LobbyReleaseStore releases;
-    private final WorldHost worldHost;
+    private final LobbyWorlds worldHost;
     private final Path worldConfigPath;
     private final Executor server;
 
     public LobbyReleaseAdministration(Runnable requireWaiting, Consumer<ServerPlayer> requireNoMapPreview,
             Consumer<String> requireUnusedMapId, MapEditorWorldController editorWorlds, MapRepository maps,
             MapAdministrationService mapAdmin, MapStorageCoordinator mapStorage, MapSaveTransactionStore transactions,
-            LobbyReleaseStore releases, WorldHost worldHost, Path worldConfigPath, Executor server) {
+            LobbyReleaseStore releases, LobbyWorlds worldHost, Path worldConfigPath, Executor server) {
         this.requireWaiting = requireWaiting;
         this.requireNoMapPreview = requireNoMapPreview;
         this.requireUnusedMapId = requireUnusedMapId;

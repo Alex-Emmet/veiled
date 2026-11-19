@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.network.view.gameplay.publicview.PlayerPresence;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

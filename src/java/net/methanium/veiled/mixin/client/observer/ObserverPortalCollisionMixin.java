@@ -3,7 +3,7 @@ package net.methanium.veiled.mixin.client.observer;
 import net.methanium.veiled.client.session.*;
 
 import net.methanium.veiled.client.session.ClientAudienceState;
-import net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy;
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;

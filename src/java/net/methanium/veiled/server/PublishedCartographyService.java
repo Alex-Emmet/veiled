@@ -43,7 +43,7 @@ public final class PublishedCartographyService {
             java.util.function.Supplier<net.methanium.veiled.map.packageio.InstalledPackageRegistry.Lease> source,
             java.util.function.Supplier<UUID> roomEpoch,
             net.methanium.veiled.server.presentation.MatchPacketSender packets,
-            java.util.function.Supplier<net.methanium.veiled.server.runtime.AssetSendScheduler> assets) {}
+            net.methanium.veiled.server.runtime.AssetSendScheduler assets) {}
     private final Inputs inputs;
     private final net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor io = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Published-Maps", 8);
     private final Map<UUID, Transfer> transfers = new LinkedHashMap<>();
@@ -92,7 +92,7 @@ public final class PublishedCartographyService {
         for (var transfer : List.copyOf(transfers.values())) {
             if (transfer.bytes == null || tick < transfer.retryAfter) continue;
             if (transfer.next < 0) { send(transfer, tick); continue; }
-            inputs.assets().get().offer(transfer, transfer.player,
+            inputs.assets().offer(transfer, transfer.player,
                 () -> Math.min(CartographyLimits.FRAGMENT_BYTES, transfer.bytes.length - transfer.next * CartographyLimits.FRAGMENT_BYTES) + 4096, () -> {
                 if (transfers.get(transfer.player.getUUID()) != transfer || !inputs.roomEpoch().get().equals(transfer.request.epoch())) return false;
                 send(transfer, inputs.server().getTickCount());

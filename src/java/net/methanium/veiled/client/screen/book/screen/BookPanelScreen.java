@@ -62,6 +62,7 @@ public abstract class BookPanelScreen extends Screen implements LiveVeiledScreen
     @Override public void refreshFromView(Set<UiDomain> changes) { panel.refreshFromView(changes); }
     public void openTerm(String id) { panel.openTerm(id); }
     @Override public boolean allowMovement() { return true; }
+    @Override public boolean allowGameplayHotkeys() { return net.methanium.veiled.client.BookGameplayInput.eligible(this); }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void removed() { panel.removed(); super.removed(); }
 }

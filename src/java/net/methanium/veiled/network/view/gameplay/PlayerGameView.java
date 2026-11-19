@@ -47,7 +47,6 @@ public record PlayerGameView(
         GameResultView result,
         RolePrivateState roleState,
         List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> publicDeclarations,
-        NightResponseView nightResponse,
         boolean paused
 ) {
     public PlayerGameView {
@@ -92,7 +91,6 @@ public record PlayerGameView(
             result,
             new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(privateHitmanTargetRoleIds, privateHitmanCompletedRoleIds, privateHunterTrophies, List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
             publicDeclarations,
-            NightResponseView.NONE,
             false);
     }
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,

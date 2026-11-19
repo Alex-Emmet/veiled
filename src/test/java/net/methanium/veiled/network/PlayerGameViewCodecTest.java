@@ -92,8 +92,7 @@ class PlayerGameViewCodecTest {
             base.nomination(),
             base.earlyEndVote(),
             base.vote(),
-            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(base.roleState().hitmanTargets(), base.roleState().hitmanCompleted(), base.roleState().hunterTrophies(), base.roleState().plaguePlayers(), base.roleState().hostessNeighbours(), base.roleState().adderPoisonPlayers(), base.roleState().adderKillPlayers(), decisions, List.of(source)),
-            new NightResponseView(true, 19, false));
+            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(base.roleState().hitmanTargets(), base.roleState().hitmanCompleted(), base.roleState().hunterTrophies(), base.roleState().plaguePlayers(), base.roleState().hostessNeighbours(), base.roleState().adderPoisonPlayers(), base.roleState().adderKillPlayers(), decisions, List.of(source)));
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             PlayerGameViewCodec.PRIVATE_CODEC.encode(buffer, original);

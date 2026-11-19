@@ -22,7 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.network.chat.Component;
 
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.EditorWorlds;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
@@ -39,7 +39,7 @@ public final class MapEditorWorldController {
     private final ServerNextTickQueue nextTick;
     private final MapAdministrationService maps;
     private final MapRepository repository;
-    private final WorldHost worlds;
+    private final EditorWorlds worlds;
     private final MapRevisionCommitter revisionCommitter;
     private final EditorRuntimeRegistry runtimes;
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
@@ -70,13 +70,13 @@ public final class MapEditorWorldController {
     }
 
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
-            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapAdministrationService maps, MapRepository repository, EditorWorlds worlds,
             MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes) {
         this(server, nextTick, maps, repository, worlds, revisionCommitter, runtimes, null);
     }
 
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
-            MapAdministrationService maps, MapRepository repository, WorldHost worlds,
+            MapAdministrationService maps, MapRepository repository, EditorWorlds worlds,
             MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes, PanoramaStore panoramas) {
         this.server = server;
         this.nextTick = nextTick;

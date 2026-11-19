@@ -58,6 +58,9 @@ public final class HostController implements AutoCloseable {
     private Minecraft263HostingAdapter platform;
     private IntegratedServer server;
     private LanPublisher lan;
+    private net.methanium.veiled.hosting.lan.RichLanPublisher richLan;
+    private boolean richLanOpening;
+    private long richLanRetryAt;
     private net.methanium.veiled.hosting.lan.VanillaLanAdvertiser vanillaLan;
     private long vanillaLanRetryAt;
     private RelayHostAgent relay;
@@ -225,6 +228,23 @@ public final class HostController implements AutoCloseable {
         }
         if (state==State.RUNNING && server!=null && (!server.isPublished() || server.getPort()!=publishedPort)) close();
         if (lan!=null) {
+            var manager = net.methanium.veiled.server.ServerRuntime.find(server);
+            var listing = manager == null ? null : manager.lanListing();
+            if (richLan != null) richLan.snapshot(listing);
+            if (listing != null && richLan == null && !richLanOpening && System.nanoTime() - richLanRetryAt >= 0) {
+                richLanOpening = true;
+                var expectedServer = server;
+                int port = publishedPort;
+                PrivateHosting.network().supply(() -> new net.methanium.veiled.hosting.lan.RichLanPublisher(listing, port))
+                    .whenComplete((opened, failure) -> {
+                        try { Minecraft.getInstance().execute(() -> {
+                        richLanOpening = false;
+                        if (cancelled.get() || server != expectedServer || lan == null) { if (opened != null) opened.close(); return; }
+                        if (failure != null) richLanRetryAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+                        else richLan = opened;
+                        }); } catch (java.util.concurrent.RejectedExecutionException stopped) { if (opened != null) opened.close(); }
+                    });
+            }
             var descriptor = snapshot();
             lan.snapshot(descriptor);
             if (vanillaLan == null && System.nanoTime() >= vanillaLanRetryAt) startVanillaLan();
@@ -409,6 +429,7 @@ public final class HostController implements AutoCloseable {
         for (Runnable step : List.<Runnable>of(
                 () -> { if (server!=null) HostedAdmissions.stop(server); },
                 () -> { if (lan!=null) lan.close(); },
+                () -> { if (richLan!=null) richLan.close(); },
                 () -> { if (vanillaLan!=null) vanillaLan.close(); },
                 () -> { if (relay!=null) relay.close(); },
                 () -> { if (reservation!=null) reservation.close(); },
@@ -417,7 +438,7 @@ public final class HostController implements AutoCloseable {
             try { step.run(); }
             catch (RuntimeException failure) { if (aggregate==null) aggregate=new IllegalStateException("Private host cleanup failed"); aggregate.addSuppressed(failure); }
         }
-        lan=null; vanillaLan=null; relay=null; reservation=null;
+        lan=null; richLan=null; vanillaLan=null; relay=null; reservation=null;
         server=null; context=null; platform=null; parent=null;
         state=State.CLOSED;
         if (aggregate!=null) net.methanium.veiled.Veiled.LOGGER.error("Private host cleanup failed",aggregate);

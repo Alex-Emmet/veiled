@@ -38,7 +38,7 @@ import net.methanium.veiled.network.view.setup.roster.MatchSetupRosterView;
 import net.methanium.veiled.network.view.setup.room.MatchSetupView;
 import net.methanium.veiled.network.view.setup.room.SetupIssueDestination;
 import net.methanium.veiled.network.view.setup.room.LobbyParticipantView;
-import net.methanium.veiled.server.connection.JoinState;
+import net.methanium.veiled.connection.JoinState;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol;

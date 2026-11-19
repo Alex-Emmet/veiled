@@ -1,5 +1,12 @@
 package net.methanium.veiled.server;
 
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.server.lifecycle.ActiveMatch;
+
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.server.runtime.*;
@@ -9,17 +16,14 @@ import net.methanium.veiled.server.match.*;
 import java.util.List;
 import java.util.Map;
 
-import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.DetachedMatchCleanup;
 import net.methanium.veiled.game.session.state.ShutdownProgress;
-import net.methanium.veiled.game.session.state.MatchId;
-import net.methanium.veiled.map.runtime.RuntimeMap;
 
 import net.methanium.veiled.server.GameManager.FailedStartCleanupStatus;
 import net.methanium.veiled.server.GameManager.AncillaryCleanupStatus;
 
 public final class MatchShutdownCoordinator {
-    private final GameManager manager;
+    private MatchShutdownPorts.Ports ports;
     PendingFailedStartCleanup pendingFailedStartCleanup;
     final Map<MatchId, PendingDetachedCleanup> pendingDetachedCleanups = new java.util.LinkedHashMap<>();
     int finishRetryFailures;
@@ -41,15 +45,15 @@ public final class MatchShutdownCoordinator {
     }
 
     void requestTermination(GameSession session) {
-        manager.releasePause(session);
-        if (manager.session() != session) return;
+        ports.presentation().releasePause(session);
+        if (ports.runtime().session() != session) return;
         if (pendingTermination != null && pendingTermination.session != session)
             throw new IllegalStateException("Another match already owns termination state");
         if (pendingTermination == null) pendingTermination = new PendingTermination(session);
-        if (session.finished()) manager.recaps().completeLivePresentation(session);
+        if (session.finished()) ports.presentation().completeLive(session);
         session.matchEnd().admitTermination();
-        manager.matchRuntime.active().runtime().acoustics().retireRouting();
-        manager.waitingVoice.refresh();
+        ports.runtime().active().runtime().acoustics().retireRouting();
+        ports.presentation().refreshVoice();
     }
 
     boolean terminationRequested(GameSession session) {
@@ -61,11 +65,7 @@ public final class MatchShutdownCoordinator {
     }
 
     void tickTermination(long tick) {
-        var active = manager.session();
-        if (active != null && active.phase() == net.methanium.veiled.game.session.state.MatchPhase.GAME_END
-                && !active.finished() && !terminationRequested(active)) {
-            active.tick(tick);
-        }
+        var active = ports.runtime().session();
         if (active != null && (active.finished() || terminationRequested(active))) tryFinishAutomatically(active, tick);
         retryWaitingPublication();
     }
@@ -74,7 +74,7 @@ public final class MatchShutdownCoordinator {
         if (pendingTermination == null) return java.util.Optional.empty();
         return java.util.Optional.of(new MatchTerminationStatus(pendingTermination.session.matchId(),
             pendingTermination.stage, finishRetryFailures,
-            Math.max(0, finishRetryNotBeforeTick - manager.server.getTickCount()), pendingTermination.lastFailure));
+            Math.max(0, finishRetryNotBeforeTick - ports.runtime().tick()), pendingTermination.lastFailure));
     }
     static final class PendingDetachedCleanup {
         private final DetachedMatchCleanup cleanup;
@@ -113,7 +113,11 @@ public final class MatchShutdownCoordinator {
     }
     record FailedStartCleanupAttempt(boolean complete, RuntimeException failure) {}
 
-    MatchShutdownCoordinator(GameManager manager) { this.manager = manager; }
+    MatchShutdownCoordinator() {}
+    void bind(MatchShutdownPorts.Ports ports) {
+        if (this.ports != null) throw new IllegalStateException("Shutdown inputs already bound");
+        this.ports = java.util.Objects.requireNonNull(ports);
+    }
 
     RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
             net.methanium.veiled.server.lifecycle.ActiveMatch activated) {
@@ -136,7 +140,7 @@ public final class MatchShutdownCoordinator {
     }
 
     public void finishSession(GameSession finished) {
-        net.methanium.veiled.server.lifecycle.ActiveMatch active = manager.matchRuntime.active();
+        net.methanium.veiled.server.lifecycle.ActiveMatch active = ports.runtime().active();
         if (active == null || active.session() != finished) return;
         requestTermination(finished);
         PendingTermination pending = pendingTermination;
@@ -145,7 +149,7 @@ public final class MatchShutdownCoordinator {
                 faultInjector.before(pending.stage);
                 switch (pending.stage) {
                     case SESSION_RELEASE -> {
-                        manager.recaps().capture(finished, true);
+                        ports.presentation().capture(finished);
                         ShutdownProgress progress = finished.attemptShutdown();
                         if (!progress.worldReleaseReady()) {
                             RuntimeException failure = progress.worldFailure();
@@ -157,7 +161,7 @@ public final class MatchShutdownCoordinator {
                         pending.stage = MatchShutdownStage.OBSERVER_EVACUATION;
                     }
                     case OBSERVER_EVACUATION -> {
-                        manager.observerCoordinator.evacuateMatch(finished.matchId());
+                        ports.worlds().evacuate(finished.matchId());
                         pending.stage = MatchShutdownStage.PORTAL_RELEASE;
                     }
                     case PORTAL_RELEASE -> {
@@ -166,24 +170,24 @@ public final class MatchShutdownCoordinator {
                         pending.stage = MatchShutdownStage.LOCATOR_RESTORE;
                     }
                     case LOCATOR_RESTORE -> {
-                        manager.locatorPolicy.restore(active.runtimeMap().level());
+                        ports.worlds().restoreLocator(active.runtimeMap());
                         pending.stage = MatchShutdownStage.WORLD_RELEASE;
                     }
                     case WORLD_RELEASE -> {
-                        manager.worldHost.release(active.runtimeMap());
+                        ports.worlds().release(active.runtimeMap());
                         pending.stage = MatchShutdownStage.LOBBY_PUBLICATION;
                     }
                     case LOBBY_PUBLICATION -> {
                         // Retain the session until detached cleanup has an owner.
-                        queueOrCompleteDetachedCleanup(pending.detachedCleanup, manager.server.getTickCount());
-                        manager.configuration.captureMatchReference(finished);
-                        manager.lifecycle().recordEndedMatch(finished.matchId().value());
-                        manager.matchRuntime.retire(manager.matchRuntime.retirementReceipt(active));
+                        queueOrCompleteDetachedCleanup(pending.detachedCleanup, ports.runtime().tick());
+                        ports.presentation().captureReference(finished);
+                        ports.presentation().recordEnded(finished.matchId().value());
+                        ports.runtime().retire(active);
                         waitingPublicationPending = true;
                         pending.stage = MatchShutdownStage.COMPLETE;
                         pendingTermination = null;
                         publishWaitingState();
-                        manager.runtimeDiagnostics().verifyWaitingOwnership("match-finished");
+                        ports.presentation().verifyWaiting();
                     }
                     case COMPLETE -> { }
                 }
@@ -197,19 +201,14 @@ public final class MatchShutdownCoordinator {
     }
 
     private void publishWaitingState() {
-        manager.tabs.publish(true);
-        manager.configuration.publishBookReference();
-        manager.configuration.publishLobbyPresence();
-        manager.connections.resetHands();
-        manager.lifecycle().publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
-            manager.lifecycle().matchId());
+        ports.presentation().publishWaiting();
         waitingPublicationPending = false;
     }
 
     void retryWaitingPublication() {
         if (!waitingPublicationPending) return;
         if (pendingFailedStartCleanup != null) return;
-        if (manager.session() != null || manager.matchRuntime.pending() != null) {
+        if (ports.runtime().session() != null || ports.runtime().pending()) {
             waitingPublicationPending = false;
             return;
         }
@@ -241,14 +240,14 @@ public final class MatchShutdownCoordinator {
                 }
             }
             DetachedMatchCleanup detached = pending.session == null ? null : pending.session.detachedShutdownCleanup();
-            manager.observerCoordinator.evacuateMatch(pending.matchId);
+            ports.worlds().evacuate(pending.matchId);
             if (pending.activated != null) {
                 if (pending.activated.portalStates() != null) pending.activated.portalStates().release();
                 if (pending.activated.portalAccess() != null) pending.activated.portalAccess().release();
             }
-            manager.locatorPolicy.restore(pending.runtimeMap.level());
-            manager.worldHost.release(pending.runtimeMap);
-            if (detached != null) queueOrCompleteDetachedCleanup(detached, manager.server.getTickCount());
+            ports.worlds().restoreLocator(pending.runtimeMap);
+            ports.worlds().release(pending.runtimeMap);
+            if (detached != null) queueOrCompleteDetachedCleanup(detached, ports.runtime().tick());
             return new FailedStartCleanupAttempt(true, failure);
         } catch (RuntimeException exception) {
             return new FailedStartCleanupAttempt(false, appendFailure(failure, exception));
@@ -326,7 +325,7 @@ public final class MatchShutdownCoordinator {
             finishRetryFailures = 0;
             finishRetryNotBeforeTick = 0;
         } catch (RuntimeException failure) {
-            if (manager.matchRuntime.active() == null || manager.matchRuntime.active().session() != active) {
+            if (ports.runtime().active() == null || ports.runtime().active().session() != active) {
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Match {} ended with a post-release cleanup failure", active.matchId(), failure);
                 finishRetryFailures = 0;
@@ -345,14 +344,14 @@ public final class MatchShutdownCoordinator {
     public java.util.Optional<FailedStartCleanupStatus> failedStartCleanupStatus() {
         PendingFailedStartCleanup pending = pendingFailedStartCleanup;
         if (pending == null) return java.util.Optional.empty();
-        long now = manager.server.getTickCount();
+        long now = ports.runtime().tick();
         return java.util.Optional.of(new FailedStartCleanupStatus(pending.matchId,
             pending.runtimeMap.runtimeId(), pending.failures, Math.max(0L, now - pending.queuedAtTick),
             Math.max(0L, pending.nextAttemptTick - now), pending.lastFailure));
     }
 
     public List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
-        long tick = manager.server.getTickCount();
+        long tick = ports.runtime().tick();
         return pendingDetachedCleanups.values().stream().map(retry -> {
             return new AncillaryCleanupStatus(retry.cleanup.matchId(), retry.failures,
                 Math.max(0L, tick - retry.queuedAtTick), Math.max(0L, retry.nextAttemptTick - tick),
@@ -362,12 +361,12 @@ public final class MatchShutdownCoordinator {
 
     public boolean hasPendingCleanup() {
         return pendingFailedStartCleanup != null || !pendingDetachedCleanups.isEmpty()
-            || manager.editorWorlds.hasDeferredCleanup() || !manager.previews.deferredPreviewCleanup.isEmpty();
+            || ports.worlds().cleanupPending();
     }
 
     public int retryCleanupNow() {
         int attempted = 0;
-        long tick = manager.server.getTickCount();
+        long tick = ports.runtime().tick();
         if (pendingTermination != null) {
             finishRetryNotBeforeTick = tick;
             tickTermination(tick);
@@ -385,12 +384,12 @@ public final class MatchShutdownCoordinator {
             attempted += before;
         }
         try {
-            attempted += manager.editorWorlds.retryDeferredCleanup();
+            attempted += ports.worlds().retryEditors();
         } catch (RuntimeException exception) {
             net.methanium.veiled.Veiled.LOGGER.error("Manual deferred map-world cleanup failed", exception);
         }
         try {
-            attempted += manager.previews.retryDeferredPreviews();
+            attempted += ports.worlds().retryPreviews();
         } catch (RuntimeException exception) {
             net.methanium.veiled.Veiled.LOGGER.error("Manual deferred preview cleanup failed", exception);
         }
@@ -398,7 +397,7 @@ public final class MatchShutdownCoordinator {
     }
 
     public boolean terminateFailedResolution() {
-        GameSession active = manager.session();
+        GameSession active = ports.runtime().session();
         if (active == null || active.resolution().status()
                 != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED) return false;
         active.audit("admin_terminate_failed_resolution", active.resolution().failure());
@@ -406,14 +405,14 @@ public final class MatchShutdownCoordinator {
     }
 
     public boolean stopGame() {
-        if (manager.matchRuntime.pending() != null) {
-            manager.matchRuntime.requestCancellation();
+        if (ports.runtime().pending()) {
+            ports.runtime().cancelPending();
             return true;
         }
-        GameSession active = manager.session();
+        GameSession active = ports.runtime().session();
         if (active == null) return false;
         requestTermination(active);
-        tryFinishAutomatically(active, manager.server.getTickCount());
+        tryFinishAutomatically(active, ports.runtime().tick());
         return true;
     }
 
@@ -424,9 +423,9 @@ public final class MatchShutdownCoordinator {
         RuntimeException failure = null;
         try {
             stopGame();
-            if (manager.session() != null) finishSession(manager.session());
-            if (manager.matchRuntime.pending() != null) {
-                manager.startup.finishPendingMatchStart(manager.server.getTickCount());
+            if (ports.runtime().session() != null) finishSession(ports.runtime().session());
+            if (ports.runtime().pending()) {
+                ports.runtime().advancePending(ports.runtime().tick());
             }
         } catch (RuntimeException exception) {
             failure = exception;
@@ -437,23 +436,23 @@ public final class MatchShutdownCoordinator {
             failure = appendFailure(failure, exception);
         }
         try {
-            manager.editorWorlds.shutdown();
+            ports.worlds().shutdownEditors();
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
         try {
-            manager.previews.clearMapPreviews();
+            ports.worlds().clearPreviews();
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
         try {
-            manager.previews.retryDeferredPreviews();
+            ports.worlds().retryPreviews();
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
         for (var pending : List.copyOf(pendingDetachedCleanups.values())) {
             var completion = pending.cleanup.start();
-            manager.server.managedBlock(completion::isDone);
+            ports.runtime().await(completion);
             var artifactFailure = pending.cleanup.poll();
             if (pending.cleanup.complete()) pendingDetachedCleanups.remove(pending.cleanup.matchId());
             else {
@@ -485,5 +484,92 @@ public final class MatchShutdownCoordinator {
         if (current == null) return next;
         current.addSuppressed(next);
         return current;
+    }
+}
+
+final class MatchShutdownPorts {
+    interface Runtime {
+        GameSession session();
+        ActiveMatch active();
+        boolean pending();
+        void cancelPending();
+        void advancePending(long tick);
+        void retire(ActiveMatch active);
+        long tick();
+        void await(CompletableFuture<?> completion);
+    }
+    interface Worlds {
+        void evacuate(MatchId match);
+        void restoreLocator(RuntimeMap runtime);
+        void release(RuntimeMap runtime);
+        boolean cleanupPending();
+        int retryEditors();
+        int retryPreviews();
+        void shutdownEditors();
+        void clearPreviews();
+    }
+    interface Presentation {
+        void releasePause(GameSession session);
+        void completeLive(GameSession session);
+        void capture(GameSession session);
+        void refreshVoice();
+        void captureReference(GameSession session);
+        void recordEnded(UUID match);
+        void publishWaiting();
+        void verifyWaiting();
+    }
+    record Ports(Runtime runtime, Worlds worlds, Presentation presentation) {}
+    private MatchShutdownPorts() {}
+    static Ports assemble(net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
+            net.minecraft.server.MinecraftServer server, MatchStartupCoordinator startup,
+            net.methanium.veiled.server.observer.ObserverCoordinator observers,
+            net.methanium.veiled.server.match.MatchLocatorPolicy locator,
+            net.methanium.veiled.infrastructure.world.api.MatchWorlds worlds,
+            net.methanium.veiled.map.runtime.MapEditorWorldController editor, MapPreviewCoordinator previews,
+            net.methanium.veiled.server.recap.ServerRecapDelivery recaps, WaitingVoiceService voice,
+            WaitingConfigurationCoordinator configuration,
+            net.methanium.veiled.server.presentation.MatchClientLifecyclePublisher lifecycle,
+            PlayerTabPresentationService tabs,
+            PlayerConnectionCoordinator connections, net.methanium.veiled.server.runtime.RuntimeDiagnostics diagnostics,
+            net.methanium.veiled.server.match.MatchAdministrationServices administration) {
+        return new Ports(new Runtime() {
+            public GameSession session() { return runtime.active() == null ? null : runtime.active().session(); }
+            public ActiveMatch active() { return runtime.active(); }
+            public boolean pending() { return runtime.pending() != null; }
+            public void cancelPending() { runtime.requestCancellation(); }
+            public void advancePending(long tick) { startup.finishPendingMatchStart(tick); }
+            public void retire(ActiveMatch active) { runtime.retire(runtime.retirementReceipt(active)); }
+            public long tick() { return server.getTickCount(); }
+            public void await(CompletableFuture<?> completion) { server.managedBlock(completion::isDone); }
+        }, new Worlds() {
+            public void evacuate(MatchId match) { observers.evacuateMatch(match); }
+            public void restoreLocator(RuntimeMap runtime) { locator.restore(runtime.level()); }
+            public void release(RuntimeMap runtime) { worlds.release(runtime); }
+            public boolean cleanupPending() { return editor.hasDeferredCleanup() || !previews.deferredPreviewCleanup.isEmpty(); }
+            public int retryEditors() { return editor.retryDeferredCleanup(); }
+            public int retryPreviews() { return previews.retryDeferredPreviews(); }
+            public void shutdownEditors() { editor.shutdown(); }
+            public void clearPreviews() { previews.clearMapPreviews(); }
+        }, new Presentation() {
+            public void releasePause(GameSession session) {
+                if (runtime.active() == null || runtime.active().session() != session) return;
+                session.leavePauseForGameEnd();
+                administration.clearPauseGuard();
+            }
+            public void completeLive(GameSession session) { recaps.completeLivePresentation(session); }
+            public void capture(GameSession session) { recaps.capture(session, true); }
+            public void refreshVoice() { voice.refresh(); }
+            public void captureReference(GameSession session) { configuration.captureMatchReference(session); }
+            public void recordEnded(UUID match) { lifecycle.recordEndedMatch(match); }
+            public void publishWaiting() {
+                tabs.publish(true);
+                configuration.publishBookReference();
+                configuration.publishLobbyPresence();
+                connections.resetHands();
+                lifecycle.publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
+                    lifecycle.matchId());
+            }
+            public void verifyWaiting() { diagnostics.verifyWaitingOwnership("match-finished"); }
+        });
     }
 }

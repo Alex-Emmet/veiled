@@ -458,9 +458,12 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
     }
     private static MapPoint screenPoint(MapCanvasEditorScreen screen, MapPoint point) {
         try {
-            var field = MapCanvasEditorScreen.class.getDeclaredField("transform");
+            var ownerField = MapCanvasEditorScreen.class.getDeclaredField("viewport");
+            ownerField.setAccessible(true);
+            Object owner = ownerField.get(screen);
+            var field = owner.getClass().getDeclaredField("transform");
             field.setAccessible(true);
-            return ((MapCanvasTransform) field.get(screen)).toScreen(point);
+            return ((MapCanvasTransform) field.get(owner)).toScreen(point);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
     private static int previewLabelColor(MapCanvasEditorScreen screen) {

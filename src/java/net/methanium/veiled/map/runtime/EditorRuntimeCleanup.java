@@ -10,7 +10,7 @@ import java.util.UUID;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.EditorWorlds;
 
 import net.minecraft.world.level.GameType;
 import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
@@ -18,12 +18,12 @@ import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
 final class EditorRuntimeCleanup {
     private final MinecraftServer server;
     private final MapAdministrationService maps;
-    private final WorldHost worlds;
+    private final EditorWorlds worlds;
     private final EditorRuntimeRegistry runtimes;
     private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
     private java.util.function.Predicate<RuntimeMap> saving;
 
-    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, WorldHost worlds, EditorRuntimeRegistry runtimes) {
+    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds, EditorRuntimeRegistry runtimes) {
         this.server = server;
         this.maps = maps;
         this.worlds = worlds;

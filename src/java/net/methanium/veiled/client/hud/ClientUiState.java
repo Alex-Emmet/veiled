@@ -28,16 +28,10 @@ import net.methanium.veiled.client.hud.PointingNomination;
 public final class ClientUiState {
 
     private static long clientTick;
-    private static long gameplayClientTick;
-    private static boolean matchPaused;
-    private static long phaseRemainingAtSync;
-    private static long phaseSyncClientTick;
-    private static long voteRemainingAtSync;
-    private static long voteSyncClientTick;
-    private static long earlyEndRemainingAtSync;
-    private static long earlyEndSyncClientTick;
-    private static long arrivalRemainingAtSync;
-    private static long arrivalSyncClientTick;
+    private static net.methanium.veiled.client.session.CountdownProjection phaseCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection voteCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection earlyEndCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection arrivalCountdown;
     private static final UiNoticeQueue<NoticeContent> NOTICES = new UiNoticeQueue<>();
     private static final java.util.Set<String> receivedEvents = new java.util.HashSet<>();
     public record ErrorNotice(long id, String action, Component operation, Component summary, java.util.List<Component> details) {
@@ -58,18 +52,14 @@ public final class ClientUiState {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
         if (endedMatches.contains(current.matchId())) return;
         acceptMatch(current.matchId());
-        matchPaused = current.paused();
-        phaseRemainingAtSync = current.ticksRemaining();
-        phaseSyncClientTick = gameplayClientTick;
-        arrivalRemainingAtSync = current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining();
-        arrivalSyncClientTick = gameplayClientTick;
-
-        if (current.vote() != null && current.vote().yourTurn()) {
-            voteRemainingAtSync = current.vote().ticksRemaining();
-            voteSyncClientTick = gameplayClientTick;
-        }
-        earlyEndRemainingAtSync = current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0;
-        earlyEndSyncClientTick = gameplayClientTick;
+        phaseCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(current.ticksRemaining(), clientTick, current.paused());
+        arrivalCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(
+            current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining(), clientTick, current.paused());
+        if (current.vote() != null && current.vote().yourTurn())
+            voteCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(current.vote().ticksRemaining(), clientTick, current.paused());
+        else voteCountdown = null;
+        earlyEndCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(
+            current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0, clientTick, current.paused());
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             if (current.clientTiming().votingPopupTicks() > 0) NOTICES.offer(new UiNotice<>("vote:" + current.selfId(), "vote",
@@ -120,8 +110,7 @@ public final class ClientUiState {
             interactionFeedback = null;
             timedActionBar = null;
             activeNoticeMatch = matchId;
-            gameplayClientTick = 0;
-            matchPaused = false;
+            phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         }
         List<SplashPayload> buffered = earlySplashes.remove(matchId);
         earlySplashes.clear();
@@ -179,25 +168,18 @@ public final class ClientUiState {
 
     static void tickNotices() {
         clientTick++;
-        if (!matchPaused) gameplayClientTick++;
         NOTICES.tick();
         if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
     }
 
-    public static long remainingTicks() {
-        return phaseRemainingAtSync < 0 ? phaseRemainingAtSync : Math.max(0, phaseRemainingAtSync - (gameplayClientTick - phaseSyncClientTick));
-    }
+    public static long clientTick() { return clientTick; }
 
-    public static long voteRemainingTicks() {
-        return Math.max(0, voteRemainingAtSync - (gameplayClientTick - voteSyncClientTick));
-    }
-
-    public static long arrivalRemainingTicks() {
-        return Math.max(0, arrivalRemainingAtSync - (gameplayClientTick - arrivalSyncClientTick));
-    }
-
-    public static long earlyEndRemainingTicks() {
-        return Math.max(0, earlyEndRemainingAtSync - (gameplayClientTick - earlyEndSyncClientTick));
+    public static long remainingTicks() { return remaining(phaseCountdown); }
+    public static long voteRemainingTicks() { return remaining(voteCountdown); }
+    public static long arrivalRemainingTicks() { return remaining(arrivalCountdown); }
+    public static long earlyEndRemainingTicks() { return remaining(earlyEndCountdown); }
+    private static long remaining(net.methanium.veiled.client.session.CountdownProjection countdown) {
+        return countdown == null ? 0 : countdown.remaining(clientTick);
     }
 
     public static Component popupText() {
@@ -379,16 +361,8 @@ public final class ClientUiState {
     }
 
     public static void endMatch(Minecraft minecraft) {
-        gameplayClientTick = 0;
-        matchPaused = false;
         clearActionBar(minecraft);
-        phaseRemainingAtSync = 0;
-        phaseSyncClientTick = clientTick;
-        voteRemainingAtSync = 0;
-        voteSyncClientTick = clientTick;
-        earlyEndRemainingAtSync = 0;
-        arrivalRemainingAtSync = 0;
-        earlyEndSyncClientTick = clientTick;
+        phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         NOTICES.clear();
         receivedEvents.clear();
         activeNoticeMatch = null;

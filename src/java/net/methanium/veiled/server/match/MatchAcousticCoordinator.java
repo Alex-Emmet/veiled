@@ -16,14 +16,16 @@ public final class MatchAcousticCoordinator {
             SpatialVoiceSnapshot snapshot, long tick) {
         var contribution = snapshot.contributions().get(context);
         if (contribution == null || !contribution.acoustics().terminal()) return;
+        var speakers = snapshot.connections().entrySet().stream()
+            .filter(entry -> entry.getKey() instanceof ServerPlayer)
+            .sorted(java.util.Comparator.comparing(entry -> entry.getValue().playerId())).toList();
         snapshot.connections().forEach((connection, listener) -> {
             if (!(connection instanceof ServerPlayer player) || listener.status() != SpatialVoiceSnapshot.Status.ACTIVE
                     || !context.equals(listener.contextId()) || !current(contribution, listener)) return;
             var attachment = contexts.current(player);
             if (attachment.context().isEmpty() || !attachment.context().get().id().equals(context)) return;
             var entries = new HashMap<UUID, VoiceMixPayload.Entry>();
-            snapshot.connections().entrySet().stream().filter(entry -> entry.getKey() instanceof ServerPlayer)
-                .sorted(java.util.Comparator.comparing(entry -> entry.getValue().playerId())).forEach(entry -> {
+            speakers.forEach(entry -> {
                     var speaker = entry.getValue();
                     if (entries.size() == VoiceMixPayload.MAX_SPEAKERS || !context.equals(speaker.contextId())
                             || !speaker.mayTransmit() || !current(contribution, speaker) || snapshot.muted().contains(speaker.playerId())) return;

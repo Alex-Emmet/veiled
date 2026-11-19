@@ -36,7 +36,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 import net.methanium.veiled.network.payload.gameplay.action.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.action.ConfirmNightResponsePayload;
 import net.methanium.veiled.network.payload.gameplay.action.ClearAbilityDecisionPayload;
 import net.methanium.veiled.network.payload.gameplay.action.PassAbilityPayload;
 import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;

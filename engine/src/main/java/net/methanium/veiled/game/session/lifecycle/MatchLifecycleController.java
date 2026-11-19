@@ -115,6 +115,14 @@ public final class MatchLifecycleController {
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
     }
 
+    public void advanceGameEndClock(net.methanium.veiled.game.participant.admin.MatchClock clock, long tick, boolean awaitingActivation) {
+        if (awaitingActivation || session.phase() != MatchPhase.GAME_END || session.finished()) return;
+        session.initializeClock(tick);
+        long matchTick = clock.now();
+        clock.resume(tick);
+        tick(matchTick);
+    }
+
     public void tick(long tick) {
         currentTick = tick;
         if (phase() == MatchPhase.GAME_END) {

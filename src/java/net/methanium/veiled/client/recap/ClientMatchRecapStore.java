@@ -293,7 +293,7 @@ public final class ClientMatchRecapStore {
             boolean mainVisible = screen instanceof MatchRecapScreen main && main.key().equals(e.header.key()) && main.allowedInCurrentRoom();
             if (mainVisible && lease.state() == RecapPresentationLease.State.SUSPENDED && lease.shouldOpen(true)) lease.opened(true);
             if (!mainVisible) lease.suspended();
-            lease.observe(now, e.page, mainVisible && client.getWindow().isFocused() && e.recap != null);
+            lease.observe(now, e.page, mainVisible && e.recap != null);
         }
         if (screen instanceof RecapOwnedSurface owned && !owned.allowedInCurrentRoom()
                 || screen instanceof RecapOwnedSurface owned2 && get(owned2.recapKey()) != null

@@ -65,7 +65,13 @@ public final class RoomInputRouter {
             if (recapNavigationHeld.add(InputConstants.getKey(event))) net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, screen);
             return true;
         }
-        if (!RoomNavigation.required() && !screen.isInputCaptured() && !RoomNavigation.editingText(screen)
+        if (RoomNavigation.required() && event.key() == InputConstants.KEY_ESCAPE
+                && client.getConnection() != null
+                && ClientRoomSession.currentConnection(client.getConnection().getConnection())) {
+            return !held.add(InputConstants.getKey(event));
+        }
+        if (net.methanium.veiled.client.BookGameplayInput.reserves(screen, event)) return false;
+        if (!RoomNavigation.required() && !net.methanium.veiled.client.MenuInputCapture.captured(screen)
                 && closeShortcut(screen, mapping -> mapping.matches(event))) return true;
         if (!allowed(screen)) return false;
         var key = InputConstants.getKey(event);
@@ -94,7 +100,8 @@ public final class RoomInputRouter {
             if (heldMouse.add(event.button())) net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, screen);
             return true;
         }
-        if (!RoomNavigation.required() && !screen.isInputCaptured() && !RoomNavigation.editingText(screen)
+        if (net.methanium.veiled.client.BookGameplayInput.reserves(screen, event)) return false;
+        if (!RoomNavigation.required() && !net.methanium.veiled.client.MenuInputCapture.captured(screen)
                 && closeShortcut(screen, mapping -> mapping.matchesMouse(event))) return true;
         if (!allowed(screen)) return false;
         boolean voice = net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, screen);

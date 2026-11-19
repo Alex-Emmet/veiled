@@ -19,7 +19,7 @@ public final class ClientPortalInteraction {
     public static void register() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (level.isClientSide() && ClientAudienceState.isLocalOrdinaryObserver() && ClientAudienceState.inObservedMatch()
-                    && net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy.isPassablePortal(level.getBlockState(hit.getBlockPos()))) {
+                    && net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy.isPassablePortal(level.getBlockState(hit.getBlockPos()))) {
                 net.methanium.veiled.client.onboarding.ClientOnboarding.observerPortalEncountered();
                 return deny(player, "message.veiled.observe.sneak_through");
             }

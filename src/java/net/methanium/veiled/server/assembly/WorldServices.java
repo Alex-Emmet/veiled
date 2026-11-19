@@ -29,7 +29,7 @@ public record WorldServices(WorldHost host, LobbyReleaseStore lobbyReleases, Map
             ? PublicLobbyConfig.load(paths.worldConfigPath()) : new PublicLobbyConfig(false, ""));
         ServerStorageServices.validateLobbyDestination(lobby, host);
         if (context == null) mapRecovery.recoverMapDeletions();
-        net.methanium.veiled.server.connection.PlayerDataSafety.repairServerDirectory(server, host);
+        net.methanium.veiled.server.connection.PlayerDataSafety.repairServerDirectory(server, host.waitingAnchor());
         return new WorldServices(host, releases, recovery, mapRecovery, lobby);
     }
 }

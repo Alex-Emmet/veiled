@@ -1,42 +1,41 @@
 package net.methanium.veiled.network.codec.gameplay;
 
-import net.methanium.veiled.game.knowledge.information.delivery.*;
-
-import net.methanium.veiled.game.session.state.*;
-
 import static net.methanium.veiled.network.codec.common.BoundedCodecPrimitives.*;
 
 import java.util.List;
 import java.util.function.Function;
-
-import net.methanium.veiled.network.codec.common.BoundedCodecPrimitives;
-import net.methanium.veiled.network.codec.gameplay.InformationSubjectCodec;
-import net.methanium.veiled.network.codec.gameplay.AbilityTargetCodec;
-import net.methanium.veiled.network.codec.reference.RolePublicViewCodec;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
-import net.methanium.veiled.game.content.role.definition.RoleArchetype;
-import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
-import net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility;
-import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
-import net.methanium.veiled.game.mechanics.ability.target.TargetLifeView;
-import net.methanium.veiled.game.mechanics.ability.target.TargetLifeRequirement;
-import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
-import net.methanium.veiled.game.knowledge.information.value.InformationValue;
-import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
 import net.methanium.veiled.game.mechanics.meeting.HandState;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
-import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
+import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.map.model.position.PositionKind;
-import net.methanium.veiled.network.view.gameplay.*;
-import net.methanium.veiled.network.view.gameplay.publicview.*;
-import net.methanium.veiled.network.view.gameplay.participant.*;
-import net.methanium.veiled.network.view.setup.settings.*;
-import net.methanium.veiled.network.view.setup.roster.*;
-import net.methanium.veiled.network.view.setup.room.*;
-import net.methanium.veiled.network.view.cartography.*;
-import net.methanium.veiled.network.view.reference.*;
-import net.methanium.veiled.network.view.recap.*;
+import net.methanium.veiled.network.codec.common.BoundedCodecPrimitives;
+import net.methanium.veiled.network.codec.gameplay.AbilityTargetCodec;
+import net.methanium.veiled.network.codec.reference.RolePublicViewCodec;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
+import net.methanium.veiled.network.view.gameplay.participant.BadTeamMemberView;
+import net.methanium.veiled.network.view.gameplay.participant.ClientTimingView;
+import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
+import net.methanium.veiled.network.view.gameplay.participant.LunaticDecisionView;
+import net.methanium.veiled.network.view.gameplay.participant.NominationView;
+import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
+import net.methanium.veiled.network.view.gameplay.participant.PositionView;
+import net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView;
+import net.methanium.veiled.network.view.gameplay.participant.PrivateVoteView;
+import net.methanium.veiled.network.view.gameplay.participant.RolePrivateState;
+import net.methanium.veiled.network.view.gameplay.publicview.EarlyEndVoteView;
+import net.methanium.veiled.network.view.gameplay.publicview.MeetingPublicView;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicActionView;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
+import net.methanium.veiled.network.view.gameplay.publicview.RolePublicView;
+import net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView;
+import net.methanium.veiled.network.view.recap.FinalPlayerView;
+import net.methanium.veiled.network.view.recap.GameResultView;
+import net.methanium.veiled.network.view.setup.roster.RosterConfigurationView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
@@ -52,126 +51,6 @@ public final class PlayerGameViewCodec {
 
     private static <T> List<T> list(RegistryFriendlyByteBuf buffer, Function<RegistryFriendlyByteBuf, T> reader) {
         return readList(buffer, reader, "Invalid view list size: ");
-    }
-
-    private static void targetSpec(RegistryFriendlyByteBuf buffer, TargetSpec value) {
-        buffer.writeEnum(value.kind());
-        buffer.writeVarInt(value.minimumPlayers());
-        buffer.writeVarInt(value.maximumPlayers());
-        buffer.writeEnum(value.life());
-        buffer.writeBoolean(value.allowSelf());
-        buffer.writeEnum(value.lifeView());
-        BoundedCodecPrimitives.list(buffer, value.exclusions(), (out, exclusion) -> {
-            uuid(out, exclusion.player());
-            string(out, exclusion.reasonTranslationKey());
-        });
-        optional(buffer, value.allowedRoleIds(), (out, roles) -> BoundedCodecPrimitives.list(out, roles.stream().sorted().toList(), BoundedCodecPrimitives::string));
-    }
-
-    private static TargetSpec targetSpec(RegistryFriendlyByteBuf buffer) {
-        return new TargetSpec(buffer.readEnum(TargetInputKind.class), buffer.readVarInt(), buffer.readVarInt(),
-            buffer.readEnum(TargetLifeRequirement.class), buffer.readBoolean(), buffer.readEnum(TargetLifeView.class),
-            list(buffer, in -> new net.methanium.veiled.game.mechanics.ability.target.TargetExclusion(uuid(in), string(in))),
-            optional(buffer, in -> java.util.Set.copyOf(list(in, BoundedCodecPrimitives::string))));
-    }
-
-    private static void ability(RegistryFriendlyByteBuf buffer, AbilityView value) {
-        uuid(buffer, value.instanceId());
-        string(buffer, value.id());
-        string(buffer, value.name());
-        string(buffer, value.description());
-        string(buffer, value.presentationId());
-        buffer.writeVarInt(value.usesRemaining());
-        targetSpec(buffer, value.targetSpec());
-        optional(buffer, value.selectedTarget(), (out, target) -> AbilityTargetCodec.CODEC.encode(out, target));
-        buffer.writeEnum(value.choiceRequirement());
-        buffer.writeEnum(value.nightDecisionState());
-        buffer.writeBoolean(value.selectionLocked());
-        buffer.writeBoolean(value.manual());
-        buffer.writeBoolean(value.availableNow());
-        buffer.writeVarInt(value.autoPassSecondsRemaining());
-    }
-
-    private static void lunaticDecision(RegistryFriendlyByteBuf buffer, LunaticDecisionView value) {
-        uuid(buffer, value.observationId());
-        uuid(buffer, value.sourcePlayer());
-        buffer.writeVarInt(value.round());
-        buffer.writeLong(value.revision());
-        string(buffer, value.apparentAbilityId());
-        string(buffer, value.actionNameKey());
-        string(buffer, value.presentationId());
-        buffer.writeEnum(value.state());
-        buffer.writeBoolean(value.locked());
-        optional(buffer, value.target(), AbilityTargetCodec.CODEC::encode);
-        BoundedCodecPrimitives.list(buffer, value.killBadgeTargets(), BoundedCodecPrimitives::uuid);
-    }
-
-    private static LunaticDecisionView lunaticDecision(RegistryFriendlyByteBuf buffer) {
-        return new LunaticDecisionView(uuid(buffer), uuid(buffer), buffer.readVarInt(), buffer.readLong(),
-            string(buffer), string(buffer), string(buffer), buffer.readEnum(NightDecisionState.class),
-            buffer.readBoolean(), optional(buffer, AbilityTargetCodec.CODEC::decode), list(buffer, BoundedCodecPrimitives::uuid));
-    }
-
-    private static void nightResponse(RegistryFriendlyByteBuf buffer, NightResponseView value) {
-        buffer.writeBoolean(value.required());
-        buffer.writeLong(value.requiredRevision());
-        buffer.writeBoolean(value.confirmed());
-    }
-
-    private static NightResponseView nightResponse(RegistryFriendlyByteBuf buffer) {
-        return new NightResponseView(buffer.readBoolean(), buffer.readLong(), buffer.readBoolean());
-    }
-
-    private static AbilityView ability(RegistryFriendlyByteBuf buffer) {
-        return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
-            targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
-            buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt());
-    }
-
-    private static void prompt(RegistryFriendlyByteBuf buffer, PendingPromptView value) {
-        uuid(buffer, value.promptId());
-        uuid(buffer, value.ownerId());
-        optional(buffer, value.abilityId(), BoundedCodecPrimitives::string);
-        optional(buffer, value.abilityName(), BoundedCodecPrimitives::string);
-        optional(buffer, value.abilityDescription(), BoundedCodecPrimitives::string);
-        optional(buffer, value.presentationId(), BoundedCodecPrimitives::string);
-        targetSpec(buffer, value.targetSpec());
-        buffer.writeEnum(value.visibility());
-        buffer.writeEnum(value.choiceRequirement());
-        buffer.writeLong(value.timeoutTick());
-        buffer.writeBoolean(value.canAnswer());
-    }
-
-    private static PendingPromptView prompt(RegistryFriendlyByteBuf buffer) {
-        return new PendingPromptView(uuid(buffer), uuid(buffer), optional(buffer, BoundedCodecPrimitives::string),
-            optional(buffer, BoundedCodecPrimitives::string), optional(buffer, BoundedCodecPrimitives::string),
-            optional(buffer, BoundedCodecPrimitives::string), targetSpec(buffer),
-            buffer.readEnum(PromptVisibility.class), buffer.readEnum(ChoiceRequirement.class),
-            buffer.readLong(), buffer.readBoolean());
-    }
-
-    private static void knowledge(RegistryFriendlyByteBuf buffer, KnowledgeView value) {
-        buffer.writeEnum(value.type());
-        InformationSubjectCodec.CODEC.encode(buffer, value.subject());
-        InformationValueCodec.CODEC.encode(buffer, value.value());
-        string(buffer, value.source());
-        buffer.writeVarInt(value.round());
-        buffer.writeEnum(value.phase());
-    }
-
-    private static KnowledgeView knowledge(RegistryFriendlyByteBuf buffer) {
-        return new KnowledgeView(buffer.readEnum(ObservationType.class), InformationSubjectCodec.CODEC.decode(buffer),
-            InformationValueCodec.CODEC.decode(buffer), string(buffer), buffer.readVarInt(), buffer.readEnum(MatchPhase.class));
-    }
-
-    private static void badTeamMember(RegistryFriendlyByteBuf buffer, BadTeamMemberView value) {
-        uuid(buffer, value.playerId());
-        buffer.writeEnum(value.archetype());
-    }
-
-    private static BadTeamMemberView badTeamMember(RegistryFriendlyByteBuf buffer) {
-        return new BadTeamMemberView(uuid(buffer), buffer.readEnum(RoleArchetype.class));
     }
 
     private static void player(RegistryFriendlyByteBuf buffer, PlayerPublicView value) {
@@ -257,12 +136,12 @@ public final class PlayerGameViewCodec {
     private static void nomination(RegistryFriendlyByteBuf buffer, NominationView value) {
         buffer.writeBoolean(value.available());
         buffer.writeVarInt(value.remainingNominations());
-        targetSpec(buffer, value.targetSpec());
+        ParticipantDetailCodec.targetSpec(buffer, value.targetSpec());
         BoundedCodecPrimitives.list(buffer, value.blockedTargets(), BoundedCodecPrimitives::uuid);
     }
 
     private static NominationView nomination(RegistryFriendlyByteBuf buffer) {
-        return new NominationView(buffer.readBoolean(), buffer.readVarInt(), targetSpec(buffer),
+        return new NominationView(buffer.readBoolean(), buffer.readVarInt(), ParticipantDetailCodec.targetSpec(buffer),
             list(buffer, BoundedCodecPrimitives::uuid));
     }
 
@@ -360,22 +239,21 @@ public final class PlayerGameViewCodec {
         buffer.writeBoolean(alive);
         buffer.writeBoolean(nightReady);
         buffer.writeVarInt(deadYesVotesRemaining);
-        BoundedCodecPrimitives.list(buffer, abilities, PlayerGameViewCodec::ability);
-        BoundedCodecPrimitives.list(buffer, prompts, PlayerGameViewCodec::prompt);
-        BoundedCodecPrimitives.list(buffer, knowledge, PlayerGameViewCodec::knowledge);
-        BoundedCodecPrimitives.list(buffer, badTeamMembers, PlayerGameViewCodec::badTeamMember);
+        BoundedCodecPrimitives.list(buffer, abilities, ParticipantDetailCodec::ability);
+        BoundedCodecPrimitives.list(buffer, prompts, ParticipantDetailCodec::prompt);
+        BoundedCodecPrimitives.list(buffer, knowledge, ParticipantDetailCodec::knowledge);
+        BoundedCodecPrimitives.list(buffer, badTeamMembers, ParticipantDetailCodec::badTeamMember);
     }
 
     private static void writePrivateHistory(RegistryFriendlyByteBuf buffer, List<java.util.UUID> plaguePlayers,
             List<java.util.UUID> hostessNeighbours, List<java.util.UUID> adderPoisonPlayers, List<java.util.UUID> adderKillPlayers,
-            List<LunaticDecisionView> lunaticDecisions, List<java.util.UUID> lunaticPlayers, NightResponseView nightResponse) {
+            List<LunaticDecisionView> lunaticDecisions, List<java.util.UUID> lunaticPlayers) {
         BoundedCodecPrimitives.list(buffer, plaguePlayers, BoundedCodecPrimitives::uuid);
         BoundedCodecPrimitives.list(buffer, hostessNeighbours, BoundedCodecPrimitives::uuid);
         BoundedCodecPrimitives.list(buffer, adderPoisonPlayers, BoundedCodecPrimitives::uuid);
         BoundedCodecPrimitives.list(buffer, adderKillPlayers, BoundedCodecPrimitives::uuid);
-        BoundedCodecPrimitives.list(buffer, lunaticDecisions, PlayerGameViewCodec::lunaticDecision);
+        BoundedCodecPrimitives.list(buffer, lunaticDecisions, ParticipantDetailCodec::lunaticDecision);
         BoundedCodecPrimitives.list(buffer, lunaticPlayers, BoundedCodecPrimitives::uuid);
-        nightResponse(buffer, nightResponse);
     }
 
     private static void write(RegistryFriendlyByteBuf buffer, PlayerGameView view) {
@@ -401,7 +279,7 @@ public final class PlayerGameViewCodec {
         writeRoleProgress(buffer, view.roleState());
         BoundedCodecPrimitives.list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
         writePrivateHistory(buffer, view.roleState().plaguePlayers(), view.roleState().hostessNeighbours(), view.roleState().adderPoisonPlayers(),
-            view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers(), view.nightResponse());
+            view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers());
         buffer.writeBoolean(view.paused());
     }
 
@@ -422,10 +300,10 @@ public final class PlayerGameViewCodec {
         var alive = buffer.readBoolean();
         var nightReady = buffer.readBoolean();
         var deadYesVotesRemaining = buffer.readVarInt();
-        var abilities = list(buffer, PlayerGameViewCodec::ability);
-        var prompts = list(buffer, PlayerGameViewCodec::prompt);
-        var knowledge = list(buffer, PlayerGameViewCodec::knowledge);
-        var badTeamMembers = list(buffer, PlayerGameViewCodec::badTeamMember);
+        var abilities = list(buffer, ParticipantDetailCodec::ability);
+        var prompts = list(buffer, ParticipantDetailCodec::prompt);
+        var knowledge = list(buffer, ParticipantDetailCodec::knowledge);
+        var badTeamMembers = list(buffer, ParticipantDetailCodec::badTeamMember);
         var players = list(buffer, PlayerGameViewCodec::player);
         var publicActions = list(buffer, PlayerGameViewCodec::publicAction);
         var publicRoster = roster(buffer);
@@ -446,15 +324,14 @@ public final class PlayerGameViewCodec {
             hitmanTargets, hitmanCompleted, hunterTrophies,
             list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid),
             list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid),
-            list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid));
-        var nightResponse = nightResponse(buffer);
+            list(buffer, ParticipantDetailCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid));
         var paused = buffer.readBoolean();
         return new PlayerGameView(
             matchId, selfId, phase, round, ticksRemaining, ownRole,
             ownWinConditions, alive, nightReady, deadYesVotesRemaining, abilities, prompts,
             knowledge, badTeamMembers, players, publicActions, publicRoster, publicParameters,
             requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote,
-            clientTiming, result, roleState, publicDeclarations, nightResponse, paused);
+            clientTiming, result, roleState, publicDeclarations, paused);
     }
 
     private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {
@@ -498,7 +375,7 @@ public final class PlayerGameViewCodec {
         vote(buffer, view.vote());
         writeRoleProgress(buffer, view.roleState());
         writePrivateHistory(buffer, view.roleState().plaguePlayers(), view.roleState().hostessNeighbours(), view.roleState().adderPoisonPlayers(),
-            view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers(), view.nightResponse());
+            view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers());
     }
 
     private static PrivatePlayerView readPrivate(RegistryFriendlyByteBuf buffer) {
@@ -513,15 +390,14 @@ public final class PlayerGameViewCodec {
             buffer.readBoolean(),
             buffer.readBoolean(),
             buffer.readVarInt(),
-            list(buffer, PlayerGameViewCodec::ability),
-            list(buffer, PlayerGameViewCodec::prompt),
-            list(buffer, PlayerGameViewCodec::knowledge),
-            list(buffer, PlayerGameViewCodec::badTeamMember),
+            list(buffer, ParticipantDetailCodec::ability),
+            list(buffer, ParticipantDetailCodec::prompt),
+            list(buffer, ParticipantDetailCodec::knowledge),
+            list(buffer, ParticipantDetailCodec::badTeamMember),
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer),
             earlyEndVote(buffer),
             vote(buffer),
-            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(list(buffer, BoundedCodecPrimitives::string), list(buffer, BoundedCodecPrimitives::string), buffer.readVarInt(), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, PlayerGameViewCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid)),
-            nightResponse(buffer));
+            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(list(buffer, BoundedCodecPrimitives::string), list(buffer, BoundedCodecPrimitives::string), buffer.readVarInt(), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, ParticipantDetailCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid)));
     }
 }

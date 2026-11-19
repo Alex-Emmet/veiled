@@ -51,14 +51,9 @@ public final class GameConfigBuilder {
     }
 
     public GameConfig build() {
-        var result = new GameConfig(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks,
-            postNominationMinimumTicks, nominationReturnToSeatsTicks, voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks,
-            returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks,
-            configuredExecutionSlots, deadYesVoteLimit, gameEndTicks, nominationDelayTicks,
-            executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks,
-            eventSplashTicks, votingPopupTicks,
-            maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks,
-            defenderVoiceGain, locatorBarMode, roleRules, economy, matchEnd, matchEndAudio);
+        var timing = new GameConfig.PhaseTiming(morningTicks, freeDayTicks, meetingPositioningTicks, meetingTicks, postNominationMinimumTicks, nominationReturnToSeatsTicks, returnHomeTicks, nightMinimumTicks, positionCorrectionGraceTicks, gameEndTicks, nominationDelayTicks, executionPositioningTicks, executionIntervalTicks, triggeredPromptTimeoutTicks, eventSplashTicks, votingPopupTicks);
+        var voting = new GameConfig.VotingPolicy(voterTurnMinTicks, voterTurnMaxTicks, voterTurnStepTicks, configuredExecutionSlots, deadYesVoteLimit, maxNominationsByPlayer, maxNominationsOfPlayer, maxEarlyEndCallsByPlayer, earlyEndVoteTicks);
+        var result = new GameConfig(timing, voting, defenderVoiceGain, locatorBarMode, roleRules, economy, matchEnd, matchEndAudio);
         GameConfigValidator.validate(result);
         return result;
     }

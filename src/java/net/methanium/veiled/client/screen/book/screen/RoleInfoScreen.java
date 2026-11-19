@@ -16,13 +16,12 @@ import net.methanium.veiled.client.screen.setup.settings.GameSettingListScreen;
 import net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer;
 
 import net.methanium.veiled.client.screen.setup.roster.RoleScoreText;
-import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
+import net.methanium.veiled.client.screen.setup.roster.RosterEntryPresentation;
 
 import net.methanium.veiled.client.screen.widgets.VerticalScrollState;
 
-import net.methanium.veiled.client.setup.ClientRosterSetupState;
-import net.methanium.veiled.network.payload.setup.roster.SetRoleEnabledPayload;
-import net.methanium.veiled.network.view.setup.roster.RoleSetupEntryView;
+import net.methanium.veiled.client.setup.RosterDraftActions;
+
 import net.methanium.veiled.network.view.gameplay.publicview.RolePublicView;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -58,7 +57,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
 
     private java.util.List<net.methanium.veiled.network.view.setup.settings.GameSettingEntryView> roleSettings() {
         if (net.methanium.veiled.client.observer.ObserverReferenceNavigation.match(this) != null) return java.util.List.of();
-        if (ClientRosterSetupState.entry(role.id()).isEmpty()) return java.util.List.of();
+        if (RosterDraftActions.entry(SetupDashboardModel.get(), role.id()) == null) return java.util.List.of();
         var settings = SetupDashboardModel.get().settingsView();
         return settings == null ? java.util.List.of() : settings.settings().stream()
             .filter(entry -> net.methanium.veiled.config.settings.GameSettingCatalog.require(entry.id()).ownerRoleId()
@@ -83,29 +82,35 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
 
     private void addSetupControls() {
         if (net.methanium.veiled.client.observer.ObserverReferenceNavigation.match(this) != null) return;
-        var view = SetupDashboardModel.get().rosterView();
-        RoleSetupEntryView entry = view == null ? null : view.roles().stream().filter(e -> e.role().id().equals(role.id())).findFirst().orElse(null);
+        var model = SetupDashboardModel.get();
+        var entry = RosterDraftActions.entry(model, role.id());
         if (entry == null) return;
         boolean enabled = SetupDashboardModel.get().enabled(entry);
         Button toggle = Button.builder(Component.translatable(enabled
                 ? "screen.veiled.roster_setup.disable" : "screen.veiled.roster_setup.enable"), ignored ->
-            net.methanium.veiled.client.setup.ClientSetupOperations.send(new SetRoleEnabledPayload(role.id(), !enabled)))
+            RosterDraftActions.toggleRole(SetupDashboardModel.get(), role.id()))
             .bounds(SetupLayout.right(width) - 104, 32, 104, 20).build();
-        toggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
-            entry.enabled() ? "tooltip.veiled.roster.role.disable" : "tooltip.veiled.roster.role.enable")));
+        toggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(RosterEntryPresentation.toggleTooltip(model, entry)));
         addRenderableWidget(toggle);
-        toggle.active = !SetupDashboardModel.get().busy();
+        toggle.active = model.editBlockedReason() == null;
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         int left = SetupLayout.left(width), contentWidth = SetupLayout.contentWidth(width);
-        RoleSetupEntryView entry = ClientRosterSetupState.entry(role.id()).orElse(null);
+        var model = SetupDashboardModel.get();
+        var entry = net.methanium.veiled.client.observer.ObserverReferenceNavigation.match(this) == null
+            ? RosterDraftActions.entry(model, role.id()) : null;
         if (entry != null) {
-            var status = RosterSetupScreen.eligibilityText(entry);
+            var status = RosterEntryPresentation.eligibility(model, entry);
+            int color = 0xFFAAAAAA;
+            if (model.enabled(entry) && RosterEntryPresentation.validationCurrent(model)) {
+                if (entry.impossible()) color = 0xFFFF5555;
+                else if (entry.guaranteed()) color = 0xFF55FF55;
+            }
             graphics.text(font, font.substrByWidth(status, Math.max(1, contentWidth - 110)).getString(),
-                left, 38, entry.impossible() ? 0xFFFF5555 : entry.guaranteed() ? 0xFF55FF55 : 0xFFAAAAAA, false);
+                left, 38, color, false);
             if (mouseX >= left && mouseX < left + contentWidth - 110 && mouseY >= 32 && mouseY < 52)
                 graphics.setTooltipForNextFrame(font, status, mouseX, mouseY);
         }

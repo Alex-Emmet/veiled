@@ -11,7 +11,7 @@ import net.methanium.veiled.network.payload.observer.ObserverMeetingPayload;
 public final class ClientObserverMeetingState {
     private static ObserverMeetingPayload current;
     private static ObserverMeetingPayload clockSample;
-    private static long sampledAt;
+    private static CountdownProjection countdown;
     private ClientObserverMeetingState() {}
 
     public static void receive(ObserverMeetingPayload next) {
@@ -35,16 +35,15 @@ public final class ClientObserverMeetingState {
         current = next;
         if (clockChanged) {
             clockSample = next;
-            sampledAt = System.nanoTime();
+            countdown = CountdownProjection.sample(next.meeting() == null ? -1 : next.meeting().turnTicksRemaining(),
+                net.methanium.veiled.client.hud.ClientUiState.clientTick(), next.publicView().paused());
         }
         ClientAudienceState.receive(next.publicView());
     }
 
     public static ObserverMeetingPayload view() { return current; }
     public static long remainingTicks() {
-        if (clockSample == null || clockSample.meeting() == null || clockSample.meeting().turnTicksRemaining() < 0) return -1;
-        long ticks = clockSample.meeting().turnTicksRemaining();
-        return clockSample.publicView().paused() ? ticks : Math.max(0, ticks - (System.nanoTime() - sampledAt) / 50_000_000L);
+        return countdown == null ? -1 : countdown.remaining(net.methanium.veiled.client.hud.ClientUiState.clientTick());
     }
-    public static void clear() { current = null; clockSample = null; sampledAt = 0; }
+    public static void clear() { current = null; clockSample = null; countdown = null; }
 }

@@ -1,8 +1,8 @@
 package net.methanium.veiled.client.screen.setup.room;
+
 import net.methanium.veiled.client.screen.setup.dashboard.SetupConfirmScreen;
 import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
 import net.methanium.veiled.client.screen.setup.dashboard.MatchSetupIssueText;
-import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
 
 import net.methanium.veiled.client.session.*;
 import net.methanium.veiled.client.setup.*;
@@ -12,24 +12,24 @@ import net.methanium.veiled.server.connection.*;
 
 import net.methanium.veiled.client.screen.*;
 
-import net.methanium.veiled.client.screen.setup.settings.GameSettingListScreen;
-import net.methanium.veiled.client.screen.setup.settings.GameSettingText;
-import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
+import net.methanium.veiled.client.screen.setup.settings.GameSettingsPage;
+import net.methanium.veiled.client.screen.setup.room.RoomRoute.Section;
 
-import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
+import net.methanium.veiled.client.screen.setup.roster.RosterSetupPage;
 
 import net.methanium.veiled.client.screen.widgets.VerticalScrollState;
 
 import java.util.List;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.hosting.*;
 import net.methanium.veiled.client.voice.RoomVoiceStrip;
-import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload;
-import net.methanium.veiled.network.view.setup.room.RoomPlayerView;
 import net.methanium.veiled.network.view.setup.room.RoomStage;
+import net.methanium.veiled.network.view.setup.room.RoomPlayerView;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.methanium.veiled.client.screen.widgets.UiRect;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -39,23 +39,70 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private RoomLayout layout;
     private HostInvitePanel invite;
     private RoomVoiceStrip voice;
-    private Button apply, discard, start, hostControls;
+    private Button apply, discard, start, preview, hostControls;
     private long roomRevision = -1;
     private net.methanium.veiled.network.view.setup.room.SetupCapabilities capabilities;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private int contentHeight;
-    private RoomPanelViewport viewport;
-    private RoomEditorPanel editorPanel;
-    private Screen editor;
-    private final java.util.EnumMap<RoomUiState.Section, RoomEditorPanel> editors = new java.util.EnumMap<>(RoomUiState.Section.class);
-    private final java.util.EnumMap<RoomUiState.Section, Screen> editorScreens = new java.util.EnumMap<>(RoomUiState.Section.class);
-    private boolean editorRefreshPending;
-    private String highlightedSetting;
-    private net.methanium.veiled.config.settings.GameSettingSection highlightedSection;
+    private final VerticalScrollState settingsScroll = new VerticalScrollState();
+    private final java.util.Map<RoomRoute, RoomPage> pages = new java.util.HashMap<>();
+    private RoomPage activePage;
+    private RoomPage coveredPage;
+    private final List<AbstractWidget> coveredWidgets = new java.util.ArrayList<>();
+    private UiRect drawerBody;
+    private Screen issueWorklist;
+    private RoomRoute issueOrigin;
+    private net.methanium.veiled.client.hosting.admission.HostAccessModel access;
+    private HostController accessOwner;
+    private boolean accessRefresh;
+
+    private HostController localAccessOwner() {
+        var host = PrivateHosting.host();
+        return host != null && HostInvitePanel.isLocalOwner(host)
+            && net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.current(host) != null ? host : null;
+    }
+
+    private boolean accessChanged() { return localAccessOwner() != accessOwner; }
+
+    private void updateAccess() {
+        var owner = localAccessOwner();
+        if (owner == accessOwner) return;
+        disposeAccess();
+        accessOwner = owner;
+        if (owner != null) access = new net.methanium.veiled.client.hosting.admission.HostAccessModel(owner, () -> accessRefresh = true);
+    }
+
+    private void disposeAccess() {
+        pages.entrySet().removeIf(entry -> {
+            if (entry.getKey().section() != Section.ACCESS) return false;
+            entry.getValue().close();
+            return true;
+        });
+        if (access != null) access.dispose();
+        access = null;
+        accessOwner = null;
+    }
+
+    void dispose() {
+        unmountPages();
+        pages.values().forEach(RoomPage::close);
+        pages.clear();
+        disposeAccess();
+        issueWorklist = null;
+        issueOrigin = null;
+        activePage = null;
+    }
+
+    boolean setupContext() {
+        return state != null && !state.options() && (state.section() == Section.RULES || state.section() == Section.ROLES
+            || state.section() == Section.MAP && capabilities.editSetup() || state.presets());
+    }
+
 
     public PrivateRoomScreen() { super(Component.translatable("screen.veiled.private_room")); }
     public net.methanium.veiled.debug.client.DiagnosticWorkload workload() {
-        return state != null && state.section == RoomUiState.Section.MAP
+        if (state != null && state.options()) return net.methanium.veiled.debug.client.DiagnosticWorkload.ROOM_OPTIONS;
+        return state != null && state.section() == Section.MAP
             ? net.methanium.veiled.debug.client.DiagnosticWorkload.MAP_CATALOGUE
             : net.methanium.veiled.debug.client.DiagnosticWorkload.OTHER;
     }
@@ -63,95 +110,111 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         if (minecraft.player == null || ClientRoomState.view() == null || !ClientRoomState.view().capabilities().viewReferences()) return;
         minecraft.gui.setScreen(RoomNavigation.referenceChild(this, LocalBookAndLetterScreen.waitingRoom(minecraft.player, this)));
     }
-    public void showMaps() { select(RoomUiState.Section.MAP); }
-    public void showIssue(net.methanium.veiled.network.view.setup.room.MatchSetupIssueView issue) {
+    public void showMaps() { select(Section.MAP); }
+    public void showIssue(Screen worklist, net.methanium.veiled.network.view.setup.room.MatchSetupIssueView issue) {
+        if (state == null || !capabilities.editSetup()) return;
+        var origin = state.route;
         switch (issue.destination()) {
-            case PARTICIPANTS -> select(RoomUiState.Section.LOBBY);
-            case MAP_SELECTION -> select(RoomUiState.Section.MAP);
-            case ROLES -> select(RoomUiState.Section.ROLES);
-            case GAME_SETTING -> {
-                var definition = net.methanium.veiled.config.settings.GameSettingCatalog.require(issue.path());
-                highlightedSetting = issue.path(); highlightedSection = definition.section();
-                editors.remove(RoomUiState.Section.RULES); editorScreens.remove(RoomUiState.Section.RULES);
-                if (definition.ownerRoleId().isPresent()) {
-                    String roleId = definition.ownerRoleId().orElseThrow();
-                    var scoped = new GameSettingListScreen(this, Component.translatable("screen.veiled.setup.game_settings"),
-                        key -> key.ownerRoleId().filter(roleId::equals).isPresent()).highlight(issue.path());
-                    editors.put(RoomUiState.Section.RULES, new RoomEditorPanel(scoped));
-                    editorScreens.put(RoomUiState.Section.RULES, scoped);
-                    highlightedSetting = null; highlightedSection = null;
-                }
-                select(RoomUiState.Section.RULES);
-            }
-            default -> { }
+            case PARTICIPANTS -> select(Section.LOBBY);
+            case MAP_SELECTION -> select(Section.MAP);
+            case PRESET_SELECTION -> navigate(new RoomRoute.Presets());
+            case ROLES -> select(Section.ROLES);
+            case GAME_SETTING -> navigate(new RoomRoute.Setting(issue.path(), state.route));
+            default -> { return; }
         }
+        issueWorklist = worklist == this ? null : worklist;
+        issueOrigin = origin;
     }
-    void openTerm(String id) { RoomNavigation.openTerm(editor == null ? this : editor, id); }
+    void openTerm(String id) { RoomNavigation.openTerm(this, id); }
     void showResult() { net.methanium.veiled.client.recap.ClientMatchRecapStore.openLast(); }
-    private void select(RoomUiState.Section section) {
-        if (state == null) return;
-        if (editor != null && editor.getFocused() instanceof net.minecraft.client.gui.components.EditBox field) {
-            var page = state.page(state.section);
-            page.focusedField = field;
-            page.cursor = field.getCursorPosition();
-            String selected = field.getHighlighted();
-            page.selection = field.getValue().substring(page.cursor).startsWith(selected)
-                ? page.cursor + selected.length() : page.cursor - selected.length();
-            page.query = field.getValue();
-        }
-        state.section = section;
-        if (section == RoomUiState.Section.LOBBY) state.presets = false;
-        editorPanel = editors.get(section); editor = editorScreens.get(section); viewport = null;
-        scroll.reset();
-        if (width > 0) rebuildWidgets();
+    private void select(Section section) {
+        issueWorklist = null;
+        issueOrigin = null;
+        navigate(new RoomRoute.Page(section));
     }
+
+    private void navigate(RoomRoute route) {
+        if (state == null || state.route.equals(route)) return;
+        rememberFocus();
+        rememberLobbyAnchor();
+        unmountPages();
+        activePage = null;
+        setDragging(false);
+        setFocused(null);
+        state.route = route;
+        scroll.reset();
+        if (width > 0) {
+            rebuildWidgets();
+            if (isLobby()) {
+                restoreLobbyAnchor(ClientRoomState.view());
+                rebuildWidgets();
+            }
+        }
+    }
+
+    private void rememberFocus() {
+        if (getFocused() instanceof EditBox field && children().contains(field)) state.remember(field);
+    }
+
+    private void restoreFocus() {
+        var field = state.focusedField();
+        if (field != null && field.visible && children().contains(field)) setFocused(field);
+    }
+
+    @Override protected void rebuildWidgets() {
+        if (state != null) rememberFocus();
+        super.rebuildWidgets();
+        if (state != null) restoreFocus();
+    }
+
+    private boolean isLobby() {
+        return state.route instanceof RoomRoute.Page page && page.section() == Section.LOBBY;
+    }
+
     @Override protected void init() {
         var room = ClientRoomState.view();
         if (room == null) return;
         var owner = new RoomUiState.Owner(ClientRoomSession.token(), room.roomEpoch());
-        if (state == null || !state.owner.equals(owner)) {
+        var currentModel = SetupDashboardModel.get();
+        if (state == null || !state.owner.equals(owner) || model != currentModel) {
+            dispose();
             state = new RoomUiState(owner);
-            editors.clear(); editorScreens.clear(); editorPanel = null; editor = null;
-        }
-        if (model != SetupDashboardModel.get()) {
-            model = SetupDashboardModel.get();
-            editors.clear(); editorScreens.clear(); editorPanel = null; editor = null;
+            model = currentModel;
         }
         capabilities = room.capabilities();
-        if (!capabilities.editSetup()) state.presets = false;
-        if (!capabilities.editSetup() && (state.section == RoomUiState.Section.ROLES || state.section == RoomUiState.Section.RULES)) state.section = RoomUiState.Section.LOBBY;
-        layout = RoomLayout.measure(width, height, capabilities.manageSharing());
+        updateAccess();
+        if (!allowed(state.route)) {
+            if (activePage != null) activePage.unmount();
+            activePage = null;
+            state.route = new RoomRoute.Page(Section.LOBBY);
+        }
+        int utilityRows = utilityRows();
+        var sections = java.util.Arrays.stream(Section.values())
+            .filter(section -> allowed(new RoomRoute.Page(section))).toList();
+        int railWidth = sections.stream().mapToInt(section -> font.width(sectionLabel(section))).max().orElse(0) + 24;
+        if (width - railWidth < 540 || height < 280) railWidth = 0;
+        layout = RoomLayout.measure(width, height, false, utilityRows, !state.options(), railWidth);
         invite = HostInvitePanel.forLocalOwner(invite);
         if (invite != null && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16 && width >= 80) {
             invite.measure(font, width, HostInvitePanel.COMPACT_HEIGHT);
             invite.init(font, 0, 16, this::addRenderableWidget);
         }
-        int navWidth = Math.max(1, width / 4);
-        for (var section : RoomUiState.Section.values()) {
-            var button = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard." + switch (section) {
-                case LOBBY -> "players"; case MAP -> "map"; case ROLES -> "roles"; case RULES -> "rules";
-            }), ignored -> select(section)).bounds(section.ordinal() * navWidth, layout.navigation().top(), navWidth, 20).build());
-            button.active = section != state.section && (section != RoomUiState.Section.ROLES && section != RoomUiState.Section.RULES || capabilities.editSetup())
-                && (section != RoomUiState.Section.MAP || capabilities.viewReferences());
+        attachNavigation(sections);
+        attachUtilities();
+        unmountPages();
+        activePage = pageFor(state.route);
+        if (state.route instanceof RoomRoute.Admissions) {
+            drawerBody = layout.body();
+        } else if (activePage != null) {
+            activePage.mount(new RoomPageHost(this, this::addRenderableWidget, this::removeWidget, layout.body()));
+        } else if (state.options()) {
+            settingsBody();
+        } else {
+            body(room);
         }
-        viewport = null;
-        if (state.section == RoomUiState.Section.ROLES || state.section == RoomUiState.Section.RULES
-                || state.section == RoomUiState.Section.MAP && capabilities.editSetup()) {
-            if (editorPanel == null) {
-                editor = state.section == RoomUiState.Section.ROLES ? new RosterSetupScreen(this)
-                    : state.section == RoomUiState.Section.MAP ? new HostCatalogueScreen(this, true).embedded()
-                    : highlightedSetting == null ? new SetupGameSettingsScreen(this) : new SetupGameSettingsScreen(this, highlightedSection, highlightedSetting);
-                highlightedSetting = null; highlightedSection = null;
-                editorPanel = new RoomEditorPanel(editor);
-                editors.put(state.section, editorPanel); editorScreens.put(state.section, editor);
-            }
-            editorPanel.initInBody(layout.body().width(), layout.body().height());
-            viewport = new RoomPanelViewport(layout.body(), editorPanel);
-            viewport.init(width, height);
-            addWidget(viewport);
-            if (editor.getFocused() != null) setFocused(viewport);
-        } else body(room);
+        apply = null; discard = null; start = null; preview = null;
         int part = Math.max(1, width / 4);
+        if (!state.options()) {
         apply = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.game_settings.apply"), ignored -> {
             if (ClientSetupOperations.awaitingAcknowledgment()) ClientSetupOperations.retry(); else model.apply();
         }).bounds(0, layout.actions().top(), part, 20).build());
@@ -159,10 +222,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
             .bounds(part, layout.actions().top(), part, 20).build());
         start = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.match_setup.start"), ignored -> start())
             .bounds(part * 3, layout.actions().top(), part, 20).build());
-        hostControls = capabilities.manageSharing() && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 40
-            ? addRenderableWidget(Button.builder(Component.translatable("hosting.veiled.controls"), ignored -> PrivateHosting.openControls(this))
-                .bounds(8, HostInvitePanel.COMPACT_HEIGHT + 18, Math.max(1, width - 16), 20).build()) : null;
-        var preview = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard.public_preview"), ignored -> {
+        preview = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.dashboard.public_preview"), ignored -> {
             var draftPreview = model.preview();
             var document = ClientBookReferenceState.documentForMatch(null);
             if (model.dirty() && draftPreview != null && draftPreview.book() != null)
@@ -170,83 +230,160 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
             else if (!model.dirty() && document != null)
                 minecraft.gui.setScreen(RoomNavigation.referenceChild(this, RoomScreenAccess.preview(this, document)));
         }).bounds(part * 2, layout.actions().top(), part, 20).build());
-        preview.active = capabilities.viewReferences();
-        voice = RoomVoiceStrip.add(this, width, layout.voice().top(), this::addRenderableWidget);
-        updateActions();
-    }
-    private void body(net.methanium.veiled.network.view.setup.room.RoomView room) {
-        int y = layout.body().top() + 4 - scroll.offset(), x = 8, w = Math.max(1, width - 16);
-        int initial = y;
-        if (state.section == RoomUiState.Section.LOBBY && state.presets) {
-            bodyButton(Component.translatable("screen.veiled.dashboard.players"), x, y, w,
-                () -> { state.presets = false; scroll.reset(); rebuildWidgets(); }); y += 24;
-            bodyButton(Component.translatable("screen.veiled.room.undo_preset"), x, y, w, model::undoPreset).active = model.canUndoPreset(); y += 24;
-            var snapshot = ClientSetupSnapshotState.available();
-            if (snapshot != null) for (var preset : snapshot.matchPresets()) {
-                var button = bodyButton(Component.literal(preset.id()), x, y, w, () -> ClientSetupOperations.send(
-                    new net.methanium.veiled.network.payload.setup.snapshot.ApplyMatchPresetPayload(preset.id())));
-                button.active = capabilities.editSetup() && preset.applicable() && !model.busy();
-                var description = Component.translatable("screen.veiled.setup.match_preset_help");
-                for (var difference : preset.changes()) description.append("\n")
-                    .append(Component.translatable("setting.veiled." + GameSettingText.snakeCase(difference.settingId())))
-                    .append(": " + difference.currentValue() + " → " + difference.proposedValue());
-                if (!preset.applicable()) description.append("\n").append(Component.translatable(preset.errorKey()));
-                button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(description));
-                y += 24;
-            }
-        } else if (state.section == RoomUiState.Section.LOBBY) {
-            var own = minecraft.player == null ? null : room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
-            if (own != null && !capabilities.manageSharing()) {
-                var ready = bodyButton(Component.translatable(ClientRoomState.readyPending() ? "screen.veiled.room.retry_ready" : own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), x, y, w, () -> ClientRoomState.setReady(!own.ready()));
-                ready.active = own.included() && own.online() && own.waitingVoice() && room.stage() == RoomStage.WAITING;
-                if (!ready.active) ready.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable(
-                    "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage()).readiness())));
-                y += 24;
-            }
-            for (var p : room.players()) {
-                var label = RoomPlayerRows.label(p, room.stage());
-                int labelHeight = RoomPlayerRows.labelHeight(font, p, room.stage(), w);
-                var playerRow = addRenderableWidget(new net.minecraft.client.gui.components.MultiLineTextWidget(x + 4, y + 2, label, font)
-                    .setMaxWidth(Math.max(1, w - 8)));
-                playerRow.visible = y >= layout.body().top() && y + labelHeight <= layout.body().bottom();
-                y += labelHeight + 4;
-                int choiceWidth = Math.max(1, w / 3);
-                for (var choice : net.methanium.veiled.server.connection.JoinState.values()) {
-                    int choiceX = x + choice.ordinal() * choiceWidth;
-                    var button = bodyButton(Component.translatable("screen.veiled.room.participation." + choice.name().toLowerCase(java.util.Locale.ROOT)),
-                        choiceX, y, choiceWidth, () -> {
-                            var current = ClientRoomState.view();
-                            if (current != null && current.capabilities().editSetup())
-                                ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(p.playerId(), choice));
-                        });
-                    button.active = capabilities.editSetup() && p.state() != choice;
-                }
-                y += 24;
-            }
-            var snapshot = ClientSetupSnapshotState.available();
-            if (snapshot != null && !snapshot.matchSetup().issues().isEmpty()) {
-                bodyButton(Component.translatable("screen.veiled.setup.issues"), x, y, w, () -> minecraft.gui.setScreen(RoomScreenAccess.issues(this))); y += 24;
-            }
-            if (capabilities.editSetup()) {
-                bodyButton(Component.translatable("screen.veiled.dashboard.presets"), x, y, w, () -> {
-                    state.presets = true; scroll.reset(); rebuildWidgets();
-                }); y += 24;
-            }
-            bodyButton(Component.translatable("screen.veiled.room.book"), x, y, w, this::showBook).active = capabilities.viewReferences(); y += 24;
-            bodyButton(Component.translatable("screen.veiled.room.options"), x, y, w, this::onClose); y += 24;
-        } else if (state.section == RoomUiState.Section.MAP) {
-            bodyButton(Component.translatable("screen.veiled.dashboard.select_or_update_map"), x, y, w, () -> minecraft.gui.setScreen(RoomNavigation.setupChild(this, new HostCatalogueScreen(this, true)))).active = capabilities.editSetup() && !model.busy(); y += 24;
-            bodyButton(Component.translatable("screen.veiled.dashboard.browse_cartography"), x, y, w, () -> minecraft.gui.setScreen(RoomNavigation.referenceChild(this, new PublishedCartographyScreen(this)))); y += 24;
-        } else if (state.section == RoomUiState.Section.ROLES) {
-            bodyButton(Component.translatable("screen.veiled.setup.edit_roles"), x, y, w, () -> minecraft.gui.setScreen(new RosterSetupScreen(this))); y += 24;
-        } else {
-            bodyButton(Component.translatable("screen.veiled.setup.game_settings"), x, y, w, () -> minecraft.gui.setScreen(new SetupGameSettingsScreen(this))); y += 24;
-            var document = ClientBookReferenceState.documentForMatch(null);
-            bodyButton(Component.translatable("screen.veiled.dashboard.public_preview"), x, y, w, () -> minecraft.gui.setScreen(model.dirty() ? RoomScreenAccess.preview(this, model.preview()) : RoomScreenAccess.preview(this, document))).active = model.dirty() ? model.preview() != null && model.preview().book() != null : document != null; y += 24;
+
         }
-        contentHeight = y - initial;
+        voice = RoomVoiceStrip.add(this, width, layout.voice().top(), this::addRenderableWidget);
+        if (apply != null) updateActions();
+        if (state.route instanceof RoomRoute.Admissions admissions) mountDrawer(admissions);
+    }
+
+    private void mountDrawer(RoomRoute.Admissions route) {
+        var chrome = children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast).toList();
+        chrome.forEach(this::removeWidget);
+        coveredWidgets.addAll(chrome);
+        coveredPage = pageFor(route.origin());
+        if (coveredPage != null) coveredPage.mount(new RoomPageHost(this, coveredWidgets::add, coveredWidgets::remove, layout.body()));
+
+        var body = layout.body();
+        int left = body.left() + body.width() / 4;
+        drawerBody = new UiRect(left, body.top() + 24, body.right(), body.bottom());
+        addRenderableWidget(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose())
+            .bounds(left, body.top(), body.right() - left, 20).build());
+        activePage.mount(new RoomPageHost(this, this::addRenderableWidget, this::removeWidget, drawerBody));
+    }
+
+    private void unmountPages() {
+        if (activePage != null) activePage.unmount();
+        if (coveredPage != null) coveredPage.unmount();
+        coveredPage = null;
+        coveredWidgets.clear();
+        drawerBody = null;
+    }
+
+    private boolean allowed(RoomRoute route) {
+        return switch (route) {
+            case RoomRoute.Options options -> allowed(options.origin());
+            case RoomRoute.Presets ignored -> capabilities.editSetup();
+            case RoomRoute.Setting ignored -> capabilities.editSetup();
+            case RoomRoute.Admissions ignored -> access != null;
+            case RoomRoute.Page page -> switch (page.section()) {
+                case LOBBY -> true;
+                case MAP -> capabilities.viewReferences() || capabilities.editSetup();
+                case ROLES, RULES -> capabilities.editSetup();
+                case ACCESS -> access != null;
+            };
+        };
+    }
+
+    private RoomPage pageFor(RoomRoute route) {
+        if (route instanceof RoomRoute.Options || route instanceof RoomRoute.Presets) return null;
+        return pages.computeIfAbsent(route, key -> switch (key) {
+            case RoomRoute.Options ignored -> null;
+            case RoomRoute.Presets ignored -> null;
+            case RoomRoute.Setting setting -> settingsFor(setting.id());
+            case RoomRoute.Admissions ignored -> new net.methanium.veiled.client.hosting.admission.PendingAdmissionsDrawer(access);
+            case RoomRoute.Page page -> switch (page.section()) {
+                case LOBBY -> null;
+                case ROLES -> new RosterSetupPage();
+                case RULES -> new GameSettingsPage();
+                case MAP -> capabilities.editSetup() ? new HostCataloguePage() : null;
+                case ACCESS -> new HostAccessPage(access);
+            };
+        });
+    }
+
+    private static GameSettingsPage settingsFor(String settingId) {
+        var setting = net.methanium.veiled.config.settings.GameSettingCatalog.require(settingId);
+        return setting.ownerRoleId().map(role -> new GameSettingsPage(role, settingId))
+            .orElseGet(() -> new GameSettingsPage(setting.section(), settingId));
+    }
+
+    private void attachNavigation(List<Section> sections) {
+        var navigation = layout.navigation();
+        if (layout.body().left() == 0) {
+            var selector = new net.methanium.veiled.client.screen.widgets.CyclingControl<>(sections, state::section,
+                section -> Component.translatable("screen.veiled.room.section", sectionLabel(section)), this::select,
+                new net.methanium.veiled.client.screen.widgets.UiRect(0, navigation.top(), width, navigation.top() + 20));
+            addRenderableWidget(selector.widget()).active = sections.size() > 1;
+            return;
+        }
+        for (int i = 0; i < sections.size(); i++) {
+            var section = sections.get(i);
+            int y = navigation.top() + i * 24;
+            var route = new RoomRoute.Page(section);
+            addRenderableWidget(Button.builder(sectionLabel(section), ignored -> navigate(route))
+                .bounds(navigation.left(), y, navigation.width() - 4, 20).build()).active = !route.equals(state.route);
+        }
+    }
+
+    private static Component sectionLabel(Section section) {
+        return Component.translatable(switch (section) {
+            case LOBBY -> "screen.veiled.dashboard.players";
+            case MAP -> "screen.veiled.dashboard.map";
+            case ROLES -> "screen.veiled.dashboard.roles";
+            case RULES -> "screen.veiled.dashboard.rules";
+            case ACCESS -> "screen.veiled.room.access";
+        });
+    }
+
+    private Component[] utilityLabels() {
+        return capabilities.manageSharing()
+            ? new Component[] { Component.translatable("options.title"), Component.translatable("screen.veiled.room.chat"),
+                Component.translatable("hosting.veiled.access.requests"), Component.translatable("screen.veiled.room.stop_hosting") }
+            : new Component[] { Component.translatable("options.title"), Component.translatable("screen.veiled.room.chat"),
+                Component.translatable("screen.veiled.room.exit") };
+    }
+    private int utilityRows() {
+        int rows = 1, x = 0;
+        for (var label : utilityLabels()) {
+            int w = Math.min(Math.max(1, width), font.width(label) + 24);
+            if (x > 0 && x + w > width) { rows++; x = 0; }
+            x += w;
+        }
+        return rows;
+    }
+    private void attachUtilities() {
+        var labels = utilityLabels();
+        int x = 0, y = layout.utilities().top();
+        hostControls = null;
+        for (int i = 0; i < labels.length; i++) {
+            int w = Math.min(Math.max(1, width), font.width(labels[i]) + 24);
+            if (x > 0 && x + w > width) { x = 0; y += 24; }
+            int action = i;
+            var button = addRenderableWidget(Button.builder(labels[i], ignored -> {
+                if (action == 0) { if (!state.options()) navigate(new RoomRoute.Options(state.route)); }
+                else if (action == 1) RoomSettingsNavigation.chat(this);
+                else if (capabilities.manageSharing() && action == 2) {
+                    var room = ClientRoomState.view();
+                    if (room != null && access != null && !(state.route instanceof RoomRoute.Admissions))
+                        navigate(new RoomRoute.Admissions(state.route));
+                } else RoomExitActions.open(this);
+            }).bounds(x, y, w, 20).build());
+            if (capabilities.manageSharing() && i == 2) hostControls = button;
+            x += w;
+        }
+    }
+    private void settingsBody() {
+        int x = layout.body().left() + 8, w = Math.max(1, layout.body().width() - 16), y = layout.body().top() + 4 - settingsScroll.offset();
+        String[] keys = { "options.sounds", "options.accessibility.title", "options.controls", "onboarding.veiled.settings" };
+        var destinations = RoomSettingsNavigation.Destination.values();
+        for (int i = 0; i < keys.length; i++) {
+            var destination = destinations[i];
+            bodyButton(Component.translatable(keys[i]), x, y, w, () -> RoomSettingsNavigation.open(this, destination));
+            y += 24;
+        }
+        contentHeight = keys.length * 24;
+        settingsScroll.clamp(contentHeight, layout.body().height());
+    }
+    void openPresets() { navigate(new RoomRoute.Presets()); }
+    void showLobby() { select(Section.LOBBY); }
+
+    private void body(net.methanium.veiled.network.view.setup.room.RoomView room) {
+        contentHeight = new RoomLobbyContent(this, layout.body(), this::addRenderableWidget)
+            .mount(room, state.section() == Section.MAP, state.presets(), scroll.offset());
         scroll.clamp(contentHeight, layout.body().height());
     }
+
     private Button bodyButton(Component text, int x, int y, int w, Runnable action) {
         var button = addRenderableWidget(Button.builder(text, ignored -> action.run()).bounds(x, y, w, 20).build());
         button.visible = y >= layout.body().top() && y + 20 <= layout.body().bottom();
@@ -263,6 +400,14 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     }
     private void updateActions() {
         var snapshot = ClientSetupSnapshotState.available();
+        apply.visible = capabilities.editSetup() && (model.dirty() || ClientSetupOperations.awaitingAcknowledgment());
+        discard.visible = capabilities.editSetup() && model.dirty();
+        start.visible = capabilities.startMatch() && isLobby() && (!model.dirty() || model.startPending());
+        preview.visible = capabilities.viewReferences() && (isLobby() || state.section() == Section.RULES);
+        var draftPreview = model.preview();
+        preview.active = model.dirty() ? draftPreview != null && draftPreview.book() != null
+            : ClientBookReferenceState.documentForMatch(null) != null;
+        if (getFocused() instanceof Button button && !button.visible) setFocused(null);
         apply.active = ClientSetupOperations.awaitingAcknowledgment() || model.canApply();
         apply.setMessage(Component.translatable(ClientSetupOperations.awaitingAcknowledgment() ? "screen.veiled.setup.retry_apply" : "screen.veiled.game_settings.apply"));
         discard.active = model.dirty() && !model.busy();
@@ -276,28 +421,27 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override public void tick() {
         var room = ClientRoomState.view();
         if (room == null) return;
+        if (state == null) { rebuildWidgets(); return; }
         var next = HostInvitePanel.forLocalOwner(invite);
         boolean rebuild = next != invite || !room.capabilities().equals(capabilities)
-            || editorPanel == null && roomRevision != room.roomRevision();
+            || activePage == null && roomRevision != room.roomRevision() || accessChanged();
         invite = next; roomRevision = room.roomRevision();
         if (invite != null && layout != null && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16 && width >= 80) invite.tick(font);
         if (rebuild) {
-            restoreLobbyAnchor(room);
+            if (!state.options()) restoreLobbyAnchor(room);
             rebuildWidgets();
         }
-        if (editorPanel != null) {
-            if (editorRefreshPending && !RoomNavigation.editingText(editor) && editor instanceof LiveVeiledScreen live) {
-                live.refreshFromView();
-                editorRefreshPending = false;
-            }
-            editorPanel.tick();
+        if (activePage != null) {
+            if (accessRefresh && state.section() == Section.ACCESS) activePage.refresh();
+            activePage.tick();
         }
+        accessRefresh = false;
         if (voice != null) voice.tick();
         if (hostControls != null) {
             var summary = net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.current(PrivateHosting.host());
             hostControls.active = summary != null;
             int count = summary == null ? 0 : summary.requests().size();
-            hostControls.setMessage(Component.translatable(count == 0 ? "hosting.veiled.controls" : "hosting.veiled.pending_requests", count));
+            hostControls.setMessage(Component.translatable(count == 0 ? "hosting.veiled.access.requests" : "hosting.veiled.pending_requests", count));
         }
         if (apply != null) updateActions();
     }
@@ -305,22 +449,18 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
         if (layout == null) return;
         if (invite != null && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16 && width >= 80) invite.extract(g, font);
-        var localHost = PrivateHosting.host();
-        var code = localHost == null ? null : localHost.code();
-        if (code != null && capabilities.manageSharing()) {
-            var heading = Component.translatable("hosting.veiled.invite.code_value", code.value())
-                .withStyle(net.minecraft.ChatFormatting.BOLD, net.minecraft.ChatFormatting.GOLD);
-            g.text(font, heading, (width - font.width(heading)) / 2, 3, 0xFFFFCC55, true);
-        }
-        if (editorPanel != null && viewport != null) {
-            g.pose().pushMatrix();
-            g.pose().translate(layout.body().left(), layout.body().top());
-            editorPanel.extractRenderState(g, x - layout.body().left(), y - layout.body().top(), delta);
-            g.pose().popMatrix();
-        }
-        Component status = model.error() != null ? model.error() : ClientHostedMapSelection.busy() || model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
+        g.centeredText(font, title, width / 2, 3, 0xFFFFFFFF);
+        var setupPhase = ClientSetupOperations.phase();
+        Component status = setupPhase == ClientSetupOperations.Phase.WAITING_FOR_ACKNOWLEDGEMENT
+            ? Component.translatable("screen.veiled.setup.operation_pending")
+            : setupPhase == ClientSetupOperations.Phase.WAITING_FOR_SNAPSHOT || !ClientSetupSnapshotState.revisionsCurrent()
+            ? (net.methanium.veiled.client.setup.ClientSetupRecovery.error() == null
+                ? Component.translatable("screen.veiled.setup.synchronizing")
+                : net.methanium.veiled.client.setup.ClientSetupRecovery.error().copy().append(" · ").append(Component.translatable("screen.veiled.setup.retrying")))
+            : model.error() != null ? model.error() : ClientHostedMapSelection.busy() || model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
             : model.dirty() ? Component.translatable("screen.veiled.setup.unsaved_changes").append(" · ").append(model.changedAreas()) : Component.translatable("screen.veiled.setup.configuration_ready");
-        if (state.section == RoomUiState.Section.MAP) {
+        if (state.section() == Section.MAP && !model.dirty() && setupPhase == ClientSetupOperations.Phase.IDLE
+                && ClientSetupSnapshotState.revisionsCurrent()) {
             var host = PrivateHosting.host();
             var advertisement = host == null ? null : host.committedAdvertisement();
             if (advertisement != null) status = Component.literal(advertisement.displayName());
@@ -336,7 +476,13 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         else if (ClientHostedMapSelection.result() != null && !ClientHostedMapSelection.result().errorKey().isEmpty())
             status = Component.translatable(ClientHostedMapSelection.result().errorKey());
         g.text(font, font.plainSubstrByWidth(status.getString(), Math.max(1, width - 16)), 8, layout.status().top() + 2, 0xFFFFFF77, false);
+        if (drawerBody != null) {
+            for (var widget : coveredWidgets) widget.extractRenderState(g, -1, -1, delta);
+            if (coveredPage != null) coveredPage.extractContent(g, -1, -1);
+            g.fill(drawerBody.left(), layout.body().top(), drawerBody.right(), drawerBody.bottom(), 0xFF222830);
+        }
         super.extractRenderState(g, x, y, delta);
+        if (activePage != null) activePage.extractContent(g, x, y);
     }
     private int lobbyPlayersTop(net.methanium.veiled.network.view.setup.room.RoomView room) {
         boolean hasReadyControl = !capabilities.manageSharing() && minecraft.player != null
@@ -345,25 +491,25 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     }
     private void rememberLobbyAnchor() {
         var room = ClientRoomState.view();
-        if (state.section != RoomUiState.Section.LOBBY || state.presets || room == null || room.players().isEmpty()) return;
+        if (!isLobby() || room == null || room.players().isEmpty()) return;
         int top = lobbyPlayersTop(room);
-        int width = Math.max(1, this.width - 16);
+        int width = Math.max(1, layout.body().width() - 16);
         for (int i = 0; i < room.players().size(); i++) {
             var player = room.players().get(i);
             int next = top + RoomPlayerRows.rowHeight(font, player, room.stage(), width);
             if (scroll.offset() < next || i + 1 == room.players().size()) {
-                state.page(state.section).anchor = new RoomUiState.Anchor(player.playerId().toString(), scroll.offset() - top);
+                state.lobbyAnchor = new RoomUiState.Anchor(player.playerId().toString(), scroll.offset() - top);
                 return;
             }
             top = next;
         }
     }
     private void restoreLobbyAnchor(net.methanium.veiled.network.view.setup.room.RoomView room) {
-        if (state == null || state.section != RoomUiState.Section.LOBBY || state.presets) return;
-        var anchor = state.page(state.section).anchor;
+        if (state == null || !isLobby() || room == null) return;
+        var anchor = state.lobbyAnchor;
         if (anchor == null) return;
         int top = lobbyPlayersTop(room);
-        int width = Math.max(1, this.width - 16);
+        int width = Math.max(1, layout.body().width() - 16);
         for (var player : room.players()) {
             if (player.playerId().toString().equals(anchor.rowKey())) {
                 scroll.scrollTo(top + anchor.offsetInRow(), Integer.MAX_VALUE, layout.body().height());
@@ -373,43 +519,70 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         }
     }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) {
-        if (viewport != null && layout.body().contains(x, y)) return viewport.mouseScrolled(x, y, h, v);
-        if (editorPanel == null && layout != null && layout.body().contains(x, y) && scroll.scroll(v, contentHeight, layout.body().height())) { rememberLobbyAnchor(); rebuildWidgets(); return true; }
+        if (drawerBody != null) {
+            if (drawerBody.contains(x, y)) activePage.scroll(v);
+            return true;
+        }
+        if (layout != null && layout.body().contains(x, y)) {
+            if (activePage != null) return activePage.scroll(v);
+            var activeScroll = state.options() ? settingsScroll : scroll;
+            if (activeScroll.scroll(v, contentHeight, layout.body().height())) {
+                rememberLobbyAnchor();
+                rebuildWidgets();
+                return true;
+            }
+        }
         return super.mouseScrolled(x, y, h, v);
     }
+
     @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
-        if (viewport != null && layout.body().contains(event.x(), event.y())) { setFocused(viewport); return viewport.mouseClicked(event, doubleClick); }
+        var previous = state == null ? null : state.route;
         boolean handled = super.mouseClicked(event, doubleClick);
-        if (layout != null && layout.navigation().contains(event.x(), event.y()) && editor != null && viewport != null) {
-            var page = state.page(state.section);
-            var field = page.focusedField;
-            if (field != null && editor.children().contains(field)) {
-                setFocused(viewport);
-                viewport.setFocused(editorPanel);
-                editorPanel.setFocused(editor);
-                editor.setFocused(field);
-                field.setCursorPosition(page.cursor);
-                field.setHighlightPos(page.selection);
-            }
+        if (state != null && previous != state.route) {
+            if (!children().contains(getFocused())) setFocused(null);
+            restoreFocus();
         }
         return handled;
     }
-    @Override public boolean mouseDragged(net.minecraft.client.input.MouseButtonEvent event, double dx, double dy) {
-        return viewport != null && getFocused() == viewport ? viewport.mouseDragged(event, dx, dy) : super.mouseDragged(event, dx, dy);
-    }
-    @Override public boolean mouseReleased(net.minecraft.client.input.MouseButtonEvent event) {
-        return viewport != null && getFocused() == viewport ? viewport.mouseReleased(event) : super.mouseReleased(event);
-    }
-    public boolean ownsEditor(Screen screen) { return screen == editor; }
+
+    RoomLayout layout() { return layout; }
+
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) { onClose(); return true; }
+        if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE) {
+            onClose();
+            return true;
+        }
+        if (activePage != null) {
+            if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEUP && activePage.scroll(1)) return true;
+            if (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEDOWN && activePage.scroll(-1)) return true;
+        }
         return super.keyPressed(event);
     }
-    @Override public void onClose() { minecraft.gui.setScreen(RoomNavigation.roomChild(this, new RoomOptionsScreen(this))); }
+    @Override public void removed() { unmountPages(); }
+
+    @Override public void onClose() {
+        if (state == null) return;
+        if (issueWorklist != null && capabilities.editSetup()
+                && !(state.route instanceof RoomRoute.Options || state.route instanceof RoomRoute.Admissions)) {
+            var worklist = issueWorklist;
+            issueWorklist = null;
+            navigate(issueOrigin);
+            issueOrigin = null;
+            minecraft.gui.setScreen(RoomNavigation.setupChild(this, worklist));
+            return;
+        }
+        switch (state.route) {
+            case RoomRoute.Options options -> navigate(options.origin());
+            case RoomRoute.Setting setting -> navigate(setting.origin());
+            case RoomRoute.Admissions admissions -> navigate(admissions.origin());
+            case RoomRoute.Page page when page.section() == Section.LOBBY -> { }
+            default -> select(Section.LOBBY);
+        }
+    }
     @Override public boolean shouldCloseOnEsc() { return false; }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void refreshFromView() {
-        if (editorPanel != null) editorRefreshPending = true;
+        if (activePage != null) activePage.refresh();
         else if (width > 0) rebuildWidgets();
     }
 }

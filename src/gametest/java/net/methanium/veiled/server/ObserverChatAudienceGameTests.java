@@ -10,7 +10,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.game.session.state.MatchId;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.server.audience.ObserverEntry;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.methanium.veiled.server.chat.ChatAudiencePolicy;
 import net.methanium.veiled.server.chat.ChatAudienceService;
 import net.minecraft.core.BlockPos;

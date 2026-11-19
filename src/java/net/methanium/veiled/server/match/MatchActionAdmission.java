@@ -45,9 +45,6 @@ public final class MatchActionAdmission {
     public void passAbility(UUID matchId, UUID actor, UUID abilityInstance) {
         requireSession(matchId).passAbility(actor, abilityInstance);
     }
-    public void confirmNightResponse(UUID matchId, UUID actor, int round, long revision) {
-        requireSession(matchId).playerActions().confirmNightResponse(actor, round, revision);
-    }
     public void answerPrompt(UUID matchId, UUID player, UUID prompt, AbilityTarget target) {
         requireSession(matchId).answerPrompt(player, prompt, target);
     }

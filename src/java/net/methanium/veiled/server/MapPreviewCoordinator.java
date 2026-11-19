@@ -26,11 +26,11 @@ public final class MapPreviewCoordinator {
             deferredPreviewCleanup.size(), cancelledPreviews.size());
     }
     record Inputs(net.minecraft.server.MinecraftServer server, Runnable requireWaiting, boolean hosted,
-            java.util.function.Supplier<net.methanium.veiled.map.authoring.MapAdministrationService> editors,
-            java.util.function.Supplier<net.methanium.veiled.map.runtime.MapEditorWorldController> editorWorlds,
-            net.methanium.veiled.map.persistence.MapRepository maps, net.methanium.veiled.infrastructure.world.WorldHost worlds,
+            net.methanium.veiled.map.authoring.MapAdministrationService editors,
+            net.methanium.veiled.map.runtime.MapEditorWorldController editorWorlds,
+            net.methanium.veiled.map.persistence.MapRepository maps, net.methanium.veiled.infrastructure.world.api.PreviewWorlds worlds,
             net.methanium.veiled.server.lobby.LobbyReleaseStore releases,
-            java.util.function.Supplier<net.methanium.veiled.server.spatial.PlayerSceneTransitionService> scenes) {}
+            net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {}
     private final Inputs inputs;
     final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
     final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
@@ -51,7 +51,7 @@ public final class MapPreviewCoordinator {
     public void gotoMap(UUID playerId, String id) {
         inputs.requireWaiting().run();
         if (inputs.hosted()) throw VeiledOperationException.translated("error.veiled.map.private_preview_unavailable");
-        if (inputs.editors().get().hasActiveSession(playerId) || inputs.editorWorlds().get().hasPendingPreparation(playerId)) {
+        if (inputs.editors().hasActiveSession(playerId) || inputs.editorWorlds().hasPendingPreparation(playerId)) {
             throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
         }
         MapDefinition map = inputs.maps().get(id);
@@ -104,7 +104,7 @@ public final class MapPreviewCoordinator {
                 pending.ready().join();
                 ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
                 if (!cancelled && player != null) {
-                    inputs.scenes().get().leave(player);
+                    inputs.scenes().leave(player);
                     MinecraftPlayerAdapter.teleport(player, pending.runtime().level(),
                         pending.runtime().definition().daySpawn());
                     inputs.worlds().releasePreparation(pending.runtime());
@@ -165,7 +165,7 @@ public final class MapPreviewCoordinator {
         try {
             ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
             if (player != null && player.level() == preview.level()) {
-                inputs.scenes().get().enterLobby(player);
+                inputs.scenes().enterLobby(player);
                 persistPlayer(player);
             }
             releaseRuntime(preview);
@@ -226,7 +226,7 @@ public final class MapPreviewCoordinator {
 
     void evacuatePreviewRuntime(RuntimeMap runtime) {
         for (ServerPlayer player : List.copyOf(runtime.level().players())) {
-            inputs.scenes().get().enterLobby(player);
+            inputs.scenes().enterLobby(player);
             persistPlayer(player);
         }
     }

@@ -44,4 +44,27 @@ final class ObserverAssembly {
             public void prepareWaitingPlayer(ServerPlayer player) { connections.prepareWaitingPlayer(player); }
         }, new ObserverToolkitService(server, observers), publishModeration, refreshVoice);
     }
+    static Runnable voiceRefresh(MinecraftServer server, net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
+            MatchAudienceService audience) {
+        return () -> {
+            var active = runtime.active();
+            if (active == null) return;
+            var session = active.session();
+            var participants = session.players().stream().map(player -> server.getPlayerList().getPlayer(player.id()))
+                .filter(java.util.Objects::nonNull).filter(player -> player.level() == active.runtimeMap().level()).toList();
+            var normal = observerPlayers(server, audience, active, net.methanium.veiled.audience.ObserverMode.NORMAL);
+            var admins = observerPlayers(server, audience, active, net.methanium.veiled.audience.ObserverMode.ADMIN);
+            net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).synchronize(
+                active.runtime().acoustics().contextId(), participants, normal, admins);
+        };
+    }
+
+    private static java.util.List<ServerPlayer> observerPlayers(MinecraftServer server, MatchAudienceService audience,
+            net.methanium.veiled.server.lifecycle.ActiveMatch active, net.methanium.veiled.audience.ObserverMode mode) {
+        return audience.entries().stream().filter(entry -> entry.mode() == mode
+                && entry.matchId().equals(active.session().matchId()) && !active.session().finished())
+            .map(entry -> server.getPlayerList().getPlayer(entry.playerId())).filter(java.util.Objects::nonNull)
+            .filter(player -> player.level() == active.runtimeMap().level()).toList();
+    }
+
 }

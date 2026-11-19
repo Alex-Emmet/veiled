@@ -131,7 +131,7 @@ public final class MapRevisionCommitter {
             if (reconcile.evidence(blocked).finalized()) recoveryRequired.remove(definition.id());
             else return java.util.concurrent.CompletableFuture.completedFuture(new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(
                 definition, net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED,
-                net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required")));
+                new MapStorageException(MapStorageException.Kind.RECONCILIATION_REQUIRED, definition.id(), null)));
         }
         net.methanium.veiled.map.publication.PublicationProgress safeProgress = phase -> {
             try { progress.entered(phase); }
@@ -273,18 +273,18 @@ public final class MapRevisionCommitter {
     public static void requireComplete(net.methanium.veiled.map.publication.PublicationOutcome outcome) {
         if (outcome instanceof net.methanium.veiled.map.publication.PublicationOutcome.Committed committed) {
             if (committed.finalization() == net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE) return;
-            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.checkpoint_committed_cleanup_failed");
+            var failure = new MapStorageException(MapStorageException.Kind.COMMITTED_CLEANUP_FAILED, committed.receipt().definition().id(), null, java.util.List.of(), outcome);
             committed.diagnostics().forEach(failure::addSuppressed);
             throw failure;
         }
         if (outcome instanceof net.methanium.veiled.map.publication.PublicationOutcome.Unresolved unresolved) {
-            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+            var failure = new MapStorageException(MapStorageException.Kind.RECONCILIATION_REQUIRED, unresolved.requested().id(), unresolved.failure(), java.util.List.of(), outcome);
             failure.addSuppressed(unresolved.failure());
             throw failure;
         }
         var rejected = (net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted) outcome;
         if (rejected.finalization() == net.methanium.veiled.map.publication.PublicationOutcome.Finalization.RECOVERY_REQUIRED) {
-            var failure = net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+            var failure = new MapStorageException(MapStorageException.Kind.RECONCILIATION_REQUIRED, rejected.requested().id(), rejected.failure(), java.util.List.of(), outcome);
             failure.addSuppressed(rejected.failure());
             throw failure;
         }

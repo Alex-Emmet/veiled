@@ -40,7 +40,25 @@ import net.minecraft.server.level.ServerPlayer;
 
 
 public final class WaitingConfigurationCoordinator {
-    private final GameManager manager;
+    record Content(net.methanium.veiled.game.content.ContentCatalog catalog,
+            net.methanium.veiled.game.content.role.roster.search.RosterConfigurationValidator validator,
+            net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator synergy,
+            net.methanium.veiled.config.model.WaitingRosterConfigurationEditor editor,
+            net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService analysis,
+            net.methanium.veiled.map.persistence.MapRepository maps,
+            net.methanium.veiled.infrastructure.world.api.TemplateWorlds worlds,
+            java.util.function.Predicate<MapDefinition> compiledAcoustics,
+            net.methanium.veiled.config.presets.MatchPresetRepository presets,
+            net.methanium.veiled.server.runtime.MatchMapSourceAccess sources) {}
+    record Room(net.minecraft.server.MinecraftServer server, Runnable requireWaiting, Runnable requireWaitingState,
+            java.util.function.BooleanSupplier waiting, java.util.function.Supplier<GameSession> session,
+            boolean hosted, WaitingRoomCoordinator presence, PlayerConnectionCoordinator connections,
+            SetupAvailabilityService availability, MatchStartupCoordinator startup,
+            net.methanium.veiled.map.authoring.MapAdministrationService editors,
+            net.methanium.veiled.map.persistence.MapStorageCoordinator storage,
+            net.methanium.veiled.server.presentation.MatchPacketSender packets) {}
+    private Content content;
+    private Room room;
     private final HostedMapService hostedMaps;
     private final WaitingConfigurationCommit commit;
     private final SetupProjectionBuilder projection;
@@ -55,21 +73,21 @@ public final class WaitingConfigurationCoordinator {
     UUID lastReferenceMatchId() { return lastReferenceMatchId; }
     long waitingReferenceRevision() { return referenceDocument(null).revision(); }
     void retainResultReference(UUID match) {
-        if (references.get(new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), match)) != null) lastReferenceMatchId = match;
+        if (references.get(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), match)) != null) lastReferenceMatchId = match;
     }
     void captureMatchReference(GameSession session) { referenceDocument(session); }
     public void requestReferences(ServerPlayer player, UUID epoch) {
-        if (!manager.roomEpoch().equals(epoch)) return;
+        if (!this.room.presence().epoch().equals(epoch)) return;
         publication.requestReferences(player);
     }
     void disconnected(UUID player) { publication.disconnected(player); }
-    private List<GameManager.WaitingPlayerStatus> previousParticipants = List.of();
+    private List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> previousParticipants = List.of();
     private int previousParticipantCount = -1;
-    WaitingConfigurationCoordinator(GameManager manager, HostedMapService hostedMaps) {
-        this.manager = manager;
+    WaitingConfigurationCoordinator(net.methanium.veiled.config.persistence.ConfigStore store,
+            Runnable requireWaiting, net.minecraft.server.MinecraftServer server, HostedMapService hostedMaps) {
         this.hostedMaps = hostedMaps;
-        this.commit = new WaitingConfigurationCommit(() -> manager.configStore, manager::requireWaiting,
-            this::validateWaitingConfiguration, this::gameSettingsChanged, condition -> manager.server.managedBlock(condition),
+        this.commit = new WaitingConfigurationCommit(() -> store, requireWaiting,
+            this::validateWaitingConfiguration, this::gameSettingsChanged, condition -> server.managedBlock(condition),
             hostedMaps == null ? null : new WaitingConfigurationCommit.HostedCommit() {
                 public java.util.concurrent.CompletableFuture<Void> commit(WaitingConfig candidate, UUID operation, String digest) {
                     return hostedMaps.commit(candidate, operation, digest);
@@ -77,60 +95,66 @@ public final class WaitingConfigurationCoordinator {
                 public java.util.concurrent.CompletableFuture<Void> verify() { return hostedMaps.verifySnapshot(); }
             });
         this.projection = new SetupProjectionBuilder(new SetupProjectionBuilder.Inputs() {
-            public net.methanium.veiled.game.content.ContentCatalog content() { return manager.content; }
-            public RosterConfigurationValidator rosterValidator() { return manager.rosterConfigurationValidator; }
-            public net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator synergyValidator() { return manager.roleSynergyValidator; }
-            public net.methanium.veiled.config.model.WaitingRosterConfigurationEditor rosterEditor() { return manager.rosterEditor; }
-            public net.methanium.veiled.map.persistence.MapRepository maps() { return manager.maps; }
-            public net.methanium.veiled.infrastructure.world.WorldState templateState(MapDefinition map) { return manager.worldHost.templateState(map); }
-            public boolean hasCompiledAcoustics(MapDefinition map) { return manager.worldHost.hasCompiledAcoustics(map); }
-            public net.methanium.veiled.config.presets.MatchPresetRepository matchPresets() { return manager.matchPresets; }
-            public boolean installedSources() { return manager.installedSources(); }
-            public MapDefinition matchMap(String id) { return manager.matchMapSources().matchMap(id); }
-            public MapDefinition requireMatchMap(String id) { return manager.matchMapSources().requireMatchMap(id); }
-            public java.util.Collection<MapDefinition> matchMaps() { return manager.matchMapSources().matchMaps(); }
-            public void requireWaitingState() { manager.requireWaitingState(); }
-            public List<UUID> waitingParticipants() { return manager.connections.waitingParticipants(); }
-            public WaitingRoster.Snapshot waitingRosterSnapshot() { return manager.connections.waitingRosterSnapshot(); }
-            public List<GameManager.WaitingPlayerStatus> waitingPlayerStatuses() { return manager.connections().waitingPlayerStatuses(); }
-            public UUID roomEpoch() { return manager.roomEpoch(); }
-            public long editorRevision() { return manager.roomPresence.editorRevision(); }
-            public long rosterRevision() { return manager.roomPresence.rosterRevision(); }
-            public AdministrationAvailability administrationAvailability() { return manager.setupAccess().administrationAvailability(null); }
-            public GameStartCheck checkStart() { return manager.startup.checkStart(); }
+            public net.methanium.veiled.game.content.ContentCatalog content() { return WaitingConfigurationCoordinator.this.content.catalog(); }
+            public RosterConfigurationValidator rosterValidator() { return WaitingConfigurationCoordinator.this.content.validator(); }
+            public net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator synergyValidator() { return WaitingConfigurationCoordinator.this.content.synergy(); }
+            public net.methanium.veiled.config.model.WaitingRosterConfigurationEditor rosterEditor() { return WaitingConfigurationCoordinator.this.content.editor(); }
+            public net.methanium.veiled.map.persistence.MapRepository maps() { return WaitingConfigurationCoordinator.this.content.maps(); }
+            public net.methanium.veiled.infrastructure.world.WorldState templateState(MapDefinition map) { return WaitingConfigurationCoordinator.this.content.worlds().templateState(map); }
+            public boolean hasCompiledAcoustics(MapDefinition map) { return WaitingConfigurationCoordinator.this.content.compiledAcoustics().test(map); }
+            public net.methanium.veiled.config.presets.MatchPresetRepository matchPresets() { return WaitingConfigurationCoordinator.this.content.presets(); }
+            public boolean installedSources() { return WaitingConfigurationCoordinator.this.room.hosted(); }
+            public MapDefinition matchMap(String id) { return WaitingConfigurationCoordinator.this.content.sources().matchMap(id); }
+            public MapDefinition requireMatchMap(String id) { return WaitingConfigurationCoordinator.this.content.sources().requireMatchMap(id); }
+            public java.util.Collection<MapDefinition> matchMaps() { return WaitingConfigurationCoordinator.this.content.sources().matchMaps(); }
+            public void requireWaitingState() { WaitingConfigurationCoordinator.this.room.requireWaitingState().run(); }
+            public List<UUID> waitingParticipants() { return WaitingConfigurationCoordinator.this.room.connections().waitingParticipants(); }
+            public WaitingRoster.Snapshot waitingRosterSnapshot() { return WaitingConfigurationCoordinator.this.room.connections().waitingRosterSnapshot(); }
+            public List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> waitingPlayerStatuses() { return WaitingConfigurationCoordinator.this.room.connections().waitingPlayerStatuses(); }
+            public UUID roomEpoch() { return WaitingConfigurationCoordinator.this.room.presence().epoch(); }
+            public long editorRevision() { return WaitingConfigurationCoordinator.this.room.presence().editorRevision(); }
+            public long rosterRevision() { return WaitingConfigurationCoordinator.this.room.presence().rosterRevision(); }
+            public AdministrationAvailability administrationAvailability() { return WaitingConfigurationCoordinator.this.room.availability().administrationAvailability(null); }
+            public GameStartCheck checkStart() { return WaitingConfigurationCoordinator.this.room.startup().checkStart(); }
         }, commit::config, commit::revision, this::validateWaitingConfiguration, this::resolveGameConfig);
         this.publication = new SetupPublicationScheduler(new SetupPublicationScheduler.Access() {
-            public long tick() { return manager.server.getTickCount(); }
-            public boolean waiting() { return manager.isWaitingOperational(); }
-            public boolean activeMatch() { return manager.session() != null; }
-            public boolean settingsAvailable() { return waitingConfig().mapId() != null && manager.matchMapSources().matchMap(waitingConfig().mapId()) != null; }
-            public int waitingPlayerCount() { return manager.connections().waitingPlayerCount(); }
-            public List<ServerPlayer> players() { return manager.server.getPlayerList().getPlayers(); }
-            public boolean administrator(ServerPlayer player) { return manager.setupAccess().canOpenLobbySetup(player); }
-            public void send(ServerPlayer player, net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) { manager.packetSender.send(player, payload); }
+            public long tick() { return WaitingConfigurationCoordinator.this.room.server().getTickCount(); }
+            public boolean waiting() { return WaitingConfigurationCoordinator.this.room.waiting().getAsBoolean(); }
+            public boolean activeMatch() { return WaitingConfigurationCoordinator.this.room.session().get() != null; }
+            public boolean settingsAvailable() { return waitingConfig().mapId() != null && WaitingConfigurationCoordinator.this.content.sources().matchMap(waitingConfig().mapId()) != null; }
+            public int waitingPlayerCount() { return WaitingConfigurationCoordinator.this.room.connections().waitingPlayerCount(); }
+            public List<ServerPlayer> players() { return WaitingConfigurationCoordinator.this.room.server().getPlayerList().getPlayers(); }
+            public boolean administrator(ServerPlayer player) { return WaitingConfigurationCoordinator.this.room.availability().canOpenLobbySetup(player); }
+            public void send(ServerPlayer player, net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) { WaitingConfigurationCoordinator.this.room.packets().send(player, payload); }
             public SetupSnapshotPayload snapshot() { return setupSnapshot(SetupSnapshotPayload.PUSH); }
             public void prepareReferences() {
                 referenceDocument(null);
-                if (manager.session() != null) referenceDocument(manager.session());
+                if (WaitingConfigurationCoordinator.this.room.session().get() != null) referenceDocument(WaitingConfigurationCoordinator.this.room.session().get());
             }
             public void sendReferences(ServerPlayer player) { publishBookReference(player); }
             public net.methanium.veiled.network.view.reference.BookReferenceView bookReference() { return bookReferenceView(); }
         });
     }
 
+    void bind(Content content, Room room) {
+        if (this.content != null || this.room != null) throw new IllegalStateException("Configuration inputs already bound");
+        this.content = java.util.Objects.requireNonNull(content);
+        this.room = java.util.Objects.requireNonNull(room);
+    }
+
     void flushRoleSetupChanges() {
-        if (!manager.isWaitingOperational()) return;
+        if (!this.room.waiting().getAsBoolean()) return;
         long revisionBefore = projection.gameSettingsRevision();
-        var participants = manager.connections().waitingPlayerStatuses();
+        var participants = this.room.connections().waitingPlayerStatuses();
         if (!participants.equals(previousParticipants)) {
-            int count = (int) participants.stream().filter(GameManager.WaitingPlayerStatus::included).count();
+            int count = (int) participants.stream().filter(net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus::included).count();
             onParticipantCountChanged(previousParticipantCount, count);
             previousParticipants = participants;
             previousParticipantCount = count;
             publication.markRoleSetupDirty();
             invalidateSetupProjection();
         }
-        if (!manager.isWaitingOperational() || !publication.takeRoleSetupDirty()) return;
+        if (!this.room.waiting().getAsBoolean() || !publication.takeRoleSetupDirty()) return;
         if (projection.gameSettingsRevision() == revisionBefore) gameSettingsChanged();
     }
 
@@ -145,20 +169,20 @@ public final class WaitingConfigurationCoordinator {
     List<ValidationIssue> matchMapIssues(MapDefinition map, int count) { return projection.matchMapIssues(map, count); }
 
     public void setRoleEnabled(String roleId, boolean enabled) {
-        manager.requireWaiting();
-        commitRoster(manager.rosterEditor.setRoleEnabled(waitingConfig().roster(), roleId, enabled));
+        this.room.requireWaiting().run();
+        commitRoster(this.content.editor().setRoleEnabled(waitingConfig().roster(), roleId, enabled));
     }
 
     public void setRosterCounts(RosterCounts counts) {
-        manager.requireWaiting();
-        commitRoster(manager.rosterEditor.setCounts(waitingConfig().roster(), counts));
+        this.room.requireWaiting().run();
+        commitRoster(this.content.editor().setCounts(waitingConfig().roster(), counts));
     }
 
     public void applyRolePoolOperation(RolePoolOperation operation) {
-        manager.requireWaiting();
+        this.room.requireWaiting().run();
         WaitingRosterConfig next = switch (operation) {
-            case ENABLE_ALL -> manager.rosterEditor.enableAll(waitingConfig().roster());
-            case DISABLE_ALL -> manager.rosterEditor.disableAll(waitingConfig().roster());
+            case ENABLE_ALL -> this.content.editor().enableAll(waitingConfig().roster());
+            case DISABLE_ALL -> this.content.editor().disableAll(waitingConfig().roster());
         };
         commitRoster(next);
     }
@@ -191,17 +215,17 @@ public final class WaitingConfigurationCoordinator {
     void replaceWaitingConfigForTest(WaitingConfig candidate) { commit.replaceForTest(candidate); }
 
     RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
-        return manager.rosterConfigurationValidator.validate(configuration, playerCount);
+        return this.content.validator().validate(configuration, playerCount);
     }
 
     int minimumHitmanEligibleSlots(RosterConfiguration configuration, int playerCount) {
-        return manager.rosterConfigurationValidator.minimumVillagerBurdenerSlots(configuration, playerCount);
+        return this.content.validator().minimumVillagerBurdenerSlots(configuration, playerCount);
     }
 
     public java.util.Set<String> configuredRoleIds() { return waitingConfig().roster().configuration().possibleRoleIds(); }
 
     net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView() {
-        return bookReferenceView(manager.session());
+        return bookReferenceView(this.room.session().get());
     }
 
     private net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView(GameSession active) {
@@ -211,7 +235,7 @@ public final class WaitingConfigurationCoordinator {
         var baseRules = active == null
             ? lobbyPublicRoleRules(configuration)
             : net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(active.matchParameters().roleRules()));
-        int playerCount = active == null ? manager.connections.waitingParticipants().size()
+        int playerCount = active == null ? this.room.connections().waitingParticipants().size()
             : configuration.publicCounts().total();
         var issues = active == null ? roleSynergyIssues(configuration, playerCount)
             : projection.cachedSynergyIssues(configuration, playerCount, new SetupProjectionBuilder.SynergyKey(
@@ -221,7 +245,7 @@ public final class WaitingConfigurationCoordinator {
         if (inputs.equals(cachedBookInputs)) return cachedBookReference;
         cachedBookReference = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(
             cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
-            manager.content, configuration, setupGuaranteed, publicRules, manager.rosterAnalysis);
+            this.content.catalog(), configuration, setupGuaranteed, publicRules, this.content.analysis());
         cachedBookInputs = inputs;
         return cachedBookReference;
     }
@@ -239,7 +263,7 @@ public final class WaitingConfigurationCoordinator {
             net.methanium.veiled.game.content.role.roster.model.RosterConfiguration roster) {
         if (waitingConfig().mapId() == null) return List.of(unresolvedPublicRoleRule("map_unselected"));
         try {
-            GameConfig effective = GameConfigResolver.resolve(manager.matchMapSources().requireMatchMap(waitingConfig().mapId()).gameDefaults(),
+            GameConfig effective = GameConfigResolver.resolve(this.content.sources().requireMatchMap(waitingConfig().mapId()).gameDefaults(),
                 waitingConfig().gameOverrides());
             GameConfigValidator.validate(effective);
             var values = net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(effective, roster);
@@ -257,15 +281,15 @@ public final class WaitingConfigurationCoordinator {
     void markBookReferenceDirty() { publication.markBookReferenceDirty(); }
 
     void publishBookReference(ServerPlayer player) {
-        var active = manager.session();
+        var active = this.room.session().get();
         var waiting = referenceDocument(null);
         var match = active == null ? null : referenceDocument(active);
-        manager.roomPresence.publish(player);
-        manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(waiting));
-        if (match != null) manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(match));
+        this.room.presence().publish(player);
+        this.room.packets().send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(waiting));
+        if (match != null) this.room.packets().send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(match));
         if (lastReferenceMatchId != null && (active == null || !lastReferenceMatchId.equals(active.matchId().value()))) {
-            var result = references.get(new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), lastReferenceMatchId));
-            if (result != null) manager.packetSender.send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(result));
+            var result = references.get(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), lastReferenceMatchId));
+            if (result != null) this.room.packets().send(player, new net.methanium.veiled.network.payload.documents.BookReferencePayload(result));
         }
     }
 
@@ -280,13 +304,13 @@ public final class WaitingConfigurationCoordinator {
             settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(active);
             activeReferenceMatchId = scope;
         }
-        var key = new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), scope);
+        var key = new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), scope);
         var document = references.project(key, bookReferenceView(active), settings, issues);
         var retained = new java.util.HashSet<net.methanium.veiled.network.view.reference.ReferenceKey>();
-        retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING));
+        retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING));
         retained.add(key);
-        if (lastReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), lastReferenceMatchId));
-        if (activeReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(manager.roomEpoch(), activeReferenceMatchId));
+        if (lastReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), lastReferenceMatchId));
+        if (activeReferenceMatchId != null) retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), activeReferenceMatchId));
         references.retain(retained);
         return document;
     }
@@ -300,10 +324,10 @@ public final class WaitingConfigurationCoordinator {
     }
 
     public void selectMap(String id, boolean clearOverrides) {
-        manager.requireWaiting();
-        if (manager.mapAdmin.hasActiveSessionFor(id)) throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
-        MapDefinition map = manager.matchMapSources().requireMatchMap(id);
-        if (manager.mapStorage.conflicts(id, map.worldTemplateId())) throw new IllegalStateException("Map storage is busy");
+        this.room.requireWaiting().run();
+        if (this.room.editors().hasActiveSessionFor(id)) throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
+        MapDefinition map = this.content.sources().requireMatchMap(id);
+        if (this.room.storage().conflicts(id, map.worldTemplateId())) throw new IllegalStateException("Map storage is busy");
         GameConfigOverrides next = clearOverrides ? GameConfigOverrides.none() : waitingConfig().gameOverrides();
         resolveGameConfig(map, next);
         WaitingConfig candidate = new WaitingConfig(id, waitingConfig().roster(), next);
@@ -311,10 +335,10 @@ public final class WaitingConfigurationCoordinator {
     }
 
     public void applyPreset(String id, int targetPlayerCount) {
-        manager.requireWaiting();
+        this.room.requireWaiting().run();
         WaitingRosterConfig roster;
         try {
-            roster = manager.rosterEditor.applyPreset(id, targetPlayerCount);
+            roster = this.content.editor().applyPreset(id, targetPlayerCount);
         } catch (IllegalArgumentException failure) {
             throw VeiledOperationException.translated(
                 "error.veiled.roster.preset_player_count_unsupported", id, targetPlayerCount);
@@ -322,15 +346,15 @@ public final class WaitingConfigurationCoordinator {
         commitRoster(roster);
     }
 
-    public void applyPreset(String id) { applyPreset(id, manager.connections.waitingParticipants().size()); }
+    public void applyPreset(String id) { applyPreset(id, this.room.connections().waitingParticipants().size()); }
 
-    public void applyMatchPreset(String id) { applyMatchPreset(manager.matchPresets.require(id)); }
+    public void applyMatchPreset(String id) { applyMatchPreset(this.content.presets().require(id)); }
 
     void applyMatchPreset(net.methanium.veiled.config.presets.MatchPreset preset) {
-        manager.requireWaiting();
-        var roster = manager.rosterEditor.applyPreset(preset.rosterPresetId(), manager.connections.waitingParticipants().size());
+        this.room.requireWaiting().run();
+        var roster = this.content.editor().applyPreset(preset.rosterPresetId(), this.room.connections().waitingParticipants().size());
         String mapId = preset.mapId() == null ? waitingConfig().mapId() : preset.mapId();
-        if (mapId != null && manager.mapAdmin.hasActiveSessionFor(mapId))
+        if (mapId != null && this.room.editors().hasActiveSessionFor(mapId))
             throw VeiledOperationException.translated("error.veiled.map.select_blocked_while_editing");
         requireSelectedMapDefaultsStable();
         commitWaitingConfig(new WaitingConfig(mapId, roster, preset.gameOverrides()));
@@ -345,18 +369,18 @@ public final class WaitingConfigurationCoordinator {
     private void adaptRoster(int newCount) {
         var roster = waitingConfig().roster();
         if (!roster.automaticallyAdapt() || roster.sourcePresetId() == null) return;
-        var preset = manager.content.presets().get(roster.sourcePresetId());
-        if (preset != null && preset.supports(newCount)) commitRoster(manager.rosterEditor.applyPreset(preset.id(), newCount));
+        var preset = this.content.catalog().presets().get(roster.sourcePresetId());
+        if (preset != null && preset.supports(newCount)) commitRoster(this.content.editor().applyPreset(preset.id(), newCount));
     }
 
     public void reloadConfig() {
-        commit.reload().thenRun(manager.matchPresets::reload);
+        commit.reload().thenRun(this.content.presets()::reload);
     }
 
     public void saveConfig() { commit.save(); }
 
     public boolean hasRolesToEnable() {
-        return manager.content.roles().keySet().stream().anyMatch(role -> !configuredRoleIds().contains(role));
+        return this.content.catalog().roles().keySet().stream().anyMatch(role -> !configuredRoleIds().contains(role));
     }
 
     public boolean hasRolesToDisable() {
@@ -372,7 +396,7 @@ public final class WaitingConfigurationCoordinator {
 
     public GameConfig effectiveGameConfig() {
         if (waitingConfig().mapId() == null) throw new IllegalStateException("No map selected");
-        return resolveGameConfig(manager.matchMapSources().requireMatchMap(waitingConfig().mapId()), waitingConfig().gameOverrides());
+        return resolveGameConfig(this.content.sources().requireMatchMap(waitingConfig().mapId()), waitingConfig().gameOverrides());
     }
 
 
@@ -387,10 +411,10 @@ public final class WaitingConfigurationCoordinator {
     void publishSetupBaseline(ServerPlayer player) { publication.publishSetupBaseline(player); }
 
     void publishPendingConfiguration(long tick) {
-        if (!manager.isWaitingOperational()) return;
+        if (!this.room.waiting().getAsBoolean()) return;
         if (rosterAdaptationPending && !saving() && (hostedMaps == null || !hostedMaps.blocked())) {
             rosterAdaptationPending = false;
-            adaptRoster(manager.connections.waitingParticipants().size());
+            adaptRoster(this.room.connections().waitingParticipants().size());
         }
         publication.publishPendingConfiguration(tick);
     }
@@ -404,29 +428,29 @@ public final class WaitingConfigurationCoordinator {
 
     void requireSelectedMapDefaultsStable() {
         String mapId = waitingConfig().mapId();
-        if (mapId != null && manager.mapAdmin.hasActiveSessionFor(mapId)) {
+        if (mapId != null && this.room.editors().hasActiveSessionFor(mapId)) {
             throw VeiledOperationException.translated("error.veiled.map.finish_edit_before_overrides");
         }
     }
 
     void validateWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
-        if (manager.installedSources() && !java.util.Objects.equals(manager.matchMapSources().hostedMapId(), candidate.mapId())) {
+        if (this.room.hosted() && !java.util.Objects.equals(this.content.sources().hostedMapId(), candidate.mapId())) {
             throw VeiledOperationException.translated("error.veiled.setup.hosted_map_pinned");
         }
         if (candidate.mapId() != null) {
-            MapDefinition map = manager.matchMapSources().matchMap(candidate.mapId());
+            MapDefinition map = this.content.sources().matchMap(candidate.mapId());
             if (map != null) resolveGameConfig(map, candidate.gameOverrides());
-            else if (!manager.installedSources()) manager.matchMapSources().requireMatchMap(candidate.mapId());
+            else if (!this.room.hosted()) this.content.sources().requireMatchMap(candidate.mapId());
         }
-        for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
+        for (String roleId : candidate.roster().configuration().possibleRoleIds()) this.content.catalog().role(roleId);
     }
 
     void validatePersistedWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
-        for (String roleId : candidate.roster().configuration().possibleRoleIds()) manager.content.role(roleId);
+        for (String roleId : candidate.roster().configuration().possibleRoleIds()) this.content.catalog().role(roleId);
         if (candidate.mapId() == null) return;
-        MapDefinition map = manager.matchMapSources().matchMap(candidate.mapId());
+        MapDefinition map = this.content.sources().matchMap(candidate.mapId());
         if (map == null) {
             net.methanium.veiled.Veiled.LOGGER.warn(
                 "Saved map selection '{}' is unavailable. The selection is being retained.", candidate.mapId());
@@ -477,26 +501,26 @@ public final class WaitingConfigurationCoordinator {
     }
 
     private void saveGameOverrides(GameConfigOverrides next) {
-        manager.requireWaiting();
+        this.room.requireWaiting().run();
         requireSelectedMapDefaultsStable();
         commitValidatedOverrides(next);
     }
 
     public void clearGameOverrides() {
-        manager.requireWaiting();
+        this.room.requireWaiting().run();
         requireSelectedMapDefaultsStable();
         GameConfigOverrides next = GameConfigOverrides.none();
         commitValidatedOverrides(next);
     }
 
     private void commitValidatedOverrides(GameConfigOverrides next) {
-        resolveGameConfig(manager.matchMapSources().requireMatchMap(waitingConfig().mapId()), next);
+        resolveGameConfig(this.content.sources().requireMatchMap(waitingConfig().mapId()), next);
         WaitingConfig candidate = waitingConfig().withGameOverrides(next);
         commitWaitingConfig(candidate);
     }
 
     void markRoleSetupDirty() {
-        if (manager.session() == null) {
+        if (this.room.session().get() == null) {
             publication.markRoleSetupDirty();
             invalidateSetupProjection();
         }

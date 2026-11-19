@@ -5,7 +5,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
-public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen {
+public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen, net.methanium.veiled.client.VeiledScreenInputPolicy {
     private final Screen back;
 
     protected VeiledSubScreen(Screen back, Component title) {
@@ -38,6 +38,7 @@ public abstract class VeiledSubScreen extends Screen implements LiveVeiledScreen
 
     @Override
     public void onClose() { goBack(); }
+    @Override public boolean allowGameplayHotkeys() { return net.methanium.veiled.client.BookGameplayInput.eligible(this); }
     @Override public boolean isPauseScreen() { return !RoomNavigation.required() && super.isPauseScreen(); }
 
     @Override

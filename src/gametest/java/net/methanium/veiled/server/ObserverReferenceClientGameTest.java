@@ -19,7 +19,7 @@ import net.methanium.veiled.client.observer.ObserverReferenceNavigation;
 import net.methanium.veiled.client.screen.book.screen.GrimoireScreen;
 import net.methanium.veiled.client.screen.inventory.HotbarScreenTestAccess;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import com.mojang.blaze3d.platform.InputConstants;

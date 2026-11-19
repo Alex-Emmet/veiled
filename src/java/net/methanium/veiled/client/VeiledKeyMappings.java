@@ -95,6 +95,10 @@ public final class VeiledKeyMappings {
         return TOGGLE_HAND.matchesMouse(event) || NOMINATE.matchesMouse(event) || OPEN_BOOK_AND_LETTER.matchesMouse(event);
     }
 
+    public static boolean isHandGestureShortcut(net.minecraft.client.input.MouseButtonEvent event) {
+        return TOGGLE_HAND.matchesMouse(event) || NOMINATE.matchesMouse(event);
+    }
+
     public static boolean isGameplayShortcut(KeyEvent event) {
         return TOGGLE_HAND.matches(event) || NOMINATE.matches(event);
     }

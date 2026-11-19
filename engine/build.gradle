@@ -24,7 +24,16 @@ tasks.register('verifyCompiledArchitecture') {
                 sourceSets.main.output.classesDirs.singleFile.absolutePath
         }
         def forbidden = ~/\s->\s+(net\.minecraft\.|net\.fabricmc\.|com\.mojang\.|io\.sentry\.|net\.methanium\.veiled\.(client|server|network|presentation|infrastructure)\.)/
-        def violations = result.standardOutput.asText.get().readLines().findAll { it =~ forbidden || it.contains('not found') }
+        def violations = result.standardOutput.asText.get().readLines().findAll { line ->
+            if (line.contains('not found')) return true
+            def edge = line =~ /^\s*(\S+)\s+->\s+(\S+)/
+            if (!edge.find()) return false
+            def origin = edge.group(1)
+            def target = edge.group(2)
+            if (!origin.startsWith('net.methanium.veiled.')) return false
+            return (line =~ forbidden).find() || (origin.startsWith('net.methanium.veiled.game.') &&
+                ['java.nio.file.', 'java.awt.', 'javax.imageio.'].any { target.startsWith(it) })
+        }
         if (!violations.isEmpty()) throw new GradleException('Engine dependencies cross the boundary:\n' + violations.join('\n'))
     }
 }

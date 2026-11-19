@@ -55,6 +55,7 @@ public final class BookAndLetterScreen<M extends net.minecraft.world.inventory.A
         else minecraft.gui.setScreen(back);
     }
     @Override public boolean allowMovement() { return true; }
+    @Override public boolean allowGameplayHotkeys() { return net.methanium.veiled.client.BookGameplayInput.eligible(this); }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void removed() { panel.removed(); super.removed(); }
 }

@@ -62,11 +62,6 @@ public final class SessionPlayerActions {
         });
     }
 
-    public void confirmNightResponse(UUID actor, int round, long revision) {
-        requireStableParticipant(actor);
-        session.views().mutate(() -> session.nightResponses().confirm(actor, round, revision));
-    }
-
     void answerPrompt(UUID playerId, UUID promptId, AbilityTarget target) {
         session.requirePlayerInputs();
         session.requireParticipant(playerId);

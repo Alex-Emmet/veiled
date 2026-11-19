@@ -41,7 +41,16 @@ public final class ClientSetupOperations {
         var snapshot = ClientSetupSnapshotState.current();
         return pending != null || acknowledgedRevision >= 0 && (snapshot == null || snapshot.configRevision() < acknowledgedRevision);
     }
-    public static boolean awaitingAcknowledgment() { return pending != null; }
+    public enum Phase {
+        IDLE, WAITING_FOR_ACKNOWLEDGEMENT, WAITING_FOR_SNAPSHOT
+    }
+
+    public static Phase phase() {
+        if (pending != null) return Phase.WAITING_FOR_ACKNOWLEDGEMENT;
+        return pending() ? Phase.WAITING_FOR_SNAPSHOT : Phase.IDLE;
+    }
+
+    public static boolean awaitingAcknowledgment() { return phase() == Phase.WAITING_FOR_ACKNOWLEDGEMENT; }
     public static boolean apply(SetupPatch patch, Consumer<SetupApplyResultPayload> callback) {
         var snapshot = ClientSetupSnapshotState.current();
         return apply(patch, snapshot, snapshot == null ? 0 : snapshot.configRevision(), callback);
@@ -71,6 +80,8 @@ public final class ClientSetupOperations {
         pending = null; completion = null;
         if (result.status() == SetupApplyResultPayload.Status.APPLIED) acknowledgedRevision = result.configRevision();
         if (callback != null) callback.accept(result);
+        net.methanium.veiled.client.session.ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(),
+            java.util.Set.of(net.methanium.veiled.client.session.UiDomain.SETUP));
         if (!result.errorKey().isEmpty()) net.methanium.veiled.client.hud.ClientUiState.showPopup(
             net.minecraft.network.chat.Component.translatable(result.errorKey(),result.errorArguments().toArray()), 100);
     }

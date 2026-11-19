@@ -68,6 +68,7 @@ public final class ServerRuntime {
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.register(server);
             var diagnostics = new ServerDiagnostics(server);
             DIAGNOSTICS.put(server, diagnostics);
             net.methanium.veiled.telemetry.TelemetryHub.registerThread(Thread.currentThread(), "server");
@@ -102,6 +103,7 @@ public final class ServerRuntime {
                     try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                             net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
                         manager.tick();
+                        manager.publishLanListing();
                     }
                 }
             } finally {
@@ -140,6 +142,7 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
             net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
             var diagnostics = DIAGNOSTICS.remove(server);
             if (diagnostics != null) diagnostics.close();

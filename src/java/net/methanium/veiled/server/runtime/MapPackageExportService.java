@@ -22,13 +22,12 @@ public final class MapPackageExportService {
     private final MapSaveTransactionStore transactions;
     private final BooleanSupplier installedSources;
     private final BooleanSupplier stopping;
-    private final BooleanSupplier canReloadMaps;
     private final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Package-Export", 1);
     private boolean inProgress;
 
     public MapPackageExportService(MinecraftServer server, MapRepository maps, Path sourceMaps, Path sourceWorlds,
             PanoramaStore panoramas, MapSaveTransactionStore transactions, BooleanSupplier installedSources,
-            BooleanSupplier stopping, BooleanSupplier canReloadMaps) {
+            BooleanSupplier stopping) {
         this.server = server;
         this.maps = maps;
         this.sourceMaps = sourceMaps;
@@ -37,7 +36,6 @@ public final class MapPackageExportService {
         this.transactions = transactions;
         this.installedSources = installedSources;
         this.stopping = stopping;
-        this.canReloadMaps = canReloadMaps;
     }
 
     public boolean inProgress() { return inProgress; }
@@ -46,7 +44,8 @@ public final class MapPackageExportService {
         if (inProgress) throw new IllegalStateException("Map publication is leased for export");
     }
 
-    public CompletableFuture<Path> export(String id) {
+    public CompletableFuture<Path> export(String id, BooleanSupplier canReloadMaps) {
+        java.util.Objects.requireNonNull(canReloadMaps);
         if (installedSources.getAsBoolean()) throw new IllegalStateException("Installed packages cannot be edited or deleted");
         requireIdle();
         if (server.getPackRepository().getSelectedIds().stream().anyMatch(pack -> pack.startsWith("file/"))) {

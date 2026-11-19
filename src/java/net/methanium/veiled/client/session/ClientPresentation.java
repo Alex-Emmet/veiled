@@ -30,7 +30,7 @@ final class ClientPresentation {
         if (!previous.abilities().equals(current.abilities()) || !previous.prompts().equals(current.prompts())
                 || previous.round() != current.round() || previous.phase() != current.phase() || previous.alive() != current.alive()
                 || previous.nightReady() != current.nightReady() || previous.deadYesVotesRemaining() != current.deadYesVotesRemaining()
-                || !Objects.equals(previous.nightResponse(), current.nightResponse()) || !Objects.equals(previous.vote(), current.vote())
+                || !Objects.equals(previous.vote(), current.vote())
                 || !sameMeeting(previous.meeting(), current.meeting()) || !Objects.equals(previous.nomination(), current.nomination())
                 || !Objects.equals(previous.earlyEndVote(), current.earlyEndVote()) || !Objects.equals(previous.result(), current.result())
                 || !Objects.equals(previous.requiredPosition(), current.requiredPosition())) changes.add(UiDomain.ACTIONS);

@@ -11,7 +11,7 @@ import net.methanium.veiled.map.persistence.MapStorageCoordinator;
 import net.methanium.veiled.map.persistence.MapStore;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.RecoveryWorlds;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.minecraft.server.MinecraftServer;
 
@@ -22,13 +22,13 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
     private final AcousticArtifactStore acousticArtifacts;
     private final MapDeletionTransactionStore deletionTransactions;
     private final MapSaveTransactionStore mapSaveTransactions;
-    private final WorldHost worldHost;
+    private final RecoveryWorlds worldHost;
     private final MapStorageCoordinator mapStorage;
     private final MapSaveRecovery recovery;
 
     public MapRecoveryCoordinator(MinecraftServer server, MapRepository maps, WorldTemplateStore templateStore,
             AcousticArtifactStore acousticArtifacts, MapDeletionTransactionStore deletionTransactions,
-            MapSaveTransactionStore mapSaveTransactions, WorldHost worldHost, MapStorageCoordinator mapStorage, MapSaveRecovery recovery) {
+            MapSaveTransactionStore mapSaveTransactions, RecoveryWorlds worldHost, MapStorageCoordinator mapStorage, MapSaveRecovery recovery) {
         this.server = server; this.maps = maps; this.templateStore = templateStore; this.acousticArtifacts = acousticArtifacts;
         this.deletionTransactions = deletionTransactions; this.mapSaveTransactions = mapSaveTransactions;
         this.worldHost = worldHost; this.mapStorage = mapStorage; this.recovery = recovery;

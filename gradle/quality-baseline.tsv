@@ -1,7 +1,6 @@
 # kind	path-or-content-fingerprint	measured-ceiling	reason
 clone	00649aee5376ee74d71e7d7dc85508f40cff426a001b00e0f3b4c3efc8a1f43d	2	Forked and newly generated editors each remove their bound runtime on draft creation failure before entering the edit scene.
 clone	00713b4c3cd65d5c630bf28d7aa2e8a90b9d7c70fef0ced349aa7d8ff3c11af5	2	Both item tests use ItemFixture but atomic swap adds a contained letter while request retry tests an initially empty folder; keep creation order explicit.
-clone	013e84ad0150e086ef6795f8081b178935c8bdd3df8cfd818187384aa8d62c3f	2	Hosting catalogue and map overview render different screen content under the framework render callback.
 clone	01e6dafeaddccbd83123700b369545db9cc6b8802ab56c4ab935166e53d32a8e	3	Canvas gesture tests send distinct ordered clicks to exercise separate tools and geometry.
 clone	02674de9856bf00e7de1ada66c029cbdd0446ef583a71e56d26a851023a59baf	6	Each diagnostic queue scenario releases its own worker and waits for shutdown in finally.
 clone	02b9db63b5a77b8b200cddc6373b858dc832282da4355fd0cff84cc1866b7539	2	Position-controller fixtures separately implement the same correction interface while asserting different movement paths.
@@ -25,7 +24,6 @@ clone	09fd24cb3efea33a5a384cdc8f6927d59f8fbc3fb2bbd6ecfe1581ab43d188da	2	Harrida
 clone	0ada17464a4799889c7f53bd33d6029bb9f122c33e0bbb3e0cad1323eef836a3	2	Current event overloads carry different timeout, target validation and deferred checkpoint defaults; parent removed six unused signatures after callsite analysis.
 clone	0c0eb558f9e244a34e9954037780da055aad34861c4acc6c9e1608c375484273	2	Fool and Forgetful implement the same interceptor interface with different order and different saved-versus-scheduled death evidence.
 clone	0c8f9cd9573ac1642cce3ab1efcea2b8f1dad4dc27768a67cef113c8c9f3e68b	4	Editor close/view, voice gain and session-ended payloads each return their own registered network TYPE.
-clone	0cddceef97fc0c98559fdd9127a2ae58d3c73a7b49e54a6198115fc4dd9a8a16	2	Standalone and container book screens separately implement movement and pause contracts.
 clone	0d06d385a5fcd9168fca2bad78192ac4bb71256369737fb3531728af415c388d	2	Cartography and navigation each filter recipients by the active dimension before their distinct context and manifest updates.
 clone	0d6872240667c1fa24601e17204d38abe4528f94330e5dbf13d94d8eee4d6154	2	Standalone diagnostic checks use independent assertion helpers and report different invalid-input messages; each script can run without importing the other check.
 clone	0d70a6843fb90c805845f27187af1af9f5ddf987d41710d4784780a622a1930d	2	Editor cleanup collision throws directly in one path and suppresses onto an existing failure in the other; shared registry checks preserve distinct failure handling.
@@ -362,7 +360,6 @@ clone	ab6e54c922121a0fe775862234393764222c02f5559fafadd3dbc0de51fb1ba9	3	Contain
 clone	ac8a5a6288609e22610e99126d8caefdfcc20bceaa972720897a1d7ae0db36df	3	Fabric registry calls bind different clientbound payload types and codecs; no registration policy repeats.
 clone	aca47176abc93f2df81f30e5e5d0f366506785e24e68d79aec72a5ebc42ca389	3	The existing Hitman session factory already owns setup; local player bindings identify different death-batch, dead-owner and devoured-owner assertions.
 clone	acc11f4205dd7f3198de2094946c48e8fb70e54e3f2bb85f61d4c592b15f9147	5	Fabric serverbound declarations retain distinct payload types, codecs and direction; the common registry call is the framework contract.
-clone	ad8eec2f4a4cd5cd313efac0bd4b75520c8b7083d15899dd155a985fc0439340	2	Hosting entry and room profiles have separate screen initialization and request ownership.
 clone	ade5c74d7d64215f74c72e2428f36f67b555eccd00a82c79c1a5a8d1bfb819ed	2	Portal and visibility tests each create an isolated match and validate different observer behavior.
 clone	ae33a9621cbc1646b38fb6a3436eea4c6a7b381d803fc0323475e7545b3dbc9f	2	Shutdown and save GameTests independently own their server connections and final assertions.
 clone	ae3ccf0d05036b87a02c9d2863024f3a9b48087edb7ca1bc46a3e101856b4619	2	Performance window capture and report records separately freeze their maps to prevent mutation across threads.
@@ -484,7 +481,6 @@ clone	e68ffbc7eba2ae3b2755bc0b02d60c98c2e1aeacb38b23ee57fb4975772bc356	2	Partici
 clone	e75b6bf547011bec93f11869a497a621db6bcac49955f442962eaf1ea134cb9d	4	Observer, asynchronous field, trapdoor and door polling tests each define their own source and portal positions.
 clone	e7f6893f29be4322041f8a9aaa98322a7d76bafdef83937cb16da7ceda2c9a4c	2	Periodic failed-start retry and shutdown settlement differ in retry timing, logging and shutdown failure handling.
 clone	e827d81f2f09b71f83d4bc0939decf93da05f8ea4c03506300fade626419fbd4	3	Match, lobby and source-based editor creation each check pending ownership and create permission before allocating a workspace ID.
-clone	e92a0f07e896302bd36ba2bdd5c7f2ee991db8fe9f1bb96f93a8a1da6e326642	2	Client teardown and room authorization loss independently clear setup snapshot and recovery owners.
 clone	e9ab51c3bb92c91cb8acf2124575c4b33149e61b242fa3dd67e911e28713242b	2	Live match portal validation reads current server blocks; detached door validation inspects compiled geometry. Their inputs and execution boundaries differ.
 clone	ea9946adcf58dc1369f74b810c7ccb7ef0f5cf8d7697baa30f5d89e238320137	2	Bad-team view tests use four-player and two-player rosters and assert different knowledge visibility.
 clone	eac44bc46dbf8e40ac3e5030a6833dfc0024d3c7f09dbd3254a8fecf3ea15afc	3	Distinct single-capacity queue scenarios create isolated workers and latches for their own ordering assertions.
@@ -532,11 +528,20 @@ clone	fc9d7cb08b2c8b6398ea55d5ccd1d91fdcdf8db31e600543f7e9553b01a0cd9f	3	Positio
 clone	fcc5f60d8225225f9b455c496d3cf5ec891673bb1cda230952385820e1486b8c	2	Color picker synchronizes hex input after separate slider and text changes under the same reentrancy guard.
 clone	ff3ac1633e71b416d8a91fd86468c999e190fa71d10189e904b56cf63e02f6db	2	Map editor view constructor variants retain typed session, revisions, geometry, issues and settings fields.
 clone	ffa667644561d965e4d49b10307ba3d2a182276713a1ea3ee3075f018f8de8fc	2	Distinct nomination scenarios assert the same defender after their separate hand and timing setup.
-file	engine/src/main/java/net/methanium/veiled/game/session/state/GameSession.java	587	Authoritative session state, tick ordering and resolution-stability transitions remain together after commands, systems, shutdown and outcome ownership moved.
-file	src/gametest/java/net/methanium/veiled/client/screen/MatchSetupClientGameTest.java	548	The integrated setup workflow retains its live server and UI sequence; shared room assertions and separate fixtures already moved.
+file	engine/src/main/java/net/methanium/veiled/game/session/state/GameSession.java	584	Authoritative session state, tick ordering and resolution-stability transitions remain together after commands, systems, shutdown and outcome ownership moved.
 folder	src/gametest/java/net/methanium/veiled/server	36	Server integration tests that exercise private manager lifecycle hooks stay with their test-only fixtures; standalone adapter tests moved to their features.
 folder	src/java/net/methanium/veiled/client/screen	21	This directory composes the screen feature packages and the remaining shared screens; inventory owners moved together to preserve package-private access.
 folder	src/test/java/net/methanium/veiled/client	25	Feature owners share this directory within the mandatory limit; the warning remains visible
 folder	src/test/java/net/methanium/veiled/map	22	Feature owners share this directory within the mandatory limit; the warning remains visible
 clone	11670deee669ed138063f2b49da79eda636423d8c3972b4fcfe2ccdd3e7acfc6	2	Publication and explicit recovery restore editable state at their separate synchronous failure boundaries before rethrowing.
 clone	85c75fd16b24525514738947505840424e9039515bbd728b215e41f2d68e7a49	2	Publication and recovery completion both notify editors and retain idle workspaces only while their operation needs recovery.
+clone	980f38fd60937d3960e370538d6cc1d655682ff0ac065a9da92725179bc7e7bd	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	fd3a8ce9e13b79386ec71942fc2987159bdd30dc27cfcb79af0280c4d1ed90eb	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	55b06a92711d279ed794e4f1bbb1e7f5008afce1909f5ed79690a5ad92d04f33	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	7766439ac5471e5bc313d81164ee0cfa38c4562498eb921b7e9a18f86614291e	2	Both existing book surfaces expose the same participant shortcut policy through their screen interfaces.
+clone	49a636b969f45017ecbf90a8f514342dc4ab61873881d0f11f5a2dc65f76149f	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	5f32e3680cf27c9ab277980eef791b759ad859fab25e4d1427a13688a7e27792	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	751fd95868e7131852ffc1f10e62886976b4794abfe70d25c35f24c56f81db83	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
+clone	7c78fe90cba8e37d7708ac2a4bc90095eff98932e6b8c75e5668e877e23a4284	2	Legacy and versioned rich LAN envelopes retain isolated bounded datagram lifecycles and challenge handling; metadata decoding and identity rules differ.
+clone	a520ab906d19c7b8dc558b7b120d85d101bdcb2e37f72205711e7ff6db5e0bdf	2	Legacy and versioned rich LAN envelopes retain isolated bounded datagram lifecycles and challenge handling; metadata decoding and identity rules differ.
+clone	f50d7970c9faf4058491a83f48cbad30c1d093cc38c90ede690b396e717aa04b	2	Invite controls and scoped exit capture the same current client, room and host before enforcing different authority conditions.

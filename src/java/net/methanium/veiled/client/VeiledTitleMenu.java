@@ -29,33 +29,44 @@ public final class VeiledTitleMenu {
             if (active!=null) {
                 if (client.gui.screen()!=active.screen) detach(); else active.controller.tick();
             }
-            if (!(client.gui.screen() instanceof TitleScreen) && !(client.gui.screen() instanceof LocalSessionsScreen)) closeDiscovery();
+            if (!(client.gui.screen() instanceof TitleScreen)) closeDiscovery();
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { detach(); closeDiscovery(); });
     }
     private static void closeDiscovery() { if (discovery!=null) discovery.close(); }
-    private static void detach() { if (active!=null) { draft=active.controller.raw(); active.controller.close(); active=null; } }
+    private static void detach() { if (active!=null) { draft=active.controller.raw(); active.controller.close(); active.localJoin.close(); active=null; } }
     private static String key(AbstractWidget widget) { return widget.getMessage().getContents() instanceof TranslatableContents text?text.getKey():""; }
     private static final class Binding {
         final TitleScreen screen;
         final TitleJoinController controller;
         EditBox code;
-        Button join,host,local,retry,discoveryRetry;
-        MultiLineTextWidget statusText, discoveryStatus;
-        Binding(TitleScreen screen,String draft) { this.screen=screen; controller=new TitleJoinController(screen,draft,discovery); }
+        Button join,host;
+        final java.util.Map<net.methanium.veiled.hosting.protocol.lan.LanKey, Button> rows = new java.util.LinkedHashMap<>();
+        final LocalJoinController localJoin;
+        int scrollOffset, lanTop, lanBottom;
+        MultiLineTextWidget statusText;
+        Binding(TitleScreen screen,String draft) {
+            this.screen=screen; controller=new TitleJoinController(screen,draft); localJoin=new LocalJoinController(screen,discovery);
+            net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents.allowMouseScroll(screen).register((ignored, x, y, horizontal, vertical) -> {
+                if (active != this || y < lanTop || y >= lanBottom || x < (screen.width - Math.min(200, screen.width - 16)) / 2
+                        || x >= (screen.width + Math.min(200, screen.width - 16)) / 2 || vertical == 0) return true;
+                int count = discovery.richTargets().size();
+                int perPage = Math.max(1, Math.min(4, (screen.height - 160) / 24));
+                int nextOffset = Math.max(0, Math.min(Math.max(0, count - perPage), scrollOffset + (vertical < 0 ? 1 : -1)));
+                if (nextOffset == scrollOffset) return true;
+                scrollOffset = nextOffset; refresh(); layout(); return false;
+            });
+        }
         void widgets() {
             var client=Minecraft.getInstance(); var widgets=Screens.getWidgets(screen);
+            rows.clear();
             widgets.removeIf(widget -> widget instanceof FriendsButton || REMOVED.contains(key(widget)));
             code=new EditBox(client.font,0,0,1,20,Component.translatable("menu.veiled.code")); code.setMaxLength(64);
             code.setValue(controller.raw()); code.setResponder(controller::input);
             join=Button.builder(Component.translatable("menu.veiled.join"),ignored -> controller.join()).bounds(0,0,1,20).build();
             host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> client.gui.setScreen(new net.methanium.veiled.client.hosting.HostingEntryScreen(screen))).bounds(0,0,1,20).build();
-            local=Button.builder(Component.translatable("menu.veiled.join_local"),ignored -> controller.local()).bounds(0,0,1,20).build();
-            retry=Button.builder(Component.translatable("menu.veiled.code_retry"),ignored -> controller.retryLookup()).bounds(0,0,1,20).build();
-            discoveryRetry=Button.builder(Component.translatable("hosting.veiled.local.retry"),ignored -> discovery.refresh()).bounds(0,0,1,20).build();
             statusText=new MultiLineTextWidget(0,0,Component.empty(),client.font).setMaxWidth(200).setMaxRows(2);
-            discoveryStatus=new MultiLineTextWidget(0,0,Component.empty(),client.font).setMaxWidth(200).setMaxRows(1);
-            widgets.add(code); widgets.add(join); widgets.add(host); widgets.add(local); widgets.add(statusText); widgets.add(discoveryStatus); widgets.add(retry); widgets.add(discoveryRetry);
+            widgets.add(code); widgets.add(join); widgets.add(host); widgets.add(statusText);
             controller.renderer(this::refresh); layout();
         }
         void refresh() {
@@ -65,6 +76,7 @@ public final class VeiledTitleMenu {
             join.active=allowed && (state==TitleJoinController.State.PUBLIC || state==TitleJoinController.State.FRIEND); host.active=allowed;
             String status=switch(state) {
                 case CHECKING -> "menu.veiled.code_checking";
+                case RETIRING -> "menu.veiled.code_retiring";
                 case JOINING -> "menu.veiled.code_joining";
                 case INVALID -> "menu.veiled.code_invalid_characters";
                 case INCOMPLETE -> "menu.veiled.code_incomplete";
@@ -82,30 +94,46 @@ public final class VeiledTitleMenu {
                 : state == TitleJoinController.State.INCOMPLETE
                     ? Component.translatable(status, net.methanium.veiled.hosting.protocol.session.JoinCode.LENGTH)
                     : Component.translatable(status);
+            if (state == TitleJoinController.State.LOOKUP_FAILED || state == TitleJoinController.State.NOT_FOUND
+                    || state == TitleJoinController.State.NOT_READY || state == TitleJoinController.State.NOT_ACCEPTING)
+                message = message.copy().append(" · ").append(Component.translatable("menu.veiled.code_checking_again"));
             boolean statusVisible = !message.getString().isEmpty();
             boolean layoutChanged = statusText.visible != statusVisible;
             statusText.visible = statusVisible;
             statusText.setMessage(message);
             code.setTooltip(Tooltip.create(message)); join.setTooltip(Tooltip.create(message));
-            retry.visible = state == TitleJoinController.State.LOOKUP_FAILED;
-            retry.active = allowed;
-            local.active=allowed;
-            boolean localVisible=discovery.hasJoinableSession();
-            String discoveryMessage = discovery.failed() ? "hosting.veiled.local.failed"
-                : discovery.partial() ? "hosting.veiled.local.partial"
-                : localVisible ? null : discovery.searching() ? "hosting.veiled.local.searching" : "hosting.veiled.local.empty";
-            var discoveryText = discoveryMessage == null ? Component.empty() : Component.translatable(discoveryMessage);
-            if (discovery.partial() && !discovery.failedInterfaces().isEmpty())
-                discoveryText = discoveryText.copy().append(" (" + discovery.failedInterfaces() + ")");
-            boolean discoveryVisible = localVisible && discoveryMessage != null;
-            layoutChanged |= discoveryStatus.visible != discoveryVisible;
-            discoveryStatus.visible = discoveryVisible;
-            discoveryStatus.setMessage(discoveryText);
-            discoveryRetry.visible = localVisible && (discovery.failed() || discovery.partial());
-            discoveryRetry.active = discoveryRetry.visible;
-            if (local.visible != localVisible) {
-                if (!localVisible && screen.getFocused() == local) screen.setFocused(join);
-                local.visible=localVisible; layoutChanged = true;
+            var targets = discovery.richTargets();
+            var present = targets.stream().map(target -> target.listing().key()).collect(java.util.stream.Collectors.toSet());
+            var widgets = Screens.getWidgets(screen);
+            var iterator = rows.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (!present.contains(entry.getKey())) { widgets.remove(entry.getValue()); iterator.remove(); layoutChanged = true; }
+            }
+            for (var target : targets) {
+                var listing = target.listing(); var key = listing.key();
+                var button = rows.get(key);
+                if (button == null) {
+                    button = Button.builder(Component.empty(), ignored -> localJoin.join(key)).bounds(0,0,1,20).build();
+                    rows.put(key, button); widgets.add(button); layoutChanged = true;
+                }
+                var map = listing.mapName().<Component>map(Component::literal).orElseGet(() -> Component.translatable("hosting.veiled.local.no_map"));
+                button.setMessage(Component.translatable("menu.veiled.local_game", listing.hostName(), listing.population().connected(), listing.population().capacity(), map));
+                button.setTooltip(Tooltip.create(Component.translatable(switch (listing.arrivalHint()) {
+                    case WAITING_ROOM -> "hosting.veiled.local.arrival.waiting_room";
+                    case PRIVATE_MATCH -> "hosting.veiled.local.arrival.private_match";
+                    case PUBLIC_LOBBY -> "hosting.veiled.local.arrival.public_lobby";
+                })));
+                button.active = allowed;
+            }
+            int perPage = Math.max(1, Math.min(4, (screen.height - 160) / 24));
+            scrollOffset = Math.max(0, Math.min(scrollOffset, Math.max(0, targets.size() - perPage)));
+            int index = 0;
+            for (var target : targets) {
+                var button = rows.get(target.listing().key());
+                boolean visible = index >= scrollOffset && index < scrollOffset + perPage;
+                if (button.visible != visible) layoutChanged = true;
+                button.visible = visible; index++;
             }
             if (layoutChanged) layout();
         }
@@ -114,26 +142,27 @@ public final class VeiledTitleMenu {
             int width=screen.width,margin=8,gap=6;
             int side=Math.max(84,Minecraft.getInstance().font.width(host.getMessage())+16);
             int center=Math.min(200,width-2*(margin+gap+side));
-            int rows=(center>=100?2:4) + (local.visible?1:0)
-                + (statusText.visible?1:0) + (discoveryStatus.visible?1:0);
-            int row=Math.min(24,Math.max(20,screen.height/rows));
-            int y=Math.max(0,Math.min(screen.height/4+48,screen.height-(rows-1)*row-24));
+            int visibleRows=(int)this.rows.values().stream().filter(button -> button.visible).count();
+            int rowCount=(center>=100?2:4) + visibleRows + (statusText.visible?1:0);
+            int row=Math.min(24,Math.max(20,screen.height/Math.max(1,rowCount)));
+            int y=Math.max(0,Math.min(screen.height/4+48,screen.height-(rowCount-1)*row-24));
+            int w=Math.min(200,width-2*margin),x=(width-w)/2;
             if (center>=100) {
-                int x=(width-center)/2; place(code,x-gap-side,y,side); place(join,x,y,center); place(host,x+center+gap,y,side); y+=row;
-                place(local,x,y,center);
+                x=(width-center)/2; w=center;
+                place(code,x-gap-side,y,side); place(join,x,y,center); place(host,x+center+gap,y,side); y+=row;
             } else {
-                int w=Math.min(200,width-2*margin),x=(width-w)/2;
-                place(code,x,y,w); y+=row; place(join,x,y,w); y+=row; place(host,x,y,w); y+=row; place(local,x,y,w);
+                place(code,x,y,w); y+=row; place(join,x,y,w); y+=row; place(host,x,y,w); y+=row;
             }
-            if (local.visible) y+=row;
+            lanTop = y;
+            for (var target : discovery.richTargets()) {
+                var button = this.rows.get(target.listing().key());
+                if (button != null && button.visible) { place(button,x,y,w); y+=row; }
+            }
+            lanBottom = y;
             int statusWidth=Math.max(1,Math.min(200,width-16));
-            statusText.setX((width-statusWidth)/2); statusText.setY(y); statusText.setMaxWidth(Math.max(1,statusWidth-64));
-            place(retry,(width-statusWidth)/2+statusWidth-60,y,60);
+            statusText.setX((width-statusWidth)/2); statusText.setY(y); statusText.setMaxWidth(statusWidth);
             if (statusText.visible) y+=row;
-            discoveryStatus.setX((width-statusWidth)/2); discoveryStatus.setY(y); discoveryStatus.setMaxWidth(Math.max(1,statusWidth-64));
-            place(discoveryRetry,(width-statusWidth)/2+statusWidth-60,y,60);
-            if (discoveryStatus.visible) y+=row;
-            int w=Math.min(200,width-2*(margin+24)),left=(width-w)/2,half=(w-4)/2;
+            w=Math.min(200,width-2*(margin+24)); int left=(width-w)/2,half=(w-4)/2;
             for (var widget : Screens.getWidgets(screen)) switch(key(widget)) {
                 case "menu.options" -> place(widget,left,y,half);
                 case "menu.quit" -> place(widget,left+half+4,y,half);

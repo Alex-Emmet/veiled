@@ -45,7 +45,7 @@ final class UpcomingMatchCartography {
     private final java.util.function.Supplier<MapDefinition> selectedMap;
     private final java.util.function.Predicate<UUID> editing;
     private final java.util.function.Predicate<net.minecraft.world.level.Level> activeLevel;
-    private final java.util.function.Supplier<net.methanium.veiled.server.runtime.AssetSendScheduler> assets;
+    private final net.methanium.veiled.server.runtime.AssetSendScheduler assets;
     private MapDefinition selected;
     private byte[] bytes;
     private String hash = "";
@@ -59,7 +59,7 @@ final class UpcomingMatchCartography {
 
     UpcomingMatchCartography(net.minecraft.server.MinecraftServer server, java.util.function.Supplier<MapDefinition> selectedMap,
             java.util.function.Predicate<UUID> editing, java.util.function.Predicate<net.minecraft.world.level.Level> activeLevel,
-            java.util.function.Supplier<net.methanium.veiled.server.runtime.AssetSendScheduler> assets) {
+            net.methanium.veiled.server.runtime.AssetSendScheduler assets) {
         this.server = server; this.selectedMap = selectedMap; this.editing = editing;
         this.activeLevel = activeLevel; this.assets = assets;
     }
@@ -90,7 +90,7 @@ final class UpcomingMatchCartography {
         if (bytes == null) return;
         for (var delivery : deliveries.values()) {
             if (delivery.next < 0 || delivery.next * CartographyLimits.FRAGMENT_BYTES >= bytes.length) continue;
-            assets.get().offer(delivery, delivery.player, () -> CartographyLimits.FRAGMENT_BYTES + 512, () -> {
+            assets.offer(delivery, delivery.player, () -> CartographyLimits.FRAGMENT_BYTES + 512, () -> {
                 if (deliveries.get(delivery.player.getUUID()) != delivery || bytes == null) return false;
                 int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
                 ServerPlayNetworking.send(delivery.player, new CartographyFragmentPayload(PREVIEW, hash, delivery.next,

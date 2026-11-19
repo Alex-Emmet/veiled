@@ -46,22 +46,37 @@ public final class HostingMenuClientGameTest implements FabricClientGameTest {
             context.waitTicks(20);
             context.runOnClient(client -> {
                 requirePrivateDisabled(title);
-                var catalogue=new HostCatalogueScreen(title);
-                client.gui.setScreen(catalogue);
-                for (int policy=0;policy<3;policy++) {
-                    for (var size:List.of(new int[]{854,480},new int[]{640,360},new int[]{426,240})) {
-                        catalogue.resize(size[0],size[1]);
-                        var explanation=Screens.getWidgets(catalogue).stream().filter(MultiLineTextWidget.class::isInstance).findFirst().orElseThrow();
-                        var verify=Screens.getWidgets(catalogue).stream().filter(widget -> widget.getMessage().getContents() instanceof TranslatableContents text
-                            && text.getKey().equals("hosting.veiled.repair")).findFirst().orElseThrow();
-                        if (explanation.getY()<verify.getY()+verify.getHeight()+8 || explanation.getY()+explanation.getHeight()>catalogue.height-48)
-                            throw new AssertionError("Admission explanation overlaps Verify or the status footer");
+                var entry = new HostingEntryScreen(title);
+                client.gui.setScreen(entry);
+                var newRoom = Screens.getWidgets(entry).stream().filter(widget -> widget instanceof Button
+                    && widget.getMessage().getContents() instanceof TranslatableContents text
+                    && text.getKey().equals("hosting.veiled.new_room")).findFirst().orElseThrow();
+                ((Button) newRoom).onPress(new net.minecraft.client.input.KeyEvent(32, 0, 0));
+                if (!(client.gui.screen() instanceof HostLaunchReviewScreen review)) throw new AssertionError("New room did not open launch review");
+                for (int policy = 0; policy < 3; policy++) {
+                    for (var size : List.of(new int[]{854,480}, new int[]{640,360}, new int[]{426,240})) {
+                        review.resize(size[0], size[1]);
+                        for (var widget : Screens.getWidgets(review)) if (widget.visible && (widget.getY() < 0
+                                || widget.getY() + widget.getHeight() > review.height || widget.getX() < 0
+                                || widget.getX() + widget.getWidth() > review.width))
+                            throw new AssertionError("Launch review control outside viewport: " + widget.getMessage().getString());
                     }
-                    var picker=Screens.getWidgets(catalogue).stream().filter(widget -> widget instanceof Button && widget.getMessage().getContents() instanceof TranslatableContents text
-                        && text.getKey().startsWith("hosting.veiled.policy.")).findFirst().orElseThrow();
-                    catalogue.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(picker.getX()+picker.getWidth()/2,picker.getY()+picker.getHeight()/2,
-                        new net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT,0)),false);
+                    var picker = Screens.getWidgets(review).stream().filter(widget -> widget instanceof Button
+                        && widget.getMessage().getContents() instanceof TranslatableContents text
+                        && text.getKey().startsWith("hosting.veiled.policy.")).map(Button.class::cast).findFirst().orElseThrow();
+                    picker.onPress(new net.minecraft.client.input.KeyEvent(32, 0, 0));
                 }
+                var catalogue = new HostCatalogueScreen(review);
+                client.gui.setScreen(catalogue);
+                for (var size : List.of(new int[]{854,480}, new int[]{640,360}, new int[]{426,240})) {
+                    catalogue.resize(size[0], size[1]);
+                    Screens.getWidgets(catalogue).stream().filter(widget -> widget.getMessage().getContents() instanceof TranslatableContents text
+                        && text.getKey().equals("hosting.veiled.repair")).findFirst().orElseThrow();
+                }
+                catalogue.onClose();
+                if (client.gui.screen() != review) throw new AssertionError("Catalogue did not return to launch review");
+                review.onClose();
+                if (client.gui.screen() != entry) throw new AssertionError("Launch review did not return to hosting entry");
                 client.gui.setScreen(title);
                 code(title).setValue("");
                 var page=new MapPage("base","Preview",64,64,new MapProjection(0,0,0,0,1,1),new MapDrawing(PixelLayer.empty(),List.of()),List.of(),List.of());

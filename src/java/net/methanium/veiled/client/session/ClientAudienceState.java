@@ -10,8 +10,8 @@ import java.util.UUID;
 import net.methanium.veiled.network.payload.match.PlayerPresenceSnapshotPayload;
 import net.methanium.veiled.network.view.gameplay.publicview.PlayerPresence;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
-import net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
@@ -23,7 +23,7 @@ public final class ClientAudienceState {
     private static Map<UUID, PlayerPresence> players = Map.of();
     private static ObserverMode localMode;
     private static PublicMatchView view;
-    private static long sampledAt;
+    private static CountdownProjection countdown;
 
     private ClientAudienceState() {}
 
@@ -40,6 +40,7 @@ public final class ClientAudienceState {
             net.methanium.veiled.client.observer.ClientObserverGrimoireState.invalidate();
             net.methanium.veiled.client.observer.ClientObserverMeetingState.clear();
             view = null;
+            countdown = null;
             if (Minecraft.getInstance().player != null) ObserverPortalCollisionPolicy.clear(Minecraft.getInstance().player);
         }
         match = payload.matchId();
@@ -72,7 +73,7 @@ public final class ClientAudienceState {
         view = next;
         net.methanium.veiled.client.screen.diagram.ClientDiagramModels.accept(next);
         net.methanium.veiled.client.hud.ClientUiState.acceptMatch(next.matchId());
-        sampledAt = System.nanoTime();
+        countdown = CountdownProjection.sample(next.ticksRemaining(), net.methanium.veiled.client.hud.ClientUiState.clientTick(), next.paused());
     }
 
     public static void receive(net.methanium.veiled.network.view.gameplay.publicview.MatchClockView clock) {
@@ -91,9 +92,7 @@ public final class ClientAudienceState {
     public static ObserverMode mode() { return localMode; }
     public static ClientObserverView view() { return view == null || localMode == null ? null : new ClientObserverView(view, localMode); }
     public static long remainingTicks() {
-        return view == null || view.ticksRemaining() < 0 ? -1
-            : view.paused() ? view.ticksRemaining()
-            : Math.max(0, view.ticksRemaining() - (System.nanoTime() - sampledAt) / 50_000_000L);
+        return countdown == null ? -1 : countdown.remaining(net.methanium.veiled.client.hud.ClientUiState.clientTick());
     }
     public static boolean inObservedMatch() {
         var level = Minecraft.getInstance().level;
@@ -120,6 +119,7 @@ public final class ClientAudienceState {
         players = Map.of();
         localMode = null;
         view = null;
+        countdown = null;
         net.methanium.veiled.client.observer.ClientObserverGrimoireState.invalidate();
         net.methanium.veiled.client.observer.ClientObserverMeetingState.clear();
         if (Minecraft.getInstance().player != null) ObserverPortalCollisionPolicy.clear(Minecraft.getInstance().player);

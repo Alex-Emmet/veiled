@@ -33,8 +33,7 @@ public record PrivatePlayerView(
         NominationView nomination,
         EarlyEndVoteView earlyEndVote,
         PrivateVoteView vote,
-        RolePrivateState roleState,
-        NightResponseView nightResponse
+        RolePrivateState roleState
 ) {
     public PrivatePlayerView {
         java.util.Objects.requireNonNull(roleState);
@@ -88,7 +87,6 @@ public record PrivatePlayerView(
             shared.result(),
             roleState,
             shared.publicDeclarations(),
-            nightResponse,
             shared.paused());
     }
 }

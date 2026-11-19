@@ -36,7 +36,9 @@ import net.minecraft.network.chat.Component;
 public final class ClientSetupRecovery {
     private static ClientRoomSession.Token owner;
     private static UUID epoch, pending;
-    private static int waitTicks, attempts, staleTicks;
+    private static final net.methanium.veiled.client.request.ReadRetryGate gate = new net.methanium.veiled.client.request.ReadRetryGate(net.methanium.veiled.client.request.ReadRecoveryTiming.DEFAULT.retryInterval(), net.methanium.veiled.client.request.ReadRecoveryTiming.DEFAULT.setupSnapshotDeadline());
+    private static long attempt;
+    private static int staleTicks;
     private static Component error;
     private static long revision;
     private ClientSetupRecovery() {}
@@ -50,47 +52,57 @@ public final class ClientSetupRecovery {
             clear(); owner = ClientRoomSession.token(); epoch = room.roomEpoch();
         }
         if (ClientSetupSnapshotState.revisionsCurrent()) {
-            if (pending != null || error != null) { pending = null; error = null; attempts = 0; revision++; }
+            if (pending != null || error != null || gate.enabled()) { pending = null; error = null; gate.stop(); revision++; }
             staleTicks = 0;
             return;
         }
-        if (pending != null) {
-            if (++waitTicks >= 100) {
-                pending = null;
-                if (attempts >= 3) error = Component.translatable("error.veiled.setup.timeout");
-                revision++;
-            }
-        } else if (error == null && !ClientSetupSnapshotState.revisionsCurrent()
-                && (ClientSetupSnapshotState.available() == null || ++staleTicks >= 20)) request();
+        if (!gate.enabled() && (ClientSetupSnapshotState.available() == null || ++staleTicks >= 20)) gate.restart();
+        if (pending != null && gate.expired(attempt)) {
+            timedOut();
+        }
+        if (gate.due()) request();
     }
     private static void request() {
-        if (!connected(Minecraft.getInstance())) return;
+        if (!connected(Minecraft.getInstance()) || !gate.due()) return;
         var room = ClientRoomState.view();
         if (room == null || !room.capabilities().editSetup()) return;
-        owner = ClientRoomSession.token(); epoch = room.roomEpoch();
-        pending = UUID.randomUUID(); waitTicks = 0; attempts++; revision++;
-        ClientPlayNetworking.send(new RequestMatchSetupPayload(pending));
-        net.methanium.veiled.client.diagnostics.ClientUiOpening.requestSent("setup");
+        attempt = gate.begin();
+        pending = UUID.randomUUID(); revision++;
+        try {
+            ClientPlayNetworking.send(new RequestMatchSetupPayload(pending));
+            net.methanium.veiled.client.diagnostics.ClientUiOpening.requestSent("setup");
+        } catch (RuntimeException failure) {
+            timedOut();
+        }
+    }
+    private static void timedOut() {
+        pending = null;
+        error = Component.translatable("error.veiled.setup.timeout");
+        gate.retry(attempt);
+        revision++;
     }
     private static boolean connected(Minecraft client) {
         var connection = client.getConnection();
         return client.level != null && connection != null
             && ClientRoomSession.owns(ClientRoomSession.token(), connection.getConnection());
     }
-    public static void retry() { if (pending == null) { attempts = 0; error = null; request(); } }
+    public static void retry() { if (pending == null && !gate.enabled()) gate.restart(); }
     public static void accepted(SetupSnapshotPayload payload) {
         if (!Objects.equals(epoch, payload.roomEpoch()) || !Objects.equals(owner, ClientRoomSession.token())) return;
         if (payload.requestId().equals(pending) || ClientSetupSnapshotState.revisionsCurrent()) {
-            pending = null; error = null; attempts = 0; staleTicks = 0; revision++;
+            pending = null;
+            if (ClientSetupSnapshotState.revisionsCurrent()) { error = null; gate.stop(); staleTicks = 0; }
+            else gate.retry(attempt);
+            revision++;
             net.methanium.veiled.client.diagnostics.ClientUiOpening.accepted("setup");
         }
     }
     public static void failed(SetupSnapshotFailurePayload payload) {
         if (!Objects.equals(owner, ClientRoomSession.token()) || !Objects.equals(pending, payload.requestId())) return;
-        pending = null; error = Component.translatable(payload.errorKey()); revision++;
+        pending = null; error = Component.translatable(payload.errorKey()); gate.retry(attempt); revision++;
     }
     public static void clear() {
         if (owner == null && epoch == null && pending == null && error == null) return;
-        owner = null; epoch = null; pending = null; error = null; waitTicks = 0; attempts = 0; staleTicks = 0; revision++;
+        owner = null; epoch = null; pending = null; error = null; gate.stop(); staleTicks = 0; revision++;
     }
 }

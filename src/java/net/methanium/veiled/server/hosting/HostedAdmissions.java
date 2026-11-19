@@ -24,6 +24,13 @@ import net.minecraft.server.network.*;
 
 public final class HostedAdmissions {
     public record Pending(UUID id, UUID accountId, String name) {}
+    public record LanAdmissionLoad(int occupiedExternalEntries, int externalEntryLimit, boolean locked) {}
+    private static final int EXTERNAL_ENTRY_LIMIT = 32;
+
+    public static synchronized LanAdmissionLoad lanLoad(MinecraftServer server) {
+        var entries = ENTRIES.get(server);
+        return new LanAdmissionLoad(entries == null ? 0 : entries.size(), EXTERNAL_ENTRY_LIMIT, LOCKED.contains(server));
+    }
     public enum Decision { REJECT, APPROVE_FOR_ROOM, APPROVE_AND_REMEMBER }
     public enum DecisionResult { REJECTED, APPROVED_FOR_ROOM, REMEMBERED, REMEMBER_FAILED, LOCKED, EXPIRED, FORBIDDEN, TRUST_LIMIT }
     private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type("veiled:private_admission");
@@ -79,7 +86,7 @@ public final class HostedAdmissions {
         var context = HostedServerContexts.get(server);
         if (context == null || connection.isMemoryConnection()) return true;
         var entries = ENTRIES.computeIfAbsent(server, ignored -> new IdentityHashMap<>());
-        if (entries.containsKey(connection) || entries.size() >= 32 || LOCKED.contains(server)) return false;
+        if (entries.containsKey(connection) || entries.size() >= EXTERNAL_ENTRY_LIMIT || LOCKED.contains(server)) return false;
         var binding = PeerBindingRegistry.consume(server, connection.getRemoteAddress());
         if (context.sharingMode() == SharingMode.INTERNET_ONLY && binding == null) return false;
         if (binding != null && (binding.revoked().get() || !RelayBindings.current(server, context, binding.epoch()))) return false;

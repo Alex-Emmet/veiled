@@ -1,15 +1,11 @@
 package net.methanium.veiled.client.screen.setup.dashboard;
 
 import net.methanium.veiled.client.screen.*;
-import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
 
 import net.methanium.veiled.client.setup.*;
-import net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen;
 
 import net.methanium.veiled.client.screen.setup.settings.GameSettingDraft;
-import net.methanium.veiled.client.screen.setup.settings.GameSettingListScreen;
 
-import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
 
 import java.util.*;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -140,6 +136,21 @@ public final class SetupDashboardModel {
         var projected = preview();
         return projected != null && projected.roster() != null ? projected.roster() : ClientRosterSetupState.view();
     }
+    public Component editBlockedReason() {
+        if (!authorized()) {
+            return Component.translatable("error.veiled.setup.unavailable");
+        }
+        if (busy()) {
+            return Component.translatable(ClientSetupOperations.phase() == ClientSetupOperations.Phase.WAITING_FOR_SNAPSHOT
+                ? "screen.veiled.setup.synchronizing" : "screen.veiled.setup.operation_pending");
+        }
+        if (ClientSetupSnapshotState.available() == null
+                || !dirty() && !ClientSetupSnapshotState.revisionsCurrent()) {
+            return Component.translatable("screen.veiled.setup.loading");
+        }
+        return null;
+    }
+
     public boolean enabled(RoleSetupEntryView entry) {
         if (roles.containsKey(entry.role().id())) return roles.get(entry.role().id());
         if (pool != null) return pool == RolePoolOperation.ENABLE_ALL;
@@ -256,11 +267,13 @@ public final class SetupDashboardModel {
         refreshScreen();
     }
     private static void refreshScreen() {
-        var screen = Minecraft.getInstance().gui.screen();
-        if (screen instanceof PrivateRoomScreen room) room.refreshFromView();
-        else if (screen instanceof GameSettingListScreen settings) settings.refresh();
-        else if (screen instanceof RoleInfoScreen role) role.refreshFromView();
-        else if (screen instanceof RosterSetupScreen roster) roster.refresh();
-        else if (screen instanceof MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
+        var client = Minecraft.getInstance();
+        var active = client.gui.screen();
+        if (active instanceof net.methanium.veiled.client.screen.LiveVeiledScreen) {
+            net.methanium.veiled.client.session.ClientUiRefresh.request(client,
+                java.util.Set.of(net.methanium.veiled.client.session.UiDomain.SETUP));
+        } else if (active instanceof MatchSetupViewConsumer consumer) {
+            consumer.refreshFromMatchSetup();
+        }
     }
 }

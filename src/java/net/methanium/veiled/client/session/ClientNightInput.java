@@ -18,14 +18,9 @@ import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 public record ClientNightInput(
     Set<UUID> unresolvedAbilityIds,
     Set<UUID> answerablePromptIds,
-    boolean hasRequiredChoice,
-    boolean confirmationPending
+    boolean hasRequiredChoice
 ) {
-    public static final ClientNightInput NONE = new ClientNightInput(Set.of(), Set.of(), false, false);
-
-    public ClientNightInput(Set<UUID> abilities, Set<UUID> prompts, boolean required) {
-        this(abilities, prompts, required, false);
-    }
+    public static final ClientNightInput NONE = new ClientNightInput(Set.of(), Set.of(), false);
 
     public ClientNightInput {
         unresolvedAbilityIds = Set.copyOf(unresolvedAbilityIds);
@@ -34,9 +29,7 @@ public record ClientNightInput(
 
     public static ClientNightInput from(PlayerGameView view) {
         if (view == null) return NONE;
-        var input = from(view.phase(), view.abilities(), view.prompts());
-        boolean pending = view.phase() == MatchPhase.NIGHT_SELECTION && view.nightResponse().required() && !view.nightResponse().confirmed();
-        return new ClientNightInput(input.unresolvedAbilityIds(), input.answerablePromptIds(), input.hasRequiredChoice(), pending);
+        return from(view.phase(), view.abilities(), view.prompts());
     }
 
     static ClientNightInput from(MatchPhase phase, Iterable<AbilityView> abilities, Iterable<PendingPromptView> prompts) {

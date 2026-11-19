@@ -18,6 +18,7 @@ public final class SvcClientUiAdapter {
         "de.maxhenkel.voicechat.gui.onboarding.FinalOnboardingScreen");
     private SvcClientUiAdapter() {}
     private static Screen returnTo;
+    private static java.util.UUID returnBookMatch;
     private static net.methanium.veiled.client.session.ClientRoomSession.Token returnOwner;
     public static boolean supported() {
         return net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("voicechat")
@@ -38,19 +39,26 @@ public final class SvcClientUiAdapter {
     public static void open(Screen parent) {
         if (!supported()) return;
         returnTo=parent;
+        returnBookMatch = net.methanium.veiled.client.BookGameplayInput.eligible(parent) ? ClientGameState.view().matchId() : null;
         returnOwner=net.methanium.veiled.client.session.ClientRoomSession.token();
         Pinned.open(parent);
     }
     public static Screen returning(Screen previous, Screen requested) {
         if (returnOwner == null || !returnOwner.equals(net.methanium.veiled.client.session.ClientRoomSession.token())
                 || !net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()
-                    && !(returnTo instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap && recap.ownsConnection())) {
+                    && !(returnTo instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap && recap.ownsConnection())
+                    && !validBookReturn()) {
             clear(); return requested;
         }
         if (requested == null && permitted(previous)) { var parent=returnTo; clear(); return parent; }
         return requested;
     }
-    public static void clear() { returnTo=null;returnOwner=null; }
+    private static boolean validBookReturn() {
+        var view = ClientGameState.view();
+        return returnBookMatch != null && view != null && returnBookMatch.equals(view.matchId())
+            && net.methanium.veiled.client.BookGameplayInput.eligible(returnTo);
+    }
+    public static void clear() { returnTo=null;returnOwner=null;returnBookMatch=null; }
     private static final class Pinned {
         static void open(Screen parent) {
             if (de.maxhenkel.voicechat.gui.onboarding.OnboardingManager.isOnboarding())

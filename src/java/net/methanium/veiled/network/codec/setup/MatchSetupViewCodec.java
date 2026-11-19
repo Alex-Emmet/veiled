@@ -1,6 +1,7 @@
 package net.methanium.veiled.network.codec.setup;
 
-import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.connection.JoinState;
+
 
 import net.methanium.veiled.network.*;
 import net.methanium.veiled.network.codec.cartography.*;
@@ -89,7 +90,7 @@ public final class MatchSetupViewCodec {
         int participantCount = size(buf);
         List<LobbyParticipantView> participants = new ArrayList<>(participantCount);
         for (int i = 0; i < participantCount; i++) participants.add(new LobbyParticipantView(buf.readUUID(), buf.readUtf(),
-            buf.readEnum(net.methanium.veiled.server.connection.JoinState.class), buf.readBoolean(), buf.readBoolean()));
+            buf.readEnum(net.methanium.veiled.connection.JoinState.class), buf.readBoolean(), buf.readBoolean()));
         int count = size(buf);
         List<MatchSetupMapView> maps = new ArrayList<>(count);
         for (int i = 0; i < count; i++) maps.add(new MatchSetupMapView(buf.readUtf(), buf.readUtf(),

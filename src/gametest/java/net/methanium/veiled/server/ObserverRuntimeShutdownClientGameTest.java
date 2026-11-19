@@ -15,7 +15,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.runtime.RuntimeMap;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
 
@@ -130,7 +130,7 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         var manager = ServerRuntime.get(server);
                         manager.shutdown.faultInjector = stage -> {};
                         manager.shutdown.finishRetryNotBeforeTick = 0;
-                        var sender = manager.packetSender;
+                        var sender = manager.packetSender.get();
                         var failedOperationalSend = new java.util.concurrent.atomic.AtomicBoolean();
                         try {
                             var access = GameManager.class.getDeclaredField("lobbySetupAccess");
@@ -140,15 +140,15 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                             deliveries.setAccessible(true);
                             ((java.util.Map<?, ?>) deliveries.get(publisher)).clear();
                         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-                        manager.packetSender = (recipient, payload) -> {
+                        manager.packetSender.set((recipient, payload) -> {
                             if (payload instanceof net.methanium.veiled.network.payload.setup.room.LobbySetupAccessPayload) {
                                 failedOperationalSend.set(true);
                                 throw new IllegalStateException("Injected operational failure");
                             }
                             sender.send(recipient, payload);
-                        };
+                        });
                         try { manager.tick(); }
-                        finally { manager.packetSender = sender; }
+                        finally { manager.packetSender.set(sender); }
                         if (!failedOperationalSend.get()) throw new AssertionError("Operational failure was not exercised");
                         if (manager.session() != null) throw new AssertionError("Operational failure prevented termination recovery");
                         if (!(match[0].session.items().require(shutdownTool[0]).location() instanceof net.methanium.veiled.game.items.item.model.ItemLocation.Consumed))

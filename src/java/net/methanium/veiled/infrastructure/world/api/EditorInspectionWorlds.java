@@ -17,5 +17,6 @@ public interface EditorInspectionWorlds {
     Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key);
     PreparationTimeouts preparationTimeouts();
     boolean hasCompiledAcoustics(MapDefinition definition);
+    void invalidateEditorAcoustics(String runtimeId);
     void cancelPreparation(RuntimeMap runtime);
 }

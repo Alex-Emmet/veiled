@@ -2,7 +2,7 @@ package net.methanium.veiled.mixin.observer;
 
 import net.methanium.veiled.server.observer.*;
 
-import net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy;
+import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
 import net.methanium.veiled.server.observer.ObserverInteractionPolicy;
 import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.core.BlockPos;

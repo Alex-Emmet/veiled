@@ -210,7 +210,7 @@ public final class MapStore {
     ) throws IOException {
         requireWritable();
         var report = validation.validateDefinition(map);
-        if (!report.valid()) throw net.methanium.veiled.server.runtime.VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
+        if (!report.valid()) throw new MapStorageException(MapStorageException.Kind.INVALID_CONTENT, map.id(), null, report.issues(), null);
         write(map, "map.json");
         // The atomic metadata rename has committed. Draft cleanup must not turn that into a failed save.
         try { Files.deleteIfExists(directory.resolve(map.id()).resolve("draft.json")); }

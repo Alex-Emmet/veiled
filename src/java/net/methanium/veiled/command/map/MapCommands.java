@@ -20,7 +20,7 @@ public final class MapCommands {
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(MapCommandSuggestions::suggestMapIds)
                     .executes(context -> CommandRunner.run(context, "Export map package", () -> {
                         var source = context.getSource();
-                        CommandManagers.require(source).packageExports().export(StringArgumentType.getString(context, "id"))
+                        CommandManagers.require(source).exportMap(StringArgumentType.getString(context, "id"))
                             .whenComplete((directory, failure) -> source.getServer().execute(() -> {
                                 if (failure == null) source.sendSuccess(() -> net.minecraft.network.chat.Component.translatable("command.veiled.maps.exported", directory.toString()), false);
                                 else {

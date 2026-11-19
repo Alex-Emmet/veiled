@@ -75,6 +75,8 @@ public final class HostInvitePanel {
         return host;
     }
 
+    public static boolean isLocalOwner(HostController host) { return currentLocalOwner() == host && host != null; }
+
     public static HostInvitePanel forLocalOwner(HostInvitePanel previous) {
         var host = currentLocalOwner();
         return host == null ? null : previous != null && previous.host == host

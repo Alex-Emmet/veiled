@@ -13,7 +13,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.view.gameplay.publicview.PlayerPresence;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.server.level.ServerPlayer;

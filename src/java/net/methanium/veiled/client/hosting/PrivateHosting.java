@@ -129,6 +129,9 @@ public final class PrivateHosting {
         return work;
     }
     public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current) {
+        join(parent, code, expected, direct, current, () -> {});
+    }
+    public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current,Runnable handedOff) {
         if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
         var owner=net.methanium.veiled.client.session.ClientRoomSession.begin(attempt);
@@ -140,7 +143,9 @@ public final class PrivateHosting {
                     if (failure!=null && current.getAsBoolean()) Minecraft.getInstance().gui.setScreen(new DisconnectedScreen(parent,Component.translatable("connect.failed"),Component.translatable("hosting.veiled.join_failed")));
                     return;
                 }
-                attempt.handOff(); VeiledServerConnection.joinEndpoint(parent,expected.hostDisplayName(),attempt.endpoint());
+                attempt.handOff();
+                try { handedOff.run(); } catch (RuntimeException notificationFailure) { net.methanium.veiled.Veiled.LOGGER.warn("LAN handoff notification failed", notificationFailure); }
+                VeiledServerConnection.joinEndpoint(parent,expected.hostDisplayName(),attempt.endpoint());
             }));
     }
     public static void bind(Connection connection) {

@@ -8,7 +8,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.MoverType;
@@ -42,7 +42,7 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
                 context.runOnClient(client -> {
                     var player = client.player;
                     var tag = client.level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK)
-                        .get(net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
+                        .get(net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
                         .orElseThrow(() -> new AssertionError("Observer passage tag was not synchronized"));
                     if (tag.size() != 0) throw new AssertionError("Default observer passage tag must be empty");
                     var before = client.level.getBlockState(door);
@@ -66,7 +66,7 @@ public final class ObserverPortalClientGameTest implements FabricClientGameTest 
                 });
                 world.runOnServer(server -> {
                     var tag = server.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.BLOCK)
-                        .get(net.methanium.veiled.server.observer.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
+                        .get(net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy.EXTRA_PASSABLE)
                         .orElseThrow(() -> new AssertionError("Observer passage tag is missing on server"));
                     if (tag.size() != 0) throw new AssertionError("Default observer passage tag must be empty");
                     var player = server.getPlayerList().getPlayer(id);

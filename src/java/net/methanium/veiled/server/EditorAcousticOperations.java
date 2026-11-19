@@ -12,20 +12,20 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class EditorAcousticOperations {
     private final EditorRuntimeRegistry editorRuntimes;
     private final MapAdministrationService mapAdmin;
-    private final WorldHost worldHost;
+    private final EditorInspectionWorlds worldHost;
     private final Predicate<ServerPlayer> canModifyEditorWorld;
     private final Supplier<net.methanium.veiled.server.lifecycle.ActiveMatch> activeMatch;
     private final Function<UUID, String> playerName;
     private final BiPredicate<ServerPlayer, BlockPos> mayUsePortal;
 
-    EditorAcousticOperations(EditorRuntimeRegistry editorRuntimes, MapAdministrationService mapAdmin, WorldHost worldHost,
+    EditorAcousticOperations(EditorRuntimeRegistry editorRuntimes, MapAdministrationService mapAdmin, EditorInspectionWorlds worldHost,
             Predicate<ServerPlayer> canModifyEditorWorld, Supplier<net.methanium.veiled.server.lifecycle.ActiveMatch> activeMatch,
             Function<UUID, String> playerName, BiPredicate<ServerPlayer, BlockPos> mayUsePortal) {
         this.editorRuntimes = editorRuntimes;

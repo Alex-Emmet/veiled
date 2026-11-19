@@ -41,7 +41,7 @@ import net.methanium.veiled.network.view.setup.room.*;
 import net.methanium.veiled.network.view.cartography.*;
 import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
-import net.methanium.veiled.server.connection.JoinState;
+import net.methanium.veiled.connection.JoinState;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

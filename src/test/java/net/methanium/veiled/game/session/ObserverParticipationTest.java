@@ -6,7 +6,7 @@ import java.util.UUID;
 import net.methanium.veiled.server.audience.ObserverAccessPolicy;
 import net.methanium.veiled.server.audience.MatchAudienceService;
 import net.methanium.veiled.server.audience.ObserverEntry;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.audience.ObserverMode;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

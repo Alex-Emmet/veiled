@@ -56,7 +56,7 @@ public final class SetupProjectionBuilder {
         void requireWaitingState();
         List<UUID> waitingParticipants();
         WaitingRoster.Snapshot waitingRosterSnapshot();
-        List<GameManager.WaitingPlayerStatus> waitingPlayerStatuses();
+        List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> waitingPlayerStatuses();
         UUID roomEpoch();
         long editorRevision();
         long rosterRevision();
@@ -80,7 +80,7 @@ public final class SetupProjectionBuilder {
     private SetupSnapshotInputs cachedSnapshotInputs;
     private long setupProjectionGeneration;
     private record PreparedSetupKey(UUID epoch, long configRevision, long generation, long editor, long roster, Object availability,
-            List<GameManager.WaitingPlayerStatus> participants, List<?> maps, List<net.methanium.veiled.config.presets.MatchPreset> presets, boolean presetLoadFailed, List<?> worldStates) {}
+            List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> participants, List<?> maps, List<net.methanium.veiled.config.presets.MatchPreset> presets, boolean presetLoadFailed, List<?> worldStates) {}
     private PreparedSetupKey preparedSetupKey;
     private record RoleSetupInputs(WaitingRosterConfig roster, int playerCount, RoleRuleValues rules, List<RoleSynergyIssue> synergy) {}
     private RoleSetupInputs cachedRoleSetupInputs;

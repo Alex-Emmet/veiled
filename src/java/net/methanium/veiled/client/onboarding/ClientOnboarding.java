@@ -34,15 +34,16 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 
 public final class ClientOnboarding {
     private static KeyMapping skip, replayKey, settings;
-    private static final OnboardingScheduler SCHEDULER = new OnboardingScheduler();
-    private static long activeToken;
-    private static String active;
-    private static String lastPresented;
-    private static boolean replayRequested;
-    private static int visibleTicks;
-    private static boolean rendered;
-    private static boolean waitingForRoleLink;
-    private static boolean waitingForNavigation;
+    private static OnboardingRuntime runtime;
+
+    private static OnboardingRuntime runtime() {
+        var token = ClientRoomSession.token();
+        if (runtime == null || !runtime.token.equals(token)) {
+            clear();
+            runtime = new OnboardingRuntime(token);
+        }
+        return runtime;
+    }
 
     private ClientOnboarding() {}
 
@@ -79,7 +80,7 @@ public final class ClientOnboarding {
             });
         });
         OnboardingInputGate.register(skip, replayKey, new OnboardingInputGate.Hooks(
-            () -> active, () -> waitingForNavigation, () -> waitingForRoleLink, ClientOnboarding::dismiss, ClientOnboarding::replay));
+            () -> runtime().active, () -> runtime().waitingForNavigation, () -> runtime().waitingForRoleLink, ClientOnboarding::dismiss, ClientOnboarding::replay));
     }
 
     public static void roleLinkAnchor(Screen screen, List<UiRect> bounds, BiPredicate<Double, Double> hit) {
@@ -162,7 +163,12 @@ public final class ClientOnboarding {
             : automatic ? "target.list_auto" : "target.list");
     }
 
-    public static boolean suppressGameplayShortcut(Screen screen) { return OnboardingInputGate.guided(screen); }
+    public static boolean suppressGameplayShortcut(Screen screen, net.minecraft.client.input.KeyEvent event) {
+        return OnboardingInputGate.guided(screen) && !net.methanium.veiled.client.BookGameplayInput.permits(screen, event);
+    }
+    public static boolean suppressGameplayShortcut(Screen screen, net.minecraft.client.input.MouseButtonEvent event) {
+        return OnboardingInputGate.guided(screen) && !net.methanium.veiled.client.BookGameplayInput.permits(screen, event);
+    }
 
     public static void participantViewAccepted(PlayerGameView previous, PlayerGameView view) {
         var token = ClientRoomSession.token();
@@ -222,7 +228,7 @@ public final class ClientOnboarding {
                 PROGRESS.practise("role.read");
                 roleLinkFollowed = false;
             }
-            if (waitingForRoleLink && "role.read".equals(active)) {
+            if (runtime().waitingForRoleLink && "role.read".equals(runtime().active)) {
                 PROGRESS.practise("role.read");
                 cancelActive();
             }
@@ -234,7 +240,7 @@ public final class ClientOnboarding {
         if (view == null || !view.matchId().equals(match) || view.ownRole() == null
                 || !view.ownRole().id().equals(roleId) || !ClientRoomSession.token().equals(connection)) return;
         roleLinkFollowed = true;
-        if ("role.read".equals(active)) {
+        if ("role.read".equals(runtime().active)) {
             cancelActive();
         }
     }
@@ -245,15 +251,13 @@ public final class ClientOnboarding {
     }
 
     public static void clear() {
-        SCHEDULER.clear();
+        if (runtime != null) runtime.close();
+        runtime = null;
         OnboardingMatchContext.clear();
         OnboardingExposure.clear();
-        active = null; activeTarget = null; visibleTicks = 0; rendered = false;
-        waitingForRoleLink = false; waitingForNavigation = false; activeToken = 0;
         OnboardingAnchors.clear();
         clearObserver();
         recapScreen = null; recapConnection = null; recapExposureTick = 0;
-        lastPresented = null; replayRequested = false;
     }
 
     private static void tick(Minecraft client) {
@@ -261,14 +265,14 @@ public final class ClientOnboarding {
         if (tickCount % 400 == 0) PROGRESS.retry();
         while (settings.consumeClick()) if (client.gui.screen() == null && PROGRESS.loaded())
             client.gui.setScreen(new OnboardingSettingsScreen(null));
-        while (skip.consumeClick()) if (client.gui.screen() == null && active != null) dismiss();
+        while (skip.consumeClick()) if (client.gui.screen() == null && runtime().active != null) dismiss();
         while (replayKey.consumeClick()) if (client.gui.screen() == null) replay();
-        if (replayRequested && !(client.gui.screen() instanceof OnboardingSettingsScreen)) {
-            replayRequested = false;
+        if (runtime().replayRequested && !(client.gui.screen() instanceof OnboardingSettingsScreen)) {
+            runtime().replayRequested = false;
             replay();
         }
         if (client.gui.screen() instanceof OnboardingSettingsScreen) {
-            cancelActive(); rendered = false; return;
+            cancelActive(); runtime().rendered = false; return;
         }
         if (client.gui.screen() == recapScreen && recapScreen != null && tickCount - recapExposureTick <= 2
                 && ClientRoomSession.token().equals(recapConnection) && recapScreen instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap
@@ -282,7 +286,7 @@ public final class ClientOnboarding {
         }
         if (observerSession != null) {
             clearObserver();
-            cancelActive(); rendered = false;
+            cancelActive(); runtime().rendered = false;
         }
         PlayerGameView view = ClientGameState.view();
         var room = net.methanium.veiled.client.setup.ClientRoomState.view();
@@ -291,61 +295,61 @@ public final class ClientOnboarding {
                 || net.methanium.veiled.client.session.ClientAudienceState.observing()
                 || !java.util.Objects.equals(roomEpoch, room == null ? null : room.roomEpoch())
                 || room != null && (room.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
-                    || !match.equals(room.matchId()))) { cancelActive(); rendered = false; return; }
+                    || !match.equals(room.matchId()))) { cancelActive(); runtime().rendered = false; return; }
         if (net.methanium.veiled.client.hud.ClientUiState.lastError() != null) {
-            cancelActive(); rendered = false; return;
+            cancelActive(); runtime().rendered = false; return;
         }
         if ((ClientNightInput.from(view).hasRequiredChoice() || view.prompts().stream().anyMatch(prompt -> prompt.canAnswer()))
-                && active != null && !active.equals("prompt.new") && !active.equals("ability.find")
-                && !active.equals("ability.agreement") && !active.startsWith("target.")) {
-            cancelActive(); rendered = false;
+                && runtime().active != null && !runtime().active.equals("prompt.new") && !runtime().active.equals("ability.find")
+                && !runtime().active.equals("ability.agreement") && !runtime().active.startsWith("target.")) {
+            cancelActive(); runtime().rendered = false;
         }
         if (currentWorkspace != null && bookWorkspaceTick > 0 && tickCount - bookWorkspaceTick <= 2) {
             if (!PROGRESS.practised("book.open")) PROGRESS.practise("book.open");
-            if ("book.open".equals(active)) cancelActive();
+            if ("book.open".equals(runtime().active)) cancelActive();
         }
         if (inventoryExposed()) {
             if (!PROGRESS.practised("inventory.open")) PROGRESS.practise("inventory.open");
             workspaceExitPending = false;
-            if ("inventory.open".equals(active) || "night.open_inventory".equals(active)) cancelActive();
+            if ("inventory.open".equals(runtime().active) || "night.open_inventory".equals(runtime().active)) cancelActive();
         }
-        if ("ability.find".equals(active) && SCHEDULER.waitsForInteraction(activeToken)
+        if ("ability.find".equals(runtime().active) && runtime().scheduler.waitsForInteraction(runtime().activeToken)
                 && net.methanium.veiled.client.screen.inventory.VeiledScreen.isActionSelector(client.gui.screen())
                 && actionSurfaceExposed()) {
             PROGRESS.practise("ability.find");
             cancelActive();
         }
         retiredTargets.removeIf(occurrence -> occurrence.round() != view.round());
-        if (active != null && !relevant(active, view)) {
+        if (runtime().active != null && !relevant(runtime().active, view)) {
             if (activeTarget != null && retiredTargets.size() < 128 && view.abilities().stream().noneMatch(ability -> ability.instanceId().equals(activeTarget.handle())
                     && ability.availableNow() && ability.selectedTarget() == null && !ability.selectionLocked()))
                 retiredTargets.add(activeTarget);
             cancelActive();
         }
-        SCHEDULER.reconcile(view, candidates(view, client));
+        runtime().scheduler.reconcile(view, candidates(view, client));
         String urgent = urgentCandidate(view);
-        if (urgent != null && !urgent.equals(active)) {
-            cancelActive(); active = urgent; activeToken = SCHEDULER.start(view, urgent, OnboardingScheduler.Mode.AUTO); rendered = false;
+        if (urgent != null && !urgent.equals(runtime().active)) {
+            cancelActive(); runtime().active = urgent; runtime().activeToken = runtime().scheduler.start(view, urgent, OnboardingScheduler.Mode.AUTO); runtime().rendered = false;
         }
-        if (waitingForNavigation && "role.read".equals(active))
-            waitingForRoleLink = PROGRESS.preference("guidedNavigationEnabled") && anchorScreen == client.gui.screen()
+        if (runtime().waitingForNavigation && "role.read".equals(runtime().active))
+            runtime().waitingForRoleLink = PROGRESS.preference("guidedNavigationEnabled") && anchorScreen == client.gui.screen()
                 && tickCount - anchorTick <= 2 && !roleLinkBounds.isEmpty();
-        if (active != null && !waitingForNavigation && rendered && client.getWindow().isFocused() && !client.getWindow().isIconified()) {
-            if (++visibleTicks >= 240) {
-                if (SCHEDULER.finish(activeToken, false)) PROGRESS.complete(active, false);
-                if (SCHEDULER.waitsForInteraction(activeToken)) {
-                    waitingForNavigation = true;
-                    SCHEDULER.waitForInteraction(activeToken);
+        if (runtime().active != null && !runtime().waitingForNavigation && runtime().rendered && client.getWindow().isFocused() && !client.getWindow().isIconified()) {
+            if (++runtime().visibleTicks >= 240) {
+                if (runtime().scheduler.finish(runtime().activeToken, false)) PROGRESS.complete(runtime().active, false);
+                if (runtime().scheduler.waitsForInteraction(runtime().activeToken)) {
+                    runtime().waitingForNavigation = true;
+                    runtime().scheduler.waitForInteraction(runtime().activeToken);
                 } else cancelActive();
-                visibleTicks = 0;
+                runtime().visibleTicks = 0;
             }
         }
-        rendered = false;
-        if (active != null || client.gui.overlay() != null) return;
-        String next = SCHEDULER.next(view, client);
+        runtime().rendered = false;
+        if (runtime().active != null || client.gui.overlay() != null) return;
+        String next = runtime().scheduler.next(view, client);
         if (next != null) {
-            active = next; visibleTicks = 0;
-            activeToken = SCHEDULER.start(view, next, OnboardingScheduler.Mode.AUTO);
+            runtime().active = next; runtime().visibleTicks = 0;
+            runtime().activeToken = runtime().scheduler.start(view, next, OnboardingScheduler.Mode.AUTO);
             activeTarget = next.startsWith("target.") && visibleTargetHandle != null
                 ? new TargetOccurrence(visibleTargetHandle, view.round(), next) : null;
             activeDocument = next.equals("document.read") ? physicalDocument : null;
@@ -361,11 +365,11 @@ public final class ClientOnboarding {
 
     private static void tickRecap(Minecraft client) {
         if (!PROGRESS.loaded() || !PROGRESS.preference("enabled") || !PROGRESS.preference("subtitlesEnabled")) {
-            cancelActive(); rendered = false; return;
+            cancelActive(); runtime().rendered = false; return;
         }
-        if (active != null && !active.equals("match.recap")) cancelActive();
+        if (runtime().active != null && !runtime().active.equals("match.recap")) cancelActive();
         advancePassivePresentation(client);
-        if (active == null && client.gui.overlay() == null && !PROGRESS.covered("match.recap")) active = "match.recap";
+        if (runtime().active == null && client.gui.overlay() == null && !PROGRESS.covered("match.recap")) runtime().active = "match.recap";
     }
 
     private static void tickObserver(Minecraft client) {
@@ -378,7 +382,7 @@ public final class ClientOnboarding {
             observerSession = session; observerMatch = observedMatch; observerConnection = owner;
             observerEnded = false;
             observerPortalTick = 0;
-            cancelActive(); rendered = false;
+            cancelActive(); runtime().rendered = false;
         }
         if (!PROGRESS.loaded() || !PROGRESS.preference("enabled") || !PROGRESS.preference("subtitlesEnabled")
                 || observerEnded || session == null || observedMatch == null || audience == null
@@ -386,13 +390,13 @@ public final class ClientOnboarding {
                 || !net.methanium.veiled.client.session.ClientAudienceState.inObservedMatch()
                 || client.gui.screen() != null && !(client.gui.screen() instanceof net.methanium.veiled.client.screen.ObserverScreen)
                 || audience.match().phase() == MatchPhase.GAME_END) {
-            cancelActive(); rendered = false; return;
+            cancelActive(); runtime().rendered = false; return;
         }
-        if (active != null && !active.equals("observer.enter") && !active.equals("observer.portal")) cancelActive();
+        if (runtime().active != null && !runtime().active.equals("observer.enter") && !runtime().active.equals("observer.portal")) cancelActive();
         advancePassivePresentation(client);
-        if (active == null && client.gui.overlay() == null) {
-            if (observerPortalTick > 0 && tickCount - observerPortalTick <= 60 && !PROGRESS.covered("observer.portal")) active = "observer.portal";
-            else if (!PROGRESS.covered("observer.enter")) active = "observer.enter";
+        if (runtime().active == null && client.gui.overlay() == null) {
+            if (observerPortalTick > 0 && tickCount - observerPortalTick <= 60 && !PROGRESS.covered("observer.portal")) runtime().active = "observer.portal";
+            else if (!PROGRESS.covered("observer.enter")) runtime().active = "observer.enter";
         }
     }
 
@@ -400,7 +404,7 @@ public final class ClientOnboarding {
 
     static void preference(String name, boolean value) {
         PROGRESS.preference(name, value);
-        if (name.equals("guidedNavigationEnabled") && !value) waitingForRoleLink = false;
+        if (name.equals("guidedNavigationEnabled") && !value) runtime().waitingForRoleLink = false;
         if (!PROGRESS.preference("enabled") || !PROGRESS.preference("subtitlesEnabled")) {
             cancelActive();
         }
@@ -408,61 +412,61 @@ public final class ClientOnboarding {
 
     static void resetProgress() {
         cancelActive();
-        rendered = false;
+        runtime().rendered = false;
         PROGRESS.reset(Minecraft.getInstance());
     }
 
-    static void requestReplay() { replayRequested = true; }
+    static void requestReplay() { runtime().replayRequested = true; }
 
     static boolean replay() {
         var view = ClientGameState.view();
-        if ("match.recap".equals(lastPresented) && PROGRESS.loaded() && PROGRESS.preference("enabled")
-                && PROGRESS.preference("subtitlesEnabled") && active == null && recapScreen != null
+        if ("match.recap".equals(runtime().lastPresented) && PROGRESS.loaded() && PROGRESS.preference("enabled")
+                && PROGRESS.preference("subtitlesEnabled") && runtime().active == null && recapScreen != null
                 && recapScreen == Minecraft.getInstance().gui.screen() && ClientRoomSession.token().equals(recapConnection)
                 && tickCount - recapExposureTick <= 2
                 && recapScreen instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap
                 && recap.ownsConnection() && !resultInProgress()) {
-            active = lastPresented; visibleTicks = 0; return true;
+            runtime().active = runtime().lastPresented; runtime().visibleTicks = 0; return true;
         }
-        if (("observer.enter".equals(lastPresented) || "observer.portal".equals(lastPresented)
+        if (("observer.enter".equals(runtime().lastPresented) || "observer.portal".equals(runtime().lastPresented)
                 && observerPortalTick > 0 && tickCount - observerPortalTick <= 60)
                 && PROGRESS.loaded() && PROGRESS.preference("enabled")
-                && PROGRESS.preference("subtitlesEnabled") && active == null && observerSession != null
+                && PROGRESS.preference("subtitlesEnabled") && runtime().active == null && observerSession != null
                 && observerSession.equals(net.methanium.veiled.client.session.ClientAudienceState.observerSessionId())
                 && java.util.Objects.equals(observerMatch, net.methanium.veiled.client.session.ClientAudienceState.matchId())
                 && ClientRoomSession.token().equals(observerConnection) && !observerEnded
                 && net.methanium.veiled.client.session.ClientAudienceState.isLocalOrdinaryObserver()
                 && net.methanium.veiled.client.session.ClientAudienceState.inObservedMatch()) {
-            active = lastPresented; visibleTicks = 0; return true;
+            runtime().active = runtime().lastPresented; runtime().visibleTicks = 0; return true;
         }
         if (!PROGRESS.loaded() || !PROGRESS.preference("enabled") || !PROGRESS.preference("subtitlesEnabled")
-                || active != null || ended || lastPresented == null || view == null || !view.matchId().equals(match)
+                || runtime().active != null || ended || runtime().lastPresented == null || view == null || !view.matchId().equals(match)
                 || !ClientRoomSession.token().equals(connection)
                 || net.methanium.veiled.client.session.ClientAudienceState.observing()
                 || !java.util.Objects.equals(roomEpoch, net.methanium.veiled.client.setup.ClientRoomState.view() == null ? null
                     : net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch())
-                || !relevant(lastPresented, view)) return false;
-        active = lastPresented;
-        activeToken = SCHEDULER.start(view, lastPresented, OnboardingScheduler.Mode.REPLAY);
+                || !relevant(runtime().lastPresented, view)) return false;
+        runtime().active = runtime().lastPresented;
+        runtime().activeToken = runtime().scheduler.start(view, runtime().lastPresented, OnboardingScheduler.Mode.REPLAY);
         activeTarget = null;
         activeDocument = null;
-        visibleTicks = 0;
+        runtime().visibleTicks = 0;
         return true;
     }
 
     private static void dismiss() {
-        boolean current = activeToken == 0 ? passivePresentationCurrent() : SCHEDULER.finish(activeToken, true);
-        if (current) PROGRESS.complete(active, true);
+        boolean current = runtime().activeToken == 0 ? passivePresentationCurrent() : runtime().scheduler.finish(runtime().activeToken, true);
+        if (current) PROGRESS.complete(runtime().active, true);
         cancelActive();
     }
 
     private static boolean passivePresentationCurrent() {
-        if ("match.recap".equals(active))
+        if ("match.recap".equals(runtime().active))
             return recapScreen == Minecraft.getInstance().gui.screen() && recapScreen instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen recap
                 && recap.ownsConnection() && ClientRoomSession.token().equals(recapConnection)
                 && tickCount - recapExposureTick <= 2 && !resultInProgress();
         var audience = net.methanium.veiled.client.session.ClientAudienceState.view();
-        return ("observer.enter".equals(active) || "observer.portal".equals(active)) && !observerEnded
+        return ("observer.enter".equals(runtime().active) || "observer.portal".equals(runtime().active)) && !observerEnded
             && observerSession != null && observerSession.equals(net.methanium.veiled.client.session.ClientAudienceState.observerSessionId())
             && java.util.Objects.equals(observerMatch, net.methanium.veiled.client.session.ClientAudienceState.matchId())
             && ClientRoomSession.token().equals(observerConnection)
@@ -472,37 +476,37 @@ public final class ClientOnboarding {
     }
 
     private static void cancelActive() {
-        SCHEDULER.cancel();
-        active = null;
+        runtime().scheduler.cancel();
+        runtime().active = null;
         activeTarget = null;
         activeDocument = null;
-        waitingForRoleLink = false;
-        waitingForNavigation = false;
-        activeToken = 0;
-        visibleTicks = 0;
+        runtime().waitingForRoleLink = false;
+        runtime().waitingForNavigation = false;
+        runtime().activeToken = 0;
+        runtime().visibleTicks = 0;
     }
 
     private static void advancePassivePresentation(Minecraft client) {
-        if (active != null && rendered && client.getWindow().isFocused() && !client.getWindow().isIconified()
-                && ++visibleTicks >= 240) {
-            if (passivePresentationCurrent()) PROGRESS.complete(active, false);
+        if (runtime().active != null && runtime().rendered && client.getWindow().isFocused() && !client.getWindow().isIconified()
+                && ++runtime().visibleTicks >= 240) {
+            if (passivePresentationCurrent()) PROGRESS.complete(runtime().active, false);
             cancelActive();
         }
-        rendered = false;
+        runtime().rendered = false;
     }
 
     private static void render(GuiGraphicsExtractor graphics) {
-        if (active == null || graphics.guiWidth() < 100 || graphics.guiHeight() < 100) return;
+        if (runtime().active == null || graphics.guiWidth() < 100 || graphics.guiHeight() < 100) return;
         var client = Minecraft.getInstance();
-        var text = OnboardingTracks.text(active, client);
+        var text = OnboardingTracks.text(runtime().active, client);
         int width = Math.min(420, graphics.guiWidth() - 24);
         var lines = client.font.split(text, width - 16);
         int height = (lines.size() + 1) * client.font.lineHeight + 14;
         if (height > graphics.guiHeight() / 2) {
-            if (waitingForRoleLink) cancelActive();
+            if (runtime().waitingForRoleLink) cancelActive();
             return;
         }
-        lastPresented = active;
+        runtime().lastPresented = runtime().active;
         int left = (graphics.guiWidth() - width) / 2;
         int top = graphics.guiHeight() - height - 12;
         if (client.gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen) top = 12;
@@ -517,13 +521,13 @@ public final class ClientOnboarding {
         }
         graphics.nextStratum();
         if (OnboardingInputGate.guided(client.gui.screen())) OnboardingSpotlight.mask(graphics, OnboardingInputGate.bounds(client.gui.screen()));
-        if ("inventory.seats".equals(active) && seatScreen == client.gui.screen()
+        if ("inventory.seats".equals(runtime().active) && seatScreen == client.gui.screen()
                 && seatBounds != null && seatBounds.width() > 1 && seatBounds.height() > 1 && tickCount - seatTick <= 2) {
             OnboardingSpotlight.outline(graphics, seatBounds);
             if (selfSeatScreen == client.gui.screen() && selfSeatBounds != null && tickCount - selfSeatTick <= 2)
                 OnboardingSpotlight.outline(graphics, selfSeatBounds);
         }
-        if (active.equals("vote.basics") || active.equals("vote.turn") || active.equals("vote.dead") || active.equals("meeting.early_end")) {
+        if (runtime().active.equals("vote.basics") || runtime().active.equals("vote.turn") || runtime().active.equals("vote.dead") || runtime().active.equals("meeting.early_end")) {
             if (selfSeatScreen == client.gui.screen() && selfSeatBounds != null && tickCount - selfSeatTick <= 2)
                 OnboardingSpotlight.outline(graphics, selfSeatBounds);
             else if (client.gui.screen() == null) {
@@ -535,13 +539,13 @@ public final class ClientOnboarding {
                 OnboardingSpotlight.outline(graphics, cue);
             }
         }
-        if ("book.open".equals(active) && bookScreen == client.gui.screen()
+        if ("book.open".equals(runtime().active) && bookScreen == client.gui.screen()
                 && bookBounds != null && tickCount - bookTick <= 2) OnboardingSpotlight.outline(graphics, bookBounds);
-        if (active.startsWith("target.") && targetScreen == client.gui.screen()
+        if (runtime().active.startsWith("target.") && targetScreen == client.gui.screen()
                 && targetBounds != null && targetBounds.width() > 1 && targetBounds.height() > 1 && tickCount - targetTick <= 2) {
             OnboardingSpotlight.outline(graphics, targetBounds);
         }
-        if ((active.startsWith("ability.") || active.equals("prompt.new")) && actionScreen == client.gui.screen()
+        if ((runtime().active.startsWith("ability.") || runtime().active.equals("prompt.new")) && actionScreen == client.gui.screen()
                 && actionBounds != null && actionBounds.width() > 1 && actionBounds.height() > 1 && tickCount - actionAnchorTick <= 2) {
             OnboardingSpotlight.outline(graphics, actionBounds);
         }
@@ -555,7 +559,7 @@ public final class ClientOnboarding {
             y + 2 + client.font.lineHeight);
         skipTick = tickCount;
         captionTick = tickCount;
-        rendered = true;
+        runtime().rendered = true;
     }
 
 }

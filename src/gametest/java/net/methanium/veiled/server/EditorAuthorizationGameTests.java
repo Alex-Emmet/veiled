@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.connection.JoinState;
+
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.server.connection.*;

@@ -273,3 +273,34 @@ final class CartographyInspectorController {
     }
 
 }
+
+final class CartographyInspectorNavigation implements CartographyInspectorController.Navigation {
+    private final net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace;
+    private final CartographyInspectorWidgets widgets;
+    private final CartographyGestureController gesture;
+    private final java.util.function.Supplier<CartographyPageRemoval> pageRemoval;
+    private final Runnable clearError, refresh, syncTransform;
+    private final java.util.function.Consumer<MapPoint> center;
+    private final java.util.function.Consumer<MapEditorAction> commit;
+    private final java.util.function.BiConsumer<String, MapEditorAction> confirm;
+
+    CartographyInspectorNavigation(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace, CartographyInspectorWidgets widgets,
+            CartographyGestureController gesture, java.util.function.Supplier<CartographyPageRemoval> pageRemoval,
+            Runnable clearError, Runnable refresh, Runnable syncTransform, java.util.function.Consumer<MapPoint> center,
+            java.util.function.Consumer<MapEditorAction> commit, java.util.function.BiConsumer<String, MapEditorAction> confirm) {
+        this.workspace = workspace; this.widgets = widgets; this.gesture = gesture; this.pageRemoval = pageRemoval;
+        this.clearError = clearError; this.refresh = refresh; this.syncTransform = syncTransform;
+        this.center = center; this.commit = commit; this.confirm = confirm;
+    }
+    public long documentRevision() { return workspace.formDraft(); }
+    public void documentRevision(long revision) { workspace.formDraft(revision); }
+    public void resetScroll() { widgets.resetScroll(); }
+    public void clearError() { clearError.run(); }
+    public void refresh() { refresh.run(); }
+    public void cancelGesture() { gesture.cancel(); }
+    public void syncTransform() { syncTransform.run(); }
+    public void centerCanvas(MapPoint point) { center.accept(point); }
+    public void confirmRedirect(String pageId, String destinationId) { pageRemoval.get().confirmRedirect(pageId, destinationId); }
+    public void commit(MapEditorAction action) { commit.accept(action); }
+    public void confirm(String key, MapEditorAction action) { confirm.accept(key, action); }
+}

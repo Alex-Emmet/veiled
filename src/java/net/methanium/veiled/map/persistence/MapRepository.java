@@ -1,6 +1,5 @@
 package net.methanium.veiled.map.persistence;
 
-import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.publication.MapCompatibilityAnalyzer;
@@ -64,7 +63,7 @@ public final class MapRepository {
 
     public MapDefinition requireEditable(String id) {
         MapDefinition map = getEditable(id);
-        if (map == null) throw net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        if (map == null) throw new MapStorageException(MapStorageException.Kind.NOT_FOUND, id, null);
         return map;
     }
 
@@ -95,7 +94,7 @@ public final class MapRepository {
 
     public MapDefinition require(String id) {
         MapDefinition map = maps.get(id);
-        if (map == null) throw net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        if (map == null) throw new MapStorageException(MapStorageException.Kind.NOT_FOUND, id, null);
         return map;
     }
 
@@ -103,16 +102,16 @@ public final class MapRepository {
 
     public List<MapDefinition> persistedDefinitions(String id) {
         try { return store.persistedDefinitions(id); }
-        catch (IOException failure) { throw new IllegalStateException("Cannot inspect committed map " + id, failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure); }
     }
     public List<MapStore.PersistedMapIdentity> persistedIdentities(String id) {
         try { return store.persistedIdentities(id); }
-        catch (IOException failure) { throw new IllegalStateException("Cannot inspect map identity " + id, failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure); }
     }
     public MapDefinition getLegacy(String id) { return legacyMaps.get(id); }
     public MapDefinition requireLegacy(String id) {
         MapDefinition map = legacyMaps.get(id);
-        if (map == null) throw net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        if (map == null) throw new MapStorageException(MapStorageException.Kind.NOT_FOUND, id, null);
         return map;
     }
     public Collection<MapDefinition> legacyMaps() { return List.copyOf(legacyMaps.values()); }
@@ -123,7 +122,7 @@ public final class MapRepository {
         if (current != null && MapDefinitionMigration.isLegacyWorldReference(current)) return current;
         MapDefinition legacy = legacyMaps.get(id);
         if (legacy != null) return legacy;
-        throw net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.migration_unavailable", id);
+        throw new MapStorageException(MapStorageException.Kind.MIGRATION_UNAVAILABLE, id, null);
     }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {
@@ -143,7 +142,7 @@ public final class MapRepository {
         try {
             loaded = store.loadAll();
         } catch (IOException exception) {
-            throw new IllegalStateException("Unable to load Veiled maps", exception);
+            throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, "", exception);
         }
         installLoaded(loaded);
     }
@@ -219,7 +218,7 @@ public final class MapRepository {
     }
     public void save(MapDefinition map) {
         try { installPersisted(persistDefinition(map, false)); }
-        catch (IOException failure) { throw new IllegalStateException("Unable to save map " + map.id(), failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, map.id(), failure); }
     }
 
     public void delete(String id) {
@@ -237,7 +236,7 @@ public final class MapRepository {
             if (quarantineId == null) store.delete(id);
             else store.quarantineDelete(id, quarantineId);
         }
-        catch (IOException failure) { throw new IllegalStateException("Unable to delete map " + id, failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure); }
     }
 
     public void installDeleted(String id) {
@@ -256,12 +255,12 @@ public final class MapRepository {
 
     public void removeDeletionQuarantine(String id, String quarantineId) {
         try { store.removeDeletionQuarantine(id, quarantineId); }
-        catch (IOException failure) { throw new IllegalStateException("Unable to remove deleted metadata for " + id, failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure); }
     }
 
     public void saveDraft(MapDefinition map) {
         try { installPersisted(persistDefinition(map, true)); }
-        catch (IOException failure) { throw new IllegalStateException("Unable to save draft " + map.id(), failure); }
+        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, map.id(), failure); }
     }
 
     private void clearProblemsFor(String id, String filename) {

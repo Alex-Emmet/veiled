@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.function.Supplier;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
-import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.api.TemplateWorlds;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
@@ -24,12 +24,12 @@ public final class MatchMapSourceAccess {
     private final boolean installedSources;
     private final Supplier<InstalledPackageRegistry.Lease> source;
     private final Supplier<InstalledMapSelection> selection;
-    private final Supplier<WorldHost> worldHost;
+    private final Supplier<TemplateWorlds> worldHost;
     private final Supplier<WorldTemplateStore> templates;
     private final Supplier<MapSaveRecovery> recovery;
 
     public MatchMapSourceAccess(MapRepository maps, boolean installedSources, Supplier<InstalledPackageRegistry.Lease> source,
-            Supplier<InstalledMapSelection> selection, Supplier<WorldHost> worldHost,
+            Supplier<InstalledMapSelection> selection, Supplier<TemplateWorlds> worldHost,
             Supplier<WorldTemplateStore> templates, Supplier<MapSaveRecovery> recovery) {
         this.maps = maps;
         this.installedSources = installedSources;

@@ -1,6 +1,5 @@
-package net.methanium.veiled.server.connection;
+package net.methanium.veiled.connection;
 
-import net.methanium.veiled.server.*;
 
 public enum JoinState {
     UNDECIDED,

@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 import net.methanium.veiled.client.editor.CartographyEditClient;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.map.authoring.MapEditorAction;
-import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.map.validation.MapCompilationException;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -111,7 +111,8 @@ final class CartographyGeometryPreviewController {
             if (failure != null) {
                 setError.accept(failure instanceof java.util.concurrent.RejectedExecutionException
                     ? Component.translatable("screen.veiled.cartography.worker_busy").getString()
-                    : failure instanceof VeiledOperationException operation ? operation.messages().getFirst().getString()
+                    : failure instanceof net.methanium.veiled.map.persistence.MapStorageException storage ? storageMessage(storage)
+                    : failure instanceof MapCompilationException compilation ? Component.translatable(compilation.issues().getFirst().translationKey(), compilation.issues().getFirst().arguments().toArray()).getString()
                     : failure instanceof IllegalArgumentException ? failure.getMessage() : Component.translatable("screen.veiled.cartography.resize_analysis_failed").getString());
                 return;
             }
@@ -182,6 +183,11 @@ final class CartographyGeometryPreviewController {
     }
     private static long paintedCells(PixelLayer pixels) {
         return pixels.tiles().stream().mapToLong(tile -> Arrays.stream(tile.decode()).filter(color -> color != 0).count()).sum();
+    }
+
+    private static String storageMessage(net.methanium.veiled.map.persistence.MapStorageException failure) {
+        var view = net.methanium.veiled.network.ActionFailureProjector.project(failure);
+        return Component.translatable(view.messageKey(), view.arguments().toArray()).getString();
     }
 
 }
