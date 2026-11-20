@@ -25,7 +25,7 @@ public final class ServerOperationalSupervisor {
             Consumer<GameSession> acoustics, Runnable commands) {}
     public record Operations(RoomOperations room, MatchOperations match) {}
     public record PersistenceRecovery(Runnable waitingPersistence, Runnable hostedPersistence, Runnable photographs,
-            Runnable recap, LongConsumer clientState, Runnable panorama, Runnable assets, Runnable mapProgress) {}
+            Runnable recap, LongConsumer clientState, Runnable participantNetwork, Runnable panorama, Runnable assets, Runnable mapProgress) {}
     public record MatchRecovery(LongConsumer terminalClock, LongConsumer termination, LongConsumer failedStart,
             LongConsumer detached) {}
     public record Recovery(PersistenceRecovery persistence, MatchRecovery match) {}
@@ -71,6 +71,7 @@ public final class ServerOperationalSupervisor {
             recover(diagnostics, "failed-start-cleanup", () -> recovery.match().failedStart().accept(tick));
             recover(diagnostics, "detached-cleanup", () -> recovery.match().detached().accept(tick));
             recover(diagnostics, "client-state-reconciliation", () -> recovery.persistence().clientState().accept(tick));
+            recover(diagnostics, "participant-network", recovery.persistence().participantNetwork());
             recover(diagnostics, "optional-panorama", recovery.persistence().panorama());
             recover(diagnostics, "optional-asset-delivery", recovery.persistence().assets());
             if (recovery.persistence().mapProgress() != null) recover(diagnostics, "map-selection-progress", recovery.persistence().mapProgress());

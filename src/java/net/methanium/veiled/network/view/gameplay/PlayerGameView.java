@@ -47,12 +47,37 @@ public record PlayerGameView(
         GameResultView result,
         RolePrivateState roleState,
         List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> publicDeclarations,
-        boolean paused
+        boolean paused,
+        List<net.methanium.veiled.game.history.action.PublicActionMarker> publicActionMarkers
 ) {
     public PlayerGameView {
         java.util.Objects.requireNonNull(roleState);
         publicDeclarations = List.copyOf(publicDeclarations);
+        publicActionMarkers = List.copyOf(publicActionMarkers);
     }
+    public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
+            RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,
+            int deadYesVotesRemaining, List<AbilityView> abilities, List<PendingPromptView> prompts,
+            List<KnowledgeView> knowledge, List<BadTeamMemberView> badTeamMembers, List<PlayerPublicView> players,
+            List<PublicActionView> publicActions, RosterConfigurationView publicRoster, PublicMatchParametersView publicParameters,
+            PositionView requiredPosition, NominationView nomination, EarlyEndVoteView earlyEndVote,
+            TableLayoutView tableLayout, MeetingPublicView meeting, PrivateVoteView vote, ClientTimingView clientTiming,
+            GameResultView result, RolePrivateState roleState,
+            List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> publicDeclarations, boolean paused) {
+        this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
+            deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players, publicActions, publicRoster,
+            publicParameters, requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote, clientTiming, result,
+            roleState, publicDeclarations, paused, PublicActionView.currentMarkers(publicActions, round));
+    }
+
+    public PlayerGameView withHistory(List<KnowledgeView> entries, List<PublicActionView> actions,
+            List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> declarations) {
+        return new PlayerGameView(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive,
+            nightReady, deadYesVotesRemaining, abilities, prompts, entries, badTeamMembers, players, actions, publicRoster,
+            publicParameters, requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote, clientTiming, result,
+            roleState, declarations, paused, publicActionMarkers);
+    }
+
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
             RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,
             int deadYesVotesRemaining, List<AbilityView> abilities, List<PendingPromptView> prompts,

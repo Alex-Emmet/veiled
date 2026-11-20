@@ -242,8 +242,8 @@ public final class AbilityExecutor {
                     throw new IllegalStateException("Unreliable information ability " + definition.id()
                         + " produced a non-modifiable observation");
                 }
-                request.domain().validatedCandidates(session, request);
             }
+            output.prepareObservationDomains(session);
         }
 
         if (success && originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {

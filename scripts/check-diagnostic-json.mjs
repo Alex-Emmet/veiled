@@ -9,7 +9,7 @@ assert.equal(correlation.context.parent_operation_id, '00000000-0000-0000-0000-0
 assert.equal(correlation.context.connection_generation, '42');
 assert.equal(correlation.context.configuration_revision, '7');
 const escaped = JSON.parse(fs.readFileSync(path.join(directory, 'escaped.json'), 'utf8'));
-assert.equal(escaped.schema_version, 2);
+assert.equal(escaped.schema_version, 3);
 assert.equal(escaped.kind, 'MANUAL');
 assert.equal(escaped.failure, null);
 assert.equal(escaped.context.release, 'quote:" backslash:\\ newline:  tab:  control: ');

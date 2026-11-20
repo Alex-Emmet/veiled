@@ -37,7 +37,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record SelectAbilityPayload(UUID matchId, int round, UUID actionHandle, AbilityTargetData target)
+public record SelectAbilityPayload(GameplayRequestHeader header, UUID matchId, int round, UUID actionHandle, AbilityTargetData target)
         implements CustomPacketPayload {
 
     public static final Type<SelectAbilityPayload>
@@ -51,6 +51,7 @@ public record SelectAbilityPayload(UUID matchId, int round, UUID actionHandle, A
         SelectAbilityPayload
     > CODEC =
         StreamCodec.composite(
+            GameplayRequestHeader.CODEC, SelectAbilityPayload::header,
             net.minecraft.network.codec.ByteBufCodecs.STRING_UTF8.map(UUID::fromString, UUID::toString),
             SelectAbilityPayload::matchId,
             ByteBufCodecs.VAR_INT, SelectAbilityPayload::round,

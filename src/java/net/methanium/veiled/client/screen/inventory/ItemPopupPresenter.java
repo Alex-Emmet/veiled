@@ -38,7 +38,18 @@ final class ItemPopupPresenter {
             }
         }
         ItemPopupRenderer.extract(graphics, layout, definition, emptyStorageCells);
-        ItemPopupRenderer.extractCameraTooltip(graphics, layout, definition, menu, mouseX, mouseY);
+        ItemPopupRenderer.extractTooltip(graphics, layout, definition, menu, mouseX, mouseY);
+        String clip = switch (definition.itemKind()) {
+            case TORN_PAGE -> "document.seal";
+            case LAST_WILL -> "document.will";
+            case CONTRACT -> "document.contract";
+            case FINGERPRINT_POWDER -> "item.fingerprints";
+            case CAMERA -> "camera.equipment";
+            default -> null;
+        };
+        if (clip != null)
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(net.minecraft.client.Minecraft.getInstance().gui.screen(),
+                clip, menu.popupSourceItemId());
         if (definition.itemKind() == net.methanium.veiled.game.items.item.model.ItemKind.DOCUMENT_FOLDER) {
             graphics.text(font, Component.literal("‹"), layout.x() - 9, layout.y() + 7, 0xFFFFFFFF, false);
             graphics.text(font, Component.literal("›"), layout.x() + layout.width() + 2,

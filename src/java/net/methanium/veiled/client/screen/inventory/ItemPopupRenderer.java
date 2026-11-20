@@ -30,9 +30,15 @@ public final class ItemPopupRenderer {
         while (CAMERA_INFO.size() > 64) CAMERA_INFO.remove(CAMERA_INFO.keySet().iterator().next());
     }
 
-    public static void extractCameraTooltip(GuiGraphicsExtractor graphics, ItemPopupLayout layout,
+    public static void extractTooltip(GuiGraphicsExtractor graphics, ItemPopupLayout layout,
             ItemPopupDefinition definition, net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu,
             int mouseX, int mouseY) {
+        int cell = ItemPopupPresenter.popupCellAt(layout, mouseX, mouseY);
+        if (cell >= 0 && definition.cells().get(cell) instanceof ItemPopupDefinition.PopupCell.Action action
+                && action.actionId().equals("read_document")) {
+            graphics.setTooltipForNextFrame(Minecraft.getInstance().font, Component.translatable("document.veiled.read.action"), mouseX, mouseY);
+            return;
+        }
         if (definition.itemKind() != net.methanium.veiled.game.items.item.model.ItemKind.CAMERA) return;
         var cameraId = menu.popupSourceItemId();
         var info = cameraId == null ? null : CAMERA_INFO.get(cameraId);
@@ -101,6 +107,7 @@ public final class ItemPopupRenderer {
                     case "sign_contract" -> "✎";
                     case "register_will" -> "R";
                     case "open_notebook" -> "N";
+                    case "read_document" -> "▤";
                     default -> "?";
                 };
                 var font = Minecraft.getInstance().font;

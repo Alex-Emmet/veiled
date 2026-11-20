@@ -66,7 +66,7 @@ public final class PlayerGameViewCodec {
             buffer.readEnum(HandState.class), buffer.readVarInt());
     }
 
-    private static void publicAction(RegistryFriendlyByteBuf buffer, PublicActionView value) {
+    public static void publicAction(RegistryFriendlyByteBuf buffer, PublicActionView value) {
         buffer.writeVarInt(value.round());
         buffer.writeLong(value.tick());
         uuid(buffer, value.actorId());
@@ -75,7 +75,7 @@ public final class PlayerGameViewCodec {
         AbilityTargetCodec.CODEC.encode(buffer, value.target());
     }
 
-    private static PublicActionView publicAction(RegistryFriendlyByteBuf buffer) {
+    public static PublicActionView publicAction(RegistryFriendlyByteBuf buffer) {
         return new PublicActionView(buffer.readVarInt(), buffer.readLong(), uuid(buffer),
             string(buffer),
             buffer.readEnum(PublicActionKind.class), AbilityTargetCodec.CODEC.decode(buffer));
@@ -191,7 +191,7 @@ public final class PlayerGameViewCodec {
         return new FinalPlayerView(uuid(buffer), string(buffer), string(buffer), string(buffer), buffer.readBoolean());
     }
 
-    private static void publicDeclaration(RegistryFriendlyByteBuf buffer, PublicDeclaration value) {
+    public static void publicDeclaration(RegistryFriendlyByteBuf buffer, PublicDeclaration value) {
         buffer.writeVarLong(value.sequence());
         buffer.writeVarInt(value.round());
         string(buffer, value.titleTranslationKey());
@@ -199,7 +199,7 @@ public final class PlayerGameViewCodec {
         string(buffer, value.argument());
     }
 
-    private static PublicDeclaration publicDeclaration(RegistryFriendlyByteBuf buffer) {
+    public static PublicDeclaration publicDeclaration(RegistryFriendlyByteBuf buffer) {
         return new PublicDeclaration(buffer.readVarLong(), buffer.readVarInt(), string(buffer), string(buffer), string(buffer));
     }
 
@@ -241,7 +241,7 @@ public final class PlayerGameViewCodec {
         buffer.writeVarInt(deadYesVotesRemaining);
         BoundedCodecPrimitives.list(buffer, abilities, ParticipantDetailCodec::ability);
         BoundedCodecPrimitives.list(buffer, prompts, ParticipantDetailCodec::prompt);
-        BoundedCodecPrimitives.list(buffer, knowledge, ParticipantDetailCodec::knowledge);
+        BoundedCodecPrimitives.list(buffer, knowledge, KnowledgeViewCodec.CODEC::encode);
         BoundedCodecPrimitives.list(buffer, badTeamMembers, ParticipantDetailCodec::badTeamMember);
     }
 
@@ -302,7 +302,7 @@ public final class PlayerGameViewCodec {
         var deadYesVotesRemaining = buffer.readVarInt();
         var abilities = list(buffer, ParticipantDetailCodec::ability);
         var prompts = list(buffer, ParticipantDetailCodec::prompt);
-        var knowledge = list(buffer, ParticipantDetailCodec::knowledge);
+        var knowledge = list(buffer, KnowledgeViewCodec.CODEC::decode);
         var badTeamMembers = list(buffer, ParticipantDetailCodec::badTeamMember);
         var players = list(buffer, PlayerGameViewCodec::player);
         var publicActions = list(buffer, PlayerGameViewCodec::publicAction);
@@ -351,6 +351,12 @@ public final class PlayerGameViewCodec {
         optional(buffer, view.result(), PlayerGameViewCodec::result);
         BoundedCodecPrimitives.list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
         buffer.writeBoolean(view.paused());
+        optional(buffer, view.actionsHead(), (out, head) -> head.write(out));
+        optional(buffer, view.declarationsHead(), (out, head) -> head.write(out));
+        BoundedCodecPrimitives.list(buffer, view.publicActionMarkers(), (out, marker) -> {
+            string(out, marker.presentationId());
+            BoundedCodecPrimitives.list(out, marker.players().stream().sorted().toList(), BoundedCodecPrimitives::uuid);
+        });
     }
 
     private static PublicMatchView readPublic(RegistryFriendlyByteBuf buffer) {
@@ -358,7 +364,11 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(), buffer.readLong(), list(buffer, PlayerGameViewCodec::player),
             list(buffer, PlayerGameViewCodec::publicAction), roster(buffer), publicParameters(buffer), tableLayout(buffer),
             meeting(buffer), clientTiming(buffer), optional(buffer, PlayerGameViewCodec::result),
-            list(buffer, PlayerGameViewCodec::publicDeclaration), buffer.readBoolean());
+            list(buffer, PlayerGameViewCodec::publicDeclaration), buffer.readBoolean(),
+            optional(buffer, net.methanium.veiled.network.history.HistoryHead::read),
+            optional(buffer, net.methanium.veiled.network.history.HistoryHead::read),
+            list(buffer, in -> new net.methanium.veiled.game.history.action.PublicActionMarker(string(in),
+                java.util.Set.copyOf(list(in, BoundedCodecPrimitives::uuid)))));
     }
 
     private static void writePrivate(RegistryFriendlyByteBuf buffer, PrivatePlayerView view) {
@@ -376,6 +386,7 @@ public final class PlayerGameViewCodec {
         writeRoleProgress(buffer, view.roleState());
         writePrivateHistory(buffer, view.roleState().plaguePlayers(), view.roleState().hostessNeighbours(), view.roleState().adderPoisonPlayers(),
             view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers());
+        optional(buffer, view.knowledgeHead(), (out, head) -> head.write(out));
     }
 
     private static PrivatePlayerView readPrivate(RegistryFriendlyByteBuf buffer) {
@@ -392,12 +403,13 @@ public final class PlayerGameViewCodec {
             buffer.readVarInt(),
             list(buffer, ParticipantDetailCodec::ability),
             list(buffer, ParticipantDetailCodec::prompt),
-            list(buffer, ParticipantDetailCodec::knowledge),
+            list(buffer, KnowledgeViewCodec.CODEC::decode),
             list(buffer, ParticipantDetailCodec::badTeamMember),
             optional(buffer, PlayerGameViewCodec::position),
             nomination(buffer),
             earlyEndVote(buffer),
             vote(buffer),
-            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(list(buffer, BoundedCodecPrimitives::string), list(buffer, BoundedCodecPrimitives::string), buffer.readVarInt(), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, ParticipantDetailCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid)));
+            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(list(buffer, BoundedCodecPrimitives::string), list(buffer, BoundedCodecPrimitives::string), buffer.readVarInt(), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid), list(buffer, ParticipantDetailCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid)),
+            optional(buffer, net.methanium.veiled.network.history.HistoryHead::read));
     }
 }

@@ -14,6 +14,7 @@ import net.methanium.veiled.map.persistence.MapStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +39,22 @@ class MapStoreTest {
     private record MapV3(int schemaVersion, String id, String displayName, String worldTemplateId,
             CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
             List<PositionRegion> executionPositions, GameConfigV3 gameDefaults, long revision) {}
+
+    @Test
+    void recoveryIdentityRequiresExactPositiveNumbersAndTextIdentifiers() throws Exception {
+        MapStore store = new MapStore(root);
+        Path directory = Files.createDirectories(root.resolve("identity"));
+        Path metadata = directory.resolve("map.json");
+        for (String revision : List.of("1.5", "\"1\"", "9223372036854775808", "-1", "null")) {
+            Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":\"template\",\"revision\":" + revision + "}");
+            assertThrows(java.io.IOException.class, () -> store.persistedIdentities("identity"), revision);
+        }
+        Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":123,\"revision\":2}");
+        assertThrows(java.io.IOException.class, () -> store.persistedIdentities("identity"));
+        Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":\"template\",\"revision\":2,\"artifactRevision\":1,\"gameDefaults\":false}");
+        assertEquals(List.of(new MapStore.PersistedMapIdentity("identity", "template", 2, 1, "map.json")),
+            store.persistedIdentities("identity"));
+    }
 
     @Test
     void rejectsMismatchedDirectoryAndBrokenNeighborsWithoutChangingOrder() throws Exception {

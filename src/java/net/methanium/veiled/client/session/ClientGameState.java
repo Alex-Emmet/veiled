@@ -6,6 +6,7 @@ import net.methanium.veiled.client.navigation.*;
 import net.methanium.veiled.client.*;
 
 import net.methanium.veiled.client.hud.ClientUiState;
+import net.methanium.veiled.client.history.ClientMatchHistory;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.recap.GameResultView;
 
@@ -17,25 +18,22 @@ public final class ClientGameState {
 
     public static boolean receive(net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView snapshot) {
         if (ClientUiState.matchEnded(snapshot.matchId())) return false;
-        var combined = snapshots.receive(snapshot);
-        if (combined == null) return false;
-        update(combined);
-        return true;
+        return accept(snapshots.receive(snapshot));
     }
 
     public static boolean receive(net.methanium.veiled.network.view.gameplay.publicview.MatchClockView clock) {
-        if (ClientUiState.matchEnded(clock.matchId())) return false;
-        var combined = snapshots.receive(clock);
-        if (combined == null) return false;
-        update(combined);
-        return true;
+        return !ClientUiState.matchEnded(clock.matchId()) && accept(snapshots.receive(clock));
     }
 
     public static boolean receive(net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView snapshot, java.util.UUID viewerId) {
-        if (ClientUiState.matchEnded(snapshot.matchId())) return false;
-        var combined = snapshots.receive(snapshot, viewerId);
+        return !ClientUiState.matchEnded(snapshot.matchId()) && accept(snapshots.receive(snapshot, viewerId));
+    }
+
+    private static boolean accept(PlayerGameView combined) {
         if (combined == null) return false;
-        update(combined);
+        var history = snapshots.historyHeads();
+        if (history[0] != null) ClientMatchHistory.announce(combined.matchId(), false, history);
+        update(ClientMatchHistory.attach(combined));
         return true;
     }
 
@@ -73,6 +71,16 @@ public final class ClientGameState {
         net.methanium.veiled.client.onboarding.ClientOnboarding.participantViewAccepted(previous, newView);
     }
 
+    public static void historyUpdated(PlayerGameView initial) {
+        if (view == null) return;
+        var previous = view;
+        view = ClientMatchHistory.attach(view);
+        boolean lettersChanged = initial != null
+            && net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.acceptHistory(initial);
+        lettersChanged |= net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.acceptHistory(view);
+        ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), ClientPresentation.changes(previous, view, lettersChanged));
+    }
+
     public static void clear() {
         net.methanium.veiled.client.recap.ending.ClientMatchEndState.clear();
         net.methanium.veiled.client.screen.diagram.ClientDiagramModels.clear();
@@ -80,6 +88,7 @@ public final class ClientGameState {
         net.methanium.veiled.client.item.VeiledItemInputController.reset();
         ClientCartographyState.clear();
         snapshots.clear();
+        ClientMatchHistory.clear();
         NavigationPathRenderer.clear();
         view = null;
         lastResult = null;
@@ -96,6 +105,7 @@ public final class ClientGameState {
         net.methanium.veiled.client.item.VeiledItemInputController.reset();
         if (view != null) ClientCartographyState.ended(view.matchId());
         if (view != null) snapshots.end(view.matchId());
+        ClientMatchHistory.clear();
         view = null;
         if (ClientSpatialState.context() == null) NavigationPathRenderer.clear();
     }

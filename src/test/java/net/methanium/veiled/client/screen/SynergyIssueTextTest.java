@@ -69,13 +69,13 @@ class SynergyIssueTextTest {
         String code = "roster.synergy.minimum_players.unusable.guaranteed";
         for (String locale : List.of("en_us", "de_de")) {
             try (var translations = new LetterTranslations(locale)) {
-                var arguments = List.of("scarlet_woman", "5");
+                var arguments = List.of("scarlet_woman", "6");
                 String roster = RoleSetupIssueText.message(new RoleSetupIssueView(RoleSetupIssueSeverity.WARNING, code, arguments)).getString();
                 String match = MatchSetupIssueText.message(new MatchSetupIssueView(IssueSeverity.WARNING, code,
                     "roster", SetupIssueDestination.ROLES, arguments)).getString();
                 assertEquals(roster, match);
                 assertTrue(roster.contains(ClientText.role("scarlet_woman").getString()));
-                assertTrue(roster.contains("5"));
+                assertTrue(roster.contains("6"));
                 assertFalse(roster.contains("scarlet_woman"));
                 assertTrue(Language.getInstance().has("validation.veiled." + code + ".title"));
             }

@@ -41,6 +41,7 @@ public final class ClientMatchRecapStore {
         private UUID requestId;
         private int attempts;
         private long started = System.nanoTime(), retryAt, decodeToken;
+        private ClientDiagnostics.WorkToken decodeWork;
         private RecapDiagnostics.Reason deferredReason;
         private Entry(RecapAvailablePayload header) { this.header = header; }
         public boolean failed() { return loadState.failed(); }
@@ -57,17 +58,36 @@ public final class ClientMatchRecapStore {
     private static RecapPresentationSettings settings;
     private record LiveReceipt(RecapKey key, long revision, String contentHash, UUID admission, MatchRecap recap) {}
     private static LiveReceipt liveReceipt;
+    private static final CompletableFuture<Void> decoderStopped = new CompletableFuture<>();
+    private static boolean stopping;
     private static final ThreadPoolExecutor decoder = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(1), runnable -> {
             var thread = new Thread(runnable, "Veiled-Recap-Decoder"); thread.setDaemon(true); return thread;
-        }, new ThreadPoolExecutor.AbortPolicy());
+        }, new ThreadPoolExecutor.AbortPolicy()) {
+            @Override protected void terminated() { decoderStopped.complete(null); }
+        };
     private ClientMatchRecapStore() {}
+
+    public static CompletableFuture<Void> quiesce() {
+        if (stopping) return decoderStopped;
+        stopping = true;
+        try { clear(); }
+        finally { decoder.shutdownNow(); }
+        return decoderStopped;
+    }
+
+    private static void cancelDecode(Entry entry) {
+        var work = entry.decodeWork;
+        entry.decodeWork = null;
+        if (work != null) ClientDiagnostics.completeWork(DiagnosticStage.RECAP_DECODE, work, 0, WorkOutcome.CANCELLED, null, null);
+    }
 
     public static void clear() {
         entries.values().forEach(ClientMatchRecapStore::invalidate);
         entries.clear(); returns.clear(); observedMatch = null; activeMatch = null; liveReceipt = null; generation++; decoder.getQueue().clear();
     }
     private static void invalidate(Entry e) {
+        cancelDecode(e);
         e.decodeToken++; e.transfer = null; e.requestId = null;
         if (e.automaticPresentation != null) e.automaticPresentation.cancel();
     }
@@ -129,6 +149,7 @@ public final class ClientMatchRecapStore {
         if (e != null && e.header.revision() > payload.revision()) return;
         if (e == null) { e = new Entry(payload); entries.put(payload.key(), e); }
         else if (e.header.revision() < payload.revision()) {
+            cancelDecode(e);
             e.decodeToken++; e.transfer = null; e.requestId = null; e.recap = null;
             e.attempts = 0; e.loadState = RecapLoadState.PREPARING;
             e.failureReason = null; e.retryAt = 0;
@@ -173,6 +194,7 @@ public final class ClientMatchRecapStore {
         } catch (IllegalArgumentException ex) { fail(e, RecapUnavailableReason.FAILED, true); }
     }
     public static void fragment(RecapFragmentPayload payload) {
+        if (stopping) return;
         var e = get(payload.key());
         if (!matches(e, payload.revision(), payload.requestId()) || e.transfer == null || !e.transfer.matchesHash(payload.hash())) return;
         try {
@@ -181,8 +203,10 @@ public final class ClientMatchRecapStore {
             e.transfer = null; e.loadState = RecapLoadState.DECODING;
             long connection = generation, token = ++e.decodeToken;
             var client = Minecraft.getInstance();
+            var work = ClientDiagnostics.beginWork();
+            e.decodeWork = work;
             decoder.execute(() -> {
-                var work = net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
+                long started = System.nanoTime();
                 MatchRecap decoded = null;
                 RuntimeException failure = null;
                 try {
@@ -200,7 +224,10 @@ public final class ClientMatchRecapStore {
                         data.length,
                         error == null ? WorkOutcome.COMPLETED : WorkOutcome.FAILED,
                         error == null ? null : DiagnosticFailurePoint.RECAP_DECODE,
-                        error
+                        error,
+                        Map.of(),
+                        Map.of("queue_wait_nanos", ClientDiagnostics.queueWaitNanos(work, started),
+                            "execution_nanos", System.nanoTime() - started)
                     );
                 } finally {
                     client.execute(() -> {
@@ -211,6 +238,7 @@ public final class ClientMatchRecapStore {
                             return;
                         }
 
+                        e.decodeWork = null;
                         if (error != null) {
                             fail(e, RecapUnavailableReason.FAILED, true);
                             return;
@@ -243,6 +271,7 @@ public final class ClientMatchRecapStore {
     }
     private static void fail(Entry e, RecapUnavailableReason reason, boolean retryable) {
         e.failureReason = reason; e.loadState = retryable ? RecapLoadState.FAILED_RETRYABLE : RecapLoadState.FAILED_FINAL;
+        cancelDecode(e);
         e.transfer = null; e.requestId = null; e.decodeToken++;
         if (e.automaticPresentation != null) e.automaticPresentation.terminalFailure();
     }

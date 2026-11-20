@@ -47,6 +47,9 @@
 		],
 		"fabric-client-gametest": [
             "net.methanium.veiled.client.hosting.ManagedHostingClientGameTest",
+            "net.methanium.veiled.client.diagnostics.ClientCrashTelemetryGameTest",
+            "net.methanium.veiled.client.onboarding.OnboardingClientGameTest",
+            "net.methanium.veiled.client.network.GameplayReceiptClientGameTest",
             "net.methanium.veiled.client.session.ClientUiRefreshClientGameTest",
             "net.methanium.veiled.spatial.SpatialContextClientGameTest",
             "net.methanium.veiled.client.hosting.HostingMenuClientGameTest",

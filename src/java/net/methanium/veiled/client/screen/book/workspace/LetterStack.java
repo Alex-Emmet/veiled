@@ -192,15 +192,14 @@ final class LetterStack {
         return span == null ? null : span.action();
     }
 
-    List<UiRect> ownRoleLinkBounds(String roleId) {
-        if (placements.isEmpty() || roleId == null) return List.of();
+    java.util.Map<LetterAction, List<UiRect>> visibleLinks() {
+        if (placements.isEmpty()) return java.util.Map.of();
         var placed = placements.getLast();
-        if (placed.model().kind() != LetterKind.ROLE) return List.of();
         var visible = visibleTextBounds(placed);
-        var result = new ArrayList<UiRect>();
+        var result = new java.util.LinkedHashMap<LetterAction, List<UiRect>>();
         var currentPose = pose(placed);
         for (var span : placed.letter().text().spans()) {
-            if (!(span.action() instanceof LetterAction.OpenRole role) || !roleId.equals(role.roleId())) continue;
+            if (span.action() == null) continue;
             var bounds = spanBounds(placed, span);
             if (bounds.top() < visible.top() || bounds.bottom() > visible.bottom()) continue;
             double cx = (placed.bounds().left() + placed.bounds().right()) / 2.0;
@@ -214,10 +213,10 @@ final class LetterStack {
                 minX = Math.min(minX, px); maxX = Math.max(maxX, px);
                 minY = Math.min(minY, py); maxY = Math.max(maxY, py);
             }
-            result.add(new UiRect((int) Math.floor(minX), (int) Math.floor(minY),
+            result.computeIfAbsent(span.action(), ignored -> new ArrayList<>()).add(new UiRect((int) Math.floor(minX), (int) Math.floor(minY),
                 (int) Math.ceil(maxX), (int) Math.ceil(maxY)));
         }
-        return List.copyOf(result);
+        return result;
     }
 
     private LetterTextLayout.PositionedSpan actionSpanAt(LetterStackLayout.Placement placed, double x, double y) {

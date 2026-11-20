@@ -182,7 +182,7 @@ public final class PlayerDiagramRenderer {
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
         renderPlayerBadges(graphics, layout, model,
-            player -> DiagramBadge.fromPublicActions(view.publicActions(), view.round(), player.player().id()));
+            player -> DiagramBadge.publicBadges(view.publicActionMarkers(), player.player().id()));
         var hovered = playerAt(mouseX, mouseY);
         if (hovered != null) {
             var lines = new ArrayList<Component>();

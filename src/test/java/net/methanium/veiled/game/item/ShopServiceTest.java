@@ -69,6 +69,24 @@ class ShopServiceTest {
     }
 
     @Test
+    void refundOverflowLeavesShopClosedToAdmissionButShutdownCanRetry() {
+        UUID player = UUID.randomUUID();
+        var wallets = wallets(Integer.MAX_VALUE, player);
+        var shop = new ShopService(EconomyConfig.defaults(), wallets, 1, 9);
+        int price = price(shop, player, "notebook", 1);
+        var order = shop.placeOrder(player, UUID.randomUUID(), "notebook", 1, true, price);
+        wallets.credit(player, price);
+        assertThrows(ArithmeticException.class, shop::terminate);
+        assertEquals(ShopOrderStatus.PENDING, shop.order(order.orderId()).status());
+        assertEquals(ShopFailureCode.SHOP_UNAVAILABLE, assertThrows(ShopPurchaseException.class,
+            () -> shop.placeOrder(player, UUID.randomUUID(), "notebook", 1, true, price)).code());
+        assertTrue(wallets.debit(player, price));
+        assertEquals(List.of(order.orderId()), shop.terminate().stream().map(orderResult -> orderResult.id()).toList());
+        assertEquals(Integer.MAX_VALUE, wallets.balance(player));
+        assertTrue(shop.terminate().isEmpty());
+    }
+
+    @Test
     void cancellationAfterSettlementIsRejected() {
         UUID player = UUID.randomUUID();
         var wallets = wallets(1000, player);

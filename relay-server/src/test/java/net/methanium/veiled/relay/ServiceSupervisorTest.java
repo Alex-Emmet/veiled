@@ -14,13 +14,13 @@ class ServiceSupervisorTest {
     @Test void mandatoryTerminationFailsTheSupervisorAndClosesEveryOwner() {
         var first=new Service(); var second=new Service();
         try(var supervisor=new ServiceSupervisor()) {
-            supervisor.watch("catalogue",first); supervisor.watch("transport",second);
+            supervisor.watch(ServiceSupervisor.Service.CATALOGUE,first); supervisor.watch(ServiceSupervisor.Service.TRANSPORT,second);
             assertTrue(supervisor.ready()); second.stopped.completeExceptionally(new IllegalStateException("listener failed"));
             assertFalse(supervisor.ready()); assertThrows(CompletionException.class,supervisor::await);
         }
         assertTrue(first.closed); assertTrue(second.closed);
     }
     @Test void intentionalShutdownDoesNotBecomeAServiceFailure() {
-        var service=new Service(); var supervisor=new ServiceSupervisor(); supervisor.watch("transport",service); supervisor.close(); supervisor.await(); supervisor.close(); assertTrue(service.closed);
+        var service=new Service(); var supervisor=new ServiceSupervisor(); supervisor.watch(ServiceSupervisor.Service.TRANSPORT,service); supervisor.close(); supervisor.await(); supervisor.close(); assertTrue(service.closed);
     }
 }

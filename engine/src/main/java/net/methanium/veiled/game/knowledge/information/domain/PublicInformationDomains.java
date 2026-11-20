@@ -150,11 +150,6 @@ public final class PublicInformationDomains {
     }
 
     public static InformationDomain lookoutTriples(UUID observer, UUID target) {
-        return (session, request) -> {
-            var possibleRoles = CandidateRoles.ids(session).stream().filter(id -> new PublicWorldQuery(session, observer)
-                .role(target, role -> role.id().equals(id)).possible()).collect(java.util.stream.Collectors.toSet());
-            return InformationDomains.lookoutTriples().candidates(session, request).stream()
-                .filter(value -> value.roleIds().stream().anyMatch(possibleRoles::contains)).toList();
-        };
+        return LookoutDomains.forTarget(observer, target);
     }
 }

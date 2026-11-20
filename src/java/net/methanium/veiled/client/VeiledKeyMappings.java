@@ -10,11 +10,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.mechanics.meeting.HandState;
-import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -120,7 +118,7 @@ public final class VeiledKeyMappings {
     private static void toggleHand(Minecraft client) {
         if (ClientAudienceState.observing()) return;
         if (client.player != null) {
-            ClientPlayNetworking.send(new ToggleHandPayload());
+            VeiledClientActions.toggleHand(HandState.UP);
         }
     }
 
@@ -131,7 +129,7 @@ public final class VeiledKeyMappings {
             ClientMapEditorState.togglePointing();
             return;
         }
-        ClientPlayNetworking.send(new ToggleHandPayload(HandState.POINTING));
+        VeiledClientActions.toggleHand(HandState.POINTING);
     }
 
     public static void register() {

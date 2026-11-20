@@ -9,9 +9,11 @@ import java.util.UUID;
 public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis, long triggerNanos,
         Kind kind, DiagnosticFailurePoint failurePoint, SanitizedFailure failure,
         long frameIntervalNanos, long baselineNanos, Map<String, String> context,
-        ClientFlightRecorder.Snapshot timeline, DiagnosticSignal signal, java.util.List<UiMark> uiHistory) {
+        ClientFlightRecorder.Snapshot timeline, DiagnosticSignal signal, java.util.List<UiMark> uiHistory,
+        DetectorKind detectorKind, long targetBudgetNanos) {
     public enum Kind { ERROR, FRAME_STALL, MANUAL, TEST_UPLOAD, ANOMALY }
-    public static final int SCHEMA_VERSION = 2;
+    public enum DetectorKind { RELATIVE_FRAME, SUSTAINED_BUDGET }
+    public static final int SCHEMA_VERSION = 3;
     public static final Set<String> CONTEXT_KEYS = Set.of(
         "release", "build", "minecraft", "loader", "java", "java_vendor", "os", "arch",
         "operation_id", "parent_operation_id", "connection_generation", "configuration_revision",
@@ -39,6 +41,14 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
             frameIntervalNanos, baselineNanos, context, timeline, null, java.util.List.of());
     }
 
+    public DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis, long triggerNanos,
+            Kind kind, DiagnosticFailurePoint failurePoint, SanitizedFailure failure,
+            long frameIntervalNanos, long baselineNanos, Map<String, String> context,
+            ClientFlightRecorder.Snapshot timeline, DiagnosticSignal signal, java.util.List<UiMark> uiHistory) {
+        this(id, diagnosticSession, unixMillis, triggerNanos, kind, failurePoint, failure, frameIntervalNanos, baselineNanos,
+            context, timeline, signal, uiHistory, kind == Kind.FRAME_STALL ? DetectorKind.RELATIVE_FRAME : null, 0);
+    }
+
     public DiagnosticReport {
         java.util.Objects.requireNonNull(id);
         java.util.Objects.requireNonNull(diagnosticSession);
@@ -48,6 +58,13 @@ public record DiagnosticReport(UUID id, UUID diagnosticSession, long unixMillis,
             throw new IllegalArgumentException("Error report requires a sanitized failure");
         if (kind == Kind.ANOMALY && (signal == null || failure != null || failurePoint != null))
             throw new IllegalArgumentException("Anomaly requires a signal without an exception");
+        if ((kind == Kind.FRAME_STALL) != (detectorKind != null) || targetBudgetNanos < 0
+                || (detectorKind == DetectorKind.SUSTAINED_BUDGET) != (targetBudgetNanos > 0)
+                || detectorKind == DetectorKind.SUSTAINED_BUDGET && baselineNanos != 0)
+            throw new IllegalArgumentException("Inconsistent stall detector evidence");
+        if (kind == Kind.TEST_UPLOAD && (failure != null || signal != null || !timeline.frames().isEmpty()
+                || !timeline.spans().isEmpty() || !uiHistory.isEmpty()))
+            throw new IllegalArgumentException("Connection test cannot contain gameplay history");
         uiHistory = java.util.List.copyOf(uiHistory);
         if (uiHistory.size() > UiHistory.CAPACITY) throw new IllegalArgumentException("UI history exceeds policy");
         Map<String, String> safe = new LinkedHashMap<>();

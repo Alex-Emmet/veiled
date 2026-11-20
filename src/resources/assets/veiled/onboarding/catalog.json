@@ -1,6 +1,98 @@
 {
   "schemaVersion": 1,
   "topics": {
+    "room.readiness": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "room.start_blocker": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "voice.audience": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "host.sharing": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "host.admission": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.pending": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.locked": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.board_rules": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "error.inbox": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "shop.delivery": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.seal": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.mail": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.will": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.contract": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "item.fingerprints": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.equipment": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.capture": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.development": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.view": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.draft": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.publication": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.validation": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.shared_changes": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
     "book.open": {
       "version": 1,
       "practicePolicy": "LOCAL_NAVIGATION_MAY_SUPPRESS"

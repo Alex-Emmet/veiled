@@ -66,7 +66,11 @@ public final class ServerRecapDelivery implements AutoCloseable {
             else if (fact.value() instanceof BallotCloseRecord close) closes.add(new RecordedFact<>(fact.id(), fact.context(), close));
             else if (fact.value() instanceof VoteOutcomeRecord outcome) outcomes.add(new RecordedFact<>(fact.id(), fact.context(), outcome));
         }
-        archive.capture(key, ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).sealedRecap(), audience, ((net.methanium.veiled.server.match.MinecraftPresentation) session.presentation()).recapHistoryFailed(),
+        var presentation = (net.methanium.veiled.server.match.MinecraftPresentation) session.presentation();
+        var recap = presentation.sealedRecap();
+        if (recap != null) recap = recap.withPublicHistory(
+            net.methanium.veiled.network.projection.gameplay.PlayerViewService.finalPublicHistory(session));
+        archive.capture(key, recap, audience, presentation.recapHistoryFailed(),
             new MatchRecapArchive.BallotHistory(List.copyOf(checkpoints.values()), locks, closes, outcomes));
         observers.forgetRecapAudience(session.matchId());
     }

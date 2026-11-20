@@ -12,7 +12,7 @@ import net.minecraft.server.network.ConfigurationTask;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 
 public final class ReleaseCompatibility {
-    private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type("veiled:release_contract_v6");
+    private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type("veiled:release_contract_v7");
     private static final Set<ServerConfigurationPacketListenerImpl> pending = ConcurrentHashMap.newKeySet();
 
     private ReleaseCompatibility() {}

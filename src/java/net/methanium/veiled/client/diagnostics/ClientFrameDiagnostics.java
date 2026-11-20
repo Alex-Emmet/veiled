@@ -24,7 +24,7 @@ final class ClientFrameDiagnostics {
         .map(ignored -> new SustainedFrameDetector(120, 2_000_000_000L, 0.25, 0.10, 2))
         .toArray(SustainedFrameDetector[]::new);
     private long lastFrameBoundary, frameWindowStarted, frameWindowUnixMillis, frameWindowSequence;
-    private boolean hasFrameBoundary;
+    private boolean hasFrameBoundary, renderThreadRegistered;
     private FrameWindowAccumulator.Coverage previousCoverage;
     private Object previousScreenObject;
     private long previousBudgetNanos;
@@ -54,8 +54,35 @@ final class ClientFrameDiagnostics {
     }
 
     void recordStage(DiagnosticStage stage, long duration, long units) { stageWindows.record(stage, duration, units); }
-    void disconnect() { previousEligible = false; previousLevel = null; }
-    void reset() { previousEligible = false; }
+    void disconnect() { configurationChanging(System.nanoTime()); }
+
+    void configurationChanging(long now) {
+        flushFrameWindows(now);
+        resetContinuity(now);
+    }
+
+    void reset() {
+        stageWindows.drain();
+        for (var window : frameWindows) window.drain();
+        resetContinuity(System.nanoTime());
+    }
+
+    private void resetContinuity(long now) {
+        for (var detector : sustainedFrames) detector.reset();
+        if (previousObservation != null) previousObservation.recorder().suspend();
+        hasFrameBoundary = false;
+        previousEligible = false;
+        previousLevel = previousScreenObject = null;
+        previousObservation = null;
+        previousCoverage = null;
+        previousBudgetNanos = previousSceneRevision = previousConnectionGeneration = 0;
+        previousWorkload = DiagnosticWorkload.INELIGIBLE;
+        previousSprinting = previousMoving = false;
+        previousPhase = "NO_MATCH";
+        previousScreen = "menu";
+        frameWindowStarted = now;
+        frameWindowUnixMillis = System.currentTimeMillis();
+    }
     void close() { watchdog.close(); }
     long framesObserved() { return framesObserved; }
     long eligibleFramesObserved() { return eligibleFramesObserved; }
@@ -63,7 +90,10 @@ final class ClientFrameDiagnostics {
 
     void frameBoundary(Minecraft client, ClientDiagnosticObservation.Observation observed) {
         long now = System.nanoTime();
-        if (!hasFrameBoundary) TelemetryHub.registerThread(Thread.currentThread(), "render");
+        if (!renderThreadRegistered) {
+            TelemetryHub.registerThread(Thread.currentThread(), "render");
+            renderThreadRegistered = true;
+        }
         var coverage = ClientFrameClassifier.scene(client.getWindow().isIconified(), client.getWindow().isFocused(),
             client.gui.overlay() != null || client.level == null && client.gui.screen() == null,
             client.isPaused(), client.gui.screen() != null);
@@ -84,7 +114,8 @@ final class ClientFrameDiagnostics {
             frameWindows[previousWorkload.ordinal()].add(now - lastFrameBoundary,
                 ClientFrameClassifier.interval(previousCoverage, coverage, sameWindow), previousBudgetNanos, 1_000_000L);
             if (previousBudgetNanos != budgetNanos || previousObservation != observed
-                    || previousConnectionGeneration != connectionGeneration) flushFrameWindows(now);
+                    || previousConnectionGeneration != connectionGeneration || previousLevel != client.level)
+                configurationChanging(now);
         }
         lastFrameBoundary = now;
         hasFrameBoundary = true;
@@ -105,7 +136,7 @@ final class ClientFrameDiagnostics {
                 dropped.get(), framesObserved, eligibleFramesObserved);
             delivery.enqueue(new DiagnosticReport(UUID.randomUUID(), session,
                 System.currentTimeMillis(), now, DiagnosticReport.Kind.FRAME_STALL, null, null,
-                incident.intervalNanos(), incident.baselineNanos(), context, observed.recorder().snapshot(), null, observed.history().snapshot()), false);
+                incident.intervalNanos(), incident.baselineNanos(), context, observed.recorder().snapshot(), null, observed.history().snapshot()));
         }
         environment.focused = client.getWindow().isFocused();
         environment.sprinting = client.player != null && client.player.isSprinting();
@@ -128,76 +159,71 @@ final class ClientFrameDiagnostics {
         previousBudgetNanos = budgetNanos;
     }
 
-    void flushFrameWindows(long now) {
+    boolean flushFrameWindows(long now) {
         long started = frameWindowStarted;
         long unixMillis = frameWindowUnixMillis;
         long sequence = ++frameWindowSequence;
         frameWindowStarted = now;
         frameWindowUnixMillis = System.currentTimeMillis();
         var stages = stageWindows.drain();
-        var batch = new ArrayList<net.methanium.veiled.telemetry.TelemetryIncident>();
+        var batch = new ArrayList<net.methanium.veiled.telemetry.TelemetryRecord>();
         for (var stage : stages) {
             var numbers = new HashMap<String, Long>(Map.of("count", stage.count(), "sum_nanos", stage.sumNanos(),
                 "maximum_nanos", stage.maximumNanos(), "units", stage.units(), "sequence", sequence,
                 "window_duration_nanos", now - started, "configuration_revision", environment.configurationRevision));
             for (int i = 0; i < stage.histogram().size(); i++) numbers.put("duration_bucket_" + i, stage.histogram().get(i));
-            batch.add(net.methanium.veiled.telemetry.TelemetryIncident.info("client.stage.window",
+            batch.add(net.methanium.veiled.telemetry.TelemetryObservation.info("client.stage.window",
                 Map.of("stage", stage.stage().name(), "histogram_schema", "log2_ns_v1"),
                 new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())));
         }
         for (var workload : WORKLOADS) {
             var window = frameWindows[workload.ordinal()].drain();
-            if (Arrays.stream(window.countByCoverage()).sum() == 0 && window.invalidIntervals() == 0) continue;
             var sustained = sustainedFrames[workload.ordinal()].update(window);
-            if (sustained == SustainedFrameDetector.State.DEGRADED && previousObservation != null
+            if (Arrays.stream(window.countByCoverage()).sum() == 0 && window.invalidIntervals() == 0) continue;
+            if (sustained.canReportDegradation() && previousObservation != null && previousBudgetNanos > 0
                     && admission.acquire(0x300000000L + workload.ordinal(), now)) {
                 var observed = previousObservation;
                 delivery.enqueue(new DiagnosticReport(UUID.randomUUID(), session, System.currentTimeMillis(), now,
-                    DiagnosticReport.Kind.FRAME_STALL, null, null, window.maximumActiveNanos(), previousBudgetNanos,
+                    DiagnosticReport.Kind.FRAME_STALL, null, null, window.maximumActiveNanos(), 0,
                     Map.of("workload", workload.name(), "release", environment.release()), observed.recorder().snapshot(), null,
-                    observed.history().snapshot()), false);
+                    observed.history().snapshot(), DiagnosticReport.DetectorKind.SUSTAINED_BUDGET, previousBudgetNanos));
             }
             {
                 var values = new HashMap<String, String>();
                 values.put("component", "client");
                 values.put("workload", workload.name());
                 values.put("policy_version", "1");
-                values.put("sustained_state", sustained.name());
-                values.put("sequence", Long.toString(sequence));
-                values.put("window_start_unix_ms", Long.toString(unixMillis));
-                values.put("window_duration_nanos", Long.toString(now - started));
-                values.put("coverage_names", Arrays.toString(FrameWindowAccumulator.Coverage.values()));
-                values.put("coverage_counts", Arrays.toString(window.countByCoverage()));
-                values.put("coverage_nanos", Arrays.toString(window.nanosByCoverage()));
-                values.put("duration_upper_bounds_nanos", Arrays.toString(window.durationUpperBoundsNanos()));
-                values.put("active_duration_buckets", Arrays.toString(window.activeDurationBuckets()));
-                values.put("active_frames", Long.toString(window.activeFrames()));
-                values.put("active_nanos", Long.toString(window.activeNanos()));
-                values.put("window_max_nanos", Long.toString(window.maximumActiveNanos()));
-                values.put("window_mean_nanos", window.activeFrames() == 0 ? "0" : Long.toString(window.activeNanos() / window.activeFrames()));
-                values.put("budgeted_frames", Long.toString(window.budgetedFrames()));
-                values.put("budgeted_nanos", Long.toString(window.budgetedNanos()));
-                values.put("over_budget_frames", Long.toString(window.overBudgetFrames()));
-                values.put("excess_budget_nanos", Long.toString(window.excessBudgetNanos()));
-                values.put("invalid_intervals", Long.toString(window.invalidIntervals()));
-                var numbers = new HashMap<String, Long>();
-                for (var key : List.of("sequence", "window_start_unix_ms", "window_duration_nanos", "active_frames", "active_nanos",
-                        "window_max_nanos", "window_mean_nanos", "budgeted_frames", "budgeted_nanos", "over_budget_frames",
-                        "excess_budget_nanos", "invalid_intervals")) numbers.put(key, Long.parseLong(values.remove(key)));
-                values.remove("coverage_counts"); values.remove("coverage_nanos"); values.remove("active_duration_buckets");
-                numbers.put("configuration_revision", environment.configurationRevision);
-                for (int i = 0; i < window.countByCoverage().length; i++) {
-                    numbers.put("coverage_count_" + i, window.countByCoverage()[i]);
-                    numbers.put("coverage_nanos_" + i, window.nanosByCoverage()[i]);
+                values.put("sustained_state", sustained.state().name());
+                values.put("sustained_evidence", sustained.evidence().name());
+                values.put("duration_histogram_schema", "frame_ns_v1");
+                var numbers = new HashMap<String, Long>(Map.ofEntries(
+                    Map.entry("sequence", sequence),
+                    Map.entry("window_start_unix_ms", unixMillis),
+                    Map.entry("window_duration_nanos", now - started),
+                    Map.entry("active_frames", window.activeFrames()),
+                    Map.entry("active_nanos", window.activeNanos()),
+                    Map.entry("window_max_nanos", window.maximumActiveNanos()),
+                    Map.entry("window_mean_nanos", window.activeFrames() == 0 ? 0 : window.activeNanos() / window.activeFrames()),
+                    Map.entry("budgeted_frames", window.budgetedFrames()),
+                    Map.entry("budgeted_nanos", window.budgetedNanos()),
+                    Map.entry("over_budget_frames", window.overBudgetFrames()),
+                    Map.entry("excess_budget_nanos", window.excessBudgetNanos()),
+                    Map.entry("invalid_intervals", window.invalidIntervals()),
+                    Map.entry("configuration_revision", environment.configurationRevision)));
+                long[] counts = window.countByCoverage(), nanos = window.nanosByCoverage(), buckets = window.activeDurationBuckets();
+                var coverage = FrameWindowAccumulator.Coverage.values();
+                for (int i = 0; i < coverage.length; i++) {
+                    var name = coverage[i].name().toLowerCase(Locale.ROOT);
+                    numbers.put("coverage_" + name + "_frames", counts[i]);
+                    numbers.put("coverage_" + name + "_nanos", nanos[i]);
                 }
-                for (int i = 0; i < window.activeDurationBuckets().length; i++)
-                    numbers.put("active_duration_bucket_" + i, window.activeDurationBuckets()[i]);
+                for (int i = 0; i < buckets.length; i++) numbers.put("active_duration_bucket_" + i, buckets[i]);
                 values.put("frame_budget_source", environment.snapshot().getOrDefault("frame_budget_source", "unknown"));
-                batch.add(net.methanium.veiled.telemetry.TelemetryIncident.info("client.frame.window", values,
+                batch.add(net.methanium.veiled.telemetry.TelemetryObservation.info("client.frame.window", values,
                     new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())));
             }
         }
-        delivery.measurements(batch);
+        return delivery.measurements(batch);
     }
 
 }

@@ -51,6 +51,7 @@ public final class MatchStartupCoordinator {
         private final java.util.function.LongSupplier clock;
         private long stageStartedNanos;
         private StartupTrace trace;
+        private StartupOutcome terminalOutcome;
         private ParticipantInitializationQueue initialization;
         private boolean rulesPrepared;
         private ClientReadinessTracker readiness;
@@ -90,6 +91,12 @@ public final class MatchStartupCoordinator {
                 trace.counter("completedChunks", value.completed());
             }
         }
+        boolean finishOutcome(StartupOutcome outcome) {
+            if (terminalOutcome != null) return false;
+            terminalOutcome = java.util.Objects.requireNonNull(outcome);
+            return true;
+        }
+
         MatchPreparationProgress progress() { return progress; }
         boolean timedOut(long millis) {
             return clock.getAsLong() - stageStartedNanos >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
@@ -247,7 +254,7 @@ public final class MatchStartupCoordinator {
                 return session;
             }, () -> runtime.server().getTickCount());
         } catch (RuntimeException failure) {
-            pending.trace.complete(false);
+            finishStartOutcome(pending, StartupOutcome.FAILED, failure);
             runtime.matches().abortStart(pending);
             RuntimeException cleanupFailure = runtime.shutdown().cleanupFailedStart(
                 matchId, pending.session(), pending.runtime(), runtime.server().getTickCount(), null);
@@ -349,13 +356,13 @@ public final class MatchStartupCoordinator {
                 if (player != null && pending.initialization.initialized(id) && player.level() == pending.runtime().level())
                     runtime.room().activated(id, pending.matchId().value());
             }
-            pending.trace.complete();
             runtime.bookChanged().run();
             runtime.consumeRoles().accept(pending.rolePins);
             runtime.matches().activationSucceeded(pending);
             activated = true;
+            finishStartOutcome(pending, StartupOutcome.COMPLETED, null);
         } catch (RuntimeException failure) {
-            pending.trace.complete(false);
+            finishStartOutcome(pending, StartupOutcome.FAILED, failure);
             var failedActive = runtime.matches().abortStart(pending);
             runtime.bookChanged().run();
             ports.output().ended(pending.matchId().value());
@@ -390,9 +397,10 @@ public final class MatchStartupCoordinator {
     }
 
     private void abortPreparation(PendingMatchStart pending, long tick, boolean cancelled) {
+        finishStartOutcome(pending, cancelled ? StartupOutcome.CANCELLED : StartupOutcome.TIMED_OUT,
+            cancelled ? null : new java.util.concurrent.TimeoutException());
         runtime.matches().abortStart(pending);
         pending.stopped = true;
-        if (pending.trace != null) pending.trace.complete(false);
         runtime.worlds().cancelMatchWorldCreation(pending.matchId());
         if (pending.runtime() != null) runtime.worlds().cancelPreparation(pending.runtime());
         // Cancelling the dependent future leaves the creation continuation available for late cleanup.
@@ -418,6 +426,21 @@ public final class MatchStartupCoordinator {
             net.minecraft.network.chat.Component.translatable("screen.veiled.setup.reopen")
                 .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA)
                     .withUnderlined(true).withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/veiled match setup")))));
+    }
+
+    private static void finishStartOutcome(PendingMatchStart pending, StartupOutcome outcome, Throwable failure) {
+        if (!pending.finishOutcome(outcome) || pending.trace == null) return;
+        try {
+            pending.trace.complete(outcome);
+            if (failure != null && !(failure instanceof GameRuleException)) {
+                var identity = pending.trace.identity();
+                net.methanium.veiled.telemetry.TelemetryHub.reportFailure("server.startup.failure",
+                    net.methanium.veiled.telemetry.CaptureOrigin.HANDLED_FAILURE,
+                    Map.of("stage", pending.progress().stage().name(), "match_id", pending.matchId().value().toString(),
+                        "operation_id", identity.operationId().toString()),
+                    failure, new net.methanium.veiled.telemetry.TraceLink(identity.traceId(), identity.spanId(), identity.parentSpanId()));
+            }
+        } catch (RuntimeException | LinkageError failureDuringCapture) { net.methanium.veiled.telemetry.TelemetryHub.schemaRejected(); }
     }
 
     private void reportStartFailure(PendingMatchStart pending, Throwable failure) {

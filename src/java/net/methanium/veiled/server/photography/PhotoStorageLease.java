@@ -41,6 +41,8 @@ public final class PhotoStorageLease implements PhotographRepository {
         active++;
         outstanding++;
         long queued = System.nanoTime(), unixMillis = System.currentTimeMillis();
+        var trace = net.methanium.veiled.telemetry.TraceLink.root();
+        UUID operationId = UUID.randomUUID();
         try {
             WORKERS.execute(() -> {
                 long started = System.nanoTime();
@@ -59,12 +61,18 @@ public final class PhotoStorageLease implements PhotographRepository {
                     synchronized (this) { active--; }
                 }
                 try {
-                    net.methanium.veiled.telemetry.TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info(
-                        "server.photography.operation", java.util.Map.of("stage", stage.name(),
-                            "outcome", failure == null ? "completed" : "failed"),
+                    long completed = System.nanoTime();
+                    var context = java.util.Map.of("stage", stage.name(), "operation_id", operationId.toString());
+                    net.methanium.veiled.telemetry.TelemetryHub.submit(new net.methanium.veiled.telemetry.TelemetryOperation(
+                        operationId, unixMillis, "server.photography.operation", context,
                         new net.methanium.veiled.telemetry.TelemetryNumbers(java.util.Map.of(
-                            "duration_nanos", System.nanoTime() - queued, "started_unix_ms", unixMillis,
-                            "queue_wait_ns", started - queued, "hook_failures", HOOK_FAILURES.get()), java.util.Map.of())));
+                            "queue_wait_nanos", started - queued, "execution_nanos", completed - started,
+                            "hook_failures", HOOK_FAILURES.get()), java.util.Map.of()), trace, completed - queued,
+                        failure == null ? net.methanium.veiled.telemetry.OperationOutcome.COMPLETED
+                            : net.methanium.veiled.telemetry.OperationOutcome.FAILED, java.util.List.of()));
+                    if (failure != null)
+                        net.methanium.veiled.telemetry.TelemetryHub.reportFailure("server.photography.failure",
+                            net.methanium.veiled.telemetry.CaptureOrigin.HANDLED_FAILURE, context, failure, trace);
                 } catch (RuntimeException | LinkageError ignored) { HOOK_FAILURES.incrementAndGet(); }
                 if (failure == null) result.complete(value);
                 else result.completeExceptionally(failure);

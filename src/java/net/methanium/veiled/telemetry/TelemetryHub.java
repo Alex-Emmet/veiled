@@ -11,11 +11,11 @@ public final class TelemetryHub {
     private static volatile TelemetryPolicy policy = new TelemetryPolicy("", "veiled@unknown+development", "development", false, TelemetryLimits.defaults());
     private static volatile TelemetryRuntime runtime;
     private static volatile boolean configurationFailed;
-    private static final java.util.concurrent.atomic.AtomicBoolean closing = new java.util.concurrent.atomic.AtomicBoolean();
-    private static final java.util.concurrent.CountDownLatch closeFinished = new java.util.concurrent.CountDownLatch(1);
+    private static CloseAttempt closeAttempt;
     private static volatile java.util.function.Supplier<java.util.concurrent.CompletableFuture<String>> evidenceDrain =
         () -> java.util.concurrent.CompletableFuture.completedFuture("No client producer.");
-    private static volatile java.util.function.Supplier<TelemetryIncident> clientHealth;
+    private static volatile java.util.function.Supplier<TelemetryObservation> clientHealth;
+    private static final Map<String, java.util.function.Supplier<TelemetryObservation>> serverHealth = new HashMap<>();
     private static long sequence, windowStart = System.nanoTime();
     private TelemetryHub() {}
     public static List<TelemetryIncident.Frame> watchdogFrames(Thread thread) {
@@ -34,16 +34,24 @@ public final class TelemetryHub {
         try { policy = TelemetryBuild.fromGameResource(); }
         catch (Exception | LinkageError failure) { configurationFailed = true; }
         try {
-            runtime = new TelemetryRuntime(policy, Path.of(".veiled", "telemetry-outbox"));
+            runtime = new TelemetryRuntime(policy, Path.of(".veiled", "telemetry-outbox"), null, ignored -> close());
             runtime.windowSource(TelemetryHub::drainWindows);
             Runtime.getRuntime().addShutdownHook(new Thread(TelemetryHub::close, "veiled-telemetry-shutdown"));
         } catch (RuntimeException | LinkageError failure) { configurationFailed = true; }
     }
     public static TelemetryPolicy policy() { return policy; }
     public static TelemetryRuntime runtime() { return runtime; }
-    public static boolean submit(TelemetryIncident incident) {
+    public static boolean submit(TelemetryRecord incident) {
         var owner = runtime;
         return owner != null && owner.submit(incident);
+    }
+    public static void schemaRejected() {
+        var owner = runtime;
+        if (owner != null) owner.schemaRejected();
+    }
+    public static void reportFailure(String category, CaptureOrigin origin, Map<String, String> context, Throwable failure, TraceLink trace) {
+        var owner = runtime;
+        if (owner != null) owner.reportFailure(category, origin, context, failure, trace);
     }
     public static TelemetryRuntime.Submission submitPersisted(TelemetryIncident incident) {
         var owner = runtime;
@@ -62,41 +70,57 @@ public final class TelemetryHub {
     public static void evidenceDrain(java.util.function.Supplier<java.util.concurrent.CompletableFuture<String>> drain) {
         evidenceDrain = java.util.Objects.requireNonNull(drain);
     }
-    public static void clientHealth(java.util.function.Supplier<TelemetryIncident> source) { clientHealth = source; }
-    public static void close() {
-        if (!closing.compareAndSet(false, true)) {
-            try { closeFinished.await(policy.limits().shutdownMillis(), java.util.concurrent.TimeUnit.MILLISECONDS); }
-            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-            return;
+    public static void clientHealth(java.util.function.Supplier<TelemetryObservation> source) { clientHealth = source; }
+    public static void serverHealth(String id, java.util.function.Supplier<TelemetryObservation> source) {
+        synchronized (serverHealth) {
+            if (source == null) serverHealth.remove(id);
+            else if (serverHealth.size() < 8) serverHealth.put(id, source);
         }
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(policy.limits().shutdownMillis());
-        try {
-            try { evidenceDrain.get().get(policy.limits().shutdownMillis(), java.util.concurrent.TimeUnit.MILLISECONDS); }
-            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-            catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | RuntimeException | LinkageError ignored) { }
-            var owner = runtime;
-            if (owner != null) owner.close(Math.max(0, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
-        } finally { closeFinished.countDown(); }
+    }
+
+    public static synchronized ShutdownDeadline activeCloseDeadline() {
+        return closeAttempt == null ? null : closeAttempt.deadline();
+    }
+
+    public static synchronized CloseAttempt requestClose() {
+        if (closeAttempt == null) closeAttempt = new CloseAttempt(ShutdownDeadline.afterMillis(policy.limits().shutdownMillis(), System::nanoTime));
+        return closeAttempt;
+    }
+
+    public static void finishClose(CloseAttempt attempt) {
+        synchronized (TelemetryHub.class) {
+            if (attempt != closeAttempt) throw new IllegalArgumentException("Unknown process close attempt");
+        }
+        attempt.finish(runtime);
+    }
+
+    public static void close() {
+        var attempt = requestClose();
+        if (attempt.claimFallback()) {
+            try { evidenceDrain.get(); }
+            catch (RuntimeException | LinkageError ignored) { }
+        }
+        finishClose(attempt);
     }
     public static TelemetryStatus status() {
         var owner = runtime;
         if (configurationFailed || owner == null) return new TelemetryStatus("CONFIGURATION_FAILED", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "INVALID_BUILD_CONFIGURATION");
         return owner.status();
     }
-    private static List<TelemetryIncident> drainWindows() {
+    private static List<TelemetryRecord> drainWindows() {
         long end = System.nanoTime(), start = windowStart; windowStart = end; long current = ++sequence;
         var windows = PerformanceRegistry.shared.drainWindows();
-        var result = new ArrayList<TelemetryIncident>();
+        var result = new ArrayList<TelemetryRecord>();
         append(result, "execution", windows.execution(), start, end, current);
         append(result, "queue_wait", windows.queueWait(), start, end, current);
         append(result, "wall", windows.wall(), start, end, current);
         append(result, "apply_wait", windows.applyWait(), start, end, current);
         append(result, "result_age", windows.resultAge(), start, end, current);
         windows.counters().forEach((counter, count) -> {
-            if (count != 0) result.add(TelemetryIncident.info("performance.counter.window", Map.of("counter", counter.name()),
+            if (count != 0) result.add(TelemetryObservation.info("performance.counter.window", Map.of("counter", counter.name()),
                 new TelemetryNumbers(Map.of("count", count, "sequence", current, "window_duration_nanos", end - start), Map.of())));
         });
-        windows.gauges().forEach((gauge, value) -> result.add(TelemetryIncident.info("performance.gauge", Map.of("gauge", gauge.name()),
+        windows.gauges().forEach((gauge, value) -> result.add(TelemetryObservation.info("performance.gauge", Map.of("gauge", gauge.name()),
             new TelemetryNumbers(Map.of("value", value, "sampled_unix_ms", windows.sampledUnixMillis()), Map.of()))));
         result.addAll(HostingTelemetry.drain());
         result.addAll(net.methanium.veiled.infrastructure.voice.VoiceTelemetry.drain());
@@ -109,31 +133,50 @@ public final class TelemetryHub {
             startup.counters().forEach((key, value) -> {
                 if (key.matches("[A-Za-z][A-Za-z0-9_]{0,63}")) numbers.put("counter_" + key, value);
             });
-            byte[] spans = new com.google.gson.Gson().toJson(startup.spans()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            result.add(new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), "server.startup.operation", TelemetryIncident.Level.INFO,
-                Map.of("operation_id", startup.matchId().toString(), "match_id", startup.matchId().toString(),
-                    "outcome", startup.success() ? "completed" : "unsuccessful"), new TelemetryNumbers(numbers, Map.of()), List.of(), List.of(), spans));
+            var spans = startup.spans().stream().map(span -> new OperationSpan(trace(span.identity()),
+                span.stage().name(), span.startOffsetNanos(), span.wallDurationNanos(),
+                OperationOutcome.valueOf(span.outcome().name()), TelemetryNumbers.EMPTY)).toList();
+            numbers.put("omitted_spans", startup.omittedSpans());
+            result.add(new TelemetryOperation(startup.identity().operationId(), startup.startedUnixMillis(), "server.startup.operation",
+                Map.of("operation_id", startup.identity().operationId().toString(), "match_id", startup.matchId().toString(),
+                    "coverage", startup.omittedSpans() == 0 ? "complete" : "incomplete"), new TelemetryNumbers(numbers, Map.of()),
+                trace(startup.identity()), startup.wallDurationNanos(), OperationOutcome.valueOf(startup.outcome().name()), spans));
         }
         for (var publication : completed.publications()) {
-            result.add(TelemetryIncident.info("server.publication.operation", Map.of("map_id", publication.mapId(), "outcome", "committed"),
-                new TelemetryNumbers(Map.of("map_revision", publication.revision(), "operation_ns", publication.publicationWallNanos(),
-                    "capture_ns", publication.captureWallNanos(), "queue_wait_ns", publication.workerQueueNanos(),
-                    "acoustic_execution_ns", publication.acousticCompilationNanos(), "navigation_execution_ns", publication.navigationCompilationNanos(),
-                    "captured_sections", publication.capturedSections(), "reused_sections", publication.reusedSections(),
-                    "navigation_artifact_bytes", publication.navigationArtifactBytes()), Map.of())));
+            var numbers = new HashMap<String, Long>();
+            numbers.put("map_revision", publication.revision());
+            if (publication.report() != null) {
+                var report = publication.report();
+                numbers.put("capture_ns", report.captureWallNanos());
+                numbers.put("queue_wait_ns", report.workerQueueNanos());
+                numbers.put("acoustic_execution_ns", report.acousticCompilationNanos());
+                numbers.put("navigation_execution_ns", report.navigationCompilationNanos());
+                numbers.put("captured_sections", report.capturedSections());
+                numbers.put("reused_sections", report.reusedSections());
+                numbers.put("navigation_artifact_bytes", report.navigationArtifactBytes());
+            }
+            result.add(new TelemetryOperation(publication.identity().operationId(), publication.startedUnixMillis(), "server.publication.operation",
+                Map.of("operation_id", publication.identity().operationId().toString()), new TelemetryNumbers(numbers, Map.of()),
+                trace(publication.identity()), publication.durationNanos(), OperationOutcome.valueOf(publication.outcome().name()), List.of()));
         }
+        List<java.util.function.Supplier<TelemetryObservation>> servers;
+        synchronized (serverHealth) { servers = List.copyOf(serverHealth.values()); }
+        servers.forEach(server -> result.add(server.get()));
         var client = clientHealth;
         if (client != null) result.add(client.get());
         return result;
     }
-    private static void append(List<TelemetryIncident> result, String domain,
+    private static TraceLink trace(net.methanium.veiled.debug.performance.ObservedOperationIdentity identity) {
+        return new TraceLink(identity.traceId(), identity.spanId(), identity.parentSpanId());
+    }
+    private static void append(List<TelemetryRecord> result, String domain,
             Map<PerformanceStage, PerformanceSnapshot.Metric> metrics, long start, long end, long sequence) {
         metrics.forEach((stage, metric) -> {
             if (metric.count() == 0) return;
             var numbers = new HashMap<String, Long>(Map.of("start_nanos", start, "end_nanos", end, "sequence", sequence,
                 "count", metric.count(), "sum_nanos", metric.totalNanos(), "maximum_nanos", metric.maximumNanos()));
             for (int i = 0; i < metric.histogram().size(); i++) numbers.put("duration_bucket_" + i, metric.histogram().get(i));
-            result.add(TelemetryIncident.info("performance.window", Map.of(
+            result.add(TelemetryObservation.info("performance.window", Map.of(
                 "scope", "process_shared", "domain", domain, "stage", stage.name(), "histogram_schema", "log2_ns_v1"),
                 new TelemetryNumbers(numbers, Map.of())));
         });

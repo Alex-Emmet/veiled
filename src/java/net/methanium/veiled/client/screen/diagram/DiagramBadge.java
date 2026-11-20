@@ -141,7 +141,7 @@ enum DiagramBadge {
         var badges = EnumSet.noneOf(DiagramBadge.class);
         if (!LunaticDiagramProjection.choicesForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_KILL);
         if (!LunaticDiagramProjection.instigatorBeliefsForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_INSTIGATOR);
-        badges.addAll(fromPublicActions(view.publicActions(), view.round(), player.player().id()));
+        badges.addAll(publicBadges(view.publicActionMarkers(), player.player().id()));
         if (view.roleState().plaguePlayers().contains(player.player().id())) badges.add(PLAGUE);
         if (view.roleState().hostessNeighbours().contains(player.player().id())) badges.add(HOSTESS_PROTECT);
         if (view.roleState().adderKillPlayers().contains(player.player().id())) badges.add(ADDER_KILL);
@@ -166,7 +166,9 @@ enum DiagramBadge {
             if (action.id().equals("adder_poison") && (!player.player().alive() || badges.contains(ADDER_KILL))) continue;
             badges.add(fromId(ActionPresentationRegistry.badgeIdForAbility(action.id())));
         }
-        var latestGrimoire = view.knowledge().stream()
+        var history = net.methanium.veiled.client.history.ClientMatchHistory.status(view.matchId());
+        var latestGrimoire = (history == net.methanium.veiled.client.history.ClientMatchHistory.Status.CURRENT
+                ? view.knowledge().stream() : java.util.stream.Stream.<net.methanium.veiled.network.view.gameplay.participant.KnowledgeView>empty())
             .filter(knowledge -> knowledge.value().type() == InformationValueType.GRIMOIRE)
             .reduce((previous, current) -> current);
         latestGrimoire.ifPresent(knowledge -> {
@@ -212,6 +214,11 @@ enum DiagramBadge {
             case PLAGUE_TARGET -> PLAGUE;
             default -> this;
         };
+    }
+
+    static List<DiagramBadge> publicBadges(List<net.methanium.veiled.game.history.action.PublicActionMarker> markers, UUID player) {
+        return markers.stream().filter(marker -> marker.players().contains(player))
+            .map(marker -> fromPresentationId(marker.presentationId())).distinct().toList();
     }
 
     static List<DiagramBadge> fromPublicActions(List<PublicActionView> actions, int round, UUID player) {

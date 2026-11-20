@@ -126,6 +126,8 @@ public class HostAccessPage implements RoomPage {
         if (shownResult != null) graphics.text(font, Component.translatable(shownResult), pageHost.body().left() + 4,
             pageHost.body().top() + contentHeight - 20 - scroll.offset(), 0xFFFFFF77, false);
         graphics.disableScissor();
+        if (shown != null && controls.stream().anyMatch(control -> control.widget().visible))
+            net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(pageHost.screen(), "host.admission", shown.session());
     }
     @Override public void unmount() {
         if (pageHost != null) controls.forEach(control -> pageHost.remove().accept(control.widget()));

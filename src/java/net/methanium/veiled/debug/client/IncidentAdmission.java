@@ -9,13 +9,13 @@ public final class IncidentAdmission {
     private static final long EXPIRY_NANOS = 600_000_000_000L;
     private static final int CAPACITY = 8;
     private static final long REFILL_NANOS = COOLDOWN_NANOS / CAPACITY;
-    private final LinkedHashMap<Long, Long> lastAccepted = new LinkedHashMap<>();
+    private final LinkedHashMap<Object, Long> lastAccepted = new LinkedHashMap<>();
     private int tokens = CAPACITY;
     private long refillNanos;
     private boolean anchored;
-    private long occurrences, suppressed;
+    private long occurrences, suppressedRepeats, suppressedBudget;
 
-    public synchronized boolean acquire(long fingerprint, long now) {
+    public synchronized boolean acquire(Object fingerprint, long now) {
         occurrences++;
         if (!anchored) { refillNanos = now; anchored = true; }
         long elapsed = now - refillNanos;
@@ -26,8 +26,12 @@ public final class IncidentAdmission {
         }
         lastAccepted.entrySet().removeIf(entry -> now - entry.getValue() >= EXPIRY_NANOS);
         Long previous = lastAccepted.get(fingerprint);
-        if (tokens == 0 || previous != null && now - previous < COOLDOWN_NANOS) {
-            suppressed++;
+        if (previous != null && now - previous < COOLDOWN_NANOS) {
+            suppressedRepeats++;
+            return false;
+        }
+        if (tokens == 0) {
+            suppressedBudget++;
             return false;
         }
         tokens--;
@@ -39,7 +43,10 @@ public final class IncidentAdmission {
     }
 
     public synchronized long occurrences() { return occurrences; }
-    public synchronized long suppressed() { return suppressed; }
+    public synchronized long suppressed() { return suppressedRepeats + suppressedBudget; }
+
+    public synchronized long suppressedRepeats() { return suppressedRepeats; }
+    public synchronized long suppressedBudget() { return suppressedBudget; }
 
     /** Only fixed enums, exception class and normalized stack frames participate. */
     public static long fingerprint(DiagnosticFailurePoint point, Throwable failure) {

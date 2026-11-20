@@ -23,8 +23,26 @@ public final class ServerRuntime {
     static ServerDiagnostics diagnostics(MinecraftServer server) { return DIAGNOSTICS.get(server); }
     public static void recordFailure(MinecraftServer server, net.methanium.veiled.debug.performance.PerformanceStage stage,
             Throwable failure, java.util.UUID match) {
-        var diagnostics = DIAGNOSTICS.get(server);
-        if (diagnostics != null) diagnostics.failure(stage, failure, match);
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.failure(stage, failure, match);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
+    public static void recordResolutionFailure(MinecraftServer server, java.util.UUID match,
+            net.methanium.veiled.game.mechanics.resolution.ResolutionObserver.Failure failure) {
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.resolutionFailure(match, failure);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
+    public static void recordEditorPreparationFailure(MinecraftServer server, Throwable failure,
+            ServerDiagnostics.EditorPreparation editor) {
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.editorPreparationFailure(failure, editor);
+        } catch (RuntimeException | LinkageError ignored) { }
     }
 
     private ServerRuntime() {}
@@ -126,6 +144,7 @@ public final class ServerRuntime {
                 GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
+                    manager.participantNetwork().join(handler.getPlayer(), ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection());
                     manager.connections().queuePlayerInitialization(handler.getPlayer());
                 }
             }
@@ -136,6 +155,7 @@ public final class ServerRuntime {
                 GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
+                    manager.participantNetwork().disconnect(handler.getPlayer().getUUID(), ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection());
                     manager.onDisconnectEvent(handler.getPlayer());
                 }
             }
@@ -164,6 +184,11 @@ public final class ServerRuntime {
             } finally {
                 telemetryEvent("server.stopped");
                 net.methanium.veiled.telemetry.TelemetryHub.unregisterThread(Thread.currentThread());
+                if (server.isDedicatedServer()) {
+                    var attempt = net.methanium.veiled.telemetry.TelemetryHub.requestClose();
+                    if (attempt.tryBeginOwnerQuiescence()) attempt.completeOwnerQuiescence(net.methanium.veiled.telemetry.OwnerQuiescenceOutcome.COMPLETED);
+                    net.methanium.veiled.telemetry.TelemetryHub.finishClose(attempt);
+                }
             }
         });
 
@@ -190,7 +215,7 @@ public final class ServerRuntime {
     private static void telemetryEvent(String category) {
         try {
             var runtime = net.methanium.veiled.telemetry.TelemetryHub.runtime();
-            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryIncident.info(category, Map.of("runtime", "server")));
+            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryObservation.info(category, Map.of("runtime", "server")));
         } catch (RuntimeException | LinkageError ignored) { }
     }
 

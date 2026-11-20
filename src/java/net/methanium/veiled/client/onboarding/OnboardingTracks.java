@@ -1,6 +1,10 @@
 package net.methanium.veiled.client.onboarding;
 
 import com.google.gson.JsonParser;
+import com.google.gson.JsonElement;
+import net.methanium.veiled.client.onboarding.model.OnboardingCatalog;
+import net.methanium.veiled.client.onboarding.model.OnboardingCatalog.PracticeEvidence;
+import net.methanium.veiled.client.onboarding.model.OnboardingCatalog.PracticePolicy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,10 +18,11 @@ import net.methanium.veiled.client.VeiledKeyMappings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 
 final class OnboardingTracks {
-    private record Caption(String textKey, List<String> bindings) {}
+    private record Caption(String textKey, List<String> bindings, Identifier sound) {}
     private record Reload(long generation, ResourceManager resources) {}
     private static final Object lock = new Object();
     private static final java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -25,7 +30,8 @@ final class OnboardingTracks {
         thread.setDaemon(true);
         return thread;
     });
-    private static Map<String, Map<String, Caption>> tracks = Map.of();
+    private record Assets(long generation, OnboardingCatalog catalog, Map<String, Map<String, Caption>> tracks) {}
+    private static Assets assets = new Assets(0, OnboardingCatalog.create(Map.of(), Map.of()), Map.of());
     private static volatile long generation;
     private static Reload pending;
     private static boolean running;
@@ -58,11 +64,13 @@ final class OnboardingTracks {
                 if (request == null) { running = false; return; }
             }
             try {
-                var topics = readCatalogue(request.resources());
+                var catalog = readCatalogue(request.resources());
                 var loaded = Map.of("en_us", read(request.resources(), "en_us"), "de_de", read(request.resources(), "de_de"));
-                if (loaded.values().stream().anyMatch(track -> !track.keySet().equals(topics)))
+                if (loaded.values().stream().anyMatch(track -> !track.keySet().equals(catalog.clipCoverage().keySet())))
                     throw new IllegalArgumentException("Onboarding tracks do not match the catalogue");
-                Minecraft.getInstance().execute(() -> { if (generation == request.generation()) tracks = loaded; });
+                Minecraft.getInstance().execute(() -> {
+                    if (generation == request.generation()) assets = new Assets(request.generation(), catalog, loaded);
+                });
             } catch (Exception failure) {
                 if (generation == request.generation())
                     Veiled.LOGGER.warn("Could not load onboarding tracks; retaining the previous tracks", failure);
@@ -70,31 +78,40 @@ final class OnboardingTracks {
         }
     }
 
-    private static java.util.Set<String> readCatalogue(ResourceManager resources) throws Exception {
+    static long generation() { return assets.generation(); }
+
+    static OnboardingCatalog catalog() { return assets.catalog(); }
+
+    private static int exactInt(JsonElement element) {
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException("Expected an integer in onboarding resource");
+        return element.getAsBigDecimal().intValueExact();
+    }
+
+    private static OnboardingCatalog readCatalogue(ResourceManager resources) throws Exception {
         var root = readJson(resources, "onboarding/catalog.json");
-        if (root.get("schemaVersion").getAsInt() != 1) throw new IllegalArgumentException("Unsupported onboarding catalogue");
+        if (exactInt(root.get("schemaVersion")) != 1) throw new IllegalArgumentException("Unsupported onboarding catalogue");
         var topics = root.getAsJsonObject("topics");
-        if (topics.size() > 256) throw new IllegalArgumentException("Too many onboarding topics");
-        var clips = new java.util.HashSet<String>();
+        var clips = root.getAsJsonObject("clips");
+        if (topics.size() + clips.size() > 256) throw new IllegalArgumentException("Too many onboarding clips");
+        var definitions = new HashMap<String, OnboardingCatalog.Topic>();
         for (var entry : topics.entrySet()) {
             var definition = entry.getValue().getAsJsonObject();
-            String policy = definition.get("practicePolicy").getAsString();
-            if (!entry.getKey().matches("[a-z_]+(?:\\.[a-z_]+)+") || definition.get("version").getAsInt() != 1
-                    || !List.of("PRESENTATION_OR_DISMISSAL", "LOCAL_NAVIGATION_MAY_SUPPRESS").contains(policy))
-                throw new IllegalArgumentException("Invalid onboarding topic");
-            clips.add(entry.getKey());
+            var policy = PracticePolicy.valueOf(definition.get("practicePolicy").getAsString());
+            var evidence = policy == PracticePolicy.LOCAL_NAVIGATION_MAY_SUPPRESS
+                ? PracticeEvidence.DESTINATION_VISIBLE : PracticeEvidence.NONE;
+            definitions.put(entry.getKey(), new OnboardingCatalog.Topic(entry.getKey(),
+                exactInt(definition.get("version")), policy, evidence));
         }
-        for (var entry : root.getAsJsonObject("clips").entrySet()) {
-            String coverage = entry.getValue().getAsJsonObject().get("coverage").getAsString();
-            if (!entry.getKey().matches("[a-z_]+(?:\\.[a-z_]+)+") || !topics.has(coverage) || !clips.add(entry.getKey()))
-                throw new IllegalArgumentException("Invalid onboarding clip coverage");
-        }
-        return java.util.Set.copyOf(clips);
+        var aliases = new HashMap<String, String>();
+        for (var entry : clips.entrySet()) aliases.put(entry.getKey(), entry.getValue().getAsJsonObject().get("coverage").getAsString());
+        return OnboardingCatalog.create(definitions, aliases);
     }
 
     private static Map<String, Caption> read(ResourceManager resources, String locale) throws Exception {
         var root = readJson(resources, "onboarding/tracks/" + locale + ".json");
-        if (root.get("schemaVersion").getAsInt() != 1 || !locale.equals(root.get("locale").getAsString()))
+        int schema = exactInt(root.get("schemaVersion"));
+        if ((schema != 1 && schema != 2) || !locale.equals(root.get("locale").getAsString()))
             throw new IllegalArgumentException("Unsupported onboarding track");
         var clips = root.getAsJsonObject("clips");
         if (clips.size() > 256) throw new IllegalArgumentException("Too many onboarding clips");
@@ -105,8 +122,14 @@ final class OnboardingTracks {
             if (segments.size() != 1) throw new IllegalArgumentException("Unsupported onboarding segments");
             var segment = segments.get(0).getAsJsonObject();
             if (!"instruction".equals(segment.get("id").getAsString())) throw new IllegalArgumentException("Invalid segment ID");
-            if (!segment.get("sound").isJsonNull() || !segment.get("timing").isJsonNull())
-                throw new IllegalArgumentException("Recorded onboarding tracks are not supported yet");
+            Identifier sound = null;
+            var recording = segment.get("sound");
+            if (schema == 2 && recording != null && recording.isJsonPrimitive() && recording.getAsJsonPrimitive().isString()
+                    && (segment.get("timing") == null || segment.get("timing").isJsonNull())) {
+                var candidate = Identifier.tryParse(recording.getAsString());
+                if (candidate != null && candidate.getNamespace().equals(Veiled.MOD_ID)
+                        && candidate.getPath().startsWith("onboarding." + locale + ".")) sound = candidate;
+            }
             String key = segment.get("textKey").getAsString();
             if (!key.equals("onboarding.veiled." + entry.getKey())) throw new IllegalArgumentException("Invalid caption key");
             var bindings = new ArrayList<String>();
@@ -118,7 +141,7 @@ final class OnboardingTracks {
                     throw new IllegalArgumentException("Invalid caption binding");
                 bindings.add(name);
             }
-            result.put(entry.getKey(), new Caption(key, List.copyOf(bindings)));
+            result.put(entry.getKey(), new Caption(key, List.copyOf(bindings), sound));
         }
         return Map.copyOf(result);
     }
@@ -132,8 +155,15 @@ final class OnboardingTracks {
         }
     }
 
+    static Identifier sound(String clip, Minecraft client) {
+        var track = assets.tracks().getOrDefault(client.getLanguageManager().getSelected(), Map.of());
+        var caption = track.get(clip);
+        return caption == null ? null : caption.sound();
+    }
+
     static net.minecraft.network.chat.MutableComponent caption(String clip, Minecraft client) {
         var locale = client.getLanguageManager().getSelected();
+        var tracks = assets.tracks();
         var track = tracks.getOrDefault(locale, tracks.getOrDefault("en_us", Map.of()));
         var caption = track.get(clip);
         if (caption == null) return null;
@@ -178,8 +208,15 @@ final class OnboardingTracks {
         };
     }
 
-    static void close() {
+    static java.util.concurrent.CompletableFuture<Void> quiesce() {
         synchronized (lock) { closed = true; pending = null; generation++; }
         worker.shutdownNow();
+        return java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try { worker.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS); }
+            catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new java.util.concurrent.CompletionException(interrupted);
+            }
+        });
     }
 }

@@ -71,6 +71,12 @@ public final class MatchSnapshots {
         return assemble();
     }
 
+    public net.methanium.veiled.network.history.HistoryHead[] historyHeads() {
+        return new net.methanium.veiled.network.history.HistoryHead[] {
+            own.knowledgeHead(), shared.actionsHead(), shared.declarationsHead()
+        };
+    }
+
     private PlayerGameView assemble() {
         return shared != null && own != null && shared.matchId().equals(own.matchId())
             && shared.revision() == own.publicRevision() && own.sampledTick() >= shared.sampledTick()

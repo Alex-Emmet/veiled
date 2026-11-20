@@ -24,6 +24,8 @@ record ActionButtonGroup(ActionBarEntry entry, List<ActionButtonSpec> buttons) {
         boolean charge = po && entry.targetSpec().minimumPlayers() == 0 && entry.targetSpec().maximumPlayers() == 1;
         boolean passed = entry.visualState() == ActionBarVisualState.PASSED;
         boolean decisionSelected = entry.visualState() == ActionBarVisualState.SELECTED;
+        boolean clear = decisionSelected && entry.interactive() && entry instanceof AbilityActionBarEntry ability
+            && ability.ability().selectedTarget() != null;
         boolean charged = charge && entry instanceof AbilityActionBarEntry ability
             && ability.ability().selectedTarget() != null && ability.ability().selectedTarget().players().isEmpty();
         if (po) name = Component.translatable(charge ? "gui.veiled.po.kill" : "gui.veiled.po.charged_kill");
@@ -52,7 +54,7 @@ record ActionButtonGroup(ActionBarEntry entry, List<ActionButtonSpec> buttons) {
                 && ability.ability().choiceRequirement() == ChoiceRequirement.OPTIONAL
                 && ability.ability().nightDecisionState() != NightDecisionState.NOT_APPLICABLE
                 || entry instanceof PromptActionBarEntry prompt && prompt.prompt().choiceRequirement() == ChoiceRequirement.OPTIONAL;
-            if (optional && !po) {
+            if (optional && !po && !clear) {
                 Component skip = Component.translatable("gui.veiled.skip_ability", entry.name());
                 if (entry instanceof AbilityActionBarEntry ability && ability.ability().autoPassSecondsRemaining() > 0)
                     skip = skip.copy().append(" [" + ability.ability().autoPassSecondsRemaining() + "]");
@@ -60,11 +62,15 @@ record ActionButtonGroup(ActionBarEntry entry, List<ActionButtonSpec> buttons) {
                     enabled && (!activeEntry || passed) && !decisionSelected, null));
             }
         }
+        if (clear) {
+            buttons.add(new ActionButtonSpec(ActionButtonOperation.CLEAR,
+                Component.translatable("gui.veiled.clear"), enabled, null));
+        }
         return new ActionButtonGroup(entry, List.copyOf(buttons));
     }
 }
 
-enum ActionButtonOperation { USE, CONFIRM, PASS, CHARGE }
+enum ActionButtonOperation { USE, CONFIRM, PASS, CHARGE, CLEAR }
 
 record ActionButtonSpec(ActionButtonOperation operation, Component label, boolean enabled, TargetProgress progress) {
     Component narration() {

@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 final class ClientDiagnosticsCommands {
     private ClientDiagnosticsCommands() {}
 
+    // These local maintenance commands are available only when development controls are enabled.
     static void register() {
         if (!net.fabricmc.loader.api.FabricLoader.getInstance().isDevelopmentEnvironment()
                 || !Boolean.getBoolean("veiled.developmentControls")) return;

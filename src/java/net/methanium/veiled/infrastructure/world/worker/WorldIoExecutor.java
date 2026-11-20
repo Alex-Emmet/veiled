@@ -129,7 +129,7 @@ public final class WorldIoExecutor implements AutoCloseable {
     }
 
     /** Emergency shutdown settles queued futures too, rather than leaving callers waiting forever. */
-    public void terminate() {
+    public CompletableFuture<Void> terminate() {
         java.util.List<Work<?>> owned;
         java.util.List<Runnable> queued;
         synchronized (this) {
@@ -142,6 +142,7 @@ public final class WorldIoExecutor implements AutoCloseable {
             else work.result.completeExceptionally(new java.util.concurrent.CancellationException("World I/O terminated"));
         }
         for (var task : queued) if (task instanceof WorldIoExecutor.Work<?> work) work.finish();
+        return CompletableFuture.allOf(owned.stream().map(work -> work.finished).toArray(CompletableFuture[]::new));
     }
 
     @Override public void close() { drain(); }

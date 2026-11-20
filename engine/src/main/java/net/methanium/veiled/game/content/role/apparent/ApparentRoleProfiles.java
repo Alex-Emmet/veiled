@@ -144,6 +144,8 @@ public final class ApparentRoleProfiles {
             source.targetValidationPolicy(), hydra ? 1 : source.maximumUses(), hydra ? (context, target) -> true : rule,
             (context, intent, output) -> true, available, source.targetSpec(), targets, TriggerInteraction.AUTOMATIC,
             PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, source.eventRule(),
-            hydra ? ChoiceRequirement.REQUIRED : source.choiceRequirement(), source.promptTimeoutPolicy(), DysfunctionPolicy.UNAFFECTED);
+            hydra ? ChoiceRequirement.REQUIRED : source.choiceRequirement(), source.promptTimeoutPolicy(), DysfunctionPolicy.UNAFFECTED)
+            .withConcepts(hydra ? net.methanium.veiled.game.mechanics.action.night.CollectiveNightActionService.HYDRA_CONCEPTS
+                : source.concepts());
     }
 }

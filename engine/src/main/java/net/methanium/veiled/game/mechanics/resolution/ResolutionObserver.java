@@ -1,12 +1,13 @@
 package net.methanium.veiled.game.mechanics.resolution;
 
-import net.methanium.veiled.game.knowledge.information.delivery.Observation;
-
 /** Engine-neutral measurements. Observers cannot participate in rule decisions. */
 public interface ResolutionObserver {
     record Observation(ResolutionStatus status, long executionNanos, long candidatesProcessed,
             long cascadeCandidates, long cascadeEvents, int pendingBatches, int pendingEffects, int promptCandidates) {}
+    enum FailureKind { CANDIDATE_LIMIT_EXCEEDED, EVENT_LIMIT_EXCEEDED, DISPATCH_FAILED, ADMIN_MUTATION_FAILED, EFFECT_APPLICATION_FAILED }
+    record Failure(FailureKind kind, long cascadeCandidates, long cascadeEvents, int pendingBatches,
+            int pendingEffects, int promptCandidates, Throwable cause) { }
     ResolutionObserver NONE = new ResolutionObserver() {};
     default void observed(Observation observation) {}
-    default void failed(String reason, Throwable cause) {}
+    default void failed(Failure failure) {}
 }

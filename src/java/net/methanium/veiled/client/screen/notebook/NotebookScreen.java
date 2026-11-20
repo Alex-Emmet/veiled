@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen.notebook;
 
+import net.methanium.veiled.client.network.ClientItemRequestIds;
+
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.notebook.ClientNotebookSession;
@@ -116,7 +118,7 @@ public final class NotebookScreen extends Screen {
     }
     private void save() {
         if (ClientGameState.view() == null || !draft.page.attached()) return;
-        UUID request = UUID.randomUUID();
+        UUID request = ClientItemRequestIds.create();
         ClientNotebookSession.mutation(request, draft.page, draft.text, -1);
         ClientPlayNetworking.send(new EditDocumentPayload(draft.page.matchId(), request,
             draft.page.notebookId(), draft.page.page(), draft.page.revision(), draft.text));

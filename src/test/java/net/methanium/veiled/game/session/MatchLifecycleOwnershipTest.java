@@ -52,12 +52,15 @@ class MatchLifecycleOwnershipTest {
         session.announceDeaths();
         assertEquals(announcements, session.publicDeathAnnouncements());
         session.checkWinConditions();
-        var result = new net.methanium.veiled.network.projection.gameplay.PlayerViewService().buildPublic(session, 1).result();
-        org.junit.jupiter.api.Assertions.assertNotNull(result);
-        assertEquals(announcements, result.publicDeathAnnouncements());
+        var projection = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
+        var live = projection.buildPublic(session, 1, false).result();
+        org.junit.jupiter.api.Assertions.assertNotNull(live);
+        assertTrue(live.publicDeathAnnouncements().isEmpty());
+        var terminalHistory = net.methanium.veiled.network.projection.gameplay.PlayerViewService.finalPublicHistory(session);
+        assertEquals(announcements, terminalHistory.deathAnnouncements());
         session.tick(session.currentTick() + session.phaseTicksRemaining());
         assertTrue(session.finished());
-        assertEquals(announcements, result.publicDeathAnnouncements());
+        assertEquals(announcements, terminalHistory.deathAnnouncements());
     }
 
     @Test

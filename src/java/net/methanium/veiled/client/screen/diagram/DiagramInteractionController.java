@@ -221,7 +221,7 @@ public final class DiagramInteractionController {
         selectedPlayers.clear();
         submit(new AbilityTarget.PlayerListTarget(List.of()));
     }
-    void clear() {
+    public void clear() {
         if (pendingSubmission() || !(source instanceof InteractionSource.Ability ability)) return;
         actions.clearDecision(ability.abilityInstance());
         pendingOperation = new PendingOperation.Clear();
@@ -245,13 +245,7 @@ public final class DiagramInteractionController {
                 boolean cleared = ability.selectedTarget() == null
                     && ability.nightDecisionState() != net.methanium.veiled.game.mechanics.action.night.NightDecisionState.SELECTED
                     && ability.nightDecisionState() != net.methanium.veiled.game.mechanics.action.night.NightDecisionState.PASSED;
-                if (!cleared) return;
-                selectedPlayers.clear(); guesses.clear(); existingDecision = false;
-                passed = false;
-                rolePlayer = null; rolePickerOpen = false; directionPickerOpen = false;
-                pendingOperation = null;
-                if (!ability.availableNow()) reset();
-                else beginImmediateInputIfNeeded();
+                if (cleared) reset();
                 return;
             }
             if (ability.nightDecisionState() == net.methanium.veiled.game.mechanics.action.night.NightDecisionState.PASSED) {

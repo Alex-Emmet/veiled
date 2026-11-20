@@ -37,12 +37,12 @@ public final class MovementCorrectionWindows {
         } catch (RuntimeException | LinkageError ignored) { }
     }
 
-    public static synchronized List<TelemetryIncident> drain() {
-        var result = new ArrayList<TelemetryIncident>();
+    public static synchronized List<TelemetryObservation> drain() {
+        var result = new ArrayList<TelemetryObservation>();
         windows.forEach((key, window) -> {
             var numbers = new HashMap<String, Long>(); numbers.put("count", window.count);
             for (int i = 0; i < window.distances.length; i++) numbers.put("displacement_bucket_" + i, window.distances[i]);
-            result.add(TelemetryIncident.info("server.movement.window", Map.of("context_id", key.context().toString(),
+            result.add(TelemetryObservation.info("server.movement.window", Map.of("context_id", key.context().toString(),
                 "operation", key.operation().name(), "reason", key.reason().name(), "night_rejection", key.rejection().name(),
                 "displacement_histogram_schema", "metres_0.1_0.5_1_5_20_v1"), new TelemetryNumbers(numbers, Map.of())));
         });

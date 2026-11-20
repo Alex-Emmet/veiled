@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.core.abilities.policy;
 
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
 import net.methanium.veiled.game.content.core.*;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -99,20 +100,20 @@ public final class AbilityBuilders {
 
     public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
-            AbilityEffect effect) {
+            AbilityEffect effect, RuleConcept... concepts) {
         requiredNightAction(id, targetRule, targetSpec, availability, uses, reset, step,
-            DysfunctionPolicy.NO_EFFECT, effect);
+            DysfunctionPolicy.NO_EFFECT, effect, concepts);
     }
 
     public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
             AbilityAvailabilityRule availability, int uses, UseResetPolicy reset, ResolutionStep step,
-            DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect) {
+            DysfunctionPolicy dysfunctionPolicy, AbilityEffect effect, RuleConcept... concepts) {
         ActionPolicy action = step == ResolutionStep.INFORMATION ? ActionPolicy.information() : ActionPolicy.deferred(step);
         registerPolicy(id, AbilityTrigger.ACTIVE_NIGHT, ActionWindow.NIGHT, new ActionPolicy(action.resolutionTiming(), action.resolutionStep(), action.deliveryTiming(),
             action.consumptionTiming(), OwnerLifePolicy.ALIVE_ONLY, action.pendingDeathPolicy(), TargetValidationPolicy.SELECTION_AND_RESOLUTION),
             reset, uses, ChoiceRequirement.REQUIRED, defaultPromptTimeout(TriggerInteraction.AUTOMATIC, ChoiceRequirement.REQUIRED), dysfunctionPolicy,
             targetRule, availability, targetSpec, null,
-            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, effect, null);
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, effect, null, concepts);
     }
 
     public static void requiredNightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -305,7 +306,7 @@ public final class AbilityBuilders {
             UseResetPolicy reset, int uses, ChoiceRequirement choiceRequirement, PromptTimeoutPolicy timeoutPolicy,
             DysfunctionPolicy dysfunctionPolicy, TargetRule rule, AbilityAvailabilityRule availability,
             TargetSpec spec, TargetSpecResolver targetSpecResolver, TriggerInteraction interaction,
-            PromptVisibility promptVisibility, ActionVisibility visibility, AbilityEffect effect, EventRule eventRule) {
+            PromptVisibility promptVisibility, ActionVisibility visibility, AbilityEffect effect, EventRule eventRule, RuleConcept... concepts) {
         var input = new net.methanium.veiled.game.mechanics.ability.definition.AbilityInputSpec(window, rule, spec,
             targetSpecResolver, choiceRequirement, timeoutPolicy,
             choiceRequirement == ChoiceRequirement.OPTIONAL && !id.equals("po_kill")
@@ -318,7 +319,7 @@ public final class AbilityBuilders {
         AbilityRegistry.register(AbilityDefinition.builder(id)
             .text(abilityNameTranslationKey(id), "ability.veiled." + id + ".description")
             .trigger(trigger, eventRule).input(input).lifecycle(lifecycle).interaction(interaction, promptVisibility)
-            .visibility(visibility).dysfunction(dysfunctionPolicy).availability(availability).effect(effect).build());
+            .visibility(visibility).dysfunction(dysfunctionPolicy).availability(availability).effect(effect).concepts(concepts).build());
     }
 
     private static String abilityNameTranslationKey(String id) {

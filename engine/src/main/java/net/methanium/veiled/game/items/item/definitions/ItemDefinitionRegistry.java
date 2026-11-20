@@ -129,20 +129,18 @@ public final class ItemDefinitionRegistry {
                     (net.methanium.veiled.game.items.item.popup.PopupCellDefinition)
                         new net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Storage(
                             index, ItemContainerService.ItemCategory.PAPER)).toList());
-            case TORN_PAGE -> new net.methanium.veiled.game.items.item.popup.PopupDefinition(id, List.of(
-                new net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Action("make_letter"),
-                new net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Action("make_contract"),
-                new net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Action("make_will")));
-            case LETTER -> actionPopup(id, "send_letter");
-            case CONTRACT -> actionPopup(id, "sign_contract");
-            case LAST_WILL -> actionPopup(id, "register_will");
+            case TORN_PAGE -> actionPopup(id, "read_document", "make_letter", "make_contract", "make_will");
+            case LETTER -> actionPopup(id, "read_document", "send_letter");
+            case CONTRACT -> actionPopup(id, "read_document", "sign_contract");
+            case LAST_WILL -> actionPopup(id, "read_document", "register_will");
             case FINGERPRINT_POWDER -> actionPopup(id, "inspect_item");
             default -> null;
         };
     }
 
-    private static net.methanium.veiled.game.items.item.popup.PopupDefinition actionPopup(String id, String actionId) {
+    private static net.methanium.veiled.game.items.item.popup.PopupDefinition actionPopup(String id, String... actionIds) {
         return new net.methanium.veiled.game.items.item.popup.PopupDefinition(id,
-            List.of(new net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Action(actionId)));
+            java.util.Arrays.stream(actionIds).<net.methanium.veiled.game.items.item.popup.PopupCellDefinition>map(
+                net.methanium.veiled.game.items.item.popup.PopupCellDefinition.Action::new).toList());
     }
 }

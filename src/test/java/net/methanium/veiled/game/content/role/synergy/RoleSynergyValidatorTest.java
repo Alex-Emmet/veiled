@@ -141,7 +141,7 @@ class RoleSynergyValidatorTest {
         var four = new RosterConfiguration(new RosterCounts(1, 1, 1, 1), pool);
         var issues = validator.analyze(four, 4);
         assertTrue(issues.stream().anyMatch(issue -> issue.roleId().equals("scarlet_woman")
-            && issue.arguments().equals(List.of("scarlet_woman", "5"))));
+            && issue.arguments().equals(List.of("scarlet_woman", "6"))));
         assertTrue(issues.stream().anyMatch(issue -> issue.roleId().equals("zealot") && issue.mechanicId().equals("minimum_players")));
         assertFalse(issues.stream().anyMatch(issue -> issue.roleId().equals("witch") && issue.mechanicId().equals("minimum_players")));
         var three = new RosterConfiguration(new RosterCounts(1, 0, 1, 1), pool);

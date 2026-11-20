@@ -41,13 +41,20 @@ public final class ObserverViewPublisher {
     }
 
     public void publish(Collection<ServerPlayer> observers) {
+        publish(observers, true);
+    }
+
+    private void publish(Collection<ServerPlayer> observers, boolean reconcileMembership) {
         // Reconcile at the controller publication boundary even with no recipients.
         events.advance(session.ledger());
         var meeting = session.meeting().displaySnapshot();
         if (meeting == null ? previousMeeting != null : !meeting.sameContent(previousMeeting)) meetingRevision++;
         previousMeeting = meeting;
         if (!subscriptions.isEmpty()) reconcileGrimoire();
-        if (observers.isEmpty()) return;
+        if (observers.isEmpty()) {
+            if (reconcileMembership) delivered.clear();
+            return;
+        }
         PublicMatchView publicView = publicSnapshots.samplePublic();
         // Sample again after the public projection, at the same authoritative boundary.
         meeting = session.meeting().displaySnapshot();
@@ -67,8 +74,14 @@ public final class ObserverViewPublisher {
             delivered.put(player.getUUID(), new Delivery(frame.entry().observerSessionId(), meetingRevision,
                 publicView.revision(), events.revision(), publicView.sampledTick()));
         }
-        var active = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toSet());
-        delivered.keySet().retainAll(active);
+        if (reconcileMembership) {
+            var active = observers.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toSet());
+            delivered.keySet().retainAll(active);
+        }
+    }
+
+    public boolean allowsPublicHistory(ServerPlayer player) {
+        return authorized(access.capture(player));
     }
 
     private boolean authorized(ObserverAccessFrame frame) {
@@ -85,10 +98,11 @@ public final class ObserverViewPublisher {
                 || !session.matchId().value().equals(request.matchId())
                 || !frame.entry().observerSessionId().equals(request.observerSessionId())) return;
         Long previous = resynchronizedAt.get(player.getUUID());
-        if (previous != null && session.currentTick() - previous < 20) return;
-        resynchronizedAt.put(player.getUUID(), session.currentTick());
+        long now = System.nanoTime();
+        if (previous != null && now - previous < java.util.concurrent.TimeUnit.SECONDS.toNanos(1)) return;
+        resynchronizedAt.put(player.getUUID(), now);
         delivered.remove(player.getUUID());
-        publish(java.util.List.of(player));
+        publish(java.util.List.of(player), false);
     }
 
     public void subscribe(ServerPlayer player, net.methanium.veiled.network.payload.observer.ObserverReferencePayload request) {

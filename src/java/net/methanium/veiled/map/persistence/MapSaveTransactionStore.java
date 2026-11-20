@@ -3,14 +3,17 @@ package net.methanium.veiled.map.persistence;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
 import com.google.gson.Gson;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 public final class MapSaveTransactionStore {
     private static final Gson GSON = MapJson.create();
     private final Path root;
+    private final List<Path> publicationRoots;
 
     public record LoadProblem(Path path, String mapId, String reason) {}
     public record LoadReport(List<MapSaveTransaction> transactions, List<LoadProblem> problems) {
@@ -20,8 +23,37 @@ public final class MapSaveTransactionStore {
         }
     }
 
-    public MapSaveTransactionStore(Path root) {
+    public MapSaveTransactionStore(Path root, Path... publicationRoots) {
         this.root = root;
+        this.publicationRoots = List.of(publicationRoots);
+    }
+
+    void requireDurablePublication() throws IOException {
+        requireDurableDirectory(root);
+        for (Path directory : publicationRoots) requireDurableDirectory(directory);
+    }
+
+    private static void requireDurableDirectory(Path directory) throws IOException {
+        try {
+            DurableFiles.createDirectories(directory);
+            DurableFiles.forceDirectory(directory);
+            Path source = Files.createTempFile(directory, ".publication-check-", ".tmp");
+            try {
+                Path target = Files.createTempFile(directory, ".publication-check-", ".tmp");
+                try {
+                    DurableFiles.forceFile(source);
+                    Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    DurableFiles.forceDirectory(directory);
+                } finally {
+                    Files.deleteIfExists(target);
+                }
+            } finally {
+                Files.deleteIfExists(source);
+            }
+            DurableFiles.forceDirectory(directory);
+        } catch (IOException | UnsupportedOperationException failure) {
+            throw new IOException("Map publication storage requires directory forcing and atomic replacement", failure);
+        }
     }
 
     public void write(MapSaveTransaction transaction) {

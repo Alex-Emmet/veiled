@@ -8,16 +8,19 @@ import java.util.function.Function;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
 public final class BoundedCodecPrimitives {
+    private static final int MAX_LIST_SIZE = 4096;
+
     private BoundedCodecPrimitives() {}
 
     public static <T> void list(RegistryFriendlyByteBuf buffer, List<T> values, BiConsumer<RegistryFriendlyByteBuf, T> writer) {
+        if (values.size() > MAX_LIST_SIZE) throw new IllegalArgumentException("Invalid list size: " + values.size());
         buffer.writeVarInt(values.size());
         values.forEach(value -> writer.accept(buffer, value));
     }
 
     public static <T> List<T> readList(RegistryFriendlyByteBuf buffer, Function<RegistryFriendlyByteBuf, T> reader, String prefix) {
         int count = buffer.readVarInt();
-        if (count < 0 || count > 4096) throw new IllegalArgumentException(prefix + count);
+        if (count < 0 || count > MAX_LIST_SIZE) throw new IllegalArgumentException(prefix + count);
         List<T> values = new ArrayList<>(count);
         for (int index = 0; index < count; index++) values.add(reader.apply(buffer));
         return List.copyOf(values);

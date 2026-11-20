@@ -1,5 +1,8 @@
 package net.methanium.veiled.network.view.gameplay.participant;
 
+import java.util.Set;
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
+
 import net.methanium.veiled.network.view.gameplay.*;
 import net.methanium.veiled.network.view.gameplay.publicview.*;
 import net.methanium.veiled.network.view.gameplay.participant.*;
@@ -31,8 +34,19 @@ public record AbilityView(
     boolean selectionLocked,
     boolean manual,
     boolean availableNow,
-    int autoPassSecondsRemaining
+    int autoPassSecondsRemaining,
+    Set<RuleConcept> concepts
 ) {
+    public AbilityView { concepts = Set.copyOf(concepts); }
+
+    public AbilityView(UUID instanceId, String id, String name, String description, String presentationId,
+            int usesRemaining, TargetSpec targetSpec, AbilityTargetData selectedTarget,
+            ChoiceRequirement choiceRequirement, NightDecisionState nightDecisionState,
+            boolean selectionLocked, boolean manual, boolean availableNow, int autoPassSecondsRemaining) {
+        this(instanceId, id, name, description, presentationId, usesRemaining, targetSpec, selectedTarget,
+            choiceRequirement, nightDecisionState, selectionLocked, manual, availableNow, autoPassSecondsRemaining, Set.of());
+    }
+
     public AbilityView(UUID instanceId, String id, String name, String description, String presentationId,
             int usesRemaining, TargetSpec targetSpec, AbilityTargetData selectedTarget,
             ChoiceRequirement choiceRequirement, NightDecisionState nightDecisionState,

@@ -27,6 +27,8 @@ import net.methanium.veiled.game.history.action.NightTargetCommitmentRecord;
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class CollectiveNightActionService {
+    public static final Set<net.methanium.veiled.game.knowledge.presentation.RuleConcept> HYDRA_CONCEPTS =
+        Set.of(net.methanium.veiled.game.knowledge.presentation.RuleConcept.SHARED_TARGET_AGREEMENT);
     public static final TargetSpec HYDRA_TARGETS = TargetSpec.playerList(1, 2, true, true);
 
     public record CollectiveDecision(UUID instanceId, UUID participant, UUID source,

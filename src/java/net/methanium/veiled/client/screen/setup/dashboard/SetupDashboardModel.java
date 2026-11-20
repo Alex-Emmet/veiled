@@ -64,7 +64,10 @@ public final class SetupDashboardModel {
             RolePoolOperation pool, Map<String, Boolean> roles, boolean resetAll, GameSettingDraft.Snapshot settings) {}
     private Checkpoint presetUndo;
     private boolean stagingPreset;
-    private long generation, sentGeneration = -1, previewAt;
+    private final net.methanium.veiled.client.request.ReadRetryGate previewRetry =
+        new net.methanium.veiled.client.request.ReadRetryGate(java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(3));
+    private long generation, sentGeneration = -1, previewAt, previewAttempt;
+    private int previewAttempts;
     private UUID previewRequest;
     private SetupPreviewProtocol.Result preview;
     private Component error;
@@ -210,18 +213,55 @@ public final class SetupDashboardModel {
             roles.entrySet().stream().map(e -> new SetupPatch.RoleChange(e.getKey(), e.getValue())).toList(), resetAll, settings.changes());
     }
     private void previewIfDue() {
-        if (!authorized() || !dirty() || busy() || base == null || sentGeneration == generation || System.nanoTime() < previewAt || !settings.valid()) return;
-        previewRequest = UUID.randomUUID(); sentGeneration = generation;
+        if (!authorized() || !dirty() || busy() || base == null || System.nanoTime() - previewAt < 0 || !settings.valid()) return;
         var current = ClientSetupSnapshotState.current();
-        ClientPlayNetworking.send(new SetupPreviewProtocol.Request(new ApplySetupPayload(epoch, previewRequest, base.configRevision(),
-            base.editorContextRevision(), current == null ? base.rosterRevision() : current.rosterRevision(), patch()), generation));
+        if (current == null || current.configRevision() != base.configRevision()
+                || current.editorContextRevision() != base.editorContextRevision()) return;
+        if (sentGeneration != generation) {
+            sentGeneration = generation;
+            previewAttempts = 0;
+            previewRetry.restart();
+        } else if (previewRetry.expired(previewAttempt)) {
+            retryPreview("error.veiled.setup.unexpected");
+        }
+        if (!previewRetry.due()) return;
+        previewAttempt = previewRetry.begin();
+        previewAttempts++;
+        previewRequest = UUID.randomUUID();
+        try {
+            ClientPlayNetworking.send(new SetupPreviewProtocol.Request(new ApplySetupPayload(epoch, previewRequest,
+                base.configRevision(), base.editorContextRevision(), current.rosterRevision(), patch()), generation));
+        } catch (RuntimeException failure) {
+            retryPreview("error.veiled.setup.unexpected");
+        }
     }
+
+    private void retryPreview(String errorKey) {
+        previewRequest = null;
+        error = Component.translatable(errorKey);
+        if (previewAttempts >= 4) previewRetry.stop();
+        else previewRetry.retry(previewAttempt);
+        refreshScreen();
+    }
+
     public static void receive(SetupPreviewProtocol.Result result) {
         if (instance == null || !Objects.equals(instance.epoch, result.epoch()) || !Objects.equals(instance.previewRequest, result.requestId())
-                || instance.generation != result.editGeneration()) return;
+                || instance.generation != result.editGeneration() || !instance.previewRetry.owns(instance.previewAttempt)) return;
         var room = ClientRoomState.view();
-        if (room == null || room.rosterRevision() != result.rosterRevision()) { instance.sentGeneration = -1; return; }
-        instance.preview = result; instance.error = result.errorKey().isEmpty() ? null : Component.translatable(result.errorKey(),result.errorArguments().toArray()); refreshScreen();
+        if ("error.veiled.setup.rate_limited".equals(result.errorKey())
+                || "error.veiled.setup.unexpected".equals(result.errorKey())) {
+            instance.retryPreview(result.errorKey());
+            return;
+        }
+        if (result.errorKey().isEmpty() && (room == null || room.rosterRevision() != result.rosterRevision())) {
+            instance.retryPreview("error.veiled.setup.unexpected");
+            return;
+        }
+        instance.previewRetry.stop();
+        instance.previewRequest = null;
+        instance.preview = result;
+        instance.error = result.errorKey().isEmpty() ? null : Component.translatable(result.errorKey(), result.errorArguments().toArray());
+        refreshScreen();
     }
     public Component startBlock(SetupSnapshotPayload snapshot) {
         if (busy()) return Component.translatable("screen.veiled.setup.operation_pending");

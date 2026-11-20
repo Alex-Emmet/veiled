@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** The root adapter projects data only. It cannot construct an SDK client or open a connection. */
-class SentryDiagnosticTransportTest {
+class ClientIncidentProjectorTest {
     private static final String PRIVATE_MESSAGE = "private-message-should-not-be-exported";
     private static final String PRIVATE_PATH = "private-source-user";
 
@@ -23,7 +23,7 @@ class SentryDiagnosticTransportTest {
         var report = new DiagnosticReport(UUID.randomUUID(), UUID.randomUUID(), System.currentTimeMillis(), 20,
             DiagnosticReport.Kind.ANOMALY, null, null, 0, 0, Map.of("workload", "ROLE_BOOK"),
             new ClientFlightRecorder.Snapshot(List.of(), List.of()), signal, List.of(mark));
-        var projected = SentryDiagnosticTransport.project(report, json(report));
+        var projected = ClientIncidentProjector.project(report, json(report));
         assertEquals(TelemetryIncident.Level.WARNING, projected.level());
         assertEquals("client.anomaly", projected.category());
         assertEquals(signal.name(), projected.context().get("signal"));
@@ -37,7 +37,7 @@ class SentryDiagnosticTransportTest {
         var scopes = Sentry.getCurrentScopes();
         var handler = Thread.getDefaultUncaughtExceptionHandler();
         var report = errorReport();
-        var projected = SentryDiagnosticTransport.project(report, json(report));
+        var projected = ClientIncidentProjector.project(report, json(report));
         assertEquals(report.id(), projected.id());
         assertEquals(report.unixMillis(), projected.unixMillis());
         assertEquals("client.error", projected.category());
@@ -63,7 +63,7 @@ class SentryDiagnosticTransportTest {
 
     @Test void connectionTestContainsNoExceptionOrTimeline() {
         var report = report(DiagnosticReport.Kind.TEST_UPLOAD, null);
-        var projected = SentryDiagnosticTransport.project(report, json(report));
+        var projected = ClientIncidentProjector.project(report, json(report));
         assertEquals(TelemetryIncident.Level.INFO, projected.level());
         assertEquals("client.test_upload", projected.category());
         assertTrue(projected.failures().isEmpty());
@@ -76,7 +76,7 @@ class SentryDiagnosticTransportTest {
     @Test void attachmentBytesAreOwnedByTheirEvent() {
         var report = report(DiagnosticReport.Kind.MANUAL, null);
         byte[] bytes = json(report), expected = bytes.clone();
-        var projected = SentryDiagnosticTransport.project(report, bytes);
+        var projected = ClientIncidentProjector.project(report, bytes);
         Arrays.fill(bytes, (byte) 'x');
         assertArrayEquals(expected, projected.attachment());
         Arrays.fill(projected.attachment(), (byte) 'x');
@@ -85,8 +85,8 @@ class SentryDiagnosticTransportTest {
 
     @Test void invalidAttachmentCannotBeProjected() {
         var report = report(DiagnosticReport.Kind.MANUAL, null);
-        assertThrows(IllegalArgumentException.class, () -> SentryDiagnosticTransport.project(report, new byte[0]));
-        assertThrows(IllegalArgumentException.class, () -> SentryDiagnosticTransport.project(report, new byte[DiagnosticJson.MAX_BYTES + 1]));
+        assertThrows(IllegalArgumentException.class, () -> ClientIncidentProjector.project(report, new byte[0]));
+        assertThrows(IllegalArgumentException.class, () -> ClientIncidentProjector.project(report, new byte[DiagnosticJson.MAX_BYTES + 1]));
     }
 
     private static DiagnosticReport errorReport() {

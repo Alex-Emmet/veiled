@@ -24,7 +24,7 @@ public final class InformationValueCodec {
     private InformationValueCodec() {}
 
     public static final StreamCodec<RegistryFriendlyByteBuf, InformationValue> CODEC =
-        StreamCodec.of(InformationValueCodec::write, InformationValueCodec::read);
+        StreamCodec.of(InformationValueCodec::write, buffer -> read(buffer, true));
 
     private static <T> List<T> list(RegistryFriendlyByteBuf buffer, Function<RegistryFriendlyByteBuf, T> reader) {
         return readList(buffer, reader, "Invalid information list size: ");
@@ -76,8 +76,12 @@ public final class InformationValueCodec {
         }
     }
 
-    private static InformationValue read(RegistryFriendlyByteBuf buffer) {
-        return switch (buffer.readEnum(InformationValueType.class)) {
+    private static InformationValue read(RegistryFriendlyByteBuf buffer, boolean permitReceivedInformation) {
+        var type = buffer.readEnum(InformationValueType.class);
+        if (!permitReceivedInformation && type == InformationValueType.RECEIVED_INFORMATION) {
+            throw new IllegalArgumentException("Nested received information is not supported");
+        }
+        return switch (type) {
             case BOOLEAN -> InformationValue.yesNo(buffer.readBoolean());
             case INTEGER -> InformationValue.integer(buffer.readVarInt());
             case TEXT -> InformationValue.text(string(buffer));
@@ -97,7 +101,7 @@ public final class InformationValueCodec {
                     optional(markBuffer, BoundedCodecPrimitives::string))))));
             case RECEIVED_INFORMATION -> InformationValue.receivedInformation(new net.methanium.veiled.game.knowledge.information.delivery.ReceivedInformationValue(
                 uuid(buffer), buffer.readEnum(net.methanium.veiled.game.knowledge.information.delivery.ObservationType.class),
-                InformationSubjectCodec.CODEC.decode(buffer), CODEC.decode(buffer), string(buffer)));
+                InformationSubjectCodec.CODEC.decode(buffer), read(buffer, false), string(buffer)));
         };
     }
 }

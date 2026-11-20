@@ -98,6 +98,7 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(ClientVeiledInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.observer.ClientObserverInventory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(ClientSetupRecovery::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.network.ClientGameplayOutbox::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.hosting.ClientCatalogueWorkflows.tick());
         ClientTickEvents.END_CLIENT_TICK.register(ClientShopState::tick);
         ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.diagnostics.ClientUiOpening::tick);
@@ -109,6 +110,7 @@ public final class VeiledClient
             ClientFeatureLifecycles.connectionClosed(client);
         });
         net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> net.methanium.veiled.client.diagnostics.ClientTelemetryShutdown.stop());
     }
 
 }

@@ -30,15 +30,77 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RelayTransportTest {
     @TempDir Path root;
+
+    @Test void tlsConfigurationRejectsInvalidValuesAndSelectsTheListenerFactory() throws Exception {
+        Path configuration = root.resolve("relay.properties");
+        String settings = """
+            bindAddress=127.0.0.1
+            port=%d
+            catalogueRoot=catalogue
+            contentWorkers=1
+            contentQueue=4
+            controlPort=%d
+            dataPort=%d
+            voicePort=%d
+            maxRooms=4
+            maxPeers=8
+            """.formatted(port(), port(), port(), port());
+        Files.writeString(configuration, settings);
+        assertFalse(RelayConfiguration.load(configuration).tls());
+        Files.writeString(configuration, settings + "tls=treu\n");
+        assertThrows(IOException.class, () -> RelayConfiguration.load(configuration));
+        Files.writeString(configuration, settings + "tls=true\n");
+        try (var server = new RelayTransportServer(RelayConfiguration.load(configuration))) {
+            var listener = RelayTransportServer.class.getDeclaredField("controlListener");
+            listener.setAccessible(true);
+            assertInstanceOf(javax.net.ssl.SSLServerSocket.class, listener.get(server));
+        }
+    }
+
+    @Test void remoteUnreachableAdvisoryDoesNotStopTheSharedListener() throws Exception {
+        var configuration = new RelayConfiguration("127.0.0.1", port(), root.resolve("catalogue"), 1, 4,
+            port(), port(), port(), 4, 8);
+        var continuedReceiving = new CountDownLatch(1);
+        try (var server = new RelayTransportServer(configuration, address -> {
+            var udp = new JdkRelayDatagramTransport(address);
+            return new RelayDatagramTransport() {
+                private boolean first = true;
+
+                @Override public Outcome receive(DatagramPacket packet) throws IOException {
+                    if (first) {
+                        first = false;
+                        return Outcome.REMOTE_UNREACHABLE;
+                    }
+                    continuedReceiving.countDown();
+                    return udp.receive(packet);
+                }
+
+                @Override public Outcome send(byte[] payload, SocketAddress destination) throws IOException {
+                    return udp.send(payload, destination);
+                }
+
+                @Override public boolean isOpen() { return udp.isOpen(); }
+                @Override public void close() { udp.close(); }
+            };
+        })) {
+            assertTrue(continuedReceiving.await(3, TimeUnit.SECONDS));
+            assertTrue(server.ready());
+            assertFalse(server.termination().toCompletableFuture().isDone());
+        }
+    }
+
     @Test void mandatoryListenerAndVoiceFailureAreObservableToTheSupervisor() throws Exception {
         for (boolean udp : new boolean[]{false,true}) {
             var configuration=new RelayConfiguration("127.0.0.1",port(),root.resolve("catalogue"),1,4,port(),port(),port(),4,8);
-            try (var server=new RelayTransportServer(configuration)) {
+            var datagrams = new java.util.concurrent.atomic.AtomicReference<RelayDatagramTransport>();
+            try (var server = new RelayTransportServer(configuration, address -> {
+                var transport = new JdkRelayDatagramTransport(address);
+                datagrams.set(transport);
+                return transport;
+            })) {
                 assertTrue(server.ready());
                 if (udp) {
-                    var voice=RelayTransportServer.class.getDeclaredField("voice"); voice.setAccessible(true);
-                    var socket=RelayVoiceRouter.class.getDeclaredField("socket"); socket.setAccessible(true);
-                    ((DatagramSocket)socket.get(voice.get(server))).close();
+                    datagrams.get().close();
                 } else {
                     var listener=RelayTransportServer.class.getDeclaredField("controlListener"); listener.setAccessible(true);
                     ((ServerSocket)listener.get(server)).close();

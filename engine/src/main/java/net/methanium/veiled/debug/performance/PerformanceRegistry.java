@@ -45,7 +45,7 @@ public final class PerformanceRegistry {
     private final ArrayDeque<StartupTrace.Snapshot> traces = new ArrayDeque<>();
     private final ArrayDeque<PublicationReport> publications = new ArrayDeque<>();
     private final ArrayDeque<StartupTrace.Snapshot> completedStartups = new ArrayDeque<>();
-    private final ArrayDeque<PublicationReport> completedPublications = new ArrayDeque<>();
+    private final ArrayDeque<CompletedPublication> completedPublications = new ArrayDeque<>();
     private final EnumMap<PerformanceGauge, Long> gauges = new EnumMap<>(PerformanceGauge.class);
     private final EnumMap<PerformanceGauge, Map<String, Long>> ownedGauges = new EnumMap<>(PerformanceGauge.class);
     public synchronized void gauge(PerformanceGauge gauge, long value) { gauges.put(gauge, value); }
@@ -63,16 +63,18 @@ public final class PerformanceRegistry {
         var report = publications.stream().filter(value -> value.mapId().equals(mapId) && value.revision() == revision).findFirst();
         report.ifPresent(value -> retainPublication(value.withArtifactBytes(bytes)));
     }
-    public synchronized void publicationCommitted(String mapId, long revision, long wallNanos) {
-        var report = publications.stream().filter(value -> value.mapId().equals(mapId) && value.revision() == revision).findFirst();
-        report.ifPresent(value -> {
-            var committed = value.committed(wallNanos);
-            retainPublication(committed);
-            if (!value.committed()) {
-                if (completedPublications.size() == 32) add(PerformanceCounter.COMPLETED_OPERATION_EXPORT_LOST, 1);
-                else completedPublications.addLast(committed);
-            }
-        });
+    public record CompletedPublication(PublicationReport report, long revision, long startedUnixMillis, long durationNanos,
+            ObservedOperationIdentity identity, StartupOutcome outcome) { }
+
+    public synchronized void publicationFinished(String mapId, long revision, long startedUnixMillis, long wallNanos,
+            ObservedOperationIdentity identity, StartupOutcome outcome) {
+        var report = publications.stream().filter(value -> value.mapId().equals(mapId) && value.revision() == revision).findFirst().orElse(null);
+        if (report != null && outcome == StartupOutcome.COMPLETED) {
+            report = report.committed(wallNanos);
+            retainPublication(report);
+        }
+        if (completedPublications.size() == 32) add(PerformanceCounter.COMPLETED_OPERATION_EXPORT_LOST, 1);
+        else completedPublications.addLast(new CompletedPublication(report, revision, startedUnixMillis, wallNanos, identity, outcome));
     }
     private volatile boolean detailed = Boolean.getBoolean("veiled.performance.detailed");
 
@@ -144,7 +146,7 @@ public final class PerformanceRegistry {
         if (completedStartups.size() == 32) add(PerformanceCounter.COMPLETED_OPERATION_EXPORT_LOST, 1);
         else completedStartups.addLast(trace);
     }
-    public record CompletedOperations(List<StartupTrace.Snapshot> startups, List<PublicationReport> publications) {}
+    public record CompletedOperations(List<StartupTrace.Snapshot> startups, List<CompletedPublication> publications) {}
     public synchronized CompletedOperations drainCompletedOperations() {
         var result = new CompletedOperations(List.copyOf(completedStartups), List.copyOf(completedPublications));
         completedStartups.clear(); completedPublications.clear();

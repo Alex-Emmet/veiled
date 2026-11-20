@@ -315,6 +315,7 @@ class SelectedRolesTest {
         var original = recipient.knowledge().entries().getFirst();
         var copy = session.players().getFirst().knowledge().entries().getFirst();
         assertEquals(original.value(), copy.value());
+        assertEquals(original.plausibleValues(), copy.plausibleValues());
         assertEquals(original.subject(), copy.subject());
         assertTrue(session.players().get(1).knowledge().entries().isEmpty());
         session.information().resolve(request, DeliveryTiming.IMMEDIATE, "registrar_info");

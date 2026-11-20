@@ -52,7 +52,16 @@ public final class RelayTransportServer implements ManagedService {
         new net.methanium.veiled.hosting.transport.TransportMetrics();
     private static final JoinReadiness READY = new JoinReadiness(true,true,true,true,true,true,true);
 
+    @FunctionalInterface
+    interface DatagramFactory {
+        RelayDatagramTransport open(InetSocketAddress address) throws IOException;
+    }
+
     public RelayTransportServer(RelayConfiguration config) throws Exception {
+        this(config, JdkRelayDatagramTransport::new);
+    }
+
+    RelayTransportServer(RelayConfiguration config, DatagramFactory datagrams) throws Exception {
         policy=config.transportPolicy();
         maximumPeers=config.maxPeers(); admission=new ConnectionAdmission(config.maxRooms(),maximumPeers,64,8,Duration.ofSeconds(policy.attachSeconds()).toNanos());
         tickets=new TicketBook(random,System::nanoTime,Duration.ofSeconds(policy.attachSeconds()),maximumPeers*2);
@@ -62,7 +71,7 @@ public final class RelayTransportServer implements ManagedService {
             var factory=config.tls()?javax.net.ssl.SSLServerSocketFactory.getDefault():javax.net.ServerSocketFactory.getDefault();
             controls=factory.createServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
             data=factory.createServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
-            udp=new RelayVoiceRouter(config);
+            udp = new RelayVoiceRouter(config, datagrams.open(new InetSocketAddress(config.bindAddress(), config.voicePort())));
         } catch (Exception failure) {
             if (controls != null) controls.close(); if (data != null) data.close(); if (udp != null) udp.close();
             workers.shutdownNow(); timer.shutdownNow(); throw failure;
@@ -73,23 +82,41 @@ public final class RelayTransportServer implements ManagedService {
         expiry=timer.scheduleAtFixedRate(() -> { try { expire(); } catch (RuntimeException failure) { fail(failure); } },1,1,TimeUnit.SECONDS);
     }
 
-    public java.util.List<net.methanium.veiled.telemetry.TelemetryIncident> telemetryWindows() {
+    private long telemetryWindowStart = System.nanoTime();
+
+    public java.util.List<net.methanium.veiled.telemetry.TelemetryRecord> telemetryWindows() {
         var stats = voice.statistics();
-        var values = new java.util.HashMap<String, String>();
-        values.put("received_bytes_total", Long.toString(stats.receivedBytes()));
-        values.put("authenticated_bytes_total", Long.toString(stats.authenticatedBytes()));
-        values.put("forwarded_bytes_total", Long.toString(stats.forwardedBytes()));
-        values.put("global_limited_total", Long.toString(stats.globalLimited()));
-        values.put("leg_limited_total", Long.toString(stats.legLimited()));
-        values.put("oversized_total", Long.toString(stats.oversized()));
-        values.put("unknown_association_total", Long.toString(stats.unknownAssociation()));
-        values.put("stale_total", Long.toString(stats.stale()));
-        values.put("invalid_total", Long.toString(stats.invalid()));
-        values.put("replay_total", Long.toString(stats.replay()));
-        values.put("missing_endpoint_total", Long.toString(stats.missingEndpoint()));
-        return java.util.List.of(
-            net.methanium.veiled.telemetry.TelemetryIncident.info("relay.voice.totals", values),
-            net.methanium.veiled.telemetry.TelemetryIncident.info("relay.pipe.window", transportMetrics.drain()));
+        var values = new java.util.HashMap<String, Long>();
+        values.put("received_bytes_total", stats.receivedBytes());
+        values.put("authenticated_bytes_total", stats.authenticatedBytes());
+        values.put("forwarded_bytes_total", stats.forwardedBytes());
+        values.put("global_limited_total", stats.globalLimited());
+        values.put("leg_limited_total", stats.legLimited());
+        values.put("oversized_total", stats.oversized());
+        values.put("unknown_association_total", stats.unknownAssociation());
+        values.put("stale_total", stats.stale());
+        values.put("invalid_total", stats.invalid());
+        values.put("replay_total", stats.replay());
+        values.put("missing_endpoint_total", stats.missingEndpoint());
+        values.put("remote_unreachable_total", stats.remoteUnreachable());
+        values.put("association_exhausted_total", stats.exhausted());
+        var records = new java.util.ArrayList<net.methanium.veiled.telemetry.TelemetryRecord>();
+        records.add(net.methanium.veiled.telemetry.TelemetryObservation.info("relay.voice.totals", java.util.Map.of(),
+            new net.methanium.veiled.telemetry.TelemetryNumbers(values, java.util.Map.of())));
+        long now = System.nanoTime(), duration = now - telemetryWindowStart;
+        telemetryWindowStart = now;
+        var window = transportMetrics.drain();
+        window.pipes().forEach((direction, pipe) -> records.add(net.methanium.veiled.telemetry.TelemetryObservation.info("hosting.transport.pipe",
+            java.util.Map.of("transport_component", "RELAY_PIPE", "direction", direction.name()),
+            new net.methanium.veiled.telemetry.TelemetryNumbers(java.util.Map.of("writes", pipe.writes(), "write_sum_nanos", pipe.writeSumNanos(),
+                "written_bytes", pipe.writtenBytes(), "write_failures", pipe.writeFailures(), "blocked_max_nanos", pipe.blockedMaxNanos(),
+                "window_duration_nanos", duration), java.util.Map.of()))));
+        window.closes().forEach((reason, count) -> {
+            if (count != 0) records.add(net.methanium.veiled.telemetry.TelemetryObservation.info("hosting.transport.close",
+                java.util.Map.of("transport_component", "RELAY_PIPE", "reason", reason.name()),
+                new net.methanium.veiled.telemetry.TelemetryNumbers(java.util.Map.of("count", count, "window_duration_nanos", duration), java.util.Map.of())));
+        });
+        return records;
     }
 
     private final class OwnedSocket implements AutoCloseable {
@@ -346,7 +373,7 @@ public final class RelayTransportServer implements ManagedService {
                     try {
                         peer.guestTicket=tickets.issue(new TicketBook.Binding(expected,0,peer.id,TicketPurpose.GUEST_GAME_ATTACH));
                         peers.put(peer.id,peer); control.peer=peer;
-                        voice.add(peer.guestVoice,peer.hostVoice,() -> peer.open.get() && !peer.guest.ended.get() && !peer.owner.ended.get() && rooms.live(peer.session),() -> peer.playing);
+                        voice.add(peer.guestVoice,peer.hostVoice,() -> peer.open.get() && !peer.guest.ended.get() && !peer.owner.ended.get() && rooms.live(peer.session),() -> peer.playing, () -> queueVoiceRetirement(peer));
                     } catch (RuntimeException failure) { closePeer(peer); throw failure; }
                 }
                 responseTicket=peer.guestTicket;
@@ -411,6 +438,14 @@ public final class RelayTransportServer implements ManagedService {
             pipe.start();
         } catch (IOException | RuntimeException failure) { closePeer(peer); }
     }
+    private void queueVoiceRetirement(Peer peer) {
+        try {
+            timer.execute(() -> closePeer(peer));
+        } catch (RejectedExecutionException failure) {
+            if (!closed.get()) throw failure;
+        }
+    }
+
     private void closePeer(Peer peer) {
         if (!peer.open.compareAndSet(true,false)) return;
         synchronized (this) { peers.remove(peer.id,peer); tickets.revokePeer(peer.session,peer.id); voice.remove(peer.guestVoice,peer.hostVoice); }
@@ -443,6 +478,12 @@ public final class RelayTransportServer implements ManagedService {
         voice.close(); timer.shutdownNow(); workers.shutdownNow();
         termination.complete(null);
     }
+    @Override public void awaitLocalStop() throws InterruptedException {
+        ManagedService.awaitTermination(timer);
+        ManagedService.awaitTermination(workers);
+        voice.awaitLocalStop();
+    }
+
     private void fail(Throwable failure) { termination.completeExceptionally(failure); }
     @Override public CompletionStage<Void> termination() { return termination; }
     @Override public boolean ready() { return !closed.get() && !termination.isDone() && !controlListener.isClosed() && !dataListener.isClosed() && voice.ready() && !expiry.isDone(); }

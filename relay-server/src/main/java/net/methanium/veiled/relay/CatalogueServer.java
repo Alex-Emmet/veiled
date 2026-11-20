@@ -24,11 +24,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.hosting.catalogue.*;
 
 public final class CatalogueServer implements ManagedService {
+    private record Timing(CatalogueObservations observations, CatalogueObservations.Route route, long started) { }
+    private static final AttributeKey<Timing> TIMING = AttributeKey.valueOf("veiled_catalogue_timing");
     private static final AttributeKey<Boolean> RESPONSE_STARTED=AttributeKey.valueOf("response_started");
     private final EventLoopGroup accept = new NioEventLoopGroup(1);
     private final EventLoopGroup io = new NioEventLoopGroup(2);
     private final ChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
     private final ThreadPoolExecutor content;
+    private final CatalogueObservations observations;
     private final Semaphore connections;
     private final Channel listener;
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -38,7 +41,10 @@ public final class CatalogueServer implements ManagedService {
     public void serviceReady(java.util.function.BooleanSupplier ready) { serviceReady=ready; }
     public void serviceDetails(java.util.function.Supplier<java.util.Map<String,Object>> details) { serviceDetails=details; }
 
-    public CatalogueServer(RelayConfiguration config) throws Exception {
+    public CatalogueServer(RelayConfiguration config) throws Exception { this(config, CatalogueObservations.NONE); }
+
+    CatalogueServer(RelayConfiguration config, CatalogueObservations observations) throws Exception {
+        this.observations = observations;
         content = new ThreadPoolExecutor(config.contentWorkers(), config.contentWorkers(), 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
@@ -72,11 +78,14 @@ public final class CatalogueServer implements ManagedService {
         Handler(CatalogueStore store) { this.store = store; }
 
         @Override protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
+            var route = CatalogueObservations.classify(request.uri());
             if (requested || !request.decoderResult().isSuccess() || request.method() != HttpMethod.GET || request.content().isReadable()) {
+                observations.completed(route, 400, 0, 0, false);
                 ctx.close();
                 return;
             }
             requested = true;
+            ctx.channel().attr(TIMING).set(new Timing(observations, route, System.nanoTime()));
             boolean management=request.uri().equals("/ready");
             if (management) {
                 if (!(ctx.channel().remoteAddress() instanceof java.net.InetSocketAddress address) || !address.getAddress().isLoopbackAddress()) { reply(ctx,HttpResponseStatus.NOT_FOUND,new byte[0],"text/plain"); return; }
@@ -90,16 +99,29 @@ public final class CatalogueServer implements ManagedService {
                     try { if (management) serveReadiness(ctx,store); else serve(ctx, store, uri, etag); }
                     catch (IllegalArgumentException failure) { if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.BAD_REQUEST,"invalid_request".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close(); }
                     catch (Exception failure) {
+                        if (!(failure instanceof java.nio.channels.ClosedChannelException || failure instanceof java.net.SocketException
+                                || failure instanceof io.netty.handler.timeout.TimeoutException || failure instanceof InterruptedException))
+                            observations.failed(route, failure);
+                        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
                         System.err.println("Catalogue request failed: "+failure.getClass().getSimpleName());
-                        if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.INTERNAL_SERVER_ERROR,"catalogue_unavailable".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close();
+                        if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get()))
+                            reply(ctx,HttpResponseStatus.INTERNAL_SERVER_ERROR,"catalogue_unavailable".getBytes(StandardCharsets.UTF_8),"text/plain");
+                        else {
+                            record(ctx, 200, 0, false);
+                            ctx.close();
+                        }
                     }
                 });
             } catch (RejectedExecutionException overloaded) {
+                observations.rejected(route);
                 reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
             }
         }
 
-        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable failure) { ctx.close(); }
+        @Override public void exceptionCaught(ChannelHandlerContext ctx, Throwable failure) {
+            record(ctx, 0, 0, false);
+            ctx.close();
+        }
     }
 
     private void serveReadiness(ChannelHandlerContext ctx,CatalogueStore store) {
@@ -111,7 +133,7 @@ public final class CatalogueServer implements ManagedService {
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         var response=new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,ready?HttpResponseStatus.OK:HttpResponseStatus.SERVICE_UNAVAILABLE,Unpooled.wrappedBuffer(body));
         response.headers().set(HttpHeaderNames.CACHE_CONTROL,"no-store").set(HttpHeaderNames.CONTENT_TYPE,"application/json").set(HttpHeaderNames.CONTENT_LENGTH,body.length).set(HttpHeaderNames.CONNECTION,"close");
-        ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+        sendFinal(ctx, response, ready ? 200 : 503, body.length);
     }
 
     private static void serve(ChannelHandlerContext ctx, CatalogueStore store, String uri, String suppliedEtag) throws Exception {
@@ -170,16 +192,24 @@ public final class CatalogueServer implements ManagedService {
         headers.headers().set(HttpHeaderNames.CACHE_CONTROL, "public, max-age=31536000, immutable");
         headers.headers().set(HttpHeaderNames.CONNECTION, "close");
         ctx.writeAndFlush(headers).sync();
+        long written = 0;
         try (var input = Files.newInputStream(file)) {
             byte[] buffer = new byte[64 * 1024];
             int read;
             // One outstanding chunk per content worker bounds queued download memory.
             while ((read = input.read(buffer)) != -1) {
-                if (!ctx.channel().isActive()) return;
+                if (!ctx.channel().isActive()) {
+                    record(ctx, 200, written, false);
+                    return;
+                }
                 ctx.writeAndFlush(new DefaultHttpContent(Unpooled.copiedBuffer(buffer, 0, read))).sync();
+                written += read;
             }
+        } catch (Exception failure) {
+            record(ctx, 200, written, false);
+            throw failure;
         }
-        ctx.writeAndFlush(LastHttpContent.EMPTY_LAST_CONTENT).addListener(ChannelFutureListener.CLOSE);
+        sendFinal(ctx, LastHttpContent.EMPTY_LAST_CONTENT, 200, written);
     }
 
     private static void reply(ChannelHandlerContext ctx, HttpResponseStatus status, byte[] bytes, String type) {
@@ -187,7 +217,18 @@ public final class CatalogueServer implements ManagedService {
         var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(bytes));
         response.headers().set(HttpHeaderNames.CONTENT_LENGTH, bytes.length).set(HttpHeaderNames.CONTENT_TYPE, type)
             .set(HttpHeaderNames.CONNECTION, "close");
-        ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE);
+        sendFinal(ctx, response, status.code(), bytes.length);
+    }
+
+    private static void sendFinal(ChannelHandlerContext ctx, Object payload, int status, long bytes) {
+        ctx.writeAndFlush(payload).addListener(completed -> record(ctx, status,
+            completed.isSuccess() || payload == LastHttpContent.EMPTY_LAST_CONTENT ? bytes : 0, completed.isSuccess()))
+            .addListener(ChannelFutureListener.CLOSE);
+    }
+
+    private static void record(ChannelHandlerContext ctx, int status, long bytes, boolean written) {
+        var timing = ctx.channel().attr(TIMING).getAndSet(null);
+        if (timing != null) timing.observations().completed(timing.route(), status, System.nanoTime() - timing.started(), bytes, written);
     }
 
     @Override public void close() {
@@ -198,6 +239,8 @@ public final class CatalogueServer implements ManagedService {
         content.shutdownNow();
         termination.complete(null);
     }
+    @Override public void awaitLocalStop() throws InterruptedException { ManagedService.awaitTermination(content); }
+
     @Override public CompletionStage<Void> termination() { return termination; }
     @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive(); }
 }

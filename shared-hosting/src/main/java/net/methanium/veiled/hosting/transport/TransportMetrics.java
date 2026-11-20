@@ -1,8 +1,7 @@
 package net.methanium.veiled.hosting.transport;
 
 import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.EnumMap;
 
 /** Neutral process windows. Callbacks only update bounded primitive state under one monitor. */
 public final class TransportMetrics implements PipeObserver {
@@ -59,24 +58,25 @@ public final class TransportMetrics implements PipeObserver {
     @Override public synchronized void closed(CloseReason reason) { pipeCloses[reason.ordinal()]++; }
 
     /** A lossless concurrent window boundary. Queue gauges survive the interval drain. */
-    public synchronized Map<String, String> drain() {
-        var values = new LinkedHashMap<String, String>();
-        values.put("transport_directions", Arrays.toString(DIRECTIONS));
-        values.put("drop_reasons", Arrays.toString(DROPS));
-        values.put("drops", Arrays.deepToString(drops));
-        for (var row : drops) Arrays.fill(row, 0);
-        values.put("queued_packets", Arrays.toString(packets));
-        values.put("queued_bytes", Arrays.toString(bytes));
-        drain(values, "failures", failures);
-        drain(values, "queue_age_count", ageCount); drain(values, "queue_age_sum_nanos", ageNanos); drain(values, "queue_age_max_nanos", ageMaximum);
-        drain(values, "writes", writeCount); drain(values, "write_sum_nanos", writeNanos); drain(values, "written_bytes", writtenBytes);
-        values.put("pipe_directions", Arrays.toString(Direction.values()));
-        drain(values, "pipe_writes", pipeWrites); drain(values, "pipe_write_sum_nanos", pipeNanos); drain(values, "pipe_written_bytes", pipeBytes);
-        drain(values, "pipe_write_failures", pipeFailures); drain(values, "pipe_blocked_max_nanos", pipeBlockedMaximum);
-        values.put("pipe_close_reasons", Arrays.toString(CLOSE_REASONS)); drain(values, "pipe_closes", pipeCloses);
-        return Map.copyOf(values);
-    }
-    private static void drain(Map<String, String> values, String key, long[] source) {
-        values.put(key, Arrays.toString(source)); Arrays.fill(source, 0);
+    public synchronized TransportWindow drain() {
+        var queues = new EnumMap<TransportObserver.Direction, TransportWindow.QueueWindow>(TransportObserver.Direction.class);
+        for (var direction : DIRECTIONS) {
+            int i = direction.ordinal();
+            var byReason = new EnumMap<TransportObserver.Drop, Long>(TransportObserver.Drop.class);
+            for (var drop : DROPS) byReason.put(drop, drops[i][drop.ordinal()]);
+            queues.put(direction, new TransportWindow.QueueWindow(packets[i], bytes[i], failures[i], ageCount[i],
+                ageNanos[i], ageMaximum[i], writeCount[i], writeNanos[i], writtenBytes[i], byReason));
+            Arrays.fill(drops[i], 0);
+        }
+        var pipes = new EnumMap<Direction, TransportWindow.PipeWindow>(Direction.class);
+        for (var direction : Direction.values()) {
+            int i = direction.ordinal();
+            pipes.put(direction, new TransportWindow.PipeWindow(pipeWrites[i], pipeNanos[i], pipeBytes[i], pipeFailures[i], pipeBlockedMaximum[i]));
+        }
+        var closes = new EnumMap<CloseReason, Long>(CloseReason.class);
+        for (var reason : CLOSE_REASONS) closes.put(reason, pipeCloses[reason.ordinal()]);
+        for (long[] interval : new long[][] { failures, ageCount, ageNanos, ageMaximum, writeCount, writeNanos, writtenBytes,
+                pipeWrites, pipeNanos, pipeBytes, pipeFailures, pipeBlockedMaximum, pipeCloses }) Arrays.fill(interval, 0);
+        return new TransportWindow(queues, pipes, closes);
     }
 }

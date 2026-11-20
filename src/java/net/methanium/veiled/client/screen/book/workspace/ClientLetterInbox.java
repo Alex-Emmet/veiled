@@ -26,6 +26,7 @@ public final class ClientLetterInbox {
     private static Scope scope;
     private static final LetterInboxLedger<String, Object> ledger = new LetterInboxLedger<>();
     private static PlayerGameView latest;
+    private static boolean historyInstalled;
     private static List<LetterModel> models = List.of();
     private static final Map<LetterModel, Long> versions = new IdentityHashMap<>();
     private static Map<String, LetterInboxLedger.Input<Object>> semantic = Map.of();
@@ -38,13 +39,24 @@ public final class ClientLetterInbox {
         return new Scope(ClientRoomSession.token(), room == null ? null : room.roomEpoch(), game.matchId(), game.selfId());
     }
     public static boolean acceptGame(PlayerGameView game) {
+        return accept(game, false);
+    }
+
+    public static boolean acceptHistory(PlayerGameView game) {
+        return accept(game, true);
+    }
+
+    private static boolean accept(PlayerGameView game, boolean historyUpdated) {
         var incoming = authorizedScope(game);
         if (incoming == null) { clear(); return true; }
         boolean baseline = !incoming.equals(scope);
         if (baseline) { clear(); scope = incoming; ClientLetterPresentationStore.get().setMatch(game.matchId()); }
         var next = LetterSemanticProjector.capture(game);
-        var changes = baseline ? ledger.installBaseline(next) : ledger.applyLive(next);
-        boolean presentationChanged = baseline || !changes.changed().isEmpty() || !changes.removed().isEmpty()
+        boolean historyBaseline = historyUpdated && !historyInstalled;
+        if (historyUpdated) historyInstalled = true;
+        var changes = baseline ? ledger.installBaseline(next)
+            : historyBaseline ? ledger.supplementBaseline(next) : ledger.applyLive(next);
+        boolean presentationChanged = baseline || historyBaseline || !changes.changed().isEmpty() || !changes.removed().isEmpty()
             || latest == null || !latest.players().equals(game.players());
         latest = game;
         semantic = next;
@@ -119,7 +131,7 @@ public final class ClientLetterInbox {
         if (!ledger.drainReady(readable).isEmpty()) client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BOOK_PAGE_TURN, 1.0F));
     }
     public static void clear() {
-        scope = null; latest = null; models = List.of(); semantic = Map.of(); versions.clear(); ledger.clear();
+        scope = null; latest = null; historyInstalled = false; models = List.of(); semantic = Map.of(); versions.clear(); ledger.clear();
         ClientLetterPresentationStore.get().clear();
     }
 }

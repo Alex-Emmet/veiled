@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.book.workspace;
 
+import net.methanium.veiled.client.screen.book.LetterLinkFocus;
 import net.methanium.veiled.client.screen.book.BookWorkspaceToken;
 import net.methanium.veiled.client.screen.book.screen.GrimoireScreen;
 
@@ -120,6 +121,8 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     protected void init() {
+        roleLink.clear();
+        roleLink.install(this::addWidget);
         bookLayout = embedded ? RoleBookLayout.calculateInBody(width, height) : RoleBookLayout.calculate(width, height);
         detailPages = null;
         rolePages = List.of();
@@ -191,10 +194,16 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     }
 
     private void refreshLetterLayout(String preferredId) {
+        invalidateLetterLinks();
         workspace.layout(bookLayout.letterArea(), font, width, height, dominantArm.get(), preferredId);
         net.methanium.veiled.client.diagnostics.RoomDiagnosticScene.contentChanged(lettersVisible()
             ? net.methanium.veiled.debug.client.DiagnosticWorkload.LETTERS : net.methanium.veiled.debug.client.DiagnosticWorkload.ROLE_BOOK);
         if (compactAccess != null) compactAccess.visible = workspace.envelopes.needsCompactAccess();
+    }
+
+    private void invalidateLetterLinks() {
+        roleLink.layoutChanged();
+        net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkLayoutChanged(shell);
     }
 
     private void openEnvelope(String id) {
@@ -231,6 +240,25 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         if (!navigation.selectChapter(next)) return;
         playPageTurnSound();
         navigationChanged();
+    }
+
+    private final LetterLinkFocus roleLink = new LetterLinkFocus(this::openLetterLink);
+
+    private void openLetterLink(LetterAction action) {
+        switch (action) {
+            case LetterAction.OpenRole role -> {
+                net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(navigation.workspaceToken);
+                openRole(role.roleId());
+            }
+            case LetterAction.OpenTerm term -> {
+                net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(navigation.workspaceToken);
+                openTerm(term.termId());
+            }
+            case LetterAction.OpenGrimoire grimoire -> {
+                playPageTurnSound();
+                minecraft.gui.setScreen(new GrimoireScreen(shell, grimoire.entries()));
+            }
+        }
     }
 
     private void openRole(String roleId) {
@@ -349,14 +377,19 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         boolean overEnvelope = envelopeId != null;
         workspace.letters.extract(graphics, font, overEnvelope ? Integer.MIN_VALUE : mouseX, overEnvelope ? Integer.MIN_VALUE : mouseY);
         workspace.envelopes.extract(graphics);
+        var links = new java.util.LinkedHashMap<LetterAction, List<UiRect>>();
+        workspace.letters.visibleLinks().forEach((action, geometry) -> {
+            var visible = geometry.stream().filter(link -> workspace.envelopes.clickableAt(
+                (link.left() + link.right()) / 2.0, (link.top() + link.bottom()) / 2.0) == null).toList();
+            if (!visible.isEmpty()) links.put(action, visible);
+        });
+        roleLink.extract(graphics, links);
         var ownRole = ClientGameState.view() == null ? null : ClientGameState.view().ownRole();
         if (preview == null && !referenceContext.referenceOnly() && ownRole != null) {
-            var roleId = ownRole.id();
-            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkAnchor(shell,
-                workspace.letters.ownRoleLinkBounds(roleId).stream().filter(bounds -> workspace.envelopes.clickableAt(
-                    (bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0) == null).toList(),
-                (x, y) -> workspace.envelopes.clickableAt(x, y) == null && workspace.letters.actionAt(x, y) instanceof LetterAction.OpenRole role
-                    && roleId.equals(role.roleId()));
+            var action = new LetterAction.OpenRole(ownRole.id());
+            var bounds = links.getOrDefault(action, List.of());
+            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkAnchor(shell, bounds, roleLink.widget(action),
+                (x, y) -> workspace.envelopes.clickableAt(x, y) == null && action.equals(workspace.letters.actionAt(x, y)));
         }
         if (reference() != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(shell);
         String hoveredLetter = overEnvelope ? null : workspace.letters.exposedLetterAt(mouseX, mouseY);
@@ -387,6 +420,11 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     }
 
     @Override
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        return !event.isCycleFocus() && super.keyPressed(event);
+    }
+
+    @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (bookLayout == null) return super.mouseClicked(event, doubleClick);
         if (embedded && compactAccess != null && compactAccess.visible && compactAccess.isMouseOver(event.x(), event.y()))
@@ -396,6 +434,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         String envelopeId = workspace.envelopes.clickableAt(event.x(), event.y());
         if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE && envelopeId != null) {
             workspace.envelopes.togglePin(envelopeId);
+            invalidateLetterLinks();
             return true;
         }
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return super.mouseClicked(event, doubleClick);
@@ -412,14 +451,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         if (letterHit != null) {
             var action = letterHit.action();
             if (action != null) {
-                switch (action) {
-                    case LetterAction.OpenRole role -> { net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(navigation.workspaceToken); openRole(role.roleId()); }
-                    case LetterAction.OpenTerm term -> { net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(navigation.workspaceToken); openTerm(term.termId()); }
-                    case LetterAction.OpenGrimoire grimoire -> {
-                        playPageTurnSound();
-                        minecraft.gui.setScreen(new GrimoireScreen(shell, grimoire.entries()));
-                    }
-                }
+                openLetterLink(action);
             } else if (!workspace.letters.isFront(letterHit.letterId())) {
                 workspace.letters.bringToFront(letterHit.letterId());
                 refreshLetterLayout(null);
@@ -444,9 +476,16 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
-        if (workspace.envelopes.scroll(mouseX, mouseY, vertical)) return true;
+        if (workspace.envelopes.scroll(mouseX, mouseY, vertical)) {
+            invalidateLetterLinks();
+            return true;
+        }
         if (workspace.envelopes.clickableAt(mouseX, mouseY) != null) return true;
-        return workspace.letters.scroll(mouseX, mouseY, vertical) || super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
+        if (workspace.letters.scroll(mouseX, mouseY, vertical)) {
+            invalidateLetterLinks();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
     }
 
     @Override
@@ -470,6 +509,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     public void removed() {
+        roleLink.clear();
         saveBookPosition();
         super.removed();
     }

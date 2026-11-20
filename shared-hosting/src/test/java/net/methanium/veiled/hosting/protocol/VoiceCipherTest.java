@@ -14,6 +14,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class VoiceCipherTest {
     private final VoiceGrant grant=VoiceGrant.generate(new SessionKey(new HostedSessionId(UUID.randomUUID()),7),new PeerId(UUID.randomUUID()),new SecureRandom());
+
+    @Test void sequenceExhaustionRemainsTerminalForTheExactAssociation() throws Exception {
+        var exhausted = new VoiceCipher(grant, true);
+        var sequence = VoiceCipher.class.getDeclaredField("sequence");
+        sequence.setAccessible(true);
+        ((java.util.concurrent.atomic.AtomicLong) sequence.get(exhausted)).set(Long.MAX_VALUE);
+        assertArrayEquals(new byte[] {1}, new VoiceCipher(grant, false).open(exhausted.seal(new byte[] {1})));
+        assertThrows(VoiceCipher.SequenceExhaustedException.class, () -> exhausted.seal(new byte[] {2}));
+        assertThrows(VoiceCipher.SequenceExhaustedException.class, () -> exhausted.seal(new byte[] {3}));
+        var other = VoiceGrant.generate(grant.session(), grant.peer(), new SecureRandom());
+        assertArrayEquals(new byte[] {4}, new VoiceCipher(other, false).open(new VoiceCipher(other, true).seal(new byte[] {4})));
+    }
+
     @Test void authenticatesOpaquePayloadAndEveryEnvelopeField() throws Exception {
         var client=new VoiceCipher(grant,false); byte[] message={1,2,3,4}; byte[] packet=client.seal(message);
         assertEquals(VoiceCipher.HEADER_BYTES+16+message.length,packet.length);

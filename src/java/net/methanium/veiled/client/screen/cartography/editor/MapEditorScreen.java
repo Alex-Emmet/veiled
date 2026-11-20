@@ -382,6 +382,16 @@ public final class MapEditorScreen extends Screen {
         geometry.renderErrors(graphics, x);
         var view = ClientMapEditorState.view();
         graphics.disableScissor();
+        if (view != null && view.sessionId().equals(sessionId)) {
+            if (activeTab == MapEditorTab.SAVE) {
+                net.methanium.veiled.client.onboarding.OnboardingExposure.editorTopic(this, "editor.draft", view.draftRevision());
+                net.methanium.veiled.client.onboarding.OnboardingExposure.editorTopic(this, "editor.publication", view.draftRevision());
+                if (!view.editorNames().isEmpty())
+                    net.methanium.veiled.client.onboarding.OnboardingExposure.editorTopic(this, "editor.shared_changes", view.draftRevision());
+            } else if (activeTab == MapEditorTab.VALIDATION) {
+                net.methanium.veiled.client.onboarding.OnboardingExposure.editorTopic(this, "editor.validation", view.draftRevision());
+            }
+        }
         if (headerLabel != null) graphics.text(font, Component.literal(font.substrByWidth(headerLabel, width - 16).getString()), 8, 8, 0xFFFFFFFF, false);
         if (selectedLabel != null) graphics.text(font, selectedLabel, 8, 26, 0xFFFFFFFF, false);
         if (!fields.conflicts().isEmpty()) graphics.text(font, Component.translatable("screen.veiled.map_editor.conflict_count", fields.conflicts().size()),

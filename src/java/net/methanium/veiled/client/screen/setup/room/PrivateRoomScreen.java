@@ -39,6 +39,9 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private RoomLayout layout;
     private HostInvitePanel invite;
     private RoomVoiceStrip voice;
+    private Button readyControl;
+
+    void readyControl(Button button) { readyControl = button; }
     private Button apply, discard, start, preview, hostControls;
     private long roomRevision = -1;
     private net.methanium.veiled.network.view.setup.room.SetupCapabilities capabilities;
@@ -483,6 +486,18 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         }
         super.extractRenderState(g, x, y, delta);
         if (activePage != null) activePage.extractContent(g, x, y);
+        var room = ClientRoomState.view();
+        if (room != null && drawerBody == null) {
+            if (readyControl != null && readyControl.visible && children().contains(readyControl))
+                net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "room.readiness", room.readyToken());
+            if (start != null && start.visible && !start.active && !room.startStatus().reasonKeys().isEmpty()
+                    && net.methanium.veiled.client.onboarding.OnboardingActionConcepts.tooltipVisible(start))
+                net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "room.start_blocker", room.startStatus().reasonKeys());
+            if (invite != null && room.capabilities().manageSharing() && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16
+                    && width >= 80)
+                net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "host.sharing", room.roomEpoch());
+            if (voice != null) voice.tutorialVisible(this);
+        }
     }
     private int lobbyPlayersTop(net.methanium.veiled.network.view.setup.room.RoomView room) {
         boolean hasReadyControl = !capabilities.manageSharing() && minecraft.player != null

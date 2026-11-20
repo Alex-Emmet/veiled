@@ -53,8 +53,8 @@ public final class Veiled implements ModInitializer {
 
         LOGGER.info("Veiled initialized");
         } catch (RuntimeException | LinkageError failure) {
-            var runtime = net.methanium.veiled.telemetry.TelemetryHub.runtime();
-            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("process.initialization_failed", java.util.Map.of("failure_type", failure.getClass().getName())));
+            net.methanium.veiled.telemetry.TelemetryHub.reportFailure("process.initialization_failed",
+                net.methanium.veiled.telemetry.CaptureOrigin.TERMINAL_INITIALIZATION_FAILURE, java.util.Map.of("component", "process"), failure, null);
             throw failure;
         }
     }

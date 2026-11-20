@@ -12,7 +12,7 @@ public record ObserverGrimoirePayload(
         implements net.minecraft.network.protocol.common.custom.CustomPacketPayload {
 
     public static final Type<ObserverGrimoirePayload> TYPE =
-        new Type<>(net.methanium.veiled.Veiled.id("observer_grimoire"));
+        new Type<>(net.methanium.veiled.Veiled.id("observer_grimoire_v2"));
 
     public ObserverGrimoirePayload {
         java.util.Objects.requireNonNull(roomEpoch);

@@ -8,6 +8,10 @@ import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
 import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
+import net.methanium.veiled.game.history.action.PublicActionMarker;
+import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
+import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
+import net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect;
 import net.methanium.veiled.game.history.information.GrimoireOpportunityRecord;
 import net.methanium.veiled.game.history.information.KnowledgeGrantRecord;
 import net.methanium.veiled.game.history.information.ObservationLedgerRecord;
@@ -111,6 +115,9 @@ public final class MatchLedger implements HistoryView {
     private final List<MeetingRecord> meetings = new ArrayList<>();
     private final List<RoleChangeRecord> roleChanges = new ArrayList<>();
     private final List<PublicActionRecord> publicActions = new ArrayList<>();
+    private final List<PublicDeclaration> publicDeclarations = new ArrayList<>();
+    private final java.util.Map<String, java.util.Set<UUID>> actionMarkerPlayers = new java.util.LinkedHashMap<>();
+    private int actionMarkerRound = -1;
     private final List<NightProtectionRecord> protections = new ArrayList<>();
     private final List<NightLethalAttemptRecord> lethalAttempts = new ArrayList<>();
     private final List<NightStatusApplicationRecord> statusApplications = new ArrayList<>();
@@ -175,8 +182,32 @@ public final class MatchLedger implements HistoryView {
         return append(context, record);
     }
     public void roleChanged(RoleChangeRecord record) { roleChanged(unspecified(), record); }
-    public void publicAction(FactContext context, PublicActionRecord record) { publicActions.add(record); append(context, record); }
+    public void publicAction(FactContext context, PublicActionRecord record) {
+        publicActions.add(record);
+        if (record.round() > actionMarkerRound) {
+            actionMarkerPlayers.clear();
+            actionMarkerRound = record.round();
+        }
+        if (record.round() == actionMarkerRound && !(record.target() instanceof net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.GuessListTarget)) {
+            var presentation = ActionPresentationRegistry.forAbility(record.abilityId());
+            var targets = record.target().explicitPlayers();
+            if (!targets.isEmpty() && (!presentation.publicSentenceKey().isBlank()
+                    || presentation.id().equals(ActionPresentationRegistry.MOONCHILD_CHOICE))) {
+                actionMarkerPlayers.computeIfAbsent(presentation.id(), ignored -> new java.util.HashSet<>()).addAll(targets);
+            }
+        }
+        append(context, record);
+    }
     public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
+    public void publicDeclaration(int round, PublicNoticeEffect notice) {
+        if (publicDeclarations.stream().anyMatch(declaration -> declaration.round() == round
+                && declaration.titleTranslationKey().equals(notice.titleTranslationKey())
+                && declaration.subtitleTranslationKey().equals(notice.subtitleTranslationKey())
+                && declaration.argument().equals(notice.argument()))) return;
+        publicDeclarations.add(new PublicDeclaration(publicDeclarations.size() + 1L, round,
+            notice.titleTranslationKey(), notice.subtitleTranslationKey(), notice.argument()));
+    }
+
     public void protection(FactContext context, NightProtectionRecord record) { protections.add(record); append(context, record); }
     public void protection(NightProtectionRecord record) { protection(unspecified(), record); }
     public void lethalAttempt(FactContext context, NightLethalAttemptRecord record) { lethalAttempts.add(record); append(context, record); }
@@ -260,6 +291,31 @@ public final class MatchLedger implements HistoryView {
     public List<RoleChangeRecord> roleChanges() { return List.copyOf(roleChanges); }
     public List<PublicActionRecord> publicActions() { return List.copyOf(publicActions); }
     public int publicActionRevision() { return publicActions.size(); }
+
+    public List<PublicActionMarker> publicActionMarkers(int round) {
+        if (round != actionMarkerRound) return List.of();
+        return actionMarkerPlayers.entrySet().stream()
+            .map(marker -> new PublicActionMarker(marker.getKey(), marker.getValue())).toList();
+    }
+
+    public List<PublicActionRecord> publicActionsAfter(int afterRevision, int throughRevision, int limit) {
+        if (afterRevision < 0 || throughRevision < afterRevision || throughRevision > publicActionRevision() || limit < 1) {
+            throw new IllegalArgumentException("Invalid public action range");
+        }
+        int end = afterRevision + Math.min(limit, throughRevision - afterRevision);
+        return List.copyOf(publicActions.subList(afterRevision, end));
+    }
+    public int publicDeclarationRevision() { return publicDeclarations.size(); }
+    public List<PublicDeclaration> publicDeclarations() { return List.copyOf(publicDeclarations); }
+
+    public List<PublicDeclaration> publicDeclarationsAfter(int afterRevision, int throughRevision, int limit) {
+        if (afterRevision < 0 || throughRevision < afterRevision || throughRevision > publicDeclarationRevision() || limit < 1) {
+            throw new IllegalArgumentException("Invalid public declaration range");
+        }
+        int end = afterRevision + Math.min(limit, throughRevision - afterRevision);
+        return List.copyOf(publicDeclarations.subList(afterRevision, end));
+    }
+
     public List<NightProtectionRecord> protections() { return List.copyOf(protections); }
     public List<NightLethalAttemptRecord> lethalAttempts() { return List.copyOf(lethalAttempts); }
     public List<NightStatusApplicationRecord> statusApplications() { return List.copyOf(statusApplications); }

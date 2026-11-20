@@ -12,6 +12,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
@@ -23,7 +24,20 @@ public final class InformationDomains {
     public static InformationDomain values(Collection<InformationValue> values) {
         List<InformationValue> copy = List.copyOf(values);
         if (copy.isEmpty()) throw new IllegalArgumentException("Information domain cannot be empty");
-        return (session, request) -> copy;
+        return new LiteralDomain(new LiteralInputs(copy));
+    }
+
+    private static final class LiteralDomain extends InputInformationDomain {
+        private final LiteralInputs inputs;
+
+        private LiteralDomain(LiteralInputs inputs) {
+            this.inputs = inputs;
+        }
+
+        @Override
+        protected DomainInputs capture(GameSession session, ObservationRequest request) {
+            return inputs;
+        }
     }
 
     public static InformationDomain includingTruth(InformationDomain alternatives) {
@@ -141,24 +155,26 @@ public final class InformationDomains {
     }
 
     public static InformationDomain lookoutTriples() {
-        return (session, request) -> {
-            List<String> ids = CandidateRoles.ids(session);
-            List<InformationValue> values = new ArrayList<>();
-            for (int first = 0; first < ids.size(); first++) {
-                for (int second = first + 1; second < ids.size(); second++) {
-                    for (int third = second + 1; third < ids.size(); third++) {
-                        List<String> triple = List.of(ids.get(first), ids.get(second), ids.get(third));
-                        boolean good = triple.stream().map(session.content()::role)
-                            .anyMatch(role -> role.team() == Team.GOOD);
-                        boolean bad = triple.stream().map(session.content()::role)
-                            .anyMatch(role -> role.team() == Team.BAD);
-                        if (!good || !bad) continue;
-                        permuteRoles(triple, new ArrayList<>(), new boolean[3], values);
-                    }
+        return (session, request) -> enumerateLookoutTriples(
+            CandidateRoles.ids(session).stream().map(id -> new LookoutInputs.RoleIdentity(
+                id, session.content().role(id).team())).toList());
+    }
+
+    static List<InformationValue> enumerateLookoutTriples(List<LookoutInputs.RoleIdentity> roles) {
+        List<InformationValue> values = new ArrayList<>();
+        for (int first = 0; first < roles.size(); first++) {
+            for (int second = first + 1; second < roles.size(); second++) {
+                for (int third = second + 1; third < roles.size(); third++) {
+                    var triple = List.of(roles.get(first), roles.get(second), roles.get(third));
+                    boolean good = triple.stream().anyMatch(role -> role.team() == Team.GOOD);
+                    boolean bad = triple.stream().anyMatch(role -> role.team() == Team.BAD);
+                    if (!good || !bad) continue;
+                    var ids = triple.stream().map(LookoutInputs.RoleIdentity::id).toList();
+                    permuteRoles(ids, new ArrayList<>(), new boolean[ids.size()], values);
                 }
             }
-            return List.copyOf(values);
-        };
+        }
+        return List.copyOf(values);
     }
 
     private static void permuteRoles(List<String> triple, List<String> current, boolean[] used,

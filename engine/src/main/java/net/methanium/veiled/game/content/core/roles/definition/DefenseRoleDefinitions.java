@@ -27,7 +27,8 @@ public final class DefenseRoleDefinitions {
         RoleRegistry.register(new RoleDefinition("doubter", RoleTextKeys.veiled("doubter", "timing.veiled.passive"),
                 Team.GOOD, RoleArchetype.BURDENER, List.of(), RosterModifiers.NONE,
                 List.of(net.methanium.veiled.game.content.role.definition.RoleModifierBinding.persistsAfterDeath("doubter_vote", DoubterVote.doubterVote())),
-                List.of(), List.of(), List.of(), RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of()));
+                List.of(), List.of(), List.of(), RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of())
+            .withConcepts(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER));
     }
 
     public static void registerFool() {

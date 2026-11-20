@@ -83,11 +83,35 @@ public final class PrivateHosting {
             GuestAttempt active=guest;
             if (active!=null && active.handedOff() && !active.bound() && !(client.gui.screen() instanceof ConnectScreen) && client.player==null) active.close();
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            if (host!=null) host.close(); if (guest!=null) guest.close(); ClientHostedVoiceBridge.install(event -> {});
-            CONTENT.terminate(); LOOKUPS.terminate(); JOINS.terminate(); NETWORK.terminate();
-        });
     }
+    private static java.util.concurrent.CompletableFuture<Void> shutdown;
+    private static boolean stopping;
+
+    public static java.util.concurrent.CompletableFuture<Void> quiesce() {
+        if (shutdown != null) return shutdown;
+        var result = new java.util.concurrent.CompletableFuture<Void>();
+        shutdown = result;
+        stopping = true;
+        var cleanup = new java.util.ArrayList<java.util.concurrent.CompletableFuture<Void>>();
+        for (Runnable owner : java.util.List.<Runnable>of(
+                () -> { if (host != null) host.close(); },
+                () -> { if (guest != null) guest.close(); },
+                () -> ClientHostedVoiceBridge.install(event -> { }))) {
+            try { owner.run(); }
+            catch (RuntimeException | LinkageError failure) { cleanup.add(java.util.concurrent.CompletableFuture.failedFuture(failure)); }
+        }
+        for (var executor : java.util.List.of(CONTENT, LOOKUPS, JOINS, NETWORK)) {
+            try { cleanup.add(executor.terminate()); }
+            catch (RuntimeException | LinkageError failure) { cleanup.add(java.util.concurrent.CompletableFuture.failedFuture(failure)); }
+        }
+        java.util.concurrent.CompletableFuture.allOf(cleanup.toArray(java.util.concurrent.CompletableFuture[]::new))
+            .whenComplete((ignored, failure) -> {
+                if (failure == null) result.complete(null);
+                else result.completeExceptionally(failure);
+            });
+        return result;
+    }
+
     public static HostingConfiguration configuration() { if (configuration==null) configuration=HostingConfiguration.load(); return configuration; }
     public static Path storageRoot() { return STORAGE; }
     public static Path packageRoot() { return STORAGE.resolve("packages"); }
@@ -116,7 +140,7 @@ public final class PrivateHosting {
             net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE), mode, policy, parent);
     }
     public static void startHost(net.methanium.veiled.hosting.HostLaunchRequest request,SharingMode mode,AdmissionPolicy policy,Screen parent) {
-        if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
+        if (stopping || busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         host=new HostController(request,mode,policy,parent); host.start();
     }
     public static WorldIoExecutor.CancellableSubmission<Optional<SessionDescriptor>> lookup(JoinCode code) {
@@ -132,7 +156,7 @@ public final class PrivateHosting {
         join(parent, code, expected, direct, current, () -> {});
     }
     public static void join(Screen parent,JoinCode code,SessionDescriptor expected,InetSocketAddress direct,BooleanSupplier current,Runnable handedOff) {
-        if (busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
+        if (stopping || busy() || !Minecraft.getInstance().allowsMultiplayer()) return;
         var attempt=new GuestAttempt(expected,direct==null?JoinRoute.RELAY:JoinRoute.DIRECT_LAN); guest=attempt;
         var owner=net.methanium.veiled.client.session.ClientRoomSession.begin(attempt);
         JOINS.run(() -> { if (direct==null) attempt.openRelay(configuration(),code); else attempt.direct(direct); })

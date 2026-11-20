@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.client.input.KeyEvent;
 
 public final class VeiledMenuInput {
@@ -35,7 +36,7 @@ public final class VeiledMenuInput {
                     if (HELD_KEYS.add(InputConstants.getKey(event))) net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
                     return false;
                 }
-                if (allowGameplayHotkeys(client, current) && VeiledKeyMappings.isGameplayShortcut(event)
+                if (allowHandGestures(client, current) && VeiledKeyMappings.isGameplayShortcut(event)
                         && !net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) {
                     if (HELD_KEYS.add(InputConstants.getKey(event))) {
                         if (allowMovement(client, current)) setMovementKeyState(client, event, true);
@@ -61,10 +62,10 @@ public final class VeiledMenuInput {
                     net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
                     return false;
                 }
-                if (!allowGameplayHotkeys(client, current)
-                        || net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) return true;
-                if (VeiledKeyMappings.onScreenMousePressed(client, event)) return false;
-                return !(current instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
+                if (net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) return true;
+                if (allowHandGestures(client, current) && VeiledKeyMappings.onScreenMousePressed(client, event)) return false;
+                return !(allowGameplayHotkeys(client, current)
+                    && current instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen inventory
                     && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters());
             });
             ScreenKeyboardEvents.beforeKeyRelease(screen).register((ignored, event) -> {
@@ -105,6 +106,13 @@ public final class VeiledMenuInput {
     static boolean allowGameplayHotkeys(Minecraft client, Screen screen) {
         return client.player != null && ClientGameState.inGame()
             && screen instanceof VeiledScreenInputPolicy policy && policy.allowGameplayHotkeys()
+            && !MenuInputCapture.captured(screen);
+    }
+
+    private static boolean allowHandGestures(Minecraft client, Screen screen) {
+        return client.player != null && ClientGameState.inGame() && !ClientAudienceState.observing()
+            && !net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()
+            && !(screen instanceof KeyBindsScreen bindings && bindings.selectedKey != null)
             && !MenuInputCapture.captured(screen);
     }
 

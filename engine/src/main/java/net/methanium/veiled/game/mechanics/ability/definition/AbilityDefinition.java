@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.mechanics.ability.definition;
 
+import java.util.Set;
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
+
 import java.util.Objects;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityRule;
@@ -18,11 +21,25 @@ public record AbilityDefinition(String id, String nameTranslationKey, String des
         AbilityTrigger trigger, AbilityInputSpec input, AbilityLifecycleSpec lifecycle, AbilityEffect effect,
         AbilityAvailabilityRule availabilityRule, TriggerInteraction triggerInteraction,
         PromptVisibility promptVisibility, ActionVisibility actionVisibility, EventRule eventRule,
-        DysfunctionPolicy dysfunctionPolicy) {
+        DysfunctionPolicy dysfunctionPolicy, Set<RuleConcept> concepts) {
     public AbilityDefinition {
+        concepts = Set.copyOf(concepts);
         Objects.requireNonNull(input);
         Objects.requireNonNull(lifecycle);
         eventRule = eventRule == null ? EventRules.defaultFor(trigger) : eventRule;
+    }
+
+    public AbilityDefinition(String id, String name, String description, AbilityTrigger trigger,
+            AbilityInputSpec input, AbilityLifecycleSpec lifecycle, AbilityEffect effect, AbilityAvailabilityRule availability,
+            TriggerInteraction interaction, PromptVisibility promptVisibility, ActionVisibility visibility,
+            EventRule eventRule, DysfunctionPolicy dysfunction) {
+        this(id, name, description, trigger, input, lifecycle, effect, availability, interaction,
+            promptVisibility, visibility, eventRule, dysfunction, Set.of());
+    }
+
+    public AbilityDefinition withConcepts(Set<RuleConcept> values) {
+        return new AbilityDefinition(id, nameTranslationKey, descriptionTranslationKey, trigger, input, lifecycle, effect,
+            availabilityRule, triggerInteraction, promptVisibility, actionVisibility, eventRule, dysfunctionPolicy, values);
     }
 
     public AbilityDefinition(String id, String name, String description, AbilityTrigger trigger, ActionWindow window,

@@ -2,9 +2,7 @@ package net.methanium.veiled.telemetry;
 
 import java.io.IOException;
 import java.nio.file.*;
-import java.util.Arrays;
 import java.util.Iterator;
-import java.util.UUID;
 import java.util.function.LongSupplier;
 
 final class TelemetrySpoolMaintenance implements AutoCloseable {
@@ -15,7 +13,6 @@ final class TelemetrySpoolMaintenance implements AutoCloseable {
         boolean protectedPath(Path path);
         boolean retirementPending();
         void retire(Path path, long bytes);
-        void missing();
         void failed();
         void closeFailed();
     }
@@ -63,15 +60,23 @@ final class TelemetrySpoolMaintenance implements AutoCloseable {
                 if (!iterator.hasNext()) { close(); break; }
                 Path path = iterator.next();
                 examined++;
-                if (!path.getFileName().toString().endsWith(".env") || entries.protectedPath(path)) continue;
+                boolean temporary = TelemetrySpoolStore.isTemporary(path);
+                if ((!temporary && !path.getFileName().toString().endsWith(".env")) || entries.protectedPath(path)) continue;
                 try {
                     var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                     if (!attributes.isRegularFile()) continue;
-                    if (retire(path, now) && !entries.retirementPending()) {
+                    if (temporary) {
+                        Files.delete(path);
+                        spool.removedFile(attributes.size());
+                        deleted++;
+                        spool.forceDirectory();
+                    } else if (retire(path, now) && !entries.retirementPending()) {
                         entries.retire(path, attributes.size());
                         deleted++;
                     }
-                } catch (NoSuchFileException missing) { entries.missing(); }
+                } catch (NoSuchFileException missing) {
+                    // A resumed iterator can still return a file removed by another owned spool step.
+                }
             }
         } catch (IOException | RuntimeException failure) {
             close();
@@ -88,16 +93,12 @@ final class TelemetrySpoolMaintenance implements AutoCloseable {
     }
 
     private boolean retire(Path path, long now) {
-        String[] parts = path.getFileName().toString().replaceFirst("\\.env$", "").split("-");
         try {
-            if (parts.length != 7 && parts.length != 8) throw new IllegalArgumentException();
-            long created = Long.parseLong(parts[0]);
-            UUID.fromString(String.join("-", Arrays.copyOfRange(parts, 1, 6)));
-            int attempts = Integer.parseInt(parts[6]);
-            long deadline = parts.length == 8 ? Long.parseLong(parts[7]) : 0;
-            if (created < 0 || attempts < 0 || deadline < 0) throw new IllegalArgumentException();
-            return expired(created, attempts, now);
-        } catch (RuntimeException invalid) { return true; }
+            var metadata = SpoolNameCodec.decode(path);
+            return metadata != null && expired(metadata.created(), metadata.attempts(), now);
+        } catch (IllegalArgumentException | ArithmeticException invalid) {
+            return false;
+        }
     }
 
     @Override public void close() {

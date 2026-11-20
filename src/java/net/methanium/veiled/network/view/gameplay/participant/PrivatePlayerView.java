@@ -13,6 +13,7 @@ import net.methanium.veiled.network.view.recap.*;
 
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.network.history.HistoryHead;
 
 public record PrivatePlayerView(
         UUID matchId,
@@ -33,7 +34,8 @@ public record PrivatePlayerView(
         NominationView nomination,
         EarlyEndVoteView earlyEndVote,
         PrivateVoteView vote,
-        RolePrivateState roleState
+        RolePrivateState roleState,
+        HistoryHead knowledgeHead
 ) {
     public PrivatePlayerView {
         java.util.Objects.requireNonNull(roleState);
@@ -43,6 +45,16 @@ public record PrivatePlayerView(
         prompts = List.copyOf(prompts);
         knowledge = List.copyOf(knowledge);
         badTeamMembers = List.copyOf(badTeamMembers);
+    }
+
+    public PrivatePlayerView(UUID matchId, long revision, long publicRevision, long sampledTick, UUID viewerId,
+            RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,
+            int deadYesVotesRemaining, List<AbilityView> abilities, List<PendingPromptView> prompts, List<KnowledgeView> knowledge,
+            List<BadTeamMemberView> badTeamMembers, PositionView requiredPosition, NominationView nomination,
+            EarlyEndVoteView earlyEndVote, PrivateVoteView vote, RolePrivateState roleState) {
+        this(matchId, revision, publicRevision, sampledTick, viewerId, ownRole, ownWinConditions, alive, nightReady,
+            deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, requiredPosition, nomination,
+            earlyEndVote, vote, roleState, null);
     }
 
     public PlayerGameView combine(PublicMatchView shared) {
@@ -87,6 +99,6 @@ public record PrivatePlayerView(
             shared.result(),
             roleState,
             shared.publicDeclarations(),
-            shared.paused());
+            shared.paused(), shared.publicActionMarkers());
     }
 }

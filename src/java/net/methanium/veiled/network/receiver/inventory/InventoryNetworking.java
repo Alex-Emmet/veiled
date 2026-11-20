@@ -217,7 +217,12 @@ public final class InventoryNetworking {
             (payload, context) -> {
                 var player = context.player();
                 var menu = popupMenu(player, payload.containerId());
+                if (payload.actionId().equals("read_document")) {
+                    net.methanium.veiled.network.receiver.documents.PhysicalDocumentNetworking.read(player, menu, payload);
+                    return;
+                }
                 if (menu == null || !menu.matchesPopup(payload.popupSessionId(), payload.generation())) return;
+                if (!net.methanium.veiled.game.items.item.transaction.ItemRequestIds.timed(payload.requestId())) return;
                 try {
                     var manager = ServerRuntime.get(context.server());
                     var session = manager.session();

@@ -28,6 +28,11 @@ final class PlayerDiagramTooltip {
         List<Component> ownActions = new ArrayList<>(player.ownActions().stream()
             .<Component>map(action -> Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())))
             .toList());
+        var history = net.methanium.veiled.client.history.ClientMatchHistory.status(view.matchId());
+        if (history != net.methanium.veiled.client.history.ClientMatchHistory.Status.CURRENT) {
+            ownActions.add(Component.translatable(history == net.methanium.veiled.client.history.ClientMatchHistory.Status.LOADING
+                ? "tooltip.veiled.history.loading" : "tooltip.veiled.history.unavailable"));
+        }
         for (var action : view.publicActions()) {
             if (!action.target().players().contains(player.player().id())) continue;
             String key = net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey();

@@ -46,6 +46,6 @@ public final class RoleViewProjector {
             privateSlot ? "role.veiled.goon.ability" : role.abilityTranslationKey(),
             privateSlot ? "role.veiled.goon.after_death" : role.afterDeathTranslationKey(),
             team.name(), net.methanium.veiled.game.content.role.definition.RoleFamilies.publicArchetype(role.id(), role.archetype()).name(), role.scores().complexity(),
-            role.scores().stability(), role.scores().mimicry());
+            role.scores().stability(), role.scores().mimicry(), role.concepts());
     }
 }

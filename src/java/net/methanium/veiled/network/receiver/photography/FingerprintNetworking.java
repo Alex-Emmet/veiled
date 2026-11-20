@@ -60,7 +60,7 @@ public final class FingerprintNetworking {
         if (powder == null || powder.kind() != ItemKind.FINGERPRINT_POWDER
                 || !powder.location().equals(new ItemLocation.Held(player.getUUID(), slot))
                 || targetItem == null || !targetItem.location().equals(new ItemLocation.Ground(entity.getUUID()))) return true;
-        var result = session.itemOperations().investigate(player.getUUID(), java.util.UUID.randomUUID(), powder.id(),
+        var result = session.itemOperations().investigate(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(), powder.id(),
             targetItem.id(), session.currentTick());
         if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) return true;
         if (session.items().require(powder.id()).location() instanceof ItemLocation.Consumed) {

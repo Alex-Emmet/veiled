@@ -95,10 +95,10 @@ public final class SessionPlayerActions {
         return session.shop().placeOrder(playerId, requestId, productId, session.round(), true, expectedPrice);
     }
 
-    public net.methanium.veiled.game.items.economy.ShopReceipt cancelShopOrder(UUID playerId, UUID orderId, boolean physicalAccess) {
+    public net.methanium.veiled.game.items.economy.ShopReceipt cancelShopOrder(UUID playerId, UUID orderId, UUID requestId, boolean physicalAccess) {
         if (!shopMutationsAllowed(playerId, physicalAccess)) throw new net.methanium.veiled.game.items.economy.ShopPurchaseException(
             net.methanium.veiled.game.items.economy.ShopFailureCode.SHOP_UNAVAILABLE);
-        return session.shop().cancelOrder(playerId, orderId);
+        return session.shop().cancelOrder(playerId, orderId, requestId);
     }
 
 }

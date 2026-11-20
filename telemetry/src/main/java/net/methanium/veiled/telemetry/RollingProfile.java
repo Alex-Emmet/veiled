@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import jdk.jfr.Recording;
@@ -39,7 +38,13 @@ final class RollingProfile implements AutoCloseable {
         } catch (RuntimeException | LinkageError failure) { recording.close(); throw failure; }
     }
 
-    TelemetryIncident summary(Map<Long, String> threadRoles) {
+    record Summary(TelemetryObservation observation, long fromMillis, long throughMillis, byte[] evidence) {
+        Summary { evidence = evidence == null ? null : evidence.clone(); }
+        @Override public byte[] evidence() { return evidence == null ? null : evidence.clone(); }
+        boolean overlaps(long unixMillis) { return unixMillis >= fromMillis && unixMillis < throughMillis; }
+    }
+
+    Summary summary(Map<Long, String> threadRoles) {
         try {
             var through = java.time.Instant.now();
             recording.dump(snapshot);
@@ -48,6 +53,7 @@ final class RollingProfile implements AutoCloseable {
             var errors = new LinkedHashMap<String, Long>();
             try (var events = new RecordingFile(snapshot)) {
                 while (events.hasMoreEvents()) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
                     var event = events.readEvent();
                     if (event.getEndTime().isBefore(summarizedThrough) || !event.getEndTime().isBefore(through)) continue;
                     String type = event.getEventType().getName();
@@ -89,13 +95,13 @@ final class RollingProfile implements AutoCloseable {
             encoded.append("}}");
             long fromMillis = summarizedThrough.equals(java.time.Instant.EPOCH) ? recording.getStartTime().toEpochMilli() : summarizedThrough.toEpochMilli();
             summarizedThrough = through;
-            return new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), "process.profile.summary",
-                TelemetryIncident.Level.INFO, Map.of("coverage", "disjoint_retained_events", "stack_summary_schema", "space_saving_64_v1"),
+            var observation = TelemetryObservation.info("process.profile.summary",
+                Map.of("coverage", "disjoint_retained_events", "stack_summary_schema", "space_saving_64_v1"),
                 new TelemetryNumbers(Map.of("samples", samples, "gc_count", gcCount, "gc_duration_nanos", gcNanos,
-                    "stack_replacements", omittedStacks, "interval_start_ms", fromMillis, "interval_end_ms", through.toEpochMilli()), Map.of()),
-                List.of(), List.of(), encoded.toString().getBytes(StandardCharsets.UTF_8));
+                    "stack_replacements", omittedStacks, "interval_start_ms", fromMillis, "interval_end_ms", through.toEpochMilli()), Map.of()));
+            return new Summary(observation, fromMillis, through.toEpochMilli(), encoded.toString().getBytes(StandardCharsets.UTF_8));
         } catch (java.io.IOException | RuntimeException | LinkageError failure) {
-            return TelemetryIncident.info("process.profile.unavailable", Map.of("reason", "SUMMARY_FAILED"));
+            return new Summary(TelemetryObservation.info("process.profile.unavailable", Map.of("reason", "SUMMARY_FAILED")), 0, 0, null);
         } finally {
             try { Files.deleteIfExists(snapshot); } catch (java.io.IOException ignored) { }
         }

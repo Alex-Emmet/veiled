@@ -26,6 +26,8 @@ import net.methanium.veiled.game.mechanics.action.effect.role.TeamChangeEffect;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusRemoval;
 
+import net.methanium.veiled.game.session.state.GameSession;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -273,6 +275,15 @@ public final class ResolutionAccumulator {
     public List<ObservationRequest>
     observations() {
         return List.copyOf(observations);
+    }
+
+    public void prepareObservationDomains(GameSession session) {
+        for (int index = 0; index < observations.size(); index++) {
+            ObservationRequest request = observations.get(index);
+            if (request.modificationPolicy() != InformationModificationPolicy.MODIFIABLE) continue;
+            var prepared = request.domain().prepare(session, request, request.preparedDomain());
+            observations.set(index, request.withPreparedDomain(prepared));
+        }
     }
 
     public List<StatusApplication> statusApplications() {

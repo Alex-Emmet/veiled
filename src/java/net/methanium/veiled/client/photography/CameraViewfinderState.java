@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.photography;
 
+import net.methanium.veiled.client.network.ClientItemRequestIds;
+
 import net.methanium.veiled.game.items.item.model.*;
 
 import net.methanium.veiled.client.session.*;
@@ -89,7 +91,7 @@ public final class CameraViewfinderState {
                 ? "screen.veiled.camera.film_exhausted" : "screen.veiled.camera.no_film");
             return true;
         }
-        UUID requestId = UUID.randomUUID();
+        UUID requestId = ClientItemRequestIds.create();
         pendingRequestId = requestId;
         pendingFlash = flashEnabled;
         pendingTicks = 0;
@@ -280,5 +282,7 @@ public final class CameraViewfinderState {
         Component title = Component.translatable("screen.veiled.camera.viewfinder");
         graphics.text(client.font, title, width / 2 - client.font.width(title) / 2, 12, color, true);
         graphics.text(client.font, shoot, width / 2 - client.font.width(shoot) / 2, height - 19, color, true);
+        if (filmExposures > 0 && !controller.exposurePending())
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(null, "camera.capture", controller.cameraId());
     }
 }

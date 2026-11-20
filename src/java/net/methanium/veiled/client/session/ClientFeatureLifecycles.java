@@ -21,6 +21,7 @@ public final class ClientFeatureLifecycles {
 
     public static void matchEnding(java.util.UUID matchId) {
         if (!ownsMatch(matchId)) return;
+        cleanup("ClientPhysicalDocumentSession", net.methanium.veiled.client.document.ClientPhysicalDocumentSession::clear);
         net.methanium.veiled.client.onboarding.ClientOnboarding.matchEnded(matchId);
         net.methanium.veiled.client.voice.ClientVoiceMixState.begin();
     }
@@ -39,53 +40,64 @@ public final class ClientFeatureLifecycles {
     }
 
     public static void connectionClosed(net.minecraft.client.Minecraft client) {
-        net.methanium.veiled.client.notebook.ClientNotebookSession.clear();
-        net.methanium.veiled.client.onboarding.ClientOnboarding.clear();
-        net.methanium.veiled.client.diagnostics.ClientUiOpening.clear();
-        ClientUiRefresh.clear();
-        net.methanium.veiled.client.panorama.ClientPanoramas.disconnect();
-        net.methanium.veiled.client.panorama.RoomBorderMarkers.clear();
-        net.methanium.veiled.client.hosting.ClientHostedMapProgress.clear();
-        net.methanium.veiled.client.hosting.ClientHostedMapSelection.clear();
-        ClientSpatialState.disconnected();
-        net.methanium.veiled.client.photography.ClientCaptureOperations.clear();
-        ClientPhotographCapture.clearPending();
-        VeiledDiscordPresence.onDisconnect();
-        ClientLobbySetupAccessState.clear();
-        ClientInventoryPolicyState.clear();
-        ClientVeiledInventory.clear();
-        net.methanium.veiled.client.observer.ClientObserverInventory.clear();
-        ClientUiState.clear(client);
-        ClientGameState.clear();
-        ClientPortalPolicyState.clear();
-        ClientMatchLifecycleState.clear();
-        ClientShopState.clear();
-        ClientAudienceState.clear();
-        net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
-        SpyglassZoomState.reset();
-        CameraViewfinderState.clear();
-        net.methanium.veiled.client.item.GroundItemTargeting.clear();
-        net.methanium.veiled.client.item.VeiledItemInputController.reset();
-        net.methanium.veiled.client.screen.book.workspace.ClientLetterPresentationStore.get().clear();
-        ClientRosterSetupState.clear();
-        ClientBookReferenceState.clear();
-        ClientRoomState.clear();
-        ClientCartographyCatalogueState.clear();
-        net.methanium.veiled.client.screen.setup.room.RoomNavigation.clear();
-        ClientGameSettingsState.clear();
-        net.methanium.veiled.client.locator.ClientLocatorBarState.clear();
-        ClientMatchSetupState.clear();
-        ClientSetupSnapshotState.clear();
-        ClientSetupRecovery.clear();
-        net.methanium.veiled.client.hosting.ClientCatalogueWorkflows.clearRooms();
-        ClientSetupOperations.clear();
-        net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.clear();
-        ClientMapEditorState.clear();
-        ClientHandState.clear();
-        ClientVoiceGainState.clear();
-        VeiledSpatialVoice.reset();
-        VeiledHandAnimations.clear();
-        PointingNomination.clear();
-        net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect");
+        cleanup("ClientGameplayOutbox", net.methanium.veiled.client.network.ClientGameplayOutbox::clear);
+        cleanup("ClientNotebookSession", net.methanium.veiled.client.notebook.ClientNotebookSession::clear);
+        cleanup("ClientPhysicalDocumentSession", net.methanium.veiled.client.document.ClientPhysicalDocumentSession::clear);
+        cleanup("ClientOnboarding", net.methanium.veiled.client.onboarding.ClientOnboarding::clear);
+        cleanup("ClientUiOpening", net.methanium.veiled.client.diagnostics.ClientUiOpening::clear);
+        cleanup("ClientUiRefresh", ClientUiRefresh::clear);
+        cleanup("ClientPanoramas", net.methanium.veiled.client.panorama.ClientPanoramas::disconnect);
+        cleanup("RoomBorderMarkers", net.methanium.veiled.client.panorama.RoomBorderMarkers::clear);
+        cleanup("ClientHostedMapProgress", net.methanium.veiled.client.hosting.ClientHostedMapProgress::clear);
+        cleanup("ClientHostedMapSelection", net.methanium.veiled.client.hosting.ClientHostedMapSelection::clear);
+        cleanup("ClientSpatialState", ClientSpatialState::disconnected);
+        cleanup("ClientCaptureOperations", net.methanium.veiled.client.photography.ClientCaptureOperations::clear);
+        cleanup("ClientPhotographCapture", ClientPhotographCapture::clearPending);
+        cleanup("VeiledDiscordPresence", VeiledDiscordPresence::onDisconnect);
+        cleanup("ClientLobbySetupAccessState", ClientLobbySetupAccessState::clear);
+        cleanup("ClientInventoryPolicyState", ClientInventoryPolicyState::clear);
+        cleanup("ClientVeiledInventory", ClientVeiledInventory::clear);
+        cleanup("ClientObserverInventory", net.methanium.veiled.client.observer.ClientObserverInventory::clear);
+        cleanup("ClientUiState", () -> ClientUiState.clear(client));
+        cleanup("ClientGameState", ClientGameState::clear);
+        cleanup("ClientPortalPolicyState", ClientPortalPolicyState::clear);
+        cleanup("ClientMatchLifecycleState", ClientMatchLifecycleState::clear);
+        cleanup("ClientShopState", ClientShopState::clear);
+        cleanup("ClientAudienceState", ClientAudienceState::clear);
+        cleanup("ClientMatchRecapStore", net.methanium.veiled.client.recap.ClientMatchRecapStore::clear);
+        cleanup("SpyglassZoomState", SpyglassZoomState::reset);
+        cleanup("CameraViewfinderState", CameraViewfinderState::clear);
+        cleanup("GroundItemTargeting", net.methanium.veiled.client.item.GroundItemTargeting::clear);
+        cleanup("VeiledItemInputController", net.methanium.veiled.client.item.VeiledItemInputController::reset);
+        cleanup("ClientLetterPresentationStore", () -> net.methanium.veiled.client.screen.book.workspace.ClientLetterPresentationStore.get().clear());
+        cleanup("ClientRosterSetupState", ClientRosterSetupState::clear);
+        cleanup("ClientBookReferenceState", ClientBookReferenceState::clear);
+        cleanup("ClientRoomState", ClientRoomState::clear);
+        cleanup("ClientCartographyCatalogueState", ClientCartographyCatalogueState::clear);
+        cleanup("RoomNavigation", net.methanium.veiled.client.screen.setup.room.RoomNavigation::clear);
+        cleanup("ClientGameSettingsState", ClientGameSettingsState::clear);
+        cleanup("ClientLocatorBarState", net.methanium.veiled.client.locator.ClientLocatorBarState::clear);
+        cleanup("ClientMatchSetupState", ClientMatchSetupState::clear);
+        cleanup("ClientSetupSnapshotState", ClientSetupSnapshotState::clear);
+        cleanup("ClientSetupRecovery", ClientSetupRecovery::clear);
+        cleanup("ClientCatalogueWorkflows", net.methanium.veiled.client.hosting.ClientCatalogueWorkflows::clearRooms);
+        cleanup("ClientSetupOperations", ClientSetupOperations::clear);
+        cleanup("SetupDashboardModel", net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel::clear);
+        cleanup("ClientMapEditorState", ClientMapEditorState::clear);
+        cleanup("ClientHandState", ClientHandState::clear);
+        cleanup("ClientVoiceGainState", ClientVoiceGainState::clear);
+        cleanup("VeiledSpatialVoice", VeiledSpatialVoice::reset);
+        cleanup("VeiledHandAnimations", VeiledHandAnimations::clear);
+        cleanup("PointingNomination", PointingNomination::clear);
+        cleanup("MemoryDiagnostics", () -> net.methanium.veiled.debug.MemoryDiagnostics.logJvm("client-disconnect"));
+    }
+
+    private static void cleanup(String owner, Runnable operation) {
+        try {
+            operation.run();
+        } catch (RuntimeException | LinkageError failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Connection cleanup failed for {} ({})", owner,
+                failure.getClass().getName());
+        }
     }
 }

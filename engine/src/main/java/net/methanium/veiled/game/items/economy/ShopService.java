@@ -10,13 +10,18 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.UUID;
 import net.methanium.veiled.game.session.random.RandomDomain;
+import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
+import net.methanium.veiled.game.items.item.transaction.RequestReplayLog;
 
 /** Server-thread-confined shop state. Stock and wallet changes are authoritative. */
 public final class ShopService {
     public record Settlement(List<ShopOrder> deliveries, List<ShopOrder> refunds) {
         public Settlement { deliveries = List.copyOf(deliveries); refunds = List.copyOf(refunds); }
     }
-    private record RequestKey(UUID player, UUID requestId) {}
+    private sealed interface ShopRequest {
+        record Purchase(String product, Integer expectedPrice) implements ShopRequest {}
+        record Cancel(UUID orderId) implements ShopRequest {}
+    }
 
     private final EconomyConfig config;
     private final WalletService wallets;
@@ -26,7 +31,7 @@ public final class ShopService {
     private final Map<String, Integer> stock = new HashMap<>();
     private final Map<UUID, ShopOrder> ordersById = new HashMap<>();
     private final Map<UUID, List<UUID>> ordersByBuyer = new HashMap<>();
-    private final Map<RequestKey, UUID> requestHistory = new HashMap<>();
+    private final RequestReplayLog<ShopRequest, UUID> requestHistory = new RequestReplayLog<>();
     private final Map<Integer, Settlement> settlements = new HashMap<>();
     private final Map<Integer, List<ShopOrder>> settlementPlans = new HashMap<>();
     private final java.util.Set<Integer> restockedDays = new java.util.HashSet<>();
@@ -35,6 +40,7 @@ public final class ShopService {
     private final Map<UUID, Long> revisions = new HashMap<>();
     public long revision(UUID buyer) { return revisions.getOrDefault(buyer, 0L); }
     private void changed(UUID buyer) { revisions.merge(buyer, 1L, Long::sum); }
+    private boolean closing;
     private boolean terminated;
 
     public ShopService(EconomyConfig config, WalletService wallets, int participants, long matchSeed) {
@@ -52,14 +58,11 @@ public final class ShopService {
     public ShopReceipt placeOrder(UUID player, UUID requestId, String productId, int day,
             boolean shopOpen, int expectedPrice) {
         if (player == null || requestId == null) throw new IllegalArgumentException("Invalid order request");
-        RequestKey key = new RequestKey(player, requestId);
-        UUID previousId = requestHistory.get(key);
-        if (previousId != null) {
-            ShopOrder previous = ordersById.get(previousId);
-            if (!previous.productId().equals(productId)) throw failure(ShopFailureCode.CONFLICTING_REQUEST);
-            return receipt(previous);
-        }
-        if (terminated || !shopOpen) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
+        var key = new RequestReplayLog.Key(player, requestId);
+        var command = new ShopRequest.Purchase(productId, ItemRequestIds.timed(requestId) ? expectedPrice : null);
+        UUID previous = replay(key, command);
+        if (previous != null) return receipt(requireOrder(previous));
+        if (closing || !shopOpen) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         if (day < 0) throw new IllegalArgumentException("Invalid day");
         ShopProduct product = config.products().get(productId);
         if (product == null) throw failure(ShopFailureCode.NOT_OFFERED);
@@ -79,16 +82,37 @@ public final class ShopService {
         ShopOrder order = new ShopOrder(UUID.randomUUID(), requestId, player, productId,
             product.definitionId(), product.kind(), serverPrice, day, nextSequence++, reserved, ShopOrderStatus.PENDING);
         storeOrder(order);
-        requestHistory.put(key, order.id());
+        requestHistory.remember(key, command, order.id());
         events.add(event(order));
         changed(player);
         return receipt(order);
+    }
+
+    public ShopReceipt cancelOrder(UUID buyer, UUID orderId, UUID requestId) {
+        var key = new RequestReplayLog.Key(buyer, requestId);
+        var command = new ShopRequest.Cancel(orderId);
+        UUID previous = replay(key, command);
+        if (previous != null) return receipt(requireOrder(previous));
+        var result = cancelOrder(buyer, orderId);
+        requestHistory.remember(key, command, orderId);
+        return result;
+    }
+
+    private UUID replay(RequestReplayLog.Key key, ShopRequest command) {
+        if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
+        return switch (requestHistory.admit(key, command)) {
+            case RequestReplayLog.Admission.Fresh<UUID> fresh -> null;
+            case RequestReplayLog.Admission.Replay<UUID> replay -> replay.result();
+            case RequestReplayLog.Admission.Conflict<UUID> conflict -> throw failure(ShopFailureCode.CONFLICTING_REQUEST);
+            case RequestReplayLog.Admission.Unavailable<UUID> unavailable -> throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
+        };
     }
 
     public ShopReceipt cancelOrder(UUID buyer, UUID orderId) {
         ShopOrder order = ordersById.get(orderId);
         if (order == null || !order.buyer().equals(buyer)) throw failure(ShopFailureCode.ORDER_NOT_FOUND);
         if (order.status() == ShopOrderStatus.CANCELLED) return receipt(order);
+        if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         if (!order.cancellable()) throw failure(ShopFailureCode.TOO_LATE_TO_CANCEL);
         int restored = stock.getOrDefault(order.productId(), 0);
         if (order.stockReserved()) restored = Math.addExact(restored, 1);
@@ -103,6 +127,7 @@ public final class ShopService {
     }
 
     public Settlement settleMorning(int day) {
+        if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
         List<ShopOrder> plan = settlementPlans.computeIfAbsent(day, ignored -> ordersById.values().stream()
             .filter(order -> order.status() == ShopOrderStatus.PENDING)
@@ -151,8 +176,12 @@ public final class ShopService {
             .sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
     }
 
-    public void markPrepared(UUID orderId) { transition(orderId, ShopOrderStatus.READY_FOR_FULFILLMENT, ShopOrderStatus.PREPARED); }
+    public void markPrepared(UUID orderId) {
+        if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
+        transition(orderId, ShopOrderStatus.READY_FOR_FULFILLMENT, ShopOrderStatus.PREPARED);
+    }
     public void markDelivered(UUID orderId) {
+        if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         ShopOrder order = requireOrder(orderId);
         if (order.status() == ShopOrderStatus.DELIVERED) return;
         if (order.status() != ShopOrderStatus.PREPARED) throw new IllegalStateException("Order is not prepared");
@@ -164,22 +193,26 @@ public final class ShopService {
 
     public List<ShopOrder> terminate() {
         if (terminated) return List.of();
-        terminated = true;
+        closing = true;
+        requestHistory.close();
         List<ShopOrder> cancelled = new ArrayList<>();
         List<ShopOrder> outstanding = ordersById.values().stream().filter(value -> value.status() == ShopOrderStatus.PENDING)
             .sorted(Comparator.comparingLong(ShopOrder::sequence)).toList();
         validateRefundCredits(outstanding);
+        Map<String, Integer> restoredStock = new HashMap<>(stock);
         for (ShopOrder order : outstanding) {
-            int restored = stock.getOrDefault(order.productId(), 0);
-            if (order.stockReserved()) restored = Math.addExact(restored, 1);
+            if (order.stockReserved()) restoredStock.merge(order.productId(), 1, Math::addExact);
+        }
+        for (ShopOrder order : outstanding) {
             wallets.credit(order.buyer(), order.price());
-            if (order.stockReserved()) stock.put(order.productId(), restored);
             ShopOrder updated = order.withStatus(ShopOrderStatus.CANCELLED);
             ordersById.put(order.id(), updated);
             cancelled.add(updated);
             events.add(event(updated));
             changed(order.buyer());
         }
+        stock.putAll(restoredStock);
+        terminated = true;
         return List.copyOf(cancelled);
     }
 

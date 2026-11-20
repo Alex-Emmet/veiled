@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.content.role.definition;
 
+import java.util.Set;
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
+
 import net.methanium.veiled.game.mechanics.death.rules.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
@@ -21,13 +24,23 @@ import net.methanium.veiled.game.mechanics.win.rules.RoleWinRule;
 import net.methanium.veiled.game.mechanics.win.rules.WinSuppressionRule;
 
 public record RoleDefinition(String id, RoleIdentitySpec identity, List<String> abilityIds,
-        RoleSetupSpec setup, RoleModifierSpec modifiers, RoleVictorySpec victory) {
+        RoleSetupSpec setup, RoleModifierSpec modifiers, RoleVictorySpec victory, Set<RuleConcept> concepts) {
     public RoleDefinition {
         java.util.Objects.requireNonNull(identity);
         java.util.Objects.requireNonNull(setup);
         java.util.Objects.requireNonNull(modifiers);
         java.util.Objects.requireNonNull(victory);
         abilityIds = List.copyOf(abilityIds);
+        concepts = Set.copyOf(concepts);
+    }
+
+    public RoleDefinition(String id, RoleIdentitySpec identity, List<String> abilities, RoleSetupSpec setup,
+            RoleModifierSpec modifiers, RoleVictorySpec victory) {
+        this(id, identity, abilities, setup, modifiers, victory, Set.of());
+    }
+
+    public RoleDefinition withConcepts(RuleConcept... values) {
+        return new RoleDefinition(id, identity, abilityIds, setup, modifiers, victory, Set.of(values));
     }
 
     public RoleDefinition(String id, RoleTextKeys text, Team team, RoleArchetype archetype,
@@ -95,10 +108,10 @@ public record RoleDefinition(String id, RoleIdentitySpec identity, List<String> 
             modifiers.deathInterceptors(), modifiers.registrations(), modifiers.immunities(), replacements));
     }
     private RoleDefinition withModifiers(RoleModifierSpec value) {
-        return new RoleDefinition(id, identity, abilityIds, setup, value, victory);
+        return new RoleDefinition(id, identity, abilityIds, setup, value, victory, concepts);
     }
     public RoleDefinition withSetupConstraints(RoleSetupConstraint... constraints) {
-        return new RoleDefinition(id, identity, abilityIds, new RoleSetupSpec(setup.rosterModifier(), setup.hook(), List.of(constraints)), modifiers, victory);
+        return new RoleDefinition(id, identity, abilityIds, new RoleSetupSpec(setup.rosterModifier(), setup.hook(), List.of(constraints)), modifiers, victory, concepts);
     }
     public String nameTranslationKey() { return identity.text().name(); }
     public RoleArchetype rosterArchetype() { return id.equals("mummer") ? RoleArchetype.VILLAGER : identity.archetype(); }

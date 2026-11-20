@@ -120,6 +120,8 @@ public final class PhotographyNetworking {
                 GameSession session = ParticipantSessionAccess.requirePhysical(player, payload.matchId());
                 requireEquippedCamera(player, session, payload.cameraId());
                 requireAimingCamera(player, payload.cameraId());
+                if (!net.methanium.veiled.game.items.item.transaction.ItemRequestIds.timed(payload.requestId()))
+                    throw new IllegalArgumentException("Invalid item request identity");
                 var exposure = session.itemOperations().beginExposure(player.getUUID(), payload.requestId(),
                     payload.cameraId(), payload.focalLengthMm(), payload.flash(), session.phase(),
                     session.currentTick());

@@ -2,12 +2,16 @@ package net.methanium.veiled.debug.client;
 
 /** Uses known pacing budgets rather than teaching a slow workload to be its own baseline. */
 public final class SustainedFrameDetector {
-    public enum State { HEALTHY, DEGRADED }
+    public enum State { UNKNOWN, HEALTHY, DEGRADED }
+    public enum Evidence { INSUFFICIENT, WITHIN_BUDGET, OVER_BUDGET }
+    public record Result(State state, Evidence evidence, boolean enteredDegraded) {
+        public boolean canReportDegradation() { return state == State.DEGRADED && evidence == Evidence.OVER_BUDGET; }
+    }
     private final long minimumFrames, minimumActiveNanos;
     private final double affectedFraction, excessFraction;
     private final int requiredWindows;
     private int slowWindows, healthyWindows;
-    private State state = State.HEALTHY;
+    private State state = State.UNKNOWN;
 
     public SustainedFrameDetector(long minimumFrames, long minimumActiveNanos,
             double affectedFraction, double excessFraction, int requiredWindows) {
@@ -22,11 +26,17 @@ public final class SustainedFrameDetector {
         this.requiredWindows = requiredWindows;
     }
 
-    public State update(FrameWindowAccumulator.Window window) {
+    public void reset() {
+        slowWindows = healthyWindows = 0;
+        state = State.UNKNOWN;
+    }
+
+    public Result update(FrameWindowAccumulator.Window window) {
         if (window.budgetedFrames() < minimumFrames || window.budgetedNanos() < minimumActiveNanos) {
-            slowWindows = healthyWindows = 0;
-            return state;
+            reset();
+            return new Result(state, Evidence.INSUFFICIENT, false);
         }
+        State before = state;
         boolean slow = (double) window.overBudgetFrames() / window.budgetedFrames() >= affectedFraction
             && (double) window.excessBudgetNanos() / window.budgetedNanos() >= excessFraction;
         if (slow) {
@@ -38,6 +48,6 @@ public final class SustainedFrameDetector {
             healthyWindows = Math.min(requiredWindows, healthyWindows + 1);
             if (healthyWindows == requiredWindows) state = State.HEALTHY;
         }
-        return state;
+        return new Result(state, slow ? Evidence.OVER_BUDGET : Evidence.WITHIN_BUDGET, before != State.DEGRADED && state == State.DEGRADED);
     }
 }

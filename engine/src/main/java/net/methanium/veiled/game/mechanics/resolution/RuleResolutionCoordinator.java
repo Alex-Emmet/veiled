@@ -86,7 +86,7 @@ public final class RuleResolutionCoordinator {
     private boolean claimCandidate(long tick, String position) {
         if (abandoned || status == ResolutionStatus.FAILED) return false;
         if (budgetTick != tick) { budgetTick = tick; candidatesThisTick = 0; }
-        if (cascadeCandidates >= limits.maxCandidatesPerCascade()) { fail("CANDIDATE_LIMIT_EXCEEDED:" + position); return false; }
+        if (cascadeCandidates >= limits.maxCandidatesPerCascade()) { fail(ResolutionObserver.FailureKind.CANDIDATE_LIMIT_EXCEEDED, "CANDIDATE_LIMIT_EXCEEDED:" + position, null); return false; }
         if (candidatesThisTick >= limits.maxCandidatesPerTick()) { status = ResolutionStatus.DEFERRED; return false; }
         candidatesThisTick++; cascadeCandidates++; observedCandidates++;
         lastCandidate = position; status = ResolutionStatus.RUNNING; return true;
@@ -128,7 +128,7 @@ public final class RuleResolutionCoordinator {
         if (abandoned || events.isEmpty() || status == ResolutionStatus.FAILED) return;
         unsettled();
         if (events.size() > limits.maxEventsPerCascade() - cascadeEvents) {
-            fail("EVENT_LIMIT_EXCEEDED:" + events.getFirst());
+            fail(ResolutionObserver.FailureKind.EVENT_LIMIT_EXCEEDED, "EVENT_LIMIT_EXCEEDED:" + events.getFirst(), null);
             return;
         }
         cascadeEvents += events.size();
@@ -237,7 +237,7 @@ public final class RuleResolutionCoordinator {
                 break;
             }
         } catch (RuntimeException exception) {
-            if (status != ResolutionStatus.FAILED) fail("DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
+            if (status != ResolutionStatus.FAILED) fail(ResolutionObserver.FailureKind.DISPATCH_FAILED, "DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
         } finally {
             pumping = false;
             try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - observedStart,
@@ -255,14 +255,13 @@ public final class RuleResolutionCoordinator {
         }
     }
 
-    public void failAdministrativeMutation(RuntimeException failure) { fail("ADMIN_MUTATION_FAILED", failure); }
+    public void failAdministrativeMutation(RuntimeException failure) { fail(ResolutionObserver.FailureKind.ADMIN_MUTATION_FAILED, "ADMIN_MUTATION_FAILED", failure); }
 
-    private void fail(String reason) {
-        fail(reason, null);
-    }
-
-    private void fail(String reason, Throwable cause) {
-        try { observer.failed(reason.substring(0, reason.indexOf(':') < 0 ? reason.length() : reason.indexOf(':')), cause); }
+    private void fail(ResolutionObserver.FailureKind kind, String reason, Throwable cause) {
+        try {
+            observer.failed(new ResolutionObserver.Failure(kind, cascadeCandidates, cascadeEvents,
+                eventBatches.size(), pendingEffects.size(), promptCandidates.size(), cause));
+        }
         catch (RuntimeException | LinkageError ignored) { }
         session.choices().failed(reason);
         status = ResolutionStatus.FAILED;
@@ -289,7 +288,7 @@ public final class RuleResolutionCoordinator {
         try {
             enqueueBatch(session.effects().apply(results, cause).producedEvents());
         } catch (RuntimeException exception) {
-            fail("EFFECT_APPLICATION_FAILED:" + results.stream().map(result -> result.executionId().toString()).toList(), exception);
+            fail(ResolutionObserver.FailureKind.EFFECT_APPLICATION_FAILED, "EFFECT_APPLICATION_FAILED:" + results.stream().map(result -> result.executionId().toString()).toList(), exception);
             throw exception;
         }
     }

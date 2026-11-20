@@ -6,6 +6,8 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import net.methanium.veiled.debug.client.*;
 import net.methanium.veiled.telemetry.TelemetryHub;
+import net.methanium.veiled.telemetry.ShutdownDeadline;
+import net.methanium.veiled.telemetry.TraceLink;
 
 final class ClientDiagnosticDelivery {
     private final Path reportDirectory;
@@ -26,57 +28,61 @@ final class ClientDiagnosticDelivery {
 
     boolean collecting() { return !closed; }
 
-    void measurements(java.util.List<net.methanium.veiled.telemetry.TelemetryIncident> batch) {
-        if (!batch.isEmpty()) worker.submit(() -> {
-            for (var incident : batch) if (!TelemetryHub.submit(incident)) dropped.incrementAndGet();
-            return "Measurement batch processed.";
-        }).thenAccept(result -> {
-            if (DiagnosticWorkQueue.REJECTED.equals(result) || DiagnosticWorkQueue.DISCARDED.equals(result)
-                    || DiagnosticWorkQueue.FAILED.equals(result)) dropped.addAndGet(batch.size());
-        });
-    }
-
-    CompletableFuture<String> enqueue(DiagnosticReport report, boolean crash) {
-        return enqueue(report, crash, report.kind() != DiagnosticReport.Kind.MANUAL);
-    }
-
-    CompletableFuture<String> enqueue(DiagnosticReport report, boolean crash, boolean remote) {
-        Callable<String> operation = () -> {
-            byte[] bytes = DiagnosticJson.encode(report).getBytes(StandardCharsets.UTF_8);
-            String local;
-            try {
-                local = "Diagnostic report saved locally: " + store.write(report, bytes);
-            } catch (java.io.IOException | RuntimeException failure) {
+    boolean measurements(java.util.List<net.methanium.veiled.telemetry.TelemetryRecord> batch) {
+        boolean accepted = true;
+        for (var observation : batch) {
+            if (!TelemetryHub.submit(observation)) {
                 dropped.incrementAndGet();
-                local = "Local report could not be saved.";
+                accepted = false;
             }
+        }
+        return accepted;
+    }
+
+    CompletableFuture<String> enqueue(DiagnosticReport report) {
+        return enqueue(report, report.kind() != DiagnosticReport.Kind.MANUAL, null);
+    }
+
+    CompletableFuture<String> enqueue(DiagnosticReport report, boolean remote, TraceLink trace) {
+        if (!collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
+        return worker.submit(() -> {
+            byte[] bytes = DiagnosticJson.encode(report).getBytes(StandardCharsets.UTF_8);
+            String local = saveLocal(report, bytes);
             boolean queued = false;
             if (remote && !TelemetryHub.policy().dsn().isEmpty()) {
-                var incident = SentryDiagnosticTransport.project(report, bytes);
-                if (crash) {
-                    var submission = TelemetryHub.submitPersisted(incident);
+                var incident = ClientIncidentProjector.project(report, bytes, trace);
+                if (report.kind() == DiagnosticReport.Kind.TEST_UPLOAD) {
+                    var receipt = TelemetryHub.submitPersisted(incident);
+                    if (!receipt.admitted()) return local + " Destination check telemetry admission was rejected.";
+                    var deadline = ShutdownDeadline.afterMillis(TelemetryHub.policy().limits().shutdownMillis(), System::nanoTime);
                     try {
-                        boolean persisted = submission.persisted().get(1, TimeUnit.SECONDS);
-                        return local + (persisted ? " Telemetry envelope persisted; delivery is unconfirmed."
-                            : submission.admitted() ? " Telemetry admitted; persistence is unconfirmed." : " Telemetry admission rejected.");
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    } catch (ExecutionException | TimeoutException ignored) { }
-                    return local + " Telemetry persistence is unconfirmed.";
+                        if (receipt.persisted().get(deadline.remainingNanos(), TimeUnit.NANOSECONDS))
+                            return local + " Destination check persisted locally. HTTP acceptance is unconfirmed.";
+                    } catch (TimeoutException | ExecutionException ignored) { }
+                    return local + " Destination check was admitted. Local persistence is unconfirmed.";
                 }
                 queued = TelemetryHub.submit(incident);
             }
-            return local + (queued ? " Submitted to telemetry; this is not delivery confirmation." : " No upload submitted.");
-        };
-        // Reserve queue space for the final crash independently of recoverable reports.
-        if (crash) {
-            synchronized (lifecycleLock) {
-                if (!collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
-                return worker.terminal(operation);
-            }
+            return local + (queued ? " Submitted to telemetry." : " No upload submitted.");
+        });
+    }
+
+    void retainTerminalLocally(DiagnosticReport report) {
+        synchronized (lifecycleLock) {
+            if (closed) return;
+            worker.terminal(() -> {
+                byte[] bytes = DiagnosticJson.encode(report).getBytes(StandardCharsets.UTF_8);
+                return saveLocal(report, bytes);
+            });
         }
-        if (!collecting()) return CompletableFuture.completedFuture("Diagnostics are stopping.");
-        return worker.submit(operation);
+    }
+
+    private String saveLocal(DiagnosticReport report, byte[] bytes) {
+        try { return "Diagnostic report saved locally: " + store.write(report, bytes); }
+        catch (java.io.IOException | RuntimeException failure) {
+            dropped.incrementAndGet();
+            return "Local report could not be saved.";
+        }
     }
 
     CompletableFuture<String> clearLocal(Runnable resetObservation) {

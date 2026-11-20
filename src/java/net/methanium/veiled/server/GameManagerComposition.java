@@ -52,6 +52,7 @@ public final class GameManagerComposition {
             java.util.concurrent.atomic.AtomicReference<MatchPacketSender> packetSender,
             MatchPacketSender routedPacketSender,
             ServerNextTickQueue nextTick,
+            net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime participantNetwork,
             ServerDiagnostics diagnostics,
             RuntimeDiagnostics runtimeDiagnostics,
             net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor supervisor,
@@ -438,6 +439,7 @@ public final class GameManagerComposition {
         var configurationOwner = configuration;
         var observerOwner = observerCoordinator;
         var automaticObserverOwner = automaticObservers;
+        var participantNetwork = new net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime();
         var supervisor = new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor(server, diagnostics, supervisorStatus,
             new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Operations(
                 new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.RoomOperations(
@@ -467,7 +469,8 @@ public final class GameManagerComposition {
                 new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.PersistenceRecovery(
                     configuration::tickPersistence, hostedMaps == null ? null : hostedMaps::tickPersistence,
                     () -> net.methanium.veiled.server.photography.PhotoStorageLease.drainCompletions(matchOwner.session()), recaps::tick,
-                    reconciler::tick, panoramaService::tick, assetSendScheduler::tick,
+                    reconciler::tick, () -> participantNetwork.tick(server, matchOwner.session()),
+                    panoramaService::tick, assetSendScheduler::tick,
                     hostedMaps == null ? null : hostedMaps::publishProgress),
                 new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.MatchRecovery(
                     matchTicks::advanceTerminal, shutdown::tickTermination, shutdown::retryFailedStartCleanup,
@@ -497,7 +500,7 @@ public final class GameManagerComposition {
             waitingAccess::waiting, configuration, routedPacketSender));
             return new GameManager(
             new ServerOwners(
-                server, hostedContext, stopping, packetSender, routedPacketSender, nextTick, diagnostics, runtimeDiagnostics, supervisor, commandVisibility, spatialContexts, spatialAssets, assetSendScheduler),
+                server, hostedContext, stopping, packetSender, routedPacketSender, nextTick, participantNetwork, diagnostics, runtimeDiagnostics, supervisor, commandVisibility, spatialContexts, spatialAssets, assetSendScheduler),
             new MatchOwners(
                 matchRuntime, matchAccess, startup, matchPortals, shutdown, matchActions, locatorPolicy, observers, visibility, observerCoordinator, observerInteractions, observerReferences, tabs, hands, itemThrows, voice, sessions, recaps, matchAdministration),
             new RoomOwners(

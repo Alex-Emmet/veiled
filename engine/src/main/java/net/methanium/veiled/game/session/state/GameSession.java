@@ -668,11 +668,11 @@ public final class GameSession {
     public void announceDeaths() { outcome.announceDeaths(); }
 
     public void recordPublicDeclaration(net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect notice) {
-        outcome.recordPublicDeclaration(notice);
+        ledger.publicDeclaration(round(), notice);
     }
 
     public List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> publicDeclarations() {
-        return outcome.publicDeclarations();
+        return ledger.publicDeclarations();
     }
 
     public List<net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement> publicDeathAnnouncements() {

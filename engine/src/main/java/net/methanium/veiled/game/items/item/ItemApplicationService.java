@@ -33,10 +33,10 @@ public final class ItemApplicationService {
         record Item(ItemOperationResult result) implements OrdinaryOutcome {}
         record Notebook(NotebookOperationOutcome result) implements OrdinaryOutcome {}
     }
-    private record SaveRequest(UUID notebook, int page, long revision, String text) {}
+    private record SaveRequest(UUID notebook, int page, long revision, String fingerprint) {}
     private record ExposureRequest(UUID camera, long focalLengthBits, boolean flash, MatchPhase phase) {}
     private final RequestReplayLog<ItemRequest, OrdinaryOutcome> requests = new RequestReplayLog<>();
-    private final RequestReplayLog<SaveRequest, NotebookOperationOutcome> saves = new RequestReplayLog<>();
+    private final RequestReplayLog<SaveRequest, NotebookOperationOutcome> saves = new RequestReplayLog<>(32, 1024);
     private final RequestReplayLog<ExposureRequest, PendingExposure> exposures = new RequestReplayLog<>();
     private boolean closed;
 
@@ -363,7 +363,8 @@ public final class ItemApplicationService {
         var key = new RequestReplayLog.Key(actor, requestId);
         var request = new ItemRequest.TearOut(notebookId, page, destinationSlot, expectedDocumentRevision);
         var admission = requests.admit(key, request);
-        if (admission instanceof RequestReplayLog.Admission.Conflict<OrdinaryOutcome>) return invalid;
+        if (admission instanceof RequestReplayLog.Admission.Conflict<OrdinaryOutcome>
+                || admission instanceof RequestReplayLog.Admission.Unavailable<OrdinaryOutcome>) return invalid;
         if (admission instanceof RequestReplayLog.Admission.Replay<OrdinaryOutcome> replay)
             return replay.result() instanceof OrdinaryOutcome.Notebook notebook ? notebook.result() : invalid;
         if (!destinationAvailable) return cacheNotebook(key, request, new NotebookOperationOutcome.Rejected(ItemOperationResult.ItemError.SLOT_OCCUPIED));
@@ -401,9 +402,11 @@ public final class ItemApplicationService {
         var invalid = new NotebookOperationOutcome.Rejected(ItemOperationResult.ItemError.INVALID_TARGET);
         if (actor == null || requestId == null) return invalid;
         var key = new RequestReplayLog.Key(actor, requestId);
-        var request = new SaveRequest(notebookId, page, expectedRevision, text);
+        if (text == null || text.length() > 4096) return invalid;
+        var request = new SaveRequest(notebookId, page, expectedRevision, notebookFingerprint(text));
         var admission = saves.admit(key, request);
-        if (admission instanceof RequestReplayLog.Admission.Conflict<NotebookOperationOutcome>) return invalid;
+        if (admission instanceof RequestReplayLog.Admission.Conflict<NotebookOperationOutcome>
+                || admission instanceof RequestReplayLog.Admission.Unavailable<NotebookOperationOutcome>) return invalid;
         if (admission instanceof RequestReplayLog.Admission.Replay<NotebookOperationOutcome> replay) return replay.result();
         NotebookOperationOutcome outcome;
         try {
@@ -420,6 +423,20 @@ public final class ItemApplicationService {
         return saves.remember(key, request, outcome);
     }
 
+    private static String notebookFingerprint(String text) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (int index = 0; index < text.length(); index++) {
+                char character = text.charAt(index);
+                digest.update((byte) (character >>> 8));
+                digest.update((byte) character);
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+
     public PendingExposure beginExposure(UUID actor, UUID requestId, UUID cameraId, double focalLengthMm,
             boolean flash, MatchPhase phase, long tick) {
         var key = new RequestReplayLog.Key(actor, requestId);
@@ -427,6 +444,8 @@ public final class ItemApplicationService {
         var admission = exposures.admit(key, request);
         if (admission instanceof RequestReplayLog.Admission.Conflict<PendingExposure>)
             throw new IllegalArgumentException("Request ID was reused with a different command");
+        if (admission instanceof RequestReplayLog.Admission.Unavailable<PendingExposure>)
+            throw new IllegalStateException("Exposure request is expired or replay capacity is full");
         if (admission instanceof RequestReplayLog.Admission.Replay<PendingExposure> replay) return replay.result();
         if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
         return exposures.remember(key, request, photography.beginExposure(actor, cameraId, focalLengthMm, flash, phase, tick));
@@ -470,7 +489,8 @@ public final class ItemApplicationService {
     private ItemOperationResult cached(UUID actor, UUID requestId, ItemRequest command) {
         if (actor == null || requestId == null) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
         var admission = requests.admit(new RequestReplayLog.Key(actor, requestId), command);
-        if (admission instanceof RequestReplayLog.Admission.Conflict<OrdinaryOutcome>)
+        if (admission instanceof RequestReplayLog.Admission.Conflict<OrdinaryOutcome>
+                || admission instanceof RequestReplayLog.Admission.Unavailable<OrdinaryOutcome>)
             return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
         if (admission instanceof RequestReplayLog.Admission.Replay<OrdinaryOutcome> replay)
             return replay.result() instanceof OrdinaryOutcome.Item item ? item.result()
@@ -490,8 +510,8 @@ public final class ItemApplicationService {
 
     public void close() {
         closed = true;
-        requests.clear();
-        saves.clear();
-        exposures.clear();
+        requests.close();
+        saves.close();
+        exposures.close();
     }
 }

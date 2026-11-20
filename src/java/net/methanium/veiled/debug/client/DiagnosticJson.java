@@ -16,6 +16,8 @@ public final class DiagnosticJson {
         field(out, "fingerprint", report.fingerprint());
         number(out, "frame_interval_nanos", report.frameIntervalNanos());
         number(out, "baseline_nanos", report.baselineNanos());
+        if (report.detectorKind() != null) field(out, "detector_kind", report.detectorKind().name());
+        if (report.targetBudgetNanos() > 0) number(out, "target_budget_nanos", report.targetBudgetNanos());
         out.append(",\"context\":{");
         boolean comma = false;
         for (var entry : new java.util.TreeMap<>(report.context()).entrySet()) {

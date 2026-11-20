@@ -84,7 +84,10 @@ public final class ServerStorageServices {
             : new WorldTemplateStore(paths.worldRoot().resolve("templates"));
         var acoustics = hosted ? AcousticArtifactStore.readOnly(paths.worldRoot().resolve("acoustics"))
             : new AcousticArtifactStore(paths.worldRoot().resolve("acoustics"));
-        return new WorldStores(templates, acoustics, new MapSaveTransactionStore(paths.transactionsDir()));
+        var saves = hosted ? new MapSaveTransactionStore(paths.transactionsDir())
+            : new MapSaveTransactionStore(paths.transactionsDir(), paths.mapsDir(),
+                paths.worldRoot().resolve("templates"), paths.worldRoot().resolve("acoustics"));
+        return new WorldStores(templates, acoustics, saves);
     }
 
     public static MapDeletionTransactionStore deletionTransactions(Paths paths) {

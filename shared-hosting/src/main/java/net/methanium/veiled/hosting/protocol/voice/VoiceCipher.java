@@ -15,6 +15,9 @@ public final class VoiceCipher {
     public static final class ReplayException extends IOException {
         public ReplayException() { super("Voice replay"); }
     }
+    public static final class SequenceExhaustedException extends IOException {
+        public SequenceExhaustedException() { super("Voice sequence exhausted"); }
+    }
     public static final int MAX_PAYLOAD = 1200;
     public static final int HEADER_BYTES = 74;
     public static final int MAX_DATAGRAM = HEADER_BYTES + 16 + MAX_PAYLOAD;
@@ -26,8 +29,8 @@ public final class VoiceCipher {
     public VoiceCipher(VoiceGrant grant, boolean relay) { this.grant = grant; this.relay = relay; }
     public byte[] seal(byte[] payload) throws IOException {
         if (payload.length > MAX_PAYLOAD) throw new IOException("Voice payload limit");
-        long serial = sequence.getAndIncrement();
-        if (serial < 0) throw new IOException("Voice sequence exhausted");
+        long serial = sequence.getAndUpdate(previous -> previous < 0 ? previous : previous + 1);
+        if (serial < 0) throw new SequenceExhaustedException();
         ByteBuffer header = ByteBuffer.allocate(HEADER_BYTES);
         header.putInt(MAGIC).put((byte) HostingProtocol.MAJOR);
         uuid(header,grant.session().id().value()); header.putLong(grant.session().generation());

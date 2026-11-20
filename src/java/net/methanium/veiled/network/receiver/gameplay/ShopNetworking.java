@@ -83,6 +83,7 @@ public final class ShopNetworking {
                 var manager = ServerRuntime.get(context.server());
                 GameSession session = manager.session();
                 requireParticipant(session, payload.matchId(), player.getUUID());
+                requireTimedRequest(payload.requestId());
                 boolean eligibleToBuy = net.methanium.veiled.server.item.physical.MatchPhysicalAccess.canShop(manager, session, player)
                     && activeShop(session);
                 ShopReceipt receipt = session.playerActions().placeShopOrder(player.getUUID(), payload.requestId(), payload.productId(),
@@ -106,7 +107,8 @@ public final class ShopNetworking {
             try {
                 GameSession session = ServerRuntime.get(context.server()).session();
                 requireParticipant(session, payload.matchId(), player.getUUID());
-                ShopReceipt receipt = session.playerActions().cancelShopOrder(player.getUUID(), payload.orderId(),
+                requireTimedRequest(payload.requestId());
+                ShopReceipt receipt = session.playerActions().cancelShopOrder(player.getUUID(), payload.orderId(), payload.requestId(),
                     net.methanium.veiled.server.item.physical.MatchPhysicalAccess.canShop(ServerRuntime.get(context.server()), session, player));
                 sendResult(player, session, payload.requestId(), ShopAction.CANCEL, ShopResultCode.CANCELLED, receipt.orderId());
                 session.host().publishShopEvents(session);
@@ -116,6 +118,12 @@ public final class ShopNetworking {
                 refreshAfterRejection(player, context.server(), payload.matchId());
             } catch (RuntimeException failure) { VeiledNetworking.sendFailure(player, "cancel_shop_order", failure); }
         });
+    }
+
+    private static void requireTimedRequest(UUID requestId) {
+        if (!net.methanium.veiled.game.items.item.transaction.ItemRequestIds.timed(requestId)) {
+            throw new ShopPurchaseException(ShopFailureCode.SHOP_UNAVAILABLE);
+        }
     }
 
     private static void requireParticipant(GameSession session, UUID matchId, UUID playerId) {

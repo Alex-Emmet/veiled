@@ -9,6 +9,11 @@ import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.debug.client.IncidentAdmission;
 import net.methanium.veiled.telemetry.TelemetryHub;
 import net.methanium.veiled.telemetry.TelemetryIncident;
+import net.methanium.veiled.telemetry.TelemetryObservation;
+import net.methanium.veiled.telemetry.TelemetryNumbers;
+import net.methanium.veiled.telemetry.CaptureOrigin;
+import net.methanium.veiled.telemetry.IncidentKind;
+import net.methanium.veiled.telemetry.WatchdogPolicy;
 
 /** Samples independently. A stalled render thread never has to service the watchdog's queue. */
 final class ClientWatchdog implements AutoCloseable {
@@ -20,8 +25,12 @@ final class ClientWatchdog implements AutoCloseable {
     private volatile boolean interactive;
     private volatile Thread renderThread;
     private long stallStarted;
+    private boolean reported;
 
-    ClientWatchdog() { worker.scheduleAtFixedRate(this::sample, 1, 1, TimeUnit.SECONDS); }
+    ClientWatchdog() {
+        long poll = WatchdogPolicy.DEFAULT.pollInterval().toNanos();
+        worker.scheduleAtFixedRate(this::sample, poll, poll, TimeUnit.NANOSECONDS);
+    }
     void heartbeat(long now, boolean active) {
         renderThread = Thread.currentThread(); heartbeat = now; interactive = active;
     }
@@ -30,20 +39,22 @@ final class ClientWatchdog implements AutoCloseable {
             long now = System.nanoTime(), last = heartbeat;
             var thread = renderThread;
             long age = now - last;
-            if (!interactive || thread == null || age < TimeUnit.SECONDS.toNanos(5)) {
+            if (!interactive || thread == null || age < WatchdogPolicy.DEFAULT.clientUnresponsiveAfter().toNanos()) {
                 if (stallStarted != 0) {
-                    TelemetryHub.submit(TelemetryIncident.info("client.watchdog.recovered",
-                        Map.of("duration_nanos", Long.toString(now - stallStarted))));
+                    TelemetryHub.submit(TelemetryObservation.info("client.watchdog.recovered",
+                        Map.of(), new TelemetryNumbers(Map.of("duration_nanos", now - stallStarted), Map.of())));
                     stallStarted = 0;
+                    reported = false;
                 }
                 return;
             }
             if (stallStarted == 0) stallStarted = last;
-            if (!admission.acquire(0, now)) return;
+            if (reported || !admission.acquire(0, now)) return;
             var frames = TelemetryHub.watchdogFrames(thread);
-            TelemetryHub.submit(new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), "client.watchdog.stalled",
-                TelemetryIncident.Level.WARNING, Map.of("heartbeat_age_nanos", Long.toString(age)),
-                List.of(new TelemetryIncident.Failure("MainLoopUnresponsive", frames)), null));
+            reported = TelemetryHub.submit(new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), "client.watchdog.stalled",
+                TelemetryIncident.Level.WARNING, IncidentKind.WATCHDOG, CaptureOrigin.WATCHDOG_SAMPLE, Map.of(),
+                new TelemetryNumbers(Map.of("heartbeat_age_nanos", age), Map.of()), List.of(),
+                List.of(new TelemetryIncident.Failure("MainLoopUnresponsive", frames)), null, null));
         } catch (RuntimeException | LinkageError ignored) {
             // A diagnostic failure must not stop subsequent watchdog samples.
         }

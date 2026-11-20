@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.book.workspace;
 import net.methanium.veiled.client.screen.book.screen.GrimoireScreen;
+import net.methanium.veiled.client.screen.book.LetterLinkFocus;
 import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
 
 import net.methanium.veiled.client.setup.*;
@@ -22,6 +23,7 @@ final class LetterReaderScreen extends LetterSubScreen {
     private final net.minecraft.client.gui.screens.Screen parent;
     private final BookAndLettersPanel panel;
     private final ClientLetterPresentationStore presentation;
+    private final LetterLinkFocus roleLink = new LetterLinkFocus(this::openLink);
     private LetterModel model;
     private LetterTextLayout.Layout text;
 
@@ -42,6 +44,8 @@ final class LetterReaderScreen extends LetterSubScreen {
 
     @Override
     protected void init() {
+        roleLink.install(this::addWidget);
+        roleLink.clear();
         text = presentation.layouts.reader(model, font, body().width());
         var state = presentation.state(model.id());
         state.scrollLine = Math.clamp(state.scrollLine, 0, maxScroll());
@@ -59,31 +63,53 @@ final class LetterReaderScreen extends LetterSubScreen {
         var collector = graphics.textRenderer(GuiGraphicsExtractor.HoveredTextEffects.TOOLTIP_ONLY);
         int scroll = presentation.state(model.id()).scrollLine;
         boolean rendered = false;
+        var links = new java.util.LinkedHashMap<LetterAction, java.util.List<UiRect>>();
         for (var span : text.spans()) {
             int line = span.line() - scroll;
             if (line >= 0 && line < visibleLines()) {
-                collector.accept(body.left() + span.x(), body.top() + line * font.lineHeight, span.text());
+                int left = body.left() + span.x();
+                int top = body.top() + line * font.lineHeight;
+                collector.accept(left, top, span.text());
+                int visibleLeft = Math.max(body.left(), left);
+                int visibleRight = Math.min(body.right(), left + span.width());
+                if (span.action() != null && visibleLeft < visibleRight)
+                    links.computeIfAbsent(span.action(), ignored -> new java.util.ArrayList<>())
+                        .add(new UiRect(visibleLeft, top, visibleRight, top + font.lineHeight));
                 if (span.action() instanceof LetterAction.OpenTerm term) ClientLetterInbox.renderedTerm(model, term.termId());
                 rendered = true;
             }
         }
         graphics.disableScissor();
         if (rendered) presentation.markRead(model);
+        if (rendered) net.methanium.veiled.client.onboarding.ClientOnboarding.letterVisible(model.kind());
+        roleLink.extract(graphics, links);
         var view = net.methanium.veiled.client.session.ClientGameState.view();
         if (model.kind() == net.methanium.veiled.client.screen.letters.model.LetterKind.ROLE
                 && view != null && view.ownRole() != null) {
-            var roleId = view.ownRole().id();
-            var bounds = new java.util.ArrayList<UiRect>();
-            for (var span : text.spans()) {
-                int line = span.line() - scroll;
-                if (line < 0 || line >= visibleLines() || !(span.action() instanceof LetterAction.OpenRole role)
-                        || !roleId.equals(role.roleId())) continue;
-                int top = body.top() + line * font.lineHeight;
-                bounds.add(new UiRect(body.left() + span.x(), top, body.left() + span.x() + span.width(), top + font.lineHeight));
-            }
-            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkAnchor(this, bounds,
-                (x, y) -> bounds.stream().anyMatch(rect -> rect.contains(x, y)));
+            var action = new LetterAction.OpenRole(view.ownRole().id());
+            var bounds = links.getOrDefault(action, java.util.List.of());
+            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkAnchor(this, bounds, roleLink.widget(action), null);
         }
+    }
+
+    private void openLink(LetterAction action) {
+        switch (action) {
+            case LetterAction.OpenRole role -> openRole(role.roleId());
+            case LetterAction.OpenTerm term -> {
+                net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(panel.workspaceToken());
+                minecraft.gui.setScreen(parent);
+                panel.openTerm(term.termId());
+            }
+            case LetterAction.OpenGrimoire grimoire -> minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
+        }
+    }
+
+    private void openRole(String roleId) {
+        ClientBookReferenceState.role(roleId).ifPresent(view -> {
+            net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(panel.workspaceToken());
+            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkSelected(roleId);
+            minecraft.gui.setScreen(new RoleInfoScreen(this, view, panel.workspaceToken()));
+        });
     }
 
     @Override
@@ -94,19 +120,7 @@ final class LetterReaderScreen extends LetterSubScreen {
                 for (var span : text.spans()) {
                     if (span.action() == null || span.line() != line + presentation.state(model.id()).scrollLine
                             || event.x() < body().left() + span.x() || event.x() >= body().left() + span.x() + span.width()) continue;
-                    if (span.action() instanceof LetterAction.OpenRole role) {
-                        ClientBookReferenceState.role(role.roleId()).ifPresent(view -> {
-                            net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(panel.workspaceToken());
-                            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkSelected(role.roleId());
-                            minecraft.gui.setScreen(new RoleInfoScreen(this, view, panel.workspaceToken()));
-                        });
-                    } else if (span.action() instanceof LetterAction.OpenTerm term) {
-                        net.methanium.veiled.client.onboarding.OnboardingExposure.referenceLinkOpened(panel.workspaceToken());
-                        minecraft.gui.setScreen(parent);
-                        panel.openTerm(term.termId());
-                    } else if (span.action() instanceof LetterAction.OpenGrimoire grimoire) {
-                        minecraft.gui.setScreen(new GrimoireScreen(this, grimoire.entries()));
-                    }
+                    openLink(span.action());
                     return true;
                 }
             }
@@ -117,7 +131,12 @@ final class LetterReaderScreen extends LetterSubScreen {
     @Override
     public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
         var state = presentation.state(model.id());
-        state.scrollLine = Math.clamp(state.scrollLine - (int) Math.signum(vertical) * 3, 0, maxScroll());
+        int next = Math.clamp(state.scrollLine - (int) Math.signum(vertical) * 3, 0, maxScroll());
+        if (next != state.scrollLine) {
+            roleLink.layoutChanged();
+            net.methanium.veiled.client.onboarding.ClientOnboarding.roleLinkLayoutChanged(this);
+            state.scrollLine = next;
+        }
         return true;
     }
 

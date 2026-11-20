@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.client.network.ClientItemRequestIds;
+
 import net.methanium.veiled.client.session.*;
 
 import java.util.UUID;
@@ -55,7 +57,7 @@ public final class ShopScreen extends Screen {
             int y = pendingTop + (index / columns) * (iconSize + iconGap);
             var button = new PendingShopOrderButton(x, y, order, ignored -> {
                 if (!view.mutationsAllowed() || !order.cancellable() || ClientShopState.cancellationPending(order.orderId())) return;
-                UUID requestId = UUID.randomUUID();
+                UUID requestId = ClientItemRequestIds.create();
                 ClientShopState.beginCancellation(order.orderId(), requestId);
                 ClientPlayNetworking.send(new CancelShopOrderPayload(view.matchId(), requestId, order.orderId()));
                 rebuild();
@@ -70,7 +72,7 @@ public final class ShopScreen extends Screen {
             ShopItemButton button = new ShopItemButton(contentLeft, productsTop + (index - offset) * ROW_HEIGHT,
                 contentWidth, 22, offer.definitionId(), offer.price(), ignored -> {
                     if (!view.mutationsAllowed() || ClientShopState.pending(offer.productId()) || ClientGameState.view() == null) return;
-                    UUID requestId = UUID.randomUUID();
+                    UUID requestId = ClientItemRequestIds.create();
                     ClientShopState.beginPurchase(offer.productId(), requestId);
                     ClientPlayNetworking.send(new PlaceShopOrderPayload(view.matchId(), requestId, offer.productId(), offer.price()));
                     rebuild();
@@ -114,7 +116,11 @@ public final class ShopScreen extends Screen {
         if (children().stream().anyMatch(child -> child instanceof PendingShopOrderButton button && button.active
                 && (button.isMouseOver(mouseX, mouseY) || getFocused() == button)))
             net.methanium.veiled.client.onboarding.OnboardingExposure.shopCancellationVisible();
-        if (view != null) net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
+        if (view != null) {
+            if (children().stream().anyMatch(child -> child instanceof PendingShopOrderButton button && button.visible))
+                net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "shop.delivery", view.pendingOrders().stream().map(order -> order.orderId()).toList());
+            net.methanium.veiled.client.diagnostics.ClientUiOpening.content(this);
+        }
     }
 
     @Override public void onClose() {

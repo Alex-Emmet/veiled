@@ -7,6 +7,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import net.methanium.veiled.debug.client.*;
 import net.methanium.veiled.telemetry.TelemetryHub;
+import net.methanium.veiled.telemetry.TelemetryOperation;
+import net.methanium.veiled.telemetry.OperationOutcome;
+import net.methanium.veiled.telemetry.TraceLink;
 
 final class ClientDiagnosticObservation {
     private static final int FRAME_CAPACITY = 2048;
@@ -40,19 +43,22 @@ final class ClientDiagnosticObservation {
         final UUID parentOperationId;
         final net.methanium.veiled.client.session.ClientRoomSession.Token connection;
         final Map<String, String> context;
+        final TraceLink trace;
+        final long anchorNanos;
+        final long anchorUnixMillis;
+
         WorkToken(Observation observation, net.methanium.veiled.client.session.ClientRoomSession.Token connection,
-                          Map<String, String> context, UUID operationId, UUID parentOperationId) {
-            this(observation, connection, context, operationId, parentOperationId, UiOpenTimings.captureStart());
-        }
-        WorkToken(Observation observation, net.methanium.veiled.client.session.ClientRoomSession.Token connection,
-                          Map<String, String> context, UUID operationId, UUID parentOperationId, UiOpenTimings.Start start) {
+                Map<String, String> context, UUID operationId, WorkToken parent, UiOpenTimings.Start start) {
             this.observation = observation;
             startedNanos = start.monotonicNanos();
-            startedUnixMillis = start.unixMillis();
+            anchorNanos = parent == null ? startedNanos : parent.anchorNanos;
+            anchorUnixMillis = parent == null ? start.unixMillis() : parent.anchorUnixMillis;
+            startedUnixMillis = anchorUnixMillis + (startedNanos - anchorNanos) / 1_000_000;
             this.connection = connection;
             this.context = Map.copyOf(context);
             this.operationId = operationId;
-            this.parentOperationId = parentOperationId;
+            parentOperationId = parent == null ? null : parent.operationId;
+            trace = parent == null ? TraceLink.root() : parent.trace.child();
         }
 
         boolean recordError() { return errorRecorded.compareAndSet(false, true); }
@@ -72,7 +78,7 @@ final class ClientDiagnosticObservation {
         return new WorkToken(observed, net.methanium.veiled.client.session.ClientRoomSession.token(), context, Objects.requireNonNull(operationId), null, start);
     }
     WorkToken begin(WorkToken parent) {
-        return new WorkToken(parent.observation, parent.connection, parent.context, UUID.randomUUID(), parent.operationId);
+        return new WorkToken(parent.observation, parent.connection, parent.context, UUID.randomUUID(), parent, UiOpenTimings.captureStart());
     }
 
     static void completeWork(DiagnosticStage stage, WorkToken work, long units, WorkOutcome outcome,
@@ -84,22 +90,26 @@ final class ClientDiagnosticObservation {
             if (failure != null && outcome.recordsFailure()) recordError.run();
             long duration = System.nanoTime() - work.startedNanos;
             work.observation.recorder().span(stage, work.startedNanos, duration, units);
-            frames.recordStage(stage, duration, units);
+            if (frames != null) frames.recordStage(stage, duration, units);
             var values = new HashMap<>(work.context());
             attributes.forEach((key, value) -> {
                 if (!UI_OPEN_ATTRIBUTES.getOrDefault(key, Set.of()).contains(value)) throw new IllegalArgumentException("Unknown UI diagnostic attribute");
                 values.put(key, value);
             });
             values.put("stage", stage.name());
-            values.put("outcome", outcome.wireValue());
+            boolean stale = !work.connection.equals(ClientRoomSession.token()) && outcome == WorkOutcome.COMPLETED;
+            OperationOutcome recorded = stale ? OperationOutcome.STALE : OperationOutcome.valueOf(outcome.name());
             var longs = new HashMap<String, Long>();
             measurements.forEach((key, value) -> {
-                if (!UI_OPEN_METRICS.contains(key) || value == null || value < 0) throw new IllegalArgumentException("Invalid UI diagnostic duration");
+                if (!(stage == DiagnosticStage.UI_OPEN && UI_OPEN_METRICS.contains(key)
+                        || stage == DiagnosticStage.RECAP_DECODE && Set.of("queue_wait_nanos", "execution_nanos").contains(key))
+                        || value == null || value < 0) throw new IllegalArgumentException("Invalid UI diagnostic duration");
                 longs.put(key, value);
             });
-            longs.put("duration_nanos", duration); longs.put("started_unix_ms", work.startedUnixMillis); longs.put("units", units);
+            longs.put("units", units);
             var numbers = new net.methanium.veiled.telemetry.TelemetryNumbers(longs, Map.of());
-            if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("client.operation", values, numbers)))
+            if (!TelemetryHub.submit(new TelemetryOperation(work.operationId, work.startedUnixMillis, "client.operation", values, numbers,
+                    work.trace, duration, recorded, List.of())))
                 dropped.incrementAndGet();
         }
         catch (RuntimeException | LinkageError ignored) { dropped.incrementAndGet(); }

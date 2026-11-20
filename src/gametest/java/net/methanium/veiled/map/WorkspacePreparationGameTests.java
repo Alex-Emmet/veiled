@@ -29,6 +29,41 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class WorkspacePreparationGameTests {
     @GameTest
+    public void nextTickLimitsRetainQueuedWorkAndSettleDiscardedOwnership(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var queue = new ServerNextTickQueue();
+        var executed = new java.util.ArrayList<Integer>();
+        var discarded = new AtomicInteger();
+        queue.schedule(server, () -> {
+            executed.add(0);
+            queue.schedule(server, () -> executed.add(17));
+        });
+        for (int index = 1; index <= 16; index++) {
+            int task = index;
+            queue.schedule(server, () -> executed.add(task));
+        }
+        queue.runScheduled(server);
+        helper.assertTrue(executed.equals(java.util.stream.IntStream.range(0, 16).boxed().toList()),
+            "One tick must drain only the first budgeted tasks");
+        queue.runScheduled(server);
+        helper.assertTrue(executed.get(16) == 16 && executed.get(17) == 17,
+            "Deferred tasks must retain FIFO order");
+
+        for (int index = 0; index < 256; index++) {
+            queue.schedule(server, ServerNextTickQueue.Kind.EDITOR_PREPARATION, () -> {}, discarded::incrementAndGet);
+        }
+        boolean rejected = false;
+        try {
+            queue.schedule(server, () -> {});
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            rejected = true;
+        }
+        helper.assertTrue(rejected && queue.clear(server) == 256 && discarded.get() == 256,
+            "Shutdown must settle work retained at the admission limit");
+        helper.succeed();
+    }
+
+    @GameTest
     public void departingCreatorDoesNotCancelAnotherEditorsPreparation(GameTestHelper helper) {
         var first = helper.makeMockServerPlayerInLevel();
         var second = helper.makeMockServerPlayerInLevel();

@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.mechanics.ability.definition;
 
+import java.util.Set;
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
+
 import java.util.Objects;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityRule;
@@ -24,6 +27,7 @@ public final class AbilityDefinitionBuilder {
     private DysfunctionPolicy dysfunction = DysfunctionPolicy.NO_EFFECT;
     private AbilityAvailabilityRule availability = AbilityAvailability.ALWAYS;
     private AbilityEffect effect;
+    private Set<RuleConcept> concepts = Set.of();
 
     AbilityDefinitionBuilder(String id) { this.id = Objects.requireNonNull(id); }
     public AbilityDefinitionBuilder text(String name, String description) { this.name = name; this.description = description; return this; }
@@ -36,11 +40,16 @@ public final class AbilityDefinitionBuilder {
     public AbilityDefinitionBuilder availability(AbilityAvailabilityRule availability) { this.availability = availability; return this; }
     public AbilityDefinitionBuilder effect(AbilityEffect effect) { this.effect = effect; return this; }
 
+    public AbilityDefinitionBuilder concepts(RuleConcept... concepts) {
+        this.concepts = Set.of(concepts);
+        return this;
+    }
+
     public AbilityDefinition build() {
         var i = Objects.requireNonNull(input);
         var l = Objects.requireNonNull(lifecycle);
         var definition = new AbilityDefinition(id, name, description, trigger, i, l, effect, availability,
-            interaction, promptVisibility, visibility, eventRule, dysfunction);
+            interaction, promptVisibility, visibility, eventRule, dysfunction, concepts);
         AbilityDefinitionValidator.validate(definition);
         return definition;
     }

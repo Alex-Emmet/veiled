@@ -137,9 +137,11 @@ public final class MapRevisionCommitter {
             try { progress.entered(phase); }
             catch (RuntimeException failure) { Veiled.LOGGER.warn("Publication progress listener failed", failure); }
         };
-        long publicationStarted = System.nanoTime();
+        long publicationStarted = System.nanoTime(), publicationUnixMillis = System.currentTimeMillis();
+        var publicationIdentity = net.methanium.veiled.debug.performance.ObservedOperationIdentity.root();
         var durableReceipt = new java.util.concurrent.atomic.AtomicReference<MapRepository.PersistedDefinition>();
         var metadataStarted = new java.util.concurrent.atomic.AtomicBoolean();
+        var publicationStorageAvailable = new java.util.concurrent.atomic.AtomicBoolean();
         boolean metadataOnly = definition.artifactRevision() != definition.revision();
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
             PublicationProfile.forKind(definition.kind()).requirements(topology != null && topology.navigation() != null);
@@ -153,6 +155,8 @@ public final class MapRevisionCommitter {
             new PublicationRequirements(published, navigationRequired, published && (!metadataOnly || lobbyPublication)));
         safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
         var workflow = storage.submit(reservation, () -> {
+            transactions.requireDurablePublication();
+            publicationStorageAvailable.set(true);
             if (transactions.hasTransactionForMap(definition.id())) throw new IllegalStateException("Map has an unresolved save transaction: " + definition.id());
             transactions.write(tx); faults.after(PublicationCheckpoint.TRANSACTION_PREPARED); return null;
         }).thenComposeAsync(ignored -> metadataOnly ? java.util.concurrent.CompletableFuture.completedFuture(null)
@@ -204,13 +208,20 @@ public final class MapRevisionCommitter {
         }, server).thenRunAsync(() -> {
             safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.FINALIZING);
             if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) worlds.publishCompiledAcoustics(definition, topology.requiringMatchTemplate());
-            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(definition.id(), definition.revision(), System.nanoTime() - publicationStarted);
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationFinished(definition.id(), definition.revision(),
+                publicationUnixMillis, System.nanoTime() - publicationStarted, publicationIdentity,
+                net.methanium.veiled.debug.performance.StartupOutcome.COMPLETED);
         }, server).thenCompose(ignored -> storage.submit(reservation, () -> {
             transactions.delete(definition.id()); faults.after(PublicationCheckpoint.TRANSACTION_REMOVED); return null;
         })).handleAsync((ignored, failure) -> {
             if (failure == null) return java.util.concurrent.CompletableFuture.<net.methanium.veiled.map.publication.PublicationOutcome>completedFuture(
                 new net.methanium.veiled.map.publication.PublicationOutcome.Committed(durableReceipt.get(),
                     net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE, java.util.List.of()));
+            if (!publicationStorageAvailable.get()) {
+                return java.util.concurrent.CompletableFuture.<net.methanium.veiled.map.publication.PublicationOutcome>completedFuture(
+                    new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(definition,
+                        net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE, failure));
+            }
             safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.RECONCILING);
             java.util.concurrent.CompletableFuture<Boolean> recovery;
             try { recovery = reconcile.reconcile(reservation, definition.id()); }

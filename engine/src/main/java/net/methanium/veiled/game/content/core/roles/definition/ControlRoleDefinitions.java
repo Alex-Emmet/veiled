@@ -24,7 +24,10 @@ public final class ControlRoleDefinitions {
     private ControlRoleDefinitions() {}
 
     public static void registerBallotThief() {
-        SimpleRoleDefinition.register("ballot_thief", Team.BAD, RoleArchetype.ACCOMPLICE, "ballot_thief_choose");
+        RoleRegistry.register(RoleDefinitions.unmodified("ballot_thief",
+            RoleTextKeys.veiled("ballot_thief", "role.veiled.ballot_thief.timing"), Team.BAD, RoleArchetype.ACCOMPLICE,
+            List.of("ballot_thief_choose"), RoleScores.UNSCORED)
+            .withConcepts(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER));
     }
 
     public static void registerForger() {

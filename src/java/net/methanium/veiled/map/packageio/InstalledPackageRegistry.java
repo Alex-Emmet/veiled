@@ -138,8 +138,11 @@ public final class InstalledPackageRegistry {
         try(var lock=PackageSourceLocks.exclusive(lockPath(digest))) {
             if(Files.exists(journal(digest)))throw new IOException("Repair requires reconciliation");
             Path staging=prepared.root().toAbsolutePath().normalize();
-            if(!staging.startsWith(packages) || !staging.getParent().getParent().equals(packages))throw new IOException("Foreign repair staging");
-            var record=new RepairJournal(1,release,packages.relativize(staging).toString(),".repair-"+digest+"-"+java.util.UUID.randomUUID());
+            if (!staging.startsWith(packages) || staging.getNameCount() != packages.getNameCount() + 2)
+                throw new IOException("Foreign repair staging");
+            String stagingName = PackagePaths.relative(packages, staging);
+            resolveRepairStaging(packages, stagingName);
+            var record=new RepairJournal(1,release,stagingName,".repair-"+digest+"-"+java.util.UUID.randomUUID());
             DurableFiles.createDirectories(receipts);
             Path temporary=Files.createTempFile(receipts,".repair-",".part");
             try {
@@ -164,17 +167,26 @@ public final class InstalledPackageRegistry {
             if(!Files.exists(journal))return;
             var object=StrictJson.read(journal,256*1024);
             if(!object.keySet().equals(java.util.Set.of("schema","release","staging","quarantine")))throw new IOException("Invalid repair journal fields");
+            if (StrictJson.integer(object, "schema") != 1) throw new IOException("Invalid repair journal schema");
             var record=StrictJson.GSON.fromJson(object,RepairJournal.class);
-            if(record.schema()!=1 || !record.release().selection().archiveSha256().equals(digest))throw new IOException("Invalid repair journal identity");
+            if(record.release()==null || !record.release().selection().archiveSha256().equals(digest))throw new IOException("Invalid repair journal identity");
             completeRepair(record,net.methanium.veiled.hosting.HostCompatibility.current(record.release().compatibility().requiredStemIds()));
         } catch(IllegalArgumentException invalid){throw new IOException("Invalid repair journal",invalid);}
     }
-    /** Caller holds the digest's exclusive source lock. No shared-lock commit call is allowed here. */
+    static Path resolveRepairStaging(Path packages, String stagingName) throws IOException {
+        if (stagingName != null && stagingName.matches("\\.install-[a-zA-Z0-9_-]+\\\\payload")) {
+            stagingName = stagingName.substring(0, stagingName.lastIndexOf('\\')) + "/payload";
+        }
+        if (stagingName == null || !stagingName.matches("\\.install-[a-zA-Z0-9_-]+/payload")) throw new IOException("Unsafe repair staging path");
+        return PackagePaths.resolve(packages, stagingName);
+    }
+
+    // Caller holds the digest's exclusive source lock.
     private void completeRepair(RepairJournal record,MapCompatibility expected) throws IOException {
         String digest=record.release().selection().archiveSha256();
-        if(!record.staging().matches("\\.install-[a-zA-Z0-9_-]+/payload")
-                || !record.quarantine().matches("\\.repair-"+digest+"-[a-f0-9-]{36}"))throw new IOException("Unsafe repair paths");
-        Path staging=packages.resolve(record.staging()),quarantine=packages.resolve(record.quarantine()),target=packages.resolve(digest);
+        if (record.quarantine() == null || !record.quarantine().matches("\\.repair-"+digest+"-[a-f0-9-]{36}"))
+            throw new IOException("Unsafe repair quarantine path");
+        Path staging=resolveRepairStaging(packages, record.staging()),quarantine=packages.resolve(record.quarantine()),target=packages.resolve(digest);
         for(var path:java.util.List.of(packages,staging.getParent(),staging,quarantine,target))if(Files.isSymbolicLink(path))throw new IOException("Symlink in repair paths");
         if(Files.exists(staging)) {
             MapPackageValidator.validate(staging,record.release(),expected);

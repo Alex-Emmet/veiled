@@ -24,7 +24,8 @@ public record ObservationRequest(
     InformationModificationPolicy modificationPolicy,
     InformationDomain domain,
     boolean forceUnreliable,
-    InformationValidity validity
+    InformationValidity validity,
+    PreparedInformationDomain preparedDomain
 ) {
     public ObservationRequest {
         Objects.requireNonNull(validity);
@@ -37,6 +38,22 @@ public record ObservationRequest(
         if (modificationPolicy == InformationModificationPolicy.MODIFIABLE && domain == null) {
             throw new IllegalArgumentException("Modifiable observation requires an information domain");
         }
+    }
+
+    public ObservationRequest(UUID observer, InformationSubject subject, ObservationType type,
+            InformationValue mechanicalValue, InformationRecipientPolicy recipientPolicy,
+            InformationModificationPolicy modificationPolicy, InformationDomain domain,
+            boolean forceUnreliable, InformationValidity validity) {
+        this(observer, subject, type, mechanicalValue, recipientPolicy, modificationPolicy,
+            domain, forceUnreliable, validity, null);
+    }
+
+    public ObservationRequest withPreparedDomain(PreparedInformationDomain prepared) {
+        if (modificationPolicy != InformationModificationPolicy.MODIFIABLE) {
+            throw new IllegalStateException("FIXED observation does not need a prepared domain");
+        }
+        return new ObservationRequest(observer, subject, type, mechanicalValue, recipientPolicy,
+            modificationPolicy, domain, forceUnreliable, validity, Objects.requireNonNull(prepared));
     }
 
     public static ObservationRequest modifiable(UUID observer, InformationSubject subject, ObservationType type,
@@ -53,7 +70,7 @@ public record ObservationRequest(
 
     public ObservationRequest withValidity(InformationValidity value) {
         return new ObservationRequest(observer, subject, type, mechanicalValue, recipientPolicy, modificationPolicy,
-            domain, forceUnreliable, value);
+            domain, forceUnreliable, value, preparedDomain);
     }
 
     public ObservationRequest forcedUnreliable() {
@@ -61,6 +78,6 @@ public record ObservationRequest(
             throw new IllegalStateException("Cannot force a FIXED observation to unreliable");
         }
         return new ObservationRequest(observer, subject, type, mechanicalValue, recipientPolicy, modificationPolicy,
-            domain, true, validity);
+            domain, true, validity, preparedDomain);
     }
 }

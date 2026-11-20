@@ -28,7 +28,7 @@ public final class RoleSynergyRules {
     public static List<PlayerCountSynergyRule> playerCountRules() {
         return List.of(
             new PlayerCountSynergyRule("suicide_bomber", "minimum_players", 6),
-            new PlayerCountSynergyRule("scarlet_woman", "minimum_players", 5),
+            new PlayerCountSynergyRule("scarlet_woman", "minimum_players", 6),
             new PlayerCountSynergyRule("zealot", "minimum_players", 5),
             new PlayerCountSynergyRule("witch", "minimum_players", 4),
             new PlayerCountSynergyRule("innkeeper", "minimum_players", 3),

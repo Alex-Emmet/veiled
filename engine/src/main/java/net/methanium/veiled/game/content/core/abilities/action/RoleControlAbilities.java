@@ -73,7 +73,7 @@ public final class RoleControlAbilities {
                 var targets = ((AbilityTarget.PlayerListTarget) intent.target()).players();
                 out.causalFact(new SelectedRoleState.Redirect(intent.actorId(), targets.get(0), targets.get(1), context.selectedRound() + 1));
                 return true;
-            });
+            }, net.methanium.veiled.game.knowledge.presentation.RuleConcept.ORDERED_TARGETS);
         AbilityBuilders.requiredNightAction("collector_copy", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.CONTROL, (context, intent, out) -> {
                 out.causalFact(new SelectedRoleState.Collection(intent.actorId(), intent.target().explicitPlayers().getFirst(),

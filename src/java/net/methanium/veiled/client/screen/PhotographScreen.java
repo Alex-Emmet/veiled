@@ -87,6 +87,8 @@ public final class PhotographScreen extends Screen {
                 graphics.disableScissor();
             }
         }
+        if (imageBottom > imageTop && width > 32)
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "camera.view", textureId);
         graphics.text(font, title, width / 2 - font.width(title) / 2, 18, 0xFFF2E8D2, false);
         var lines = font.split(metadata, Math.max(1, width - 32));
         for (int i = 0; i < Math.min(3, lines.size()); i++)

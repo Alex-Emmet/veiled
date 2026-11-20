@@ -25,6 +25,14 @@ final class Svc263Controls {
         if (KeyEvents.KEY_VOICE_CHAT.matches(event)) { SvcClientUiAdapter.open(parent); return true; }
         return false;
     }
+    static boolean reservesTutorialInput(KeyEvent event) {
+        return KeyEvents.KEY_PTT.matches(event) || matches(event);
+    }
+
+    static boolean reservesTutorialInput(net.minecraft.client.input.MouseButtonEvent event) {
+        return KeyEvents.KEY_PTT.matchesMouse(event) || matches(event);
+    }
+
     static boolean matches(KeyEvent event){return KeyEvents.KEY_MUTE.matches(event) || KeyEvents.KEY_DISABLE.matches(event) || KeyEvents.KEY_VOICE_CHAT.matches(event);}
     static boolean matches(net.minecraft.client.input.MouseButtonEvent event){return KeyEvents.KEY_MUTE.matchesMouse(event) || KeyEvents.KEY_DISABLE.matchesMouse(event) || KeyEvents.KEY_VOICE_CHAT.matchesMouse(event);}
     static boolean shortcut(net.minecraft.client.input.MouseButtonEvent event,net.minecraft.client.gui.screens.Screen parent){

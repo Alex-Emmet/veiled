@@ -46,7 +46,7 @@ public final class MatchTickCoordinator {
         try (var scope = diagnostics == null ? null : diagnostics.enter(PerformanceStage.SERVER_ACTIVE_MATCH)) {
             active.tick(tick);
         } catch (RuntimeException failure) {
-            if (diagnostics != null) diagnostics.failure(PerformanceStage.SERVER_ACTIVE_MATCH, failure);
+            if (diagnostics != null) diagnostics.matchTickFailure(owned, tick, failure);
             if (runtime.active() == owned) runtime.markFaulted(active.matchId().value(), summarize.apply(failure));
             net.methanium.veiled.Veiled.LOGGER.error("Match {} entered a faulted state during authoritative rule progression",
                 active.matchId(), failure);

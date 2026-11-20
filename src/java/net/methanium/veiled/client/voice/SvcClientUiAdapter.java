@@ -31,6 +31,14 @@ public final class SvcClientUiAdapter {
     public static boolean shortcut(net.minecraft.client.input.KeyEvent event, Screen parent) {
         return supported() && !permitted(parent) && Svc263Controls.shortcut(event,parent);
     }
+    public static boolean reservesTutorialInput(net.minecraft.client.input.KeyEvent event) {
+        return supported() && Svc263Controls.reservesTutorialInput(event);
+    }
+
+    public static boolean reservesTutorialInput(net.minecraft.client.input.MouseButtonEvent event) {
+        return supported() && Svc263Controls.reservesTutorialInput(event);
+    }
+
     public static boolean matches(net.minecraft.client.input.KeyEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.matches(event);}
     public static boolean matches(net.minecraft.client.input.MouseButtonEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.matches(event);}
     public static boolean shortcut(net.minecraft.client.input.MouseButtonEvent event,Screen parent){return supported() && !permitted(parent) && Svc263Controls.shortcut(event,parent);}

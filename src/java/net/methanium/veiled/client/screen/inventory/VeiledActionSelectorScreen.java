@@ -76,8 +76,15 @@ final class VeiledActionSelectorScreen extends Screen implements LiveVeiledScree
         var topics = new java.util.LinkedHashSet<String>();
         var limitedHandles = new java.util.HashSet<java.util.UUID>();
         boolean ability = false, prompt = false;
+        var view = net.methanium.veiled.client.session.ClientGameState.view();
         for (var item : displayed) {
-            if (!item.button().visible || !item.button().active) continue;
+            if (!item.button().visible) continue;
+            if (view != null && item.control().ability()) {
+                var handle = item.control().subjectHandle();
+                if (view.abilities().stream().anyMatch(choice -> choice.instanceId().equals(handle) && choice.selectionLocked()))
+                    net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "ability.locked", handle);
+            }
+            if (!item.button().active) continue;
             topics.addAll(item.control().topics());
             ability |= item.control().ability();
             prompt |= item.control().prompt();

@@ -9,8 +9,11 @@ import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
+import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.UUID;
 
@@ -67,7 +70,7 @@ class InstigatorSuccessionTest {
 
     @Test
     void scarletWomanTakesNormallyDyingShabaloth() {
-        GameSession session = shabalothAndScarlet();
+        GameSession session = shabalothAndScarlet(6);
         var shabaloth = session.players().get(0);
         var scarlet = session.players().get(1);
 
@@ -100,20 +103,48 @@ class InstigatorSuccessionTest {
 
     @Test
     void scarletWomanDoesNotClaimBelowFiveLivingPlayers() {
-        GameSession session = shabalothAndScarlet();
+        GameSession session = shabalothAndScarlet(6);
         var shabaloth = session.players().get(0);
         var scarlet = session.players().get(1);
-        session.players().get(2).markDead();
-        session.players().get(3).markDead();
+        var otherVictim = session.players().get(2);
 
-        session.resolveEvent(new GameEvent.PlayerDied(kill(session, shabaloth, List.of())));
+        List<DeathRecord> deaths = session.deaths().resolve(List.of(
+            normalDeathRequest(shabaloth), normalDeathRequest(otherVictim)));
+        session.resolveEvents(deaths.stream().map(GameEvent.PlayerDied::new)
+            .map(event -> (GameEvent) event).toList());
 
         assertEquals("scarlet_woman", scarlet.role().definition().id());
     }
 
     @Test
+    void potentialManScarletEligibilityRequiresFiveSurvivorsOfTheRedirectedDeath() {
+        GameSession session = shabalothAndScarlet(6);
+        var shabaloth = session.players().getFirst();
+        assertTrue(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+
+        session.players().getLast().markDead();
+        assertFalse(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+
+        assign(session, shabaloth, "imp");
+        assertTrue(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+    }
+
+    @Test
+    void potentialManImpFallbackUsesTheSimultaneousDeathCount() {
+        GameSession session = shabalothAndScarlet(6);
+        var imp = session.players().getFirst();
+        var scarlet = session.players().get(1);
+        assign(session, imp, "imp");
+        var request = normalDeathRequest(imp).withSuccessionCause(SuccessionCause.POTENTIAL_MAN_REDIRECTION);
+
+        session.deaths().resolve(List.of(request, normalDeathRequest(session.players().getLast())));
+
+        assertEquals("imp", scarlet.role().definition().id());
+    }
+
+    @Test
     void deadScarletWomanDoesNotClaimInstigator() {
-        GameSession session = shabalothAndScarlet();
+        GameSession session = shabalothAndScarlet(7);
         var shabaloth = session.players().get(0);
         var scarlet = session.players().get(1);
         scarlet.markDead();
@@ -255,7 +286,7 @@ class InstigatorSuccessionTest {
             "ordinary_death", AttackKind.ABILITY_KILL, Team.GOOD, RoleArchetype.VILLAGER)), false);
     }
     private static GameSession twoInstigatorsAndScarlet() {
-        GameSession session = TestSessionFactory.create(6);
+        GameSession session = TestSessionFactory.create(7);
         assignDefaults(session);
         assign(session, session.players().get(0), "shabaloth");
         assign(session, session.players().get(1), "po");
@@ -272,8 +303,8 @@ class InstigatorSuccessionTest {
         return session;
     }
 
-    private static GameSession shabalothAndScarlet() {
-        GameSession session = TestSessionFactory.create(6);
+    private static GameSession shabalothAndScarlet(int startingPlayers) {
+        GameSession session = TestSessionFactory.create(startingPlayers);
         assignDefaults(session);
         assign(session, session.players().get(0), "shabaloth");
         assign(session, session.players().get(1), "scarlet_woman", "scarlet_woman_change");
@@ -284,7 +315,7 @@ class InstigatorSuccessionTest {
             net.methanium.veiled.game.participant.player.GamePlayer poisoner) {}
 
     private static BatchFixture selfKillAndOrdinaryDeathBatch(String role, String killAbility, String successionAbility) {
-        GameSession session = TestSessionFactory.create(6);
+        GameSession session = TestSessionFactory.create(7);
         assignDefaults(session);
         var instigator = session.players().get(0);
         var shabaloth = session.players().get(1);

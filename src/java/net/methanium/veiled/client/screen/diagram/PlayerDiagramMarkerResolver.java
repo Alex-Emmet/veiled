@@ -12,7 +12,6 @@ import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
-import net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind;
 
 final class PlayerDiagramMarkerResolver {
     private PlayerDiagramMarkerResolver() {}
@@ -23,11 +22,10 @@ final class PlayerDiagramMarkerResolver {
                 case NOMINATION_PENDING, RETURNING_TO_SEATS, VOTING -> true;
                 default -> false;
             }) markers.add(new DiagramMarker(DiagramMarkerType.NOMINATED, DiagramMarkerSource.PUBLIC_NOMINATION));
-        for (var action : view.publicActions()) {
-            if (action.kind() != PublicActionKind.PLAYER_ACTION || action.round() != view.round()
-                    || ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey().isBlank()
-                    || !action.target().players().contains(playerId)) continue;
-            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(action.presentationId()), DiagramMarkerSource.PUBLIC_ACTION));
+        for (var marker : view.publicActionMarkers()) {
+            if (ActionPresentationRegistry.byId(marker.presentationId()).publicSentenceKey().isBlank()
+                    || !marker.players().contains(playerId)) continue;
+            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(marker.presentationId()), DiagramMarkerSource.PUBLIC_ACTION));
         }
         return normalize(markers);
     }
@@ -79,13 +77,10 @@ final class PlayerDiagramMarkerResolver {
     }
 
     private static void addPublicActionMarkers(List<DiagramMarker> markers, PlayerGameView view, UUID playerId) {
-        for (var action : view.publicActions()) {
-            if (action.kind() != PublicActionKind.PLAYER_ACTION || action.round() != view.round()) continue;
-            if (!ActionPresentationRegistry.MOONCHILD_CHOICE.equals(action.presentationId())
-                    && ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey().isBlank()) continue;
-            if (!action.target().players().contains(playerId)) continue;
-            markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(action.presentationId()),
-                DiagramMarkerSource.PUBLIC_ACTION));
+        for (var marker : view.publicActionMarkers()) {
+            if (marker.players().contains(playerId)) {
+                markers.add(new DiagramMarker(DiagramMarkerType.fromPresentationId(marker.presentationId()), DiagramMarkerSource.PUBLIC_ACTION));
+            }
         }
     }
 

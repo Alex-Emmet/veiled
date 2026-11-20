@@ -43,8 +43,16 @@ public record RelayConfiguration(String bindAddress, int port, Path catalogueRoo
                 Integer.parseInt(required(values, "contentWorkers")), Integer.parseInt(required(values, "contentQueue")),
                 Integer.parseInt(required(values,"controlPort")), Integer.parseInt(required(values,"dataPort")),
                 Integer.parseInt(required(values,"voicePort")), Integer.parseInt(required(values,"maxRooms")), Integer.parseInt(required(values,"maxPeers")),
-                 RelayTransportPolicy.load(values),Boolean.parseBoolean(values.getProperty("tls","false")));
+                 RelayTransportPolicy.load(values),tls(values));
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid relay configuration", invalid); }
+    }
+
+    private static boolean tls(Properties values) {
+        return switch (values.getProperty("tls", "false").strip()) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException("tls must be true or false");
+        };
     }
 
     private static String required(Properties values, String name) {

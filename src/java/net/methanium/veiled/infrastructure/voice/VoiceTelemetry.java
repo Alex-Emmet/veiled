@@ -32,13 +32,13 @@ public final class VoiceTelemetry {
         durations.incrementAndGet(offset + 1 + bucket);
     }
 
-    public static synchronized List<TelemetryIncident> drain() {
-        var result = new ArrayList<TelemetryIncident>();
+    public static synchronized List<TelemetryObservation> drain() {
+        var result = new ArrayList<TelemetryObservation>();
         for (var decision : Decision.values()) for (int scope = 0; scope < 2; scope++) {
             int index = decision.ordinal() * 2 + scope;
             long current = decisions.get(index), delta = current - previousDecisions[index];
             previousDecisions[index] = current;
-            if (delta != 0) result.add(TelemetryIncident.info("voice.decision.window",
+            if (delta != 0) result.add(TelemetryObservation.info("voice.decision.window",
                 Map.of("decision", decision.name(), "scope", scope == 1 ? "scoped" : "legacy_or_client"),
                 new TelemetryNumbers(Map.of("count", delta), Map.of())));
         }
@@ -55,7 +55,7 @@ public final class VoiceTelemetry {
                 numbers.put("duration_bucket_" + bucket, delta);
             }
             numbers.put("count", count);
-            if (count != 0 || numbers.get("sum_nanos") != 0) result.add(TelemetryIncident.info("voice.interval.window",
+            if (count != 0 || numbers.get("sum_nanos") != 0) result.add(TelemetryObservation.info("voice.interval.window",
                 Map.of("interval", interval.name(), "histogram_schema", "log2_ns_v1", "boundary", "approximate_cumulative"),
                 new TelemetryNumbers(numbers, Map.of())));
         }

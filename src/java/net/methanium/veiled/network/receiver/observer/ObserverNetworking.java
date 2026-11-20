@@ -14,9 +14,11 @@ public final class ObserverNetworking {
             net.methanium.veiled.network.payload.observer.RequestObserverResynchronizationPayload.TYPE,
             (payload, context) -> context.server().execute(() -> {
                 var manager = net.methanium.veiled.server.ServerRuntime.get(context.server());
-                var session = manager.session();
-                if (session != null && session.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
-                    host.viewPublisher().observerViews().resynchronize(context.player(), payload);
+                var ingress = manager.participantNetwork();
+                if (ingress.admit(context.server(), context.player(),
+                        net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic.READ)) {
+                    ingress.recoverObserver(context.server(), context.player(), manager.session(), payload);
+                }
             }));
         net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.observer.RequestObserverInventoryPayload.TYPE,

@@ -15,6 +15,10 @@ import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
 import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.network.history.HistoryHead;
+import net.methanium.veiled.network.history.HistoryPagePayload;
+import net.methanium.veiled.network.history.HistoryRequestPayload;
+import net.methanium.veiled.server.connection.history.MatchHistoryReader;
 import net.methanium.veiled.debug.performance.*;
 
 public final class MatchViewPublisher implements MatchViews, net.methanium.veiled.server.observer.PublicSnapshotSource {
@@ -22,6 +26,9 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     private final MinecraftMatchHost minecraft;
     private final PlayerViewService views = new PlayerViewService();
     private PublicMatchView shared;
+    private final MatchHistoryReader history;
+    private int actionsRevision;
+    private int declarationsRevision;
     private final net.methanium.veiled.server.observer.ObserverViewPublisher observerViews;
     private long revision;
     private long publicSnapshots;
@@ -35,6 +42,7 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
             java.util.function.Function<UUID, net.methanium.veiled.server.observer.ObserverToolkitService.Binding> bindings) {
         this.session = session;
         this.minecraft = minecraft;
+        history = new MatchHistoryReader(session);
         observerViews = new net.methanium.veiled.server.observer.ObserverViewPublisher(session, this, observerAccess, bindings);
     }
 
@@ -43,10 +51,11 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         GamePlayer gamePlayer = session.findPlayer(playerId);
         if (player == null || gamePlayer == null || gamePlayer.role() == null) return;
         publishLocator(player);
-        if (shared == null) rebuildPublic();
+        if (shared == null || actionsRevision != session.ledger().publicActionRevision()
+                || declarationsRevision != session.ledger().publicDeclarationRevision()) rebuildPublic();
         if (!java.util.Objects.equals(deliveredPublic.get(playerId), shared.revision())) {
             try (var ignored = PerformanceTimer.start(PerformanceStage.NETWORK_PAYLOAD_SEND)) {
-                ServerPlayNetworking.send(player, new PublicMatchViewPayload(shared));
+                publishPublic(player, false);
             }
             deliveredPublic.put(playerId, shared.revision());
             publicSnapshots++;
@@ -54,13 +63,15 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         } else {
             publishClock(player);
         }
+        var knowledge = history.prepare(player, HistoryHead.Kind.KNOWLEDGE);
         net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView privateView;
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PRIVATE_BUILD)) {
-            privateView = views.buildPrivate(session, playerId, ++revision, shared);
+            privateView = views.buildPrivate(session, playerId, ++revision, shared, knowledge);
         }
         try (var ignored = PerformanceTimer.start(PerformanceStage.NETWORK_PAYLOAD_SEND)) {
             ServerPlayNetworking.send(player, new PrivatePlayerViewPayload(privateView));
         }
+        history.announced(player, knowledge);
         privateSnapshots++;
     }
 
@@ -77,7 +88,8 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         for (ServerPlayer observer : observers) {
             publishLocator(observer);
             if (java.util.Objects.equals(deliveredPublic.get(observer.getUUID()), shared.revision())) continue;
-            ServerPlayNetworking.send(observer, new net.methanium.veiled.network.payload.match.ObserverMatchViewPayload(shared));
+            if (!observerViews.allowsPublicHistory(observer)) continue;
+            publishPublic(observer, true);
             deliveredPublic.put(observer.getUUID(), shared.revision());
             deliveredClocks.put(observer.getUUID(), new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared));
         }
@@ -89,6 +101,27 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     public void refreshObserver(UUID id) {
         observerViews.refresh(id);
         forgetDeliveryState(id);
+    }
+
+    private void publishPublic(ServerPlayer player, boolean observer) {
+        var actions = history.prepare(player, HistoryHead.Kind.PUBLIC_ACTIONS);
+        var declarations = history.prepare(player, HistoryHead.Kind.PUBLIC_DECLARATIONS);
+        var published = shared.withHistoryHeads(actions, declarations);
+        if (observer) {
+            ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.ObserverMatchViewPayload(published));
+        } else {
+            ServerPlayNetworking.send(player, new PublicMatchViewPayload(published));
+        }
+        history.announced(player, actions);
+        history.announced(player, declarations);
+    }
+
+    public HistoryPagePayload readHistory(ServerPlayer player, HistoryRequestPayload request) {
+        if (session.findPlayer(player.getUUID()) != null
+                || request.head().kind() != HistoryHead.Kind.KNOWLEDGE && observerViews.allowsPublicHistory(player)) {
+            return history.read(player, request);
+        }
+        return null;
     }
 
     private void publishLocator(ServerPlayer player) {
@@ -117,16 +150,26 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         return shared;
     }
 
+    public java.util.OptionalLong publicRevisionForDiagnostics() {
+        return shared == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(shared.revision());
+    }
+
     public net.methanium.veiled.server.observer.ObserverViewPublisher observerViews() { return observerViews; }
 
     private void rebuildPublic() {
         try (var ignored = PerformanceTimer.start(PerformanceStage.VIEW_PUBLIC_BUILD)) {
-            var candidate = views.buildPublic(session, revision + 1);
-            if (candidate.sameContent(shared)) shared = candidate.withRevision(shared.revision());
+            var candidate = views.buildPublic(session, revision + 1, false);
+            int nextActions = session.ledger().publicActionRevision();
+            int nextDeclarations = session.ledger().publicDeclarationRevision();
+            if (candidate.sameContent(shared) && actionsRevision == nextActions && declarationsRevision == nextDeclarations) {
+                shared = candidate.withRevision(shared.revision());
+            }
             else {
                 revision++;
                 shared = candidate;
             }
+            actionsRevision = nextActions;
+            declarationsRevision = nextDeclarations;
         }
     }
 
@@ -152,6 +195,7 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     }
 
     private void forgetDeliveryState(UUID playerId) {
+        history.forget(playerId);
         deliveredLocator.remove(playerId);
         deliveredPublic.remove(playerId);
         deliveredClocks.remove(playerId);

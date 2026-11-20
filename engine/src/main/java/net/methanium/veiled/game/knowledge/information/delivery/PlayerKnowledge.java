@@ -1,28 +1,27 @@
 package net.methanium.veiled.game.knowledge.information.delivery;
 
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 public final class PlayerKnowledge {
-    private final List<KnowledgeEntry> entries =
-        new ArrayList<>();
-    private final java.util.Set<java.util.UUID> deliveryIds = new java.util.HashSet<>();
+    private final KnowledgeDeliveryHistory history = new KnowledgeDeliveryHistory();
+    private final Set<UUID> deliveryIds = new HashSet<>();
 
-    public void add(
-        KnowledgeEntry entry
-    ) {
-        // Spy readings occupy a single slot, including unreliable readings.
-        if ("spy_grimoire".equals(entry.source())) {
-            entries.removeIf(previous -> entry.source().equals(previous.source()));
-        }
-        entries.add(entry);
+    public void add(KnowledgeEntry entry) {
+        history.add(entry);
     }
 
     public List<KnowledgeEntry> entries() {
-        return List.copyOf(entries);
+        return history.currentEntries();
     }
 
-    public void addOnce(java.util.UUID deliveryId, KnowledgeEntry entry) {
+    public KnowledgeDeliveryHistory history() {
+        return history;
+    }
+
+    public void addOnce(UUID deliveryId, KnowledgeEntry entry) {
         if (deliveryIds.contains(deliveryId)) return;
         add(entry);
         deliveryIds.add(deliveryId);

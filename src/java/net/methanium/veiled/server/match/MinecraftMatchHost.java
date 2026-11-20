@@ -340,9 +340,8 @@ public final class MinecraftMatchHost implements MatchHost {
                     default -> { }
                 }
             }
-            @Override public void failed(String reason, Throwable cause) {
-                if (cause != null) net.methanium.veiled.server.ServerRuntime.recordFailure(server,
-                    net.methanium.veiled.debug.performance.PerformanceStage.RULE_RESOLUTION, cause, matchId);
+            @Override public void failed(Failure failure) {
+                net.methanium.veiled.server.ServerRuntime.recordResolutionFailure(server, matchId, failure);
             }
         };
     }

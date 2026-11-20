@@ -31,6 +31,7 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        net.methanium.veiled.client.network.ClientGameplayOutbox.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.spatial.VoiceMixPayload.TYPE,
             (payload, context) -> net.methanium.veiled.client.voice.ClientVoiceMixState.receive(payload));
@@ -152,6 +153,10 @@ public final class VeiledClientNetworking {
                 }
                 net.methanium.veiled.client.photography.ClientPhotoViewer.open(context.client(), payload);
             }));
+        net.methanium.veiled.client.document.ClientPhysicalDocumentSession.register();
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(
+            net.methanium.veiled.network.payload.documents.PhysicalDocumentReadResultPayload.TYPE,
+            (payload, context) -> net.methanium.veiled.client.document.ClientPhysicalDocumentSession.receive(context.client(), payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.documents.DocumentViewPayload.TYPE,
             (payload, context) -> net.methanium.veiled.client.notebook.ClientNotebookSession.receive(context.client(), payload));
         registerRoomReceiver(net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload.TYPE,
@@ -207,6 +212,7 @@ public final class VeiledClientNetworking {
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientUiState.receiveInteractionFeedback(payload)));
         ClientDoorKnocking.register();
+        net.methanium.veiled.client.history.ClientMatchHistory.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.match.PublicMatchViewPayload.TYPE,
             net.methanium.veiled.debug.performance.PerformanceStage.CLIENT_PUBLIC_VIEW_APPLY,
             (payload, context) -> context.client().execute(() -> {

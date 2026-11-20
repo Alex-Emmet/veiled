@@ -38,6 +38,12 @@ public final class RoomVoiceStrip {
             : Button.builder(label, action).bounds(x, y, w, 20).build();
     }
 
+    public void tutorialVisible(Screen screen) {
+        if (!settings.visible || !settings.active) return;
+        net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(screen, "voice.setup", SvcClientUiAdapter.activationMode());
+        net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(screen, "voice.audience", SvcClientUiAdapter.activationMode());
+    }
+
     public void tick() {
         var state = VoiceUiState.current();
         if (microphone instanceof VoiceIconButton icon)

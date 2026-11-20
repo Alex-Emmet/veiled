@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen.inventory;
 
+import net.methanium.veiled.client.network.ClientItemRequestIds;
+
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.game.items.item.model.*;
@@ -22,6 +24,7 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.methanium.veiled.client.screen.inventory.HotbarInventoryScreen;
 
 import java.util.UUID;
+import net.methanium.veiled.client.document.ClientPhysicalDocumentSession;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -96,7 +99,15 @@ public final class VeiledScreen
         popup.extract(graphics, font, menu, player, width, height, leftPos, topPos, mouseX, mouseY);
         if (!pickingRecipient() && popup.definition(menu) != null)
             net.methanium.veiled.client.onboarding.OnboardingExposure.itemActionsVisible();
-        if (pickingRecipient()) recipientPicker.extract(graphics, width, height);
+        if (pickingRecipient()) {
+            recipientPicker.extract(graphics, width, height);
+            if ("send_letter".equals(selectedPopupAction))
+                net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "document.mail", menu.popupSourceItemId());
+        }
+        var hoveredStack = hoveredSlot == null ? net.minecraft.world.item.ItemStack.EMPTY : hoveredSlot.getItem();
+        if (net.methanium.veiled.item.VeiledItems.kind(hoveredStack.getItem()) == net.methanium.veiled.game.items.item.model.ItemKind.CASSETTE)
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "camera.development",
+                hoveredStack.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE));
     }
 
     @Override
@@ -295,6 +306,7 @@ public final class VeiledScreen
                 selectedPopupAction = null;
             }
             if (ItemPopupPresenter.containsPopup(layout, event.x(), event.y())) {
+                ClientPhysicalDocumentSession.cancelOpening(this);
                 int pageDirection = ItemPopupPresenter.popupPageDirection(layout, event.x(), event.y());
                 if (pageDirection != 0 && definition.itemKind() == net.methanium.veiled.game.items.item.model.ItemKind.DOCUMENT_FOLDER
                         && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -337,6 +349,7 @@ public final class VeiledScreen
     protected boolean handlePopupClick(Slot slot, int menuSlot, int mouseButton, ContainerInput input) {
         if (input != ContainerInput.PICKUP || mouseButton != 1 || slot == null
                 || !menu.isPlayerInventorySlot(menuSlot)) return false;
+        ClientPhysicalDocumentSession.cancelOpening(this);
         var stack = slot.getItem();
         if (stack.isEmpty() || ItemPopupDefinition.forKind(net.methanium.veiled.item.VeiledItems.kind(stack.getItem())) == null) {
             return false;
@@ -394,7 +407,10 @@ public final class VeiledScreen
 
     private void sendPopupAction(String actionId, UUID recipient, UUID targetItemId) {
         if (menu.popupSessionId() == null) return;
-        UUID requestId = UUID.randomUUID();
+        UUID requestId = ClientItemRequestIds.create();
+        ClientPhysicalDocumentSession.cancelOpening(this);
+        if (actionId.equals("read_document")
+                && !ClientPhysicalDocumentSession.opening(requestId, menu.popupSourceItemId(), this)) return;
         if (actionId.equals("open_notebook") && menu.popupSourceItemId() != null) {
             net.methanium.veiled.client.notebook.ClientNotebookSession.opening(requestId, menu.popupSourceItemId(), this);
         }
@@ -406,6 +422,7 @@ public final class VeiledScreen
 
     @Override
     public void removed() {
+        ClientPhysicalDocumentSession.cancelOpening(this);
         net.methanium.veiled.client.notebook.ClientNotebookSession.cancelOpening(this);
         super.removed();
     }
@@ -425,6 +442,8 @@ public final class VeiledScreen
         );
         if (pickingRecipient()) return;
         actionRail.render(graphics, mouseX, mouseY);
+        if (interaction.pendingSubmission())
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "ability.pending", interaction.activeAbilityId());
         net.methanium.veiled.client.onboarding.ClientOnboarding.navigationAnchor(this,
             popup.definition(menu) == null ? actionRail.selectorButton() : null);
         net.methanium.veiled.client.onboarding.ClientOnboarding.actionControlsVisible(interaction, actionRail.guidanceTopics(),

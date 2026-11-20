@@ -195,6 +195,7 @@ final class VeiledActionRail {
     }
 
     private Component buttonTooltip(ActionBarEntry entry, ActionButtonSpec spec) {
+        if (spec.operation() == ActionButtonOperation.CLEAR) return Component.translatable("tooltip.veiled.action.clear");
         return spec.narration().copy().append("\n").append(actionTooltip(entry));
     }
 
@@ -213,6 +214,7 @@ final class VeiledActionRail {
             case CONFIRM -> interaction.submitDraft();
             case PASS -> interaction.pass();
             case CHARGE -> interaction.charge();
+            case CLEAR -> interaction.clear();
             case USE -> { }
         }
         followActiveAction = true;
@@ -323,6 +325,10 @@ final class VeiledActionRail {
 
     void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         if (actionBarSlots.isEmpty()) return;
+        actionBarSlots.stream().map(ActionBarSlot::entry).filter(AbilityActionBarEntry.class::isInstance)
+            .map(AbilityActionBarEntry.class::cast).map(AbilityActionBarEntry::ability)
+            .filter(AbilityView::selectionLocked).findFirst().ifPresent(ability ->
+                net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(screen, "ability.locked", ability.instanceId()));
         for (var limited : limitedTooltips) {
             if (net.methanium.veiled.client.onboarding.OnboardingActionConcepts.tooltipVisible(limited.button()))
                 net.methanium.veiled.client.onboarding.OnboardingExposure.limitedAbilityVisible(limited.action());

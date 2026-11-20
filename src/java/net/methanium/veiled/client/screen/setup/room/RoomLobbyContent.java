@@ -50,6 +50,7 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
             var own = minecraft.player == null ? null : room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
             if (own != null && !capabilities.manageSharing()) {
                 var ready = bodyButton(Component.translatable(ClientRoomState.readyPending() ? "screen.veiled.room.retry_ready" : own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), x, y, w, () -> ClientRoomState.setReady(!own.ready()));
+                screen.readyControl(ready);
                 ready.active = own.included() && own.online() && own.waitingVoice() && room.stage() == RoomStage.WAITING;
                 if (!ready.active) ready.setTooltip(Tooltip.create(Component.translatable(
                     "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage()).readiness())));

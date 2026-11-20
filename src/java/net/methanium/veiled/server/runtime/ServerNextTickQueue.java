@@ -5,14 +5,19 @@ import net.methanium.veiled.server.*;
 import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.concurrent.RejectedExecutionException;
 
 import net.minecraft.server.MinecraftServer;
 import net.methanium.veiled.debug.performance.*;
+import net.methanium.veiled.server.diagnostic.ServerDiagnostics.EditorPreparation;
 
 public final class ServerNextTickQueue {
     public enum Kind { EDITOR_PREPARATION, OTHER }
-    private record Task(Kind kind, long submitted, Runnable operation) {}
-    private Queue<Task> next = new ArrayDeque<>();
+    private static final int MAX_PENDING = 256;
+    private static final int MAX_PER_TICK = 16;
+    private record Task(Kind kind, long submitted, Runnable operation, Runnable discard, EditorPreparation editor) {}
+    private final Queue<Task> next = new ArrayDeque<>();
+    private boolean closed;
     private final String owner = java.util.UUID.randomUUID().toString();
     private volatile long oldestSubmitted;
 
@@ -23,18 +28,33 @@ public final class ServerNextTickQueue {
     }
 
     public void schedule(MinecraftServer server, Kind kind, Runnable task) {
+        schedule(server, kind, task, () -> {});
+    }
+
+    public void schedule(MinecraftServer server, Kind kind, Runnable task, Runnable discard) {
+        schedule(server, kind, task, discard, null);
+    }
+
+    public void scheduleEditorPreparation(MinecraftServer server, EditorPreparation editor, Runnable task, Runnable discard) {
+        schedule(server, Kind.EDITOR_PREPARATION, task, discard, Objects.requireNonNull(editor));
+    }
+
+    private void schedule(MinecraftServer server, Kind kind, Runnable task, Runnable discard, EditorPreparation editor) {
         requireServerThread(server);
-        next.add(new Task(Objects.requireNonNull(kind), System.nanoTime(), Objects.requireNonNull(task)));
+        if (closed || next.size() >= MAX_PENDING) {
+            throw new RejectedExecutionException("Veiled next-tick queue is unavailable");
+        }
+        next.add(new Task(Objects.requireNonNull(kind), System.nanoTime(), Objects.requireNonNull(task),
+            Objects.requireNonNull(discard), editor));
         count(PerformanceCounter.SERVER_NEXT_TICK_SUBMITTED);
         update();
     }
 
     public void runScheduled(MinecraftServer server) {
         requireServerThread(server);
-        Queue<Task> ready = next;
-        next = new ArrayDeque<>();
-        Task task;
-        while ((task = ready.poll()) != null) {
+        int budget = Math.min(next.size(), MAX_PER_TICK);
+        for (int index = 0; index < budget && !next.isEmpty(); index++) {
+            Task task = next.remove();
             long started = System.nanoTime();
             try { PerformanceRegistry.shared.recordQueueWait(task.kind() == Kind.EDITOR_PREPARATION
                 ? PerformanceStage.SERVER_EDITOR_PREPARATION_WAIT : PerformanceStage.SERVER_NEXT_TICK_WAIT, started - task.submitted()); }
@@ -44,6 +64,9 @@ public final class ServerNextTickQueue {
                 count(PerformanceCounter.SERVER_NEXT_TICK_COMPLETED);
             } catch (Throwable failure) {
                 count(PerformanceCounter.SERVER_NEXT_TICK_FAILED);
+                if (task.editor() != null) ServerRuntime.recordEditorPreparationFailure(server, failure, task.editor());
+                else ServerRuntime.recordFailure(server, task.kind() == Kind.EDITOR_PREPARATION
+                    ? PerformanceStage.SERVER_EDITOR_PREPARATION_EXECUTION : PerformanceStage.SERVER_NEXT_TICK_EXECUTION, failure, null);
                 net.methanium.veiled.Veiled.LOGGER.error("Failure in next-tick task", failure);
             } finally {
                 try { PerformanceRegistry.shared.record(task.kind() == Kind.EDITOR_PREPARATION
@@ -60,8 +83,16 @@ public final class ServerNextTickQueue {
 
     public int clear(MinecraftServer server) {
         requireServerThread(server);
+        closed = true;
         int size = next.size();
-        next.clear();
+        Task task;
+        while ((task = next.poll()) != null) {
+            try {
+                task.discard().run();
+            } catch (RuntimeException | LinkageError failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Failure discarding next-tick task", failure);
+            }
+        }
         try { PerformanceRegistry.shared.add(PerformanceCounter.SERVER_NEXT_TICK_CLEARED, size); }
         catch (RuntimeException | LinkageError ignored) { }
         update();

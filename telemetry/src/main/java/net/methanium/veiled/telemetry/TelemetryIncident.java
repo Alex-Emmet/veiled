@@ -6,7 +6,32 @@ import java.util.UUID;
 
 /** Values and attachments must already be projected through the caller's privacy allowlist. */
 public record TelemetryIncident(UUID id, long unixMillis, String category, Level level,
-        Map<String, String> context, TelemetryNumbers numbers, List<String> grouping, List<Failure> failures, byte[] attachment) {
+        IncidentKind kind, CaptureOrigin origin, Map<String, String> context, TelemetryNumbers numbers,
+        List<String> grouping, List<Failure> failures, TraceLink trace, byte[] attachment) implements TelemetryRecord {
+    public TelemetryIncident(UUID id, long unixMillis, String category, Level level,
+            Map<String, String> context, TelemetryNumbers numbers, List<String> grouping, List<Failure> failures, byte[] attachment) {
+        this(id, unixMillis, category, level, legacyKind(category), legacyOrigin(category, context), context, numbers, grouping, failures, null, attachment);
+    }
+
+    private static IncidentKind legacyKind(String category) {
+        return switch (category) {
+            case "client.frame_stall" -> IncidentKind.FRAME_STALL;
+            case "client.anomaly" -> IncidentKind.ANOMALY;
+            case "client.manual" -> IncidentKind.USER_REPORT;
+            case "client.test_upload" -> IncidentKind.CONNECTION_TEST;
+            case "client.watchdog.stalled", "server.watchdog.stalled" -> IncidentKind.WATCHDOG;
+            default -> IncidentKind.ERROR;
+        };
+    }
+
+    private static CaptureOrigin legacyOrigin(String category, Map<String, String> context) {
+        return switch (legacyKind(category)) {
+            case FRAME_STALL, ANOMALY -> CaptureOrigin.DIAGNOSTIC_SIGNAL;
+            case WATCHDOG -> CaptureOrigin.WATCHDOG_SAMPLE;
+            case USER_REPORT, CONNECTION_TEST -> CaptureOrigin.USER_ACTION;
+            case ERROR -> "CLIENT_CRASH".equals(context.get("failure_point")) ? CaptureOrigin.TERMINAL_CLIENT_CRASH : CaptureOrigin.HANDLED_FAILURE;
+        };
+    }
     public TelemetryIncident(UUID id, long unixMillis, String category, Level level,
             Map<String, String> context, List<Failure> failures, byte[] attachment) {
         this(id, unixMillis, category, level, context, TelemetryNumbers.EMPTY, List.of(), failures, attachment);
@@ -25,29 +50,26 @@ public record TelemetryIncident(UUID id, long unixMillis, String category, Level
         }
     }
     public TelemetryIncident {
-        if (id == null || category == null || !category.matches("[a-zA-Z0-9_.-]{1,80}") || level == null)
-            throw new IllegalArgumentException("Invalid incident");
-        context = Map.copyOf(context); failures = List.copyOf(failures);
-        java.util.Objects.requireNonNull(numbers);
+        java.util.Objects.requireNonNull(level);
+        context = Map.copyOf(context);
+        failures = List.copyOf(failures);
+        TelemetrySchema.validateIncident(id, unixMillis, category, context, numbers);
+        TelemetrySchema.incident(kind, origin, context, failures);
         grouping = List.copyOf(grouping);
         if (grouping.size() > 8 || grouping.stream().anyMatch(value -> !value.equals("{{ default }}")
                 && !value.matches("[A-Za-z0-9_.:-]{1,160}"))) throw new IllegalArgumentException("Invalid grouping");
-        for (var key : numbers.attributes().keySet()) {
-            if (context.containsKey(key)) throw new IllegalArgumentException("Duplicate measurement key");
-        }
         attachment = attachment == null ? null : attachment.clone();
-        if (context.size() + numbers.integers().size() + numbers.decimals().size() > 128 || failures.size() > 16 || (attachment != null && attachment.length > 1024 * 1024))
+        if (failures.size() > 16 || attachment != null && attachment.length > 1024 * 1024)
             throw new IllegalArgumentException("Incident exceeds limits");
-        context.forEach((key, value) -> {
-            if (!key.matches("[A-Za-z0-9_.-]{1,80}") || value.length() > 4096) throw new IllegalArgumentException("Invalid incident context");
-        });
     }
+
+    @Override public DeliveryPriority priority() {
+        return switch (origin) {
+            case TERMINAL_INITIALIZATION_FAILURE, TERMINAL_CLIENT_CRASH, TERMINAL_SERVICE_FAILURE -> DeliveryPriority.TERMINAL;
+            case HANDLED_FAILURE, WATCHDOG_SAMPLE, DIAGNOSTIC_SIGNAL -> DeliveryPriority.ERROR;
+            case USER_ACTION -> DeliveryPriority.ROUTINE;
+        };
+    }
+
     @Override public byte[] attachment() { return attachment == null ? null : attachment.clone(); }
-    public static TelemetryIncident info(String category, Map<String, String> context) {
-        return new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), category, Level.INFO, context, List.of(), null);
-    }
-    public static TelemetryIncident info(String category, Map<String, String> context, TelemetryNumbers numbers) {
-        return new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), category, Level.INFO,
-            context, numbers, List.of(), List.of(), null);
-    }
 }

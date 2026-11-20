@@ -34,6 +34,7 @@ public final class ClientAudienceState {
         pendingPresence = null;
         if (!Objects.equals(match, payload.matchId()) || localMode != payload.localObserverMode()
                 || !Objects.equals(observerSessionId, payload.observerSessionId())) {
+            net.methanium.veiled.client.history.ClientMatchHistory.observerEnded();
             net.methanium.veiled.client.recap.ClientMatchRecapStore.observerAdmissionChanged(observerSessionId, payload.observerSessionId());
             net.methanium.veiled.client.voice.VeiledSpatialVoice.reset();
             net.methanium.veiled.client.screen.diagram.ClientDiagramModels.clear();
@@ -70,10 +71,16 @@ public final class ClientAudienceState {
                 next.matchId(), next.revision(), next.sampledTick());
         if (view != null && (view.revision() > next.revision()
                 || view.revision() == next.revision() && view.sampledTick() >= next.sampledTick())) return;
-        view = next;
-        net.methanium.veiled.client.screen.diagram.ClientDiagramModels.accept(next);
+        if (next.actionsHead() != null) net.methanium.veiled.client.history.ClientMatchHistory.announce(
+            next.matchId(), true, next.actionsHead(), next.declarationsHead());
+        view = net.methanium.veiled.client.history.ClientMatchHistory.attach(next);
+        net.methanium.veiled.client.screen.diagram.ClientDiagramModels.accept(view);
         net.methanium.veiled.client.hud.ClientUiState.acceptMatch(next.matchId());
         countdown = CountdownProjection.sample(next.ticksRemaining(), net.methanium.veiled.client.hud.ClientUiState.clientTick(), next.paused());
+    }
+
+    public static void historyUpdated() {
+        if (localMode != null && view != null) view = net.methanium.veiled.client.history.ClientMatchHistory.attach(view);
     }
 
     public static void receive(net.methanium.veiled.network.view.gameplay.publicview.MatchClockView clock) {
@@ -110,6 +117,7 @@ public final class ClientAudienceState {
         return observing;
     }
     public static void clear() {
+        net.methanium.veiled.client.history.ClientMatchHistory.observerEnded();
         net.methanium.veiled.client.voice.VeiledSpatialVoice.reset();
         net.methanium.veiled.client.screen.diagram.ClientDiagramModels.clear();
         match = null;

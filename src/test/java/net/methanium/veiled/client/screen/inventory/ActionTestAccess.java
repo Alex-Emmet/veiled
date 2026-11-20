@@ -11,7 +11,7 @@ import net.minecraft.resources.Identifier;
 public final class ActionTestAccess {
     private ActionTestAccess() {}
     public record AbilityActionBarEntry(AbilityView ability) {}
-    public enum ActionButtonOperation { USE, CONFIRM, PASS, CHARGE }
+    public enum ActionButtonOperation { USE, CONFIRM, PASS, CHARGE, CLEAR }
     public record TargetProgress(int selected, int maximum) {
         public Identifier sprite() { return new net.methanium.veiled.client.screen.inventory.TargetProgress(selected, maximum).sprite(); }
     }

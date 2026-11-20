@@ -39,6 +39,17 @@ class RecapCodecTest {
         var recap = sample();
         assertEquals(recap, RecapCodec.decode(RecapCodec.encode(recap)));
     }
+    @Test void finalPublicHistorySurvivesArchiveEncoding() {
+        var target = net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData.player(PLAYER);
+        var action = new net.methanium.veiled.network.view.gameplay.publicview.PublicActionView(1, 15L, PLAYER, "generic",
+            net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind.PLAYER_ACTION, target);
+        var declaration = new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 1, "title", "subtitle", "argument");
+        var death = new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement("death", "Player");
+        var history = new FinalPublicHistory(List.of(action), List.of(declaration), List.of(death));
+        var recap = sample().withPublicHistory(history);
+        assertEquals(history, RecapCodec.decode(RecapCodec.encode(recap)).publicHistory());
+    }
+
     @Test void rejectsTruncationTrailingDataAndUnsupportedSchema() {
         byte[] encoded = RecapCodec.encode(sample());
         assertThrows(IllegalArgumentException.class, () -> RecapCodec.decode(Arrays.copyOf(encoded, encoded.length - 1)));

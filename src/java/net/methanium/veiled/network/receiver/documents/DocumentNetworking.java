@@ -53,6 +53,9 @@ public final class DocumentNetworking {
     private DocumentNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.documents.PhysicalDocumentReadResultPayload.TYPE,
+            net.methanium.veiled.network.payload.documents.PhysicalDocumentReadResultPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.TYPE,
             net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.documents.BookReferencePayload.TYPE,
@@ -81,6 +84,8 @@ public final class DocumentNetworking {
             NotebookOperationOutcome outcome;
             try {
                 GameSession session = ParticipantSessionAccess.requirePhysical(player, payload.matchId());
+                if (!net.methanium.veiled.game.items.item.transaction.ItemRequestIds.timed(payload.requestId()))
+                    throw new IllegalArgumentException("Invalid item request identity");
                 outcome = session.itemOperations().editNotebookPage(player.getUUID(), payload.requestId(), payload.notebookId(),
                     payload.page(), payload.revision(), payload.text());
             } catch (RuntimeException failure) {
@@ -108,6 +113,8 @@ public final class DocumentNetworking {
                 session = ParticipantSessionAccess.requirePhysical(player, payload.matchId());
                 boolean available = payload.destinationSlot() >= 0 && payload.destinationSlot() < 9
                     && player.getInventory().getItem(payload.destinationSlot()).isEmpty();
+                if (!net.methanium.veiled.game.items.item.transaction.ItemRequestIds.timed(payload.requestId()))
+                    throw new IllegalArgumentException("Invalid item request identity");
                 outcome = session.itemOperations().tearOutPage(player.getUUID(), payload.requestId(),
                     payload.notebookId(), payload.page(), payload.destinationSlot(), payload.revision(),
                     session.currentTick(), available);

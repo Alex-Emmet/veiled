@@ -82,6 +82,8 @@ public final class VeiledErrorScreen extends Screen {
         int index = java.util.stream.IntStream.range(0, errors.size()).filter(i -> errors.get(i).id() == selectedId).findFirst().orElse(0);
         graphics.text(font, Component.translatable("hud.veiled.notification.position", index + 1, errors.size()),
             16, height - 76, 0xFFFFFFFF, false);
+        if (selectedId != 0 && !lines.isEmpty() && height > 104)
+            net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "error.inbox", selectedId);
     }
 
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {

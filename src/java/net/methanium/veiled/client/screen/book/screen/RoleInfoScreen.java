@@ -141,7 +141,7 @@ public final class RoleInfoScreen extends VeiledSubScreen implements GameSetting
         y = RoleBookTextRenderer.drawWrapped(graphics, font,
              RoleBookText.translated(role.ability()).copy().withStyle(ChatFormatting.WHITE), left, y, contentWidth);
         if (abilityTop >= top && y <= height - 44
-                && net.methanium.veiled.client.onboarding.OnboardingActionConcepts.changesCountedVote(role.id()))
+                && role.concepts().contains(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER))
             net.methanium.veiled.client.onboarding.OnboardingExposure.voteModifierVisible();
         y += 7;
         graphics.text(font, Component.translatable("screen.veiled.role.after_death").withStyle(ChatFormatting.GRAY, ChatFormatting.BOLD), left, y, 0xFFFFFFFF, true);

@@ -23,7 +23,7 @@ public record ObserverMeetingPayload(UUID roomEpoch, UUID observerSessionId, lon
         events = java.util.List.copyOf(events);
         if (events.size() > 128) throw new IllegalArgumentException("Too many observer events");
     }
-    public static final Type<ObserverMeetingPayload> TYPE = new Type<>(Veiled.id("observer_meeting"));
+    public static final Type<ObserverMeetingPayload> TYPE = new Type<>(Veiled.id("observer_meeting_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, ObserverMeetingPayload> CODEC = StreamCodec.of(
         (buffer, value) -> {
             buffer.writeUUID(value.roomEpoch());

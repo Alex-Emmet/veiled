@@ -10,6 +10,13 @@ import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
 import net.methanium.veiled.presentation.recap.model.*;
+import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
+import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
+import net.methanium.veiled.game.mechanics.ability.target.PlayerRoleGuess;
+import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
+import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind;
+import net.methanium.veiled.network.view.gameplay.publicview.PublicActionView;
 
 /** Versioned value encoding. No class names, callbacks, or ledger objects cross the wire. */
 public final class RecapCodec {
@@ -89,6 +96,7 @@ public final class RecapCodec {
                 }
                 ids(out, row.supportingFactIds());
             }
+            publicHistory(out, recap.publicHistory());
         } catch (IOException failure) { throw new IllegalArgumentException("Cannot encode recap", failure); }
         return bytes.toByteArray();
     }
@@ -177,10 +185,85 @@ public final class RecapCodec {
                 }
                 rows.add(new RecapRow(rowId, section, sentence, details, ballot, ids(in, bounds.historyThroughFactId())));
             }
+            var history = publicHistory(in);
             if (in.available() != 0) throw new IllegalArgumentException("Trailing recap bytes");
             return new MatchRecap(matchId, revision, bounds, team, aborted, players,
-                new VictoryStory(title, subtitles, endings, contributions, edges, plan), rows, roles, settings);
+                new VictoryStory(title, subtitles, endings, contributions, edges, plan), rows, roles, settings, history);
         } catch (IOException failure) { throw new IllegalArgumentException("Malformed recap", failure); }
+    }
+
+    private static void publicHistory(DataOutputStream out, FinalPublicHistory history) throws IOException {
+        count(out, history.actions().size(), RecapProtocol.LIMITS.maxRows());
+        for (var action : history.actions()) {
+            out.writeInt(action.round());
+            out.writeLong(action.tick());
+            uuid(out, action.actorId());
+            text(out, action.presentationId());
+            enumeration(out, action.kind());
+            var target = action.target();
+            enumeration(out, target.kind());
+            count(out, target.players().size(), RecapProtocol.MAX_PLAYERS);
+            for (var player : target.players()) uuid(out, player);
+            optionalText(out, target.roleId());
+            count(out, target.guesses().size(), RecapProtocol.MAX_PLAYERS);
+            for (var guess : target.guesses()) {
+                uuid(out, guess.player());
+                text(out, guess.roleId());
+            }
+            optionalText(out, target.text());
+        }
+        count(out, history.declarations().size(), RecapProtocol.LIMITS.maxRows());
+        for (var declaration : history.declarations()) {
+            out.writeLong(declaration.sequence());
+            out.writeInt(declaration.round());
+            text(out, declaration.titleTranslationKey());
+            text(out, declaration.subtitleTranslationKey());
+            text(out, declaration.argument());
+        }
+        count(out, history.deathAnnouncements().size(), RecapProtocol.LIMITS.maxRows());
+        for (var announcement : history.deathAnnouncements()) {
+            text(out, announcement.titleTranslationKey());
+            text(out, announcement.argument());
+        }
+    }
+
+    private static FinalPublicHistory publicHistory(DataInputStream in) throws IOException {
+        var actions = new ArrayList<PublicActionView>();
+        for (int i = count(in, RecapProtocol.LIMITS.maxRows()); i > 0; i--) {
+            int round = in.readInt();
+            long tick = in.readLong();
+            UUID actor = uuid(in);
+            String presentation = text(in);
+            var kind = enumeration(in, PublicActionKind.values());
+            var targetKind = enumeration(in, TargetInputKind.values());
+            var players = new ArrayList<UUID>();
+            for (int count = count(in, RecapProtocol.MAX_PLAYERS); count > 0; count--) players.add(uuid(in));
+            String role = optionalText(in);
+            var guesses = new ArrayList<PlayerRoleGuess>();
+            for (int count = count(in, RecapProtocol.MAX_PLAYERS); count > 0; count--) {
+                guesses.add(new PlayerRoleGuess(uuid(in), text(in)));
+            }
+            var target = new AbilityTargetData(targetKind, players, role, guesses, optionalText(in));
+            actions.add(new PublicActionView(round, tick, actor, presentation, kind, target));
+        }
+        var declarations = new ArrayList<PublicDeclaration>();
+        for (int i = count(in, RecapProtocol.LIMITS.maxRows()); i > 0; i--) {
+            declarations.add(new PublicDeclaration(in.readLong(), in.readInt(), text(in), text(in), text(in)));
+        }
+        var announcements = new ArrayList<PublicDeathAnnouncement>();
+        for (int i = count(in, RecapProtocol.LIMITS.maxRows()); i > 0; i--) {
+            announcements.add(new PublicDeathAnnouncement(text(in), text(in)));
+        }
+        return new FinalPublicHistory(actions, declarations, announcements);
+    }
+
+    private static void optionalText(DataOutputStream out, String value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) text(out, value);
+    }
+
+    private static String optionalText(DataInputStream in) throws IOException {
+        return in.readBoolean() ? text(in) : null;
     }
 
     private static void message(DataOutputStream out, RecapMessage value, int depth) throws IOException {

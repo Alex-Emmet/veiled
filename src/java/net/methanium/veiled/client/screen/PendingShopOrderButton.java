@@ -17,7 +17,8 @@ final class PendingShopOrderButton extends Button {
         definitionId = order.definitionId();
         active = order.cancellable();
         String tooltipKey = order.cancellable() ? "screen.veiled.shop.cancel_tooltip" : "screen.veiled.shop.preparing_tooltip";
-        setTooltip(Tooltip.create(Component.translatable(tooltipKey, getMessage(), order.chargedCoins())));
+        setTooltip(Tooltip.create(Component.translatable(tooltipKey, getMessage(), order.chargedCoins()).append("\n")
+            .append(Component.translatable("screen.veiled.shop.delivery_day", order.deliveryDay()))));
     }
 
     @Override public void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {

@@ -20,9 +20,12 @@ final class ClientPresentation {
         if (previous.ticksRemaining() != current.ticksRemaining() || !Objects.equals(previous.clientTiming(), current.clientTiming())
                 || previous.meeting() != null && current.meeting() != null
                     && previous.meeting().meetingRemainingTicks() != current.meeting().meetingRemainingTicks()) changes.add(UiDomain.CLOCK);
+        boolean historyChanged = net.methanium.veiled.client.history.ClientMatchHistory.participantStream(current.matchId())
+            ? previous.knowledge() != current.knowledge() || previous.publicActions() != current.publicActions()
+            : !previous.knowledge().equals(current.knowledge()) || !previous.publicActions().equals(current.publicActions());
         if (!previous.players().equals(current.players()) || !Objects.equals(previous.tableLayout(), current.tableLayout())
-                || !previous.abilities().equals(current.abilities()) || !previous.knowledge().equals(current.knowledge())
-                || !previous.publicActions().equals(current.publicActions()) || !sameMeeting(previous.meeting(), current.meeting())
+                || !previous.abilities().equals(current.abilities()) || historyChanged
+                || !previous.publicActionMarkers().equals(current.publicActionMarkers()) || !sameMeeting(previous.meeting(), current.meeting())
                 || !previous.roleState().plaguePlayers().equals(current.roleState().plaguePlayers())
                 || !previous.roleState().hostessNeighbours().equals(current.roleState().hostessNeighbours())
                 || !previous.roleState().adderPoisonPlayers().equals(current.roleState().adderPoisonPlayers())

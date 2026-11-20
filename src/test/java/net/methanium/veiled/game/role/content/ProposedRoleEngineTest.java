@@ -265,7 +265,7 @@ class ProposedRoleEngineTest {
     }
 
     @Test void harbingerMarkSurvivesSuccessionAndExpiresAfterItsAttackNight() {
-        var session = session("harbinger", "scarlet_woman", "monk", "soldier", "empath");
+        var session = session("harbinger", "scarlet_woman", "monk", "soldier", "empath", "washerwoman");
         GrantedInstigatorAbilities.refreshPermissions(session);
         var mark = resolve(session, 0, "harbinger_mark", new AbilityTarget.PlayerTarget(session.players().get(3).id()));
         new EffectResolver(session).apply(List.of(mark), DeathCause.ABILITY);

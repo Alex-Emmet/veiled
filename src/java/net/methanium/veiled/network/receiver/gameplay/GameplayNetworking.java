@@ -57,11 +57,16 @@ import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
 import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
+import static net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic.*;
 
 public final class GameplayNetworking {
     private GameplayNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(GameplayRequestProtocol.Control.TYPE, GameplayRequestProtocol.Control.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Scope.TYPE, GameplayRequestProtocol.Scope.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Window.TYPE, GameplayRequestProtocol.Window.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Receipt.TYPE, GameplayRequestProtocol.Receipt.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.LobbyPresencePayload.TYPE,
@@ -154,101 +159,59 @@ public final class GameplayNetworking {
     }
 
     public static void registerServer() {
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.spatial.KnockDoorPayload.TYPE,
-            (payload, context) -> ServerRuntime.get(context.server()).matchPortals().knockOnMatchDoor(context.player(), payload.position()));
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload.TYPE,
-            (payload, context) -> ServerRuntime.get(context.server()).spatialAssets().requestNavigationGraph(
-                 context.player(), payload.matchId(), payload.contextSequence(), payload.hash()));
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE,
-            (payload, context) -> ServerRuntime.get(context.server()).startup().clientReady(
-                context.player().getUUID(), payload.matchId(), payload.token()));
-        ServerPlayNetworking
-            .registerGlobalReceiver(
-                ToggleHandPayload.TYPE,
-                (payload, context) -> {
-                    GameManager manager =
-                        ServerRuntime.get(
-                            context.server()
-                        );
+        ServerPlayNetworking.registerGlobalReceiver(GameplayRequestProtocol.Control.TYPE, (payload, context) ->
+            ServerRuntime.get(context.server()).participantNetwork().control(context.server(), context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(KnockDoorPayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            if (manager.participantNetwork().admit(context.server(), context.player(), BROADCAST))
+                manager.matchPortals().knockOnMatchDoor(context.player(), payload.position());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(NavigationGraphRequestPayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            if (manager.participantNetwork().admit(context.server(), context.player(), READ))
+                manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(), payload.contextSequence(), payload.hash());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            if (manager.participantNetwork().admit(context.server(), context.player(), READY))
+                manager.startup().clientReady(context.player().getUUID(), payload.matchId(), payload.token());
+        });
+        ServerPlayNetworking.registerGlobalReceiver(ToggleHandPayload.TYPE, (payload, context) ->
+            mutate(context, BROADCAST, "toggle_hand", payload.header(), ToggleHandPayload.CODEC, payload, manager ->
+                manager.connections().toggleHand(context.player().getUUID(), payload.gesture())));
+        ServerPlayNetworking.registerGlobalReceiver(CallEarlyEndPayload.TYPE, (payload, context) ->
+            mutate(context, BROADCAST, "call_early_end", payload.header(), CallEarlyEndPayload.CODEC, payload, manager ->
+                manager.matchActions().callEarlyEnd(payload.matchId(), context.player().getUUID())));
+        ServerPlayNetworking.registerGlobalReceiver(NominatePayload.TYPE, (payload, context) ->
+            mutate(context, BROADCAST, "nominate", payload.header(), NominatePayload.CODEC, payload, manager ->
+                manager.matchActions().nominate(payload.matchId(), context.player().getUUID(), payload.nominee())));
+        ServerPlayNetworking.registerGlobalReceiver(SelectAbilityPayload.TYPE, (payload, context) ->
+            mutate(context, PRIVATE, "select_ability", payload.header(), SelectAbilityPayload.CODEC, payload, manager ->
+                manager.matchActions().selectAbility(payload.matchId(), context.player().getUUID(),
+                    SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()), payload.target().toDomain())));
+        ServerPlayNetworking.registerGlobalReceiver(ClearAbilityDecisionPayload.TYPE, (payload, context) ->
+            mutate(context, PRIVATE, "clear_ability_decision", payload.header(), ClearAbilityDecisionPayload.CODEC, payload, manager ->
+                manager.matchActions().clearAbilityDecision(payload.matchId(), context.player().getUUID(),
+                    SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()))));
+        ServerPlayNetworking.registerGlobalReceiver(PassAbilityPayload.TYPE, (payload, context) ->
+            mutate(context, PRIVATE, "pass_ability", payload.header(), PassAbilityPayload.CODEC, payload, manager ->
+                manager.matchActions().passAbility(payload.matchId(), context.player().getUUID(),
+                    SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()))));
+        ServerPlayNetworking.registerGlobalReceiver(AnswerPromptPayload.TYPE, (payload, context) ->
+            mutate(context, PRIVATE, "answer_prompt", payload.header(), AnswerPromptPayload.CODEC, payload, manager -> {
+                var handle = SessionAdmission.promptHandle(context, payload.matchId(), payload.promptId());
+                if (payload.skipped()) manager.matchActions().skipPrompt(payload.matchId(), context.player().getUUID(), handle);
+                else manager.matchActions().answerPrompt(payload.matchId(), context.player().getUUID(), handle, payload.target().toDomain());
+            }));
+    }
 
-                    try {
-                        manager.connections().toggleHand(context.player().getUUID(), payload.gesture());
-                    } catch (RuntimeException exception) {
-                        sendFailure(context.player(), "toggle_hand", exception);
-                        manager.connections().resynchronize(context.player().getUUID());
-                    }
-                }
-            );
-        ServerPlayNetworking.registerGlobalReceiver(CallEarlyEndPayload.TYPE, (payload, context) -> {
-            GameManager manager = ServerRuntime.get(context.server());
-            try {
-                manager.matchActions().callEarlyEnd(payload.matchId(), context.player().getUUID());
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "call_early_end", exception);
-                manager.connections().resynchronize(context.player().getUUID());
-            }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(
-            NominatePayload.TYPE,
-            (payload, context) -> {
-                try {
-                    ServerRuntime.get(context.server()).matchActions().nominate(payload.matchId(), context.player().getUUID(), payload.nominee());
-                } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "nominate", exception);
-                    ServerRuntime.get(context.server()).connections().resynchronize(context.player().getUUID());
-                }
-            }
-        );
-        ServerPlayNetworking.registerGlobalReceiver(
-            SelectAbilityPayload.TYPE,
-            (payload, context) -> {
-                try {
-                    AbilityTarget target = payload.target().toDomain();
-                    ServerRuntime.get(context.server()).matchActions().selectAbility(
-                        payload.matchId(), context.player().getUUID(), SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()), target);
-                } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "select_ability", exception);
-                    ServerRuntime.get(context.server()).connections().resynchronize(context.player().getUUID());
-                }
-            }
-        );
-        ServerPlayNetworking.registerGlobalReceiver(
-            ClearAbilityDecisionPayload.TYPE,
-            (payload, context) -> {
-                try {
-                    ServerRuntime.get(context.server()).matchActions().clearAbilityDecision(
-                        payload.matchId(), context.player().getUUID(), SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()));
-                } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "clear_ability_decision", exception);
-                    ServerRuntime.get(context.server()).connections().resynchronize(context.player().getUUID());
-                }
-            }
-        );
-        ServerPlayNetworking.registerGlobalReceiver(PassAbilityPayload.TYPE, (payload, context) -> {
-            GameManager manager = ServerRuntime.get(context.server());
-            try {
-                manager.matchActions().passAbility(payload.matchId(), context.player().getUUID(), SessionAdmission.actionHandle(context, payload.matchId(), payload.round(), payload.actionHandle()));
-            } catch (RuntimeException exception) {
-                sendFailure(context.player(), "pass_ability", exception);
-                manager.connections().resynchronize(context.player().getUUID());
-            }
-        });
-        ServerPlayNetworking.registerGlobalReceiver(
-            AnswerPromptPayload.TYPE,
-            (payload, context) -> {
-                GameManager manager = ServerRuntime.get(context.server());
-                try {
-                    if (payload.skipped()) {
-                        manager.matchActions().skipPrompt(payload.matchId(), context.player().getUUID(), SessionAdmission.promptHandle(context, payload.matchId(), payload.promptId()));
-                    } else {
-                        manager.matchActions().answerPrompt(payload.matchId(), context.player().getUUID(), SessionAdmission.promptHandle(context, payload.matchId(), payload.promptId()),
-                            payload.target().toDomain());
-                    }
-                } catch (RuntimeException exception) {
-                    sendFailure(context.player(), "answer_prompt", exception);
-                    manager.connections().resynchronize(context.player().getUUID());
-                }
-            }
-        );
+    private static <P extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> void mutate(
+            ServerPlayNetworking.Context context, net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic traffic,
+            String action, GameplayRequestHeader header,
+            net.minecraft.network.codec.StreamCodec<net.minecraft.network.RegistryFriendlyByteBuf, P> codec,
+            P payload, java.util.function.Consumer<GameManager> operation) {
+        var manager = ServerRuntime.get(context.server());
+        manager.participantNetwork().submit(context.server(), context.player(), manager.session(), traffic, header, codec,
+            payload, action, () -> operation.accept(manager));
     }
 }

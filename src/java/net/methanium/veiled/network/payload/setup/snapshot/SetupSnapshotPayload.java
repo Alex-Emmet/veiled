@@ -52,7 +52,7 @@ public record SetupSnapshotPayload(UUID roomEpoch, long configRevision, long edi
         matchPresets = java.util.List.copyOf(matchPresets);
     }
     public static final UUID PUSH = new UUID(0L, 0L);
-    public static final Type<SetupSnapshotPayload> TYPE = new Type<>(Veiled.id("setup_snapshot_v2"));
+    public static final Type<SetupSnapshotPayload> TYPE = new Type<>(Veiled.id("setup_snapshot_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SetupSnapshotPayload> CODEC = StreamCodec.of(
         (buf, payload) -> {
             buf.writeUUID(payload.roomEpoch()); buf.writeVarLong(payload.configRevision());

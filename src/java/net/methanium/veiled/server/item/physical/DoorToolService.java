@@ -6,7 +6,7 @@ import net.methanium.veiled.server.item.*;
 
 import net.methanium.veiled.game.session.state.*;
 
-import java.util.UUID;
+import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.item.model.ItemKind;
@@ -60,9 +60,7 @@ public final class DoorToolService {
     }
 
     private static boolean consumeUse(GameSession session, ServerPlayer player, MatchItem item) {
-        UUID requestId = UUID.nameUUIDFromBytes((item.id() + ":" + item.revision())
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        var result = session.itemOperations().useLimitedTool(player.getUUID(), requestId, item.id(), item.revision(),
+        var result = session.itemOperations().useLimitedTool(player.getUUID(), ItemRequestIds.create(), item.id(), item.revision(),
             session.currentTick());
         if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) return false;
         session.host().reconcileMatchInventory(session, player.getUUID());

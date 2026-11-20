@@ -45,7 +45,7 @@ public final class CorePotentialManRules {
         boolean scarlet = session.players().stream().anyMatch(player -> player.alive()
             && player.role().definition().id().equals("scarlet_woman")
             && !session.statuses().hasFlag(player, net.methanium.veiled.game.mechanics.status.StatusFlag.DUD_ABILITIES))
-            && session.players().stream().filter(player -> player.alive()).count() >= 5;
+            && session.players().stream().filter(player -> player.alive()).count() >= 6;
         boolean imp = session.player(target).role().definition().id().equals("imp") && session.players().stream()
             .anyMatch(player -> player.alive() && player.effectiveTeam() == Team.BAD
                 && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE);
@@ -58,7 +58,7 @@ public final class CorePotentialManRules {
             boolean redirected = requests.get(death.victim()).successionCause() == SuccessionCause.POTENTIAL_MAN_REDIRECTION;
             if (!redirected || session.players().stream().anyMatch(player -> player.alive() && player.role().definition().id().equals("scarlet_woman")
                     && !session.statuses().hasFlag(player, net.methanium.veiled.game.mechanics.status.StatusFlag.DUD_ABILITIES)
-                    && death.livingBeforeBatch() >= 5)) continue;
+                    && death.livingAfterBatch() >= 5)) continue;
             var successors = session.playersBySeat().stream().filter(player -> player.alive() && player.effectiveTeam() == Team.BAD
                 && player.role().definition().archetype() == RoleArchetype.ACCOMPLICE).toList();
             if (!successors.isEmpty()) session.resolution().enqueueBatch(List.of(session.roles().transform(

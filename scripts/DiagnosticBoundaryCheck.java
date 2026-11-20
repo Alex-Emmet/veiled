@@ -14,7 +14,6 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
-import net.methanium.veiled.client.diagnostics.ClientDiagnosticsSettings;
 
 /** Boundary checks run without Minecraft, Fabric, a Sentry SDK, or network access. */
 public final class DiagnosticBoundaryCheck {
@@ -40,8 +39,6 @@ public final class DiagnosticBoundaryCheck {
         run("store byte cap and exact publication", DiagnosticBoundaryCheck::storeBytes);
         run("store failed publication and cleanup", DiagnosticBoundaryCheck::storeFailureCleanup);
         run("store clear respects unrelated files", DiagnosticBoundaryCheck::storeClear);
-        run("settings defaults and persisted consent", DiagnosticBoundaryCheck::settingsDefaults);
-        run("DSN validation", DiagnosticBoundaryCheck::dsnValidation);
         run("typed UI history and maximum report size",DiagnosticBoundaryCheck::uiHistory);
         run("presentation context rejects untyped values",DiagnosticBoundaryCheck::presentationContext);
         run("operation correlation validates exact identifiers", DiagnosticBoundaryCheck::operationContext);
@@ -300,57 +297,6 @@ public final class DiagnosticBoundaryCheck {
         require(!Files.exists(report), "clear removes retained report");
         require(Files.exists(unrelated) && Files.exists(malformed), "clear preserves unrelated files");
         new DiagnosticReportStore(work.resolve("missing-store"), 1).clear();
-    }
-
-    private static void settingsDefaults() throws IOException {
-        Path path = work.resolve("settings/client-diagnostics.properties");
-        var defaults = ClientDiagnosticsSettings.load(path);
-        require(defaults.mode() == ClientDiagnosticsSettings.Mode.LOCAL, "missing settings default to local");
-        require(!defaults.mode().remote(), "missing settings do not authorize network");
-        equal("", defaults.sentryDsn(), "default destination empty");
-        require(Files.isRegularFile(path), "defaults persisted");
-
-        String dsn = "https://publickey@example.invalid/123";
-        Files.writeString(path, "sentryDsn=" + dsn + "\n", StandardCharsets.ISO_8859_1);
-        var dsnOnly = ClientDiagnosticsSettings.load(path);
-        require(dsnOnly.mode() == ClientDiagnosticsSettings.Mode.LOCAL && !dsnOnly.mode().remote(), "DSN alone is not consent");
-        equal(dsn, dsnOnly.sentryDsn(), "destination preserved");
-        for (var mode : ClientDiagnosticsSettings.Mode.values()) {
-            var settings = dsnOnly.withMode(mode);
-            settings.save(path);
-            equal(settings, ClientDiagnosticsSettings.load(path), "mode round trip");
-        }
-        require(!ClientDiagnosticsSettings.Mode.OFF.remote() && !ClientDiagnosticsSettings.Mode.LOCAL.remote(), "local modes exclude network");
-        require(ClientDiagnosticsSettings.Mode.ERRORS.remote() && ClientDiagnosticsSettings.Mode.DIAGNOSTICS.remote(), "remote modes explicit");
-        Files.writeString(path, "mode=unknown\nsentryDsn=" + dsn + "\n", StandardCharsets.ISO_8859_1);
-        illegal(() -> loadUnchecked(path));
-        equal(0, temporaryReports(path.getParent()), "settings writes clean temporary files");
-    }
-
-    private static void dsnValidation() {
-        var mode = ClientDiagnosticsSettings.Mode.LOCAL;
-        equal("", new ClientDiagnosticsSettings(mode, null).sentryDsn(), "null destination normalized");
-        equal("https://abc123@example.invalid/prefix/123", new ClientDiagnosticsSettings(mode,
-            "  https://abc123@example.invalid/prefix/123  ").sentryDsn(), "validated destination normalized");
-        for (String dsn : List.of("https://key@example.invalid:1/123",
-                "https://key@example.invalid:443/prefix/123",
-                "https://key@example.invalid:65535/prefix_one/prefix-two/123"))
-            equal(dsn, new ClientDiagnosticsSettings(mode, dsn).sentryDsn(), "valid HTTPS port and path prefix");
-        for (String dsn : List.of(
-                "http://key@example.invalid/1", "https://example.invalid/1",
-                "https://key:secret@example.invalid/1", "https://key@example.invalid/project",
-                "https://k%65y@example.invalid/1", "https://key@example.invalid/%31",
-                "https://key@example.invalid/pre%66ix/1", "https://key@example.invalid:/1",
-                "https://key@example.invalid:0/1", "https://key@example.invalid:65536/1",
-                "https://key@example.invalid:-1/1", "https://key@example.invalid:2147483648/1",
-                "https://key@example.invalid/1?secret=value", "https://key@example.invalid/1#fragment",
-                "https://key@example.invalid/", "file:///private/report", "not a URI"))
-            illegal(() -> new ClientDiagnosticsSettings(mode, dsn));
-    }
-
-    private static ClientDiagnosticsSettings loadUnchecked(Path path) {
-        try { return ClientDiagnosticsSettings.load(path); }
-        catch (IOException failure) { throw new AssertionError("unexpected settings I/O failure", failure); }
     }
 
     private static Throwable withFrame(Throwable failure, String method, String source, int line) {

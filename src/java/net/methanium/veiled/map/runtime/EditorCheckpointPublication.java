@@ -167,14 +167,14 @@ final class EditorCheckpointPublication {
     }
 
     private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind, boolean exitAfterSave, boolean automatic) {
-        long publicationStarted = System.nanoTime();
+        long publicationStarted = System.nanoTime(), publicationUnixMillis = System.currentTimeMillis();
         var workspace = maps.workspaceFor(editor.getUUID());
         workspace.requireEditable();
         if (recoverySaves.containsKey(workspace.mapId())) throw VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
         var guard = EditorSaveGuard.acquire(workspace.runtime());
         try {
             workspace.beginSave();
-            return beginGuardedSave(editor, proposed, kind, exitAfterSave, automatic, publicationStarted, workspace, guard);
+            return beginGuardedSave(editor, proposed, kind, exitAfterSave, automatic, publicationStarted, publicationUnixMillis, workspace, guard);
         } catch (RuntimeException | Error failure) {
             guard.close();
             throw failure;
@@ -182,7 +182,7 @@ final class EditorCheckpointPublication {
     }
 
     private CompletableFuture<Void> beginGuardedSave(ServerPlayer editor, MapDefinition proposed,
-            MapSaveTransaction.SaveKind kind, boolean exitAfterSave, boolean automatic, long publicationStarted,
+            MapSaveTransaction.SaveKind kind, boolean exitAfterSave, boolean automatic, long publicationStarted, long publicationUnixMillis,
             net.methanium.veiled.map.authoring.MapEditorWorkspace workspace, EditorSaveGuard guard) {
         try {
         maps.publishWorkspaceChanged(workspace);
@@ -257,6 +257,7 @@ final class EditorCheckpointPublication {
                     MapRevisionCommitter.requireComplete(outcome);
                 }, server);
             }, server);
+            var publicationIdentity = net.methanium.veiled.debug.performance.ObservedOperationIdentity.root();
             save.result = save.result.whenCompleteAsync((ignored, failure) -> {
                 try {
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
@@ -267,8 +268,13 @@ final class EditorCheckpointPublication {
                     long elapsed = System.nanoTime() - publicationStarted;
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
                         net.methanium.veiled.debug.performance.PerformanceStage.MAP_PUBLICATION, elapsed);
-                    if (failure == null) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationCommitted(
-                        definition.id(), definition.revision(), elapsed);
+                    Throwable cause = net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure);
+                    var outcome = cause == null ? net.methanium.veiled.debug.performance.StartupOutcome.COMPLETED
+                        : cause instanceof java.util.concurrent.CancellationException ? net.methanium.veiled.debug.performance.StartupOutcome.CANCELLED
+                        : cause instanceof java.util.concurrent.TimeoutException ? net.methanium.veiled.debug.performance.StartupOutcome.TIMED_OUT
+                        : net.methanium.veiled.debug.performance.StartupOutcome.FAILED;
+                    net.methanium.veiled.debug.performance.PerformanceRegistry.shared.publicationFinished(
+                        definition.id(), definition.revision(), publicationUnixMillis, elapsed, publicationIdentity, outcome);
                 }
                 pendingSaves.remove(id, save);
                 if (save.outcome instanceof net.methanium.veiled.map.publication.PublicationOutcome.Unresolved

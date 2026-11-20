@@ -117,7 +117,7 @@ final class ClientDiagnosticEnvironment {
                 environment = Map.copyOf(values);
                 var numbers = new HashMap<String, Long>();
                 numbers.put("configuration_revision", configurationRevision);
-                if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryIncident.info("client.environment", values,
+                if (!TelemetryHub.submit(net.methanium.veiled.telemetry.TelemetryObservation.info("client.environment", values,
                         new net.methanium.veiled.telemetry.TelemetryNumbers(numbers, Map.of())))) dropped.incrementAndGet();
             }
             lastEnvironmentRefresh = System.nanoTime();

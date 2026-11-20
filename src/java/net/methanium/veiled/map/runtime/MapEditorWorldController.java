@@ -259,7 +259,8 @@ public final class MapEditorWorldController {
         work.ready = created.thenCompose(runtime -> {
             work.runtime = runtime;
             CompletableFuture<Void> ready = new CompletableFuture<>();
-            nextTick.schedule(server, ServerNextTickQueue.Kind.EDITOR_PREPARATION, () -> {
+            var owner = new net.methanium.veiled.server.diagnostic.ServerDiagnostics.EditorPreparation(work.id, runtime.definition().revision());
+            nextTick.scheduleEditorPreparation(server, owner, () -> {
                 if (work.cancelled) {
                     ready.complete(null);
                     return;
@@ -274,7 +275,7 @@ public final class MapEditorWorldController {
                 } catch (RuntimeException failure) {
                     ready.completeExceptionally(failure);
                 }
-            });
+            }, () -> ready.cancel(false));
             return ready;
         });
     }

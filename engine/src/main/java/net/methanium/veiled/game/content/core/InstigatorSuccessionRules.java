@@ -61,7 +61,7 @@ public final class InstigatorSuccessionRules {
     public static Optional<GamePlayer> scarletClaimantForBatch(GameSession session, DeathRecord death) {
         if (hasLivingInstigator(session)) return Optional.empty();
         Optional<DeathRecord> first = firstClaimableInstigatorDeathInBatch(session, death);
-        if (first.isEmpty() || first.get().livingBeforeBatch() < 5) return Optional.empty();
+        if (first.isEmpty() || first.get().livingAfterBatch() < 5) return Optional.empty();
         return session.playersBySeat().stream()
             .filter(GamePlayer::alive)
             .filter(player -> player.role() != null)

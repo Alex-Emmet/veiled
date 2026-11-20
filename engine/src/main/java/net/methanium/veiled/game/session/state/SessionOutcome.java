@@ -12,8 +12,6 @@ import java.util.List;
 import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
-import net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect;
-import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
 import net.methanium.veiled.game.mechanics.win.rules.WinConditionEvaluator;
 
 final class SessionOutcome {
@@ -30,23 +28,8 @@ final class SessionOutcome {
     private final java.util.Set<UUID> pendingPrivateDeathAnnouncements = new java.util.HashSet<>();
     // Without a presentation acknowledgement, retain every public announcement in the summary.
     private final List<net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement> publicDeathAnnouncements = new java.util.ArrayList<>();
-    private final List<PublicDeclaration> publicDeclarations = new java.util.ArrayList<>();
-
-    void recordPublicDeclaration(PublicNoticeEffect notice) {
-        if (publicDeclarations.stream().anyMatch(declaration -> declaration.round() == session.round()
-                && declaration.titleTranslationKey().equals(notice.titleTranslationKey())
-                && declaration.subtitleTranslationKey().equals(notice.subtitleTranslationKey())
-                && declaration.argument().equals(notice.argument()))) return;
-        publicDeclarations.add(new PublicDeclaration(publicDeclarations.size() + 1L, session.round(),
-            notice.titleTranslationKey(), notice.subtitleTranslationKey(), notice.argument()));
-    }
-
     private boolean hasDeathAnnouncement(net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement announcement) {
         return publicDeathAnnouncements.contains(announcement);
-    }
-
-    List<PublicDeclaration> publicDeclarations() {
-        return List.copyOf(publicDeclarations);
     }
 
     List<net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement> publicDeathAnnouncements() {

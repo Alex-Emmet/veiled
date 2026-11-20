@@ -1,28 +1,25 @@
 package net.methanium.veiled.client.onboarding;
 
 import java.util.Set;
-import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
+import net.methanium.veiled.game.knowledge.presentation.RuleConcept;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 
 public final class OnboardingActionConcepts {
     private OnboardingActionConcepts() {}
 
     public static Set<String> visible(AbilityView ability, boolean selectorOpen) {
-        if ("hydra_consensus".equals(ability.id()) && "kill".equals(ability.presentationId()))
-            return Set.of("ability.agreement");
-        if (selectorOpen && "misdirector_redirect".equals(ability.id()) && "curse".equals(ability.presentationId())
-                && ability.targetSpec() != null && ability.targetSpec().kind() == TargetInputKind.PLAYER_LIST)
-            return Set.of("target.ordered");
-        return Set.of();
+        return visible(ability.concepts(), selectorOpen);
     }
 
-    public static boolean changesCountedVote(String roleId) {
-        return Set.of("butler", "doubter", "ballot_thief", "zealot").contains(roleId);
+    private static Set<String> visible(Set<RuleConcept> concepts, boolean selectorOpen) {
+        var topics = new java.util.HashSet<String>();
+        if (concepts.contains(RuleConcept.SHARED_TARGET_AGREEMENT)) topics.add("ability.agreement");
+        if (selectorOpen && concepts.contains(RuleConcept.ORDERED_TARGETS)) topics.add("target.ordered");
+        return Set.copyOf(topics);
     }
 
     public static Set<String> visiblePrompt(net.methanium.veiled.network.view.gameplay.participant.PendingPromptView prompt) {
-        return prompt.canAnswer() && "hydra_consensus".equals(prompt.abilityId()) && "kill".equals(prompt.presentationId())
-            ? Set.of("ability.agreement") : Set.of();
+        return prompt.canAnswer() ? visible(prompt.concepts(), false) : Set.of();
     }
 
     public static boolean tooltipVisible(net.minecraft.client.gui.components.AbstractWidget widget) {
@@ -35,17 +32,17 @@ public final class OnboardingActionConcepts {
     public static void selectorVisible(net.minecraft.client.gui.screens.Screen screen, Set<String> topics, boolean ability, boolean prompt,
             Set<java.util.UUID> limitedHandles,
             net.methanium.veiled.client.screen.widgets.UiRect bounds) {
-        if (screen != net.minecraft.client.Minecraft.getInstance().gui.screen()
+        var runtime = ClientOnboarding.currentRuntime();
+        if (runtime == null || screen != net.minecraft.client.Minecraft.getInstance().gui.screen()
                 || !net.methanium.veiled.client.screen.inventory.VeiledScreen.isActionSelector(screen)
-                || OnboardingMatchContext.match == null || OnboardingMatchContext.ended) return;
-        OnboardingExposure.actionExposureTick = OnboardingExposure.tickCount;
-        OnboardingExposure.visibleActionTopics = Set.copyOf(topics);
-        OnboardingExposure.visibleAbilityControl = ability;
-        OnboardingExposure.visiblePromptControl = prompt;
-        OnboardingExposure.visibleLimitedHandles = Set.copyOf(limitedHandles);
-        OnboardingExposure.visibleTargetTopic = null;
-        OnboardingAnchors.actionScreen = screen;
-        OnboardingAnchors.actionBounds = bounds;
-        OnboardingAnchors.actionAnchorTick = OnboardingExposure.tickCount;
+                || !runtime.exposures.currentParticipant()) return;
+        var exposures = runtime.exposures;
+        exposures.actionExposureTick = exposures.tickCount;
+        exposures.visibleActionTopics = Set.copyOf(topics);
+        exposures.visibleAbilityControl = ability;
+        exposures.visiblePromptControl = prompt;
+        exposures.visibleLimitedHandles = Set.copyOf(limitedHandles);
+        exposures.visibleTargetTopic = null;
+        runtime.anchors.put(OnboardingAnchors.Id.ACTIONS, screen, bounds);
     }
 }

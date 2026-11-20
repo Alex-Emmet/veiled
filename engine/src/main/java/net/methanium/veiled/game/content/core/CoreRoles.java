@@ -120,7 +120,7 @@ public final class CoreRoles {
         burdener("farmer", scores(1, 2, 3), "farmer_succession");
         RoleRegistry.register(RoleDefinitions.unmodified("butler", text("butler"), Team.GOOD, RoleArchetype.BURDENER,
             List.of("butler_pick_master", "butler_clear_master"), scores(1, 4, 4)).withVoteModifiers(
-                List.of(RoleModifierBinding.aliveOnly("butler_vote", butlerVote()))));
+                List.of(RoleModifierBinding.aliveOnly("butler_vote", butlerVote()))).withConcepts(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER));
         RoleRegistry.register(new RoleDefinition("drunk", text("drunk"), Team.GOOD, RoleArchetype.BURDENER,
             List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), scores(2, 4, 2), drunkSetup(), List.of(), List.of())
             .withSetupConstraints(net.methanium.veiled.game.content.role.setup.RoleSetupConstraints.apparentVillager()));
@@ -140,7 +140,7 @@ public final class CoreRoles {
             .withSetupConstraints(RoleSetupConstraints.snitchClaims()));
         RoleRegistry.register(RoleDefinitions.unmodified("zealot", text("zealot"), Team.GOOD, RoleArchetype.BURDENER,
             List.of(), scores(1, 4, 4)).withVoteModifiers(
-                List.of(RoleModifierBinding.aliveOnly("zealot_vote", ZealotVote.zealotVote()))));
+                List.of(RoleModifierBinding.aliveOnly("zealot_vote", ZealotVote.zealotVote()))).withConcepts(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER));
         register("klutz", RoleArchetype.BURDENER, Team.GOOD, scores(1, 4, 2), List.of("klutz_choice"), RosterModifiers.NONE,
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
 

@@ -32,6 +32,10 @@ final class LetterInboxLedger<K, V> {
         hydrated = true;
         return changes;
     }
+    Changes<K> supplementBaseline(Map<K, Input<V>> incoming) {
+        if (!hydrated) throw new IllegalStateException("Baseline is missing");
+        return replace(incoming, false);
+    }
     Changes<K> applyLive(Map<K, Input<V>> incoming) {
         if (!hydrated) throw new IllegalStateException("Baseline is missing");
         return replace(incoming, true);

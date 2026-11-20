@@ -16,6 +16,7 @@ import java.util.ArrayList;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.map.validation.IssueSeverity;
@@ -59,10 +60,7 @@ public final class MapStore {
     }
 
     static MapDefinition migrate(JsonObject json) {
-        if (!json.has("schemaVersion") || !json.get("schemaVersion").isJsonPrimitive()) {
-            throw new com.google.gson.JsonParseException("Missing map schema version");
-        }
-        int schema = json.get("schemaVersion").getAsInt();
+        int schema = exactInt(json, "schemaVersion");
         if (schema < 2 || schema > MapDefinition.CURRENT_SCHEMA) {
             throw new com.google.gson.JsonParseException("Unsupported map schema: " + schema);
         }
@@ -110,6 +108,14 @@ public final class MapStore {
         return GSON.fromJson(json, MapDefinition.class);
     }
 
+    private static int exactInt(JsonObject json, String field) {
+        try {
+            return Math.toIntExact(StrictJson.integer(json, field));
+        } catch (IOException | ArithmeticException invalid) {
+            throw new com.google.gson.JsonParseException("Invalid integer: " + field, invalid);
+        }
+    }
+
     private static void migrateLegacyEconomyProducts(JsonObject gameDefaults) {
         if (!gameDefaults.has("economy") || !gameDefaults.get("economy").isJsonObject()) return;
         JsonObject economy = gameDefaults.getAsJsonObject("economy");
@@ -129,7 +135,7 @@ public final class MapStore {
             migrated.add("kind", product.get("kind"));
             JsonObject price = new JsonObject();
             if (product.get("price").isJsonPrimitive()) {
-                price.addProperty("amount", product.get("price").getAsInt());
+                price.addProperty("amount", exactInt(product, "price"));
             } else {
                 price = product.getAsJsonObject("price").deepCopy();
             }
@@ -137,12 +143,12 @@ public final class MapStore {
 
             JsonObject oldStock = product.getAsJsonObject("stockPolicy");
             JsonObject stock = new JsonObject();
-            stock.addProperty("baseInitial", oldStock.get("initialStock").getAsInt());
+            stock.addProperty("baseInitial", exactInt(oldStock, "initialStock"));
             stock.addProperty("extraPerPlayerBlock", 0);
             stock.addProperty("playersPerBlock", 1);
-            stock.addProperty("maximumStock", oldStock.get("maximumStock").getAsInt());
-            stock.addProperty("minimumRestock", oldStock.get("minimumRestock").getAsInt());
-            stock.addProperty("maximumRestock", oldStock.get("maximumRestock").getAsInt());
+            stock.addProperty("maximumStock", exactInt(oldStock, "maximumStock"));
+            stock.addProperty("minimumRestock", exactInt(oldStock, "minimumRestock"));
+            stock.addProperty("maximumRestock", exactInt(oldStock, "maximumRestock"));
             stock.addProperty("restockEveryDays", 1);
             migrated.add("stockPolicy", stock);
 
@@ -255,13 +261,16 @@ public final class MapStore {
             } catch (RuntimeException failure) {
                 throw new IOException("Cannot inspect map identity in " + file, failure);
             }
-            if (!json.has("id") || !json.has("worldTemplateId") || !json.has("revision")
-                    || !json.get("id").getAsString().equals(id)) {
+            if (!json.has("id") || !json.get("id").isJsonPrimitive()
+                    || !json.getAsJsonPrimitive("id").isString() || !id.equals(json.get("id").getAsString())
+                    || !json.has("worldTemplateId") || !json.get("worldTemplateId").isJsonPrimitive()
+                    || !json.getAsJsonPrimitive("worldTemplateId").isString()) {
                 throw new IOException("Incomplete or mismatched map identity in " + file);
             }
-            long revision = json.get("revision").getAsLong();
-            identities.add(new PersistedMapIdentity(id, json.get("worldTemplateId").getAsString(),
-                revision, json.has("artifactRevision") ? json.get("artifactRevision").getAsLong() : revision, filename));
+            long revision = StrictJson.integer(json, "revision");
+            long artifactRevision = json.has("artifactRevision") ? StrictJson.integer(json, "artifactRevision") : revision;
+            if (revision < 1 || artifactRevision < 1) throw new IOException("Invalid persisted map revision in " + file);
+            identities.add(new PersistedMapIdentity(id, json.get("worldTemplateId").getAsString(), revision, artifactRevision, filename));
         }
         return List.copyOf(identities);
     }

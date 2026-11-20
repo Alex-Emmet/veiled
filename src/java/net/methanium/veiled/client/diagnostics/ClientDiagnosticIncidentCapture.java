@@ -25,12 +25,18 @@ final class ClientDiagnosticIncidentCapture {
             context.get(), observed.recorder().snapshot(), null, observed.history().snapshot());
     }
 
-    private synchronized boolean admitError(DiagnosticFailurePoint point, Throwable failure, long now) {
-        if (point == DiagnosticFailurePoint.CLIENT_CRASH) {
-            if (crashReported) { dropped.incrementAndGet(); return false; }
-            crashReported = true;
-            return true;
+    synchronized DiagnosticReport terminal(Throwable failure, long now, Map<String, String> environment) {
+        if (crashReported) {
+            dropped.incrementAndGet();
+            return null;
         }
+        crashReported = true;
+        return new DiagnosticReport(UUID.randomUUID(), session, System.currentTimeMillis(), now,
+            DiagnosticReport.Kind.ERROR, DiagnosticFailurePoint.CLIENT_CRASH, SanitizedFailure.capture(failure),
+            0, 0, environment, new ClientFlightRecorder.Snapshot(java.util.List.of(), java.util.List.of()));
+    }
+
+    private boolean admitError(DiagnosticFailurePoint point, Throwable failure, long now) {
         return admission.acquire(IncidentAdmission.fingerprint(point, failure), now);
     }
 }

@@ -1,0 +1,126 @@
+import net.methanium.veiled.provenance.GenerateHostProvenance
+import net.methanium.veiled.provenance.ManifestFileInput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.tasks.compile.JavaCompile
+
+def hostProjects = [project, project(':engine'), project(':shared-hosting'), project(':telemetry')]
+def checkout = rootDir.toPath().toAbsolutePath().normalize()
+def relative = { File file ->
+    def path = file.toPath().toAbsolutePath().normalize()
+    if (!path.startsWith(checkout) || path == checkout || !path.toRealPath().startsWith(checkout.toRealPath())) throw new GradleException('Provenance file outside checkout')
+    checkout.relativize(path).collect { it.toString() }.join('/')
+}
+
+def artifactRows = { configuration, String name ->
+    configuration.incoming.artifactView {
+        componentFilter { !(it instanceof ProjectComponentIdentifier) }
+    }.artifacts.resolvedArtifacts.map { resolved ->
+        resolved.collect { artifact ->
+            def id = artifact.id.componentIdentifier
+            def file = artifact.file
+            def logical
+            if (id instanceof ModuleComponentIdentifier) {
+                def attributes = artifact.variant.attributes
+                def variant = attributes.keySet().sort { it.name }.collect {
+                    def value = attributes.getAttribute(it).toString()
+                    if (!(value ==~ /[A-Za-z0-9_.:+ -]+/)) throw new GradleException('Invalid variant in ' + name)
+                    it.name + '=' + value
+                }.join(',')
+                logical = [id.group, id.module, id.version, file.name, variant].join(':')
+            } else if (file.parentFile == rootProject.file('mods')
+                    && file.name in ['CreativeCore_FABRIC_v2.14.24_mc26.3.jar', 'ItemPhysic_FABRIC_v1.8.18_mc26.3.jar']) {
+                logical = 'optional-mod/' + file.name
+            } else {
+                throw new GradleException('Unclassified provenance artifact in ' + name + ': ' + file.name)
+            }
+            ['artifact', name + '/' + logical, file]
+        }
+    }
+}
+
+def rows = providers.provider {
+    def inputs = []
+    hostProjects.each { owner ->
+        def main = owner.extensions.getByType(SourceSetContainer).getByName('main')
+        main.allJava.files.findAll { it.isFile() }.each { inputs << ['source', relative(it), it] }
+        main.resources.files.findAll { it.isFile() }.each { inputs << ['resource', relative(it), it] }
+        [owner.buildFile, owner.file('gradle.lockfile')].findAll { it.isFile() }.each {
+            inputs << ['build', relative(it), it]
+        }
+    }
+    (files('settings.gradle', 'gradlew', 'gradlew.bat') + fileTree('gradle') {
+        include '**/*.gradle', 'wrapper/**', 'verification-metadata.xml'
+    }).files.each { inputs << ['build', relative(it), it] }
+    fileTree('buildSrc') { include 'build.gradle', 'settings.gradle', 'gradle.lockfile', 'src/main/**' }.files.each {
+        inputs << ['build', relative(it), it]
+    }
+    fileTree('src/asset-source').files.each { inputs << ['resource', relative(it), it] }
+    inputs.sort { a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] }
+}
+
+hostProjects.each { it.tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' } }
+def facts = providers.provider {
+    def values = new TreeMap<String, String>()
+    values['version'] = project.version.toString()
+    values['gradle.version'] = gradle.gradleVersion
+    ['java.runtime.version', 'java.vendor', 'java.vm.version'].each { name ->
+        values['gradle.jvm.' + name] = providers.systemProperty(name).get()
+    }
+    values['telemetry.schema'] = '1'
+    values['telemetry.profile'] = providers.gradleProperty('telemetryProfile').getOrElse('development')
+    values['withItemPhysic'] = providers.gradleProperty('withItemPhysic').isPresent().toString()
+    ['minecraft_version', 'loom_version', 'loader_version', 'fabric_api_version', 'pal_version', 'voicechat_api_version', 'voicechat_version', 'sentry_version'].each {
+        values[it] = providers.gradleProperty(it).get()
+    }
+    hostProjects.each { owner ->
+        def compile = owner.tasks.named('compileJava', JavaCompile).get()
+        def compiler = compile.javaCompiler.get().metadata
+        def prefix = 'compiler.' + owner.path + '.'
+        [
+            language: compiler.languageVersion.asInt().toString(),
+            vendor: compiler.vendor,
+            runtime: compiler.javaRuntimeVersion,
+            vm: compiler.jvmVersion,
+            release: compile.options.release.getOrElse(0).toString(),
+            source: compile.sourceCompatibility,
+            target: compile.targetCompatibility,
+            encoding: compile.options.encoding,
+            debug: compile.options.debug.toString(),
+            debugLevel: compile.options.debugOptions.debugLevel ?: 'default'
+        ].each { key, value -> values[prefix + key] = value }
+        compile.options.compilerArgs.eachWithIndex { arg, index ->
+            if (!(arg ==~ /[A-Za-z0-9_.,=:+-]+/)) throw new GradleException('Unclassified compiler argument: ' + prefix + index)
+            values[prefix + 'arg.' + index] = arg
+        }
+    }
+    values
+}
+
+def artifactInputs = []
+def generate = tasks.register('generateHostProvenance', GenerateHostProvenance) {
+    publicFacts.set(facts)
+    outputDirectory.set(layout.buildDirectory.dir('generated/host-provenance'))
+    manifestFiles.set(providers.provider {
+        (rows.get() + artifactInputs).sort { a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] }.collect { kind, name, path ->
+            def input = objects.newInstance(ManifestFileInput)
+            input.kind.set(kind)
+            input.logicalName.set(name)
+            input.file.fileValue(path)
+            input
+        }
+    })
+}
+gradle.taskGraph.whenReady { graph ->
+    if (!graph.hasTask(generate.get())) return
+    hostProjects.each { owner ->
+        ['compileClasspath', 'runtimeClasspath', 'annotationProcessor'].each { name ->
+            artifactInputs.addAll(artifactRows(owner.configurations.getByName(name), owner.path + '/' + name).get())
+        }
+    }
+    artifactInputs.addAll(artifactRows(configurations.getByName('includeInternal'), 'nested-jars').get())
+    artifactInputs.addAll(artifactRows(rootProject.buildscript.configurations.getByName('classpath'), 'build-plugins').get())
+}
+tasks.named('processResources') {
+    from(generate.flatMap { it.outputDirectory })
+}

@@ -128,7 +128,7 @@ public final class ClientNotebookSession {
             tearIntent = null;
             return;
         }
-        UUID request = UUID.randomUUID();
+        UUID request = net.methanium.veiled.client.network.ClientItemRequestIds.create();
         if (draft.dirty()) {
             mutation(request, draft.page, draft.text, -1);
             ClientPlayNetworking.send(new EditDocumentPayload(key.match(), request, key.notebook(), key.page(),

@@ -71,7 +71,7 @@ public final class LanternNetworking {
                 || !level.getBlockState(destination).canBeReplaced()) return InteractionResult.FAIL;
         var placed = placed(level, destination);
         try {
-            var result = session.itemOperations().placeItem(player.getUUID(), java.util.UUID.randomUUID(), item.id(),
+            var result = session.itemOperations().placeItem(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(), item.id(),
                 (ItemLocation.Placed) placed, session.currentTick());
             if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) {
                 return InteractionResult.FAIL;
@@ -106,7 +106,7 @@ public final class LanternNetworking {
         if (!level.setBlock(position, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL)) {
             return InteractionResult.FAIL;
         }
-        var result = session.itemOperations().retrievePlacedItem(player.getUUID(), java.util.UUID.randomUUID(),
+        var result = session.itemOperations().retrievePlacedItem(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(),
             item.id(), slot, item.revision(), session.currentTick());
         if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) {
             level.setBlock(position, state, net.minecraft.world.level.block.Block.UPDATE_ALL);

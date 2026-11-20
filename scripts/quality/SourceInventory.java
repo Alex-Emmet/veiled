@@ -57,6 +57,8 @@ public final class SourceInventory {
     }
     private static String scope(String path) {
         if (path.startsWith("scripts/")) return "tooling";
+        if (path.startsWith("buildSrc/src/main/java/")) return "tooling";
+        if (path.startsWith("buildSrc/src/test/java/")) return "test";
         if (path.startsWith("src/test/java/") || path.startsWith("src/gametest/java/")) return "test";
         if (path.startsWith("src/java/")) return "production";
         for (String module : List.of("shared-hosting", "relay-server", "telemetry", "engine")) {
@@ -68,7 +70,7 @@ public final class SourceInventory {
     private static boolean excluded(Path root, Path candidate) {
         String path = relative(root, candidate);
         if (EXCLUDED_ROOTS.contains(path)) return true;
-        for (String module : List.of("shared-hosting", "relay-server", "telemetry", "services", "engine")) {
+        for (String module : List.of("shared-hosting", "relay-server", "telemetry", "services", "engine", "buildSrc")) {
             if (path.equals(module + "/build") || path.equals(module + "/.gradle")) return true;
         }
         return false;

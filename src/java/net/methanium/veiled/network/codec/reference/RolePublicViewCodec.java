@@ -44,10 +44,11 @@ public final class RolePublicViewCodec {
         buffer.writeVarInt(value.complexity());
         buffer.writeVarInt(value.stability());
         buffer.writeVarInt(value.mimicry());
+        RuleConceptCodec.write(buffer, value.concepts());
     }
 
     public static RolePublicView read(RegistryFriendlyByteBuf buffer) {
         return new RolePublicView(buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readUtf(), buffer.readUtf(),
-            buffer.readUtf(), buffer.readUtf(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt());
+            buffer.readUtf(), buffer.readUtf(), buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), RuleConceptCodec.read(buffer));
     }
 }

@@ -15,6 +15,7 @@ import java.util.List;
 import net.methanium.veiled.game.session.random.GameRandom;
 import net.methanium.veiled.game.items.document.ContractService;
 import net.methanium.veiled.game.items.document.DocumentStore;
+import net.methanium.veiled.game.items.document.DocumentReadService;
 import net.methanium.veiled.game.items.document.MailService;
 import net.methanium.veiled.game.items.document.NotebookService;
 import net.methanium.veiled.game.items.document.SealService;
@@ -38,6 +39,7 @@ public final class MatchItemSystems {
     private final FingerprintService fingerprints;
     private final DocumentStore documents;
     private final NotebookService notebooks;
+    private final DocumentReadService documentReads;
     private final SealService seals;
     private final ContractService contracts;
     private final MailService mail;
@@ -45,6 +47,7 @@ public final class MatchItemSystems {
     private final ShopFulfillmentService fulfillment;
     private final Map<Integer, MorningItemResult> mornings = new HashMap<>();
     private final Map<Integer, Map<UUID, MatchItem>> preparedMornings = new HashMap<>();
+    private boolean closing;
     private boolean closed;
 
     public MatchItemSystems(UUID matchId, EconomyConfig economy, int participantCount, Set<UUID> participants,
@@ -54,6 +57,7 @@ public final class MatchItemSystems {
         definitions = new ItemDefinitionRegistry();
         documents = new DocumentStore();
         notebooks = new NotebookService(documents, items);
+        documentReads = new DocumentReadService(items, documents);
         seals = new SealService(documents, items);
         contracts = new ContractService(documents, items);
         mail = new MailService(documents, items);
@@ -77,6 +81,7 @@ public final class MatchItemSystems {
     public FingerprintService fingerprints() { return fingerprints; }
     public DocumentStore documents() { return documents; }
     public NotebookService notebooks() { return notebooks; }
+    public DocumentReadService documentReads() { return documentReads; }
     public SealService seals() { return seals; }
     public ContractService contracts() { return contracts; }
     public MailService mail() { return mail; }
@@ -84,7 +89,7 @@ public final class MatchItemSystems {
     public ShopFulfillmentService fulfillment() { return fulfillment; }
 
     public MorningItemResult beginMorning(int day, long tick, Map<UUID, Boolean> incomeBonuses) {
-        if (closed) throw new IllegalStateException("Match item systems are closed");
+        if (closing) throw new IllegalStateException("Match item systems are closed");
         MorningItemResult previous = mornings.get(day);
         if (previous != null) return previous;
         ShopService.Settlement settlement = shop.settleMorning(day, income);
@@ -107,16 +112,17 @@ public final class MatchItemSystems {
 
     public void close() {
         if (closed) return;
-        closed = true;
-        shop.terminate();
+        closing = true;
         operations.close();
+        shop.terminate();
         photography.cancelAllExposures();
         mornings.clear();
         preparedMornings.clear();
+        closed = true;
     }
 
     public List<MatchItem> retryShopPreparation(long tick) {
-        if (closed) return List.of();
+        if (closing) return List.of();
         List<MatchItem> prepared = new ArrayList<>();
         for (var order : shop.awaitingPreparation()) {
             MatchItem item = fulfillment.prepare(order, tick);
@@ -127,6 +133,7 @@ public final class MatchItemSystems {
     }
 
     public void onItemMaterialized(UUID itemId) {
+        if (closing) return;
         UUID orderId = fulfillment.orderIdForPrimaryItem(itemId);
         fulfillment.markItemMaterialized(itemId);
         if (orderId != null) shop.markDelivered(orderId);

@@ -225,6 +225,7 @@ public final class GameManager {
         this.diagnostics = serverOwners.diagnostics();
         this.runtimeDiagnostics = serverOwners.runtimeDiagnostics();
         this.supervisor = serverOwners.supervisor();
+        this.participantNetwork = serverOwners.participantNetwork();
         this.commandVisibility = serverOwners.commandVisibility();
         this.spatialContexts = serverOwners.spatialContexts();
         this.spatialAssets = serverOwners.spatialAssets();
@@ -305,6 +306,12 @@ public final class GameManager {
 
 
 
+    private final net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime participantNetwork;
+
+    public net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime participantNetwork() {
+        return participantNetwork;
+    }
+
     public void tick() { supervisor.tick(); }
 
     public net.methanium.veiled.server.audience.MatchAudienceService observers() { return observers; }
@@ -364,6 +371,7 @@ public final class GameManager {
     public void shutdown() {
         lanListing.clear();
         stopping.set(true);
+        participantNetwork.clear();
         net.methanium.veiled.server.lifecycle.ServerShutdown.run(new net.methanium.veiled.server.lifecycle.ServerShutdown.Steps(
             rosterAllocator::close,
             publicLobby::beginShutdown,

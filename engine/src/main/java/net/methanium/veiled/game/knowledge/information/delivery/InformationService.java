@@ -63,7 +63,7 @@ public final class InformationService {
 
         InformationValue truth = request.mechanicalValue();
         var plausible = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-            ? request.domain().validatedCandidates(session, request) : java.util.List.of(truth);
+            ? request.domain().prepare(session, request, request.preparedDomain()).values() : java.util.List.of(truth);
         InformationValue delivered = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable() ? session.random().choose(plausible) : truth;
 

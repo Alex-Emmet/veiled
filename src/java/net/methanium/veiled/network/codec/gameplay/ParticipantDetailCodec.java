@@ -5,7 +5,6 @@ import static net.methanium.veiled.network.codec.common.BoundedCodecPrimitives.*
 import java.util.List;
 import java.util.function.Function;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
-import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
 import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility;
 import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
@@ -13,13 +12,11 @@ import net.methanium.veiled.game.mechanics.ability.target.TargetLifeRequirement;
 import net.methanium.veiled.game.mechanics.ability.target.TargetLifeView;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.network.codec.common.BoundedCodecPrimitives;
+import net.methanium.veiled.network.codec.common.RuleConceptCodec;
 import net.methanium.veiled.network.codec.gameplay.AbilityTargetCodec;
-import net.methanium.veiled.network.codec.gameplay.InformationSubjectCodec;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.BadTeamMemberView;
-import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
 import net.methanium.veiled.network.view.gameplay.participant.LunaticDecisionView;
 import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -67,6 +64,7 @@ final class ParticipantDetailCodec {
         buffer.writeBoolean(value.manual());
         buffer.writeBoolean(value.availableNow());
         buffer.writeVarInt(value.autoPassSecondsRemaining());
+        RuleConceptCodec.write(buffer, value.concepts());
     }
 
     static void lunaticDecision(RegistryFriendlyByteBuf buffer, LunaticDecisionView value) {
@@ -93,7 +91,7 @@ final class ParticipantDetailCodec {
         return new AbilityView(uuid(buffer), string(buffer), string(buffer), string(buffer), string(buffer), buffer.readVarInt(),
             targetSpec(buffer), optional(buffer, AbilityTargetCodec.CODEC::decode),
             buffer.readEnum(ChoiceRequirement.class), buffer.readEnum(NightDecisionState.class),
-            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt());
+            buffer.readBoolean(), buffer.readBoolean(), buffer.readBoolean(), buffer.readVarInt(), RuleConceptCodec.read(buffer));
     }
 
     static void prompt(RegistryFriendlyByteBuf buffer, PendingPromptView value) {
@@ -108,6 +106,7 @@ final class ParticipantDetailCodec {
         buffer.writeEnum(value.choiceRequirement());
         buffer.writeLong(value.timeoutTick());
         buffer.writeBoolean(value.canAnswer());
+        RuleConceptCodec.write(buffer, value.concepts());
     }
 
     static PendingPromptView prompt(RegistryFriendlyByteBuf buffer) {
@@ -115,21 +114,7 @@ final class ParticipantDetailCodec {
             optional(buffer, BoundedCodecPrimitives::string), optional(buffer, BoundedCodecPrimitives::string),
             optional(buffer, BoundedCodecPrimitives::string), targetSpec(buffer),
             buffer.readEnum(PromptVisibility.class), buffer.readEnum(ChoiceRequirement.class),
-            buffer.readLong(), buffer.readBoolean());
-    }
-
-    static void knowledge(RegistryFriendlyByteBuf buffer, KnowledgeView value) {
-        buffer.writeEnum(value.type());
-        InformationSubjectCodec.CODEC.encode(buffer, value.subject());
-        InformationValueCodec.CODEC.encode(buffer, value.value());
-        string(buffer, value.source());
-        buffer.writeVarInt(value.round());
-        buffer.writeEnum(value.phase());
-    }
-
-    static KnowledgeView knowledge(RegistryFriendlyByteBuf buffer) {
-        return new KnowledgeView(buffer.readEnum(ObservationType.class), InformationSubjectCodec.CODEC.decode(buffer),
-            InformationValueCodec.CODEC.decode(buffer), string(buffer), buffer.readVarInt(), buffer.readEnum(MatchPhase.class));
+            buffer.readLong(), buffer.readBoolean(), RuleConceptCodec.read(buffer));
     }
 
     static void badTeamMember(RegistryFriendlyByteBuf buffer, BadTeamMemberView value) {

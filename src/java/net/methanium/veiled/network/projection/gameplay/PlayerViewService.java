@@ -76,16 +76,34 @@ public final class PlayerViewService {
     private net.methanium.veiled.game.session.state.RoleRuleValues cachedPublicRules;
     private List<String> cachedPublicTargets;
     private net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView cachedPublicParameters;
+    public static KnowledgeView knowledgeView(net.methanium.veiled.game.knowledge.information.delivery.KnowledgeEntry entry) {
+        return new KnowledgeView(entry.type(), entry.subject(), entry.value(), entry.source(), entry.round(), entry.phase());
+    }
+
+    public static PublicActionView publicActionView(net.methanium.veiled.game.history.action.PublicActionRecord record) {
+        return new PublicActionView(record.round(), record.tick(), record.actor(), ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
+            net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind.PLAYER_ACTION, AbilityTargetData.from(record.target()));
+    }
+
+    public static net.methanium.veiled.presentation.recap.model.FinalPublicHistory finalPublicHistory(GameSession session) {
+        return new net.methanium.veiled.presentation.recap.model.FinalPublicHistory(
+            session.ledger().publicActions().stream().map(PlayerViewService::publicActionView).toList(),
+            session.publicDeclarations(), session.publicDeathAnnouncements());
+    }
+
     public PlayerGameView build(GameSession session, UUID viewerId) {
         var shared = buildPublic(session, 0);
         return buildPrivate(session, viewerId, 0, shared).combine(shared);
     }
 
     public net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView buildPublic(GameSession session, long revision) {
-        if (publicActionSession != session || publicActionRevision != session.ledger().publicActionRevision()) {
-            publicActions = List.copyOf(session.ledger().publicActions().stream().map(record -> new PublicActionView(
-                record.round(), record.tick(), record.actor(), ActionPresentationRegistry.presentationIdForAbility(record.abilityId()),
-                net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind.PLAYER_ACTION, AbilityTargetData.from(record.target()))).toList());
+        return buildPublic(session, revision, true);
+    }
+
+    public net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView buildPublic(GameSession session, long revision,
+            boolean includeHistory) {
+        if (includeHistory && (publicActionSession != session || publicActionRevision != session.ledger().publicActionRevision())) {
+            publicActions = List.copyOf(session.ledger().publicActions().stream().map(PlayerViewService::publicActionView).toList());
             publicActionSession = session;
             publicActionRevision = session.ledger().publicActionRevision();
         }
@@ -97,17 +115,24 @@ public final class PlayerViewService {
             )).toList();
         return new net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView(session.matchId().value(), revision, session.currentTick(),
             session.phase(), session.round(), session.meeting().state() == MeetingState.VOTING ? 0 : session.phaseTicksRemaining(),
-            players, publicActions,
+            players, includeHistory ? publicActions : List.of(),
             rosterConfiguration(session), publicParameters(session),
             new net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView(session.map().playerSlots().size(), session.meeting().executionSlotCount()),
             new MeetingPublicView(session.meeting().state(), session.meeting().currentNominee(), session.meeting().boardOccupants(),
                 session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
             new net.methanium.veiled.network.view.gameplay.participant.ClientTimingView(session.config().eventSplashTicks(),
-                session.config().votingPopupTicks()), result(session), session.publicDeclarations(), session.paused());
+                session.config().votingPopupTicks()), result(session, includeHistory), includeHistory ? session.publicDeclarations() : List.of(), session.paused(),
+            null, null, session.ledger().publicActionMarkers(session.round()));
     }
 
     public net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
             net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView shared) {
+        return buildPrivate(session, viewerId, revision, shared, null);
+    }
+
+    public net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
+            net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView shared,
+            net.methanium.veiled.network.history.HistoryHead knowledgeHead) {
         GamePlayer viewer = session.player(viewerId);
         ClientActionHandles.forSession(session).refresh(session, viewerId);
         RoleDefinition role = viewer.role().apparentDefinition();
@@ -138,9 +163,7 @@ public final class PlayerViewService {
                     .map(ability -> ability(session, viewer, ability)),
                 session.collectiveNightActions().viewsFor(viewer.id()).stream().map(decision -> collectiveAbility(session, viewer, decision))).toList(),
             prompts(session, viewer),
-            viewer.knowledge().entries().stream().map(entry -> new KnowledgeView(
-                entry.type(), entry.subject(), entry.value(), entry.source(), entry.round(), entry.phase()
-            )).toList(),
+            knowledgeHead == null ? viewer.knowledge().entries().stream().map(PlayerViewService::knowledgeView).toList() : List.of(),
             badTeamMembers(session, viewer),
             position(session, viewerId),
             new net.methanium.veiled.network.view.gameplay.participant.NominationView(
@@ -180,7 +203,7 @@ public final class PlayerViewService {
                         .filter(death -> death.sources().stream().anyMatch(source -> viewerId.equals(source.actor())
                             && source.abilityId().equals("adder_poison")))
                         .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim))
-                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().knownIdentityPlayersFor(viewerId)));
+                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().knownIdentityPlayersFor(viewerId)), knowledgeHead);
     }
 
     private List<UUID> hostessNeighbours(GameSession session, GamePlayer viewer) {
@@ -257,13 +280,15 @@ public final class PlayerViewService {
 
     private boolean apparent(GameSession session, GamePlayer player) { return session.selectedRoles().actual(player.id(), "lunatic"); }
 
-    private GameResultView result(GameSession session) {
+    private GameResultView result(GameSession session, boolean includeHistory) {
         var outcome = session.outcome();
         if (outcome == null) return null;
         return new GameResultView(outcome.winningTeam().name(), outcome.ruleId(), outcome.reasonTranslationKey(),
             session.playersBySeat().stream().map(player -> new FinalPlayerView(
                 player.id(), session.playerName(player.id()), player.role().startingDefinition().id(),
-                player.role().definition().id(), player.alive())).toList(), session.publicDeathAnnouncements(), session.publicDeclarations());
+                player.role().definition().id(), player.alive())).toList(),
+            includeHistory ? session.publicDeathAnnouncements() : List.of(),
+            includeHistory ? session.publicDeclarations() : List.of());
     }
 
     private AbilityView ability(GameSession session, GamePlayer viewer, AbilityInstance ability) {
@@ -285,7 +310,7 @@ public final class PlayerViewService {
             selected == null ? null : AbilityTargetData.from(selected),
             ability.definition().choiceRequirement(),
             decisionState,
-            selectionLocked, manual, available, session.actions().autoPassSecondsRemaining(ability.instanceId())
+            selectionLocked, manual, available, session.actions().autoPassSecondsRemaining(ability.instanceId()), display.concepts()
         );
     }
 
@@ -295,7 +320,7 @@ public final class PlayerViewService {
             CollectiveNightActionService.HYDRA_TARGETS,
             decision.target() == null ? null : AbilityTargetData.from(decision.target()),
             ChoiceRequirement.REQUIRED, decision.state(), decision.locked(), true,
-            decision.available());
+            decision.available(), 0, CollectiveNightActionService.HYDRA_CONCEPTS);
     }
 
     private List<PendingPromptView> prompts(GameSession session, GamePlayer viewer) {
@@ -315,7 +340,7 @@ public final class PlayerViewService {
                     ownPrompt ? hydra ? "ability.veiled.hydra_consensus.description" : ability.definition().descriptionTranslationKey() : null,
                     ownPrompt ? hydra ? ActionPresentationRegistry.KILL : ActionPresentationRegistry.forAbility(ability.definition().id()).id() : null,
                     prompt.targetSpec(), prompt.visibility(), hydra ? ChoiceRequirement.REQUIRED : ability.definition().choiceRequirement(), prompt.timeoutTick(),
-                    answerable);
+                    answerable, !ownPrompt ? java.util.Set.of() : hydra ? CollectiveNightActionService.HYDRA_CONCEPTS : ability.definition().concepts());
             }).toList());
         session.choices().pending().stream().filter(choice -> choice.owner().equals(viewer.id())
                 && session.phase() != MatchPhase.GAME_END).forEach(choice -> {
@@ -324,7 +349,8 @@ public final class PlayerViewService {
                 definition.id(), definition.nameTranslationKey(), definition.descriptionTranslationKey(),
                 ActionPresentationRegistry.forAbility(definition.id()).id(), choice.input().targetSpec(),
                 net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, definition.choiceRequirement(), Long.MAX_VALUE,
-                choice.state() == net.methanium.veiled.game.mechanics.choice.DeferredChoiceService.State.OPEN && !session.choices().boundaryClosed()));
+                choice.state() == net.methanium.veiled.game.mechanics.choice.DeferredChoiceService.State.OPEN && !session.choices().boundaryClosed(),
+                definition.concepts()));
         });
         return List.copyOf(result);
     }

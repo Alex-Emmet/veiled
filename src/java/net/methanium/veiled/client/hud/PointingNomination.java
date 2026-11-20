@@ -9,7 +9,6 @@ import net.methanium.veiled.client.*;
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
@@ -18,7 +17,6 @@ import net.minecraft.world.phys.Vec3;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.meeting.HandState;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
-import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
 
 public final class PointingNomination {
     private static final double TARGET_RANGE = 32;
@@ -104,7 +102,7 @@ public final class PointingNomination {
         UUID nominee = findTarget(client);
         if (canNominate(nominee)) {
             VeiledClientActions.nominate(nominee);
-            ClientPlayNetworking.send(new ToggleHandPayload(HandState.POINTING));
+            net.methanium.veiled.client.VeiledClientActions.toggleHand(HandState.POINTING);
             ClientHandState.set(client.player.getUUID(), HandState.DOWN);
             target = null;
         }
