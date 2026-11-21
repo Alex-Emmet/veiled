@@ -19,6 +19,8 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
+import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.catalogue.*;
@@ -98,15 +100,24 @@ public final class HostedMapService implements AutoCloseable {
     public boolean blocked() { return room.busy || room.uncertain != null; }
     public boolean startBlocked() { return blocked() || selection.candidate != null; }
 
-    public void select(net.minecraft.server.level.ServerPlayer actor, SelectHostedMapPayload command) { selection.select(actor, command); }
+    public void discover(ServerPlayer actor, SelectionLedgerPayload.Discover request) { selection.discover(actor, request); }
 
-    public void cancel(net.minecraft.server.level.ServerPlayer actor, HostedMapProgressPayload.Cancel request) { selection.cancel(actor, request); }
+    public void refresh(ServerPlayer actor, SelectionLedgerPayload.Refresh request) { selection.refresh(actor, request); }
 
-    public void publishProgress(){
+    public void retireSelectionScope(ServerPlayer actor) { selection.retire(actor); }
+
+    public void select(ServerPlayer actor, SelectHostedMapPayload command) { selection.select(actor, command); }
+
+    public void cancel(ServerPlayer actor, HostedMapProgressPayload.Cancel request) { selection.cancel(actor, request); }
+
+    public void publishProgress() {
         publishCommittedSelection();
-        var job=selection.displayed;
-        var next=new HostedMapProgressPayload(capabilities.roomEpoch().get(),0,job==null?null:job.command.operationId(),job==null?"":job.command.releaseId(),job==null?"":job.name,
-            job==null?PackageWorkPhase.IDLE:job.phase,job==null?0:job.received,job==null?-1:job.expected,job!=null && selection.candidate==job && !room.busy && job.phase!=PackageWorkPhase.COMMITTING,job==null?"":job.error);
+        var job = selection.displayed;
+        boolean cancellable = job != null && selection.candidate == job && !blocked() && job.phase != PackageWorkPhase.COMMITTING;
+        var next = job == null
+            ? new HostedMapProgressPayload(capabilities.roomEpoch().get(), 0, null, "", "", PackageWorkPhase.IDLE, 0, -1, false, "")
+            : new HostedMapProgressPayload(capabilities.roomEpoch().get(), 0, job.jobId, job.command.releaseId(), job.name,
+                job.phase, job.received, job.expected, cancellable, job.error);
         progress.publish(next, capabilities.packets());
     }
 
@@ -126,6 +137,7 @@ public final class HostedMapService implements AutoCloseable {
     }
 
     public void tickPersistence() {
+        selection.pruneScopes();
         room.tickPersistence();
     }
 
@@ -137,6 +149,7 @@ public final class HostedMapService implements AutoCloseable {
     @Override public void close() {
         if (!closing) {
             closing = true;
+            selection.close();
             preparation.shutdown();
             contentStopped = room.storage.supply(() -> {
                 preparation.awaitTermination();

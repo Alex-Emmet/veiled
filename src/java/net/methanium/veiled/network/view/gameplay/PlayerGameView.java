@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 
 import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress;
 
 public record PlayerGameView(
         UUID matchId,
@@ -48,12 +49,14 @@ public record PlayerGameView(
         RolePrivateState roleState,
         List<net.methanium.veiled.game.knowledge.presentation.PublicDeclaration> publicDeclarations,
         boolean paused,
-        List<net.methanium.veiled.game.history.action.PublicActionMarker> publicActionMarkers
+        List<net.methanium.veiled.game.history.action.PublicActionMarker> publicActionMarkers,
+        PublicResolutionProgress progress
 ) {
     public PlayerGameView {
         java.util.Objects.requireNonNull(roleState);
         publicDeclarations = List.copyOf(publicDeclarations);
         publicActionMarkers = List.copyOf(publicActionMarkers);
+        java.util.Objects.requireNonNull(progress);
     }
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,
             RolePublicView ownRole, List<String> ownWinConditions, boolean alive, boolean nightReady,
@@ -67,7 +70,7 @@ public record PlayerGameView(
         this(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive, nightReady,
             deadYesVotesRemaining, abilities, prompts, knowledge, badTeamMembers, players, publicActions, publicRoster,
             publicParameters, requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote, clientTiming, result,
-            roleState, publicDeclarations, paused, PublicActionView.currentMarkers(publicActions, round));
+            roleState, publicDeclarations, paused, PublicActionView.currentMarkers(publicActions, round), PublicResolutionProgress.READY);
     }
 
     public PlayerGameView withHistory(List<KnowledgeView> entries, List<PublicActionView> actions,
@@ -75,7 +78,7 @@ public record PlayerGameView(
         return new PlayerGameView(matchId, selfId, phase, round, ticksRemaining, ownRole, ownWinConditions, alive,
             nightReady, deadYesVotesRemaining, abilities, prompts, entries, badTeamMembers, players, actions, publicRoster,
             publicParameters, requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote, clientTiming, result,
-            roleState, declarations, paused, publicActionMarkers);
+            roleState, declarations, paused, publicActionMarkers, progress);
     }
 
     public PlayerGameView(UUID matchId, UUID selfId, MatchPhase phase, int round, long ticksRemaining,

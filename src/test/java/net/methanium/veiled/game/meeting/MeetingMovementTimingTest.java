@@ -7,7 +7,7 @@ import net.methanium.veiled.game.content.ContentCatalog;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.session.state.SessionTestAccess;
-import net.methanium.veiled.game.fixtures.FakeMatchHost;
+import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import net.methanium.veiled.server.match.*;
@@ -80,7 +80,7 @@ class MeetingMovementTimingTest {
             new net.methanium.veiled.map.model.position.PositionRegion(0, 0, 0, 0, 0, 10));
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         base.players().forEach(player -> players.put(player.id(), player));
-        return new GameSession(base.matchId(), new FakeMatchHost(), config, base.rosterConfiguration(),
+        return new GameSession(base.matchId(), new EngineTestHost(), config, base.rosterConfiguration(),
             map.matchMap(), players, base.roster(), 0L, hands, new InMemoryMatchAuditStore(),
             ContentCatalog.fromRegistries());
     }
@@ -185,7 +185,7 @@ class MeetingMovementTimingTest {
 
     @Test
     void returnHomeAnnouncesNightOnlyAfterArrivalDeadlineAndLocksRooms() {
-        var host = (FakeMatchHost) session.host();
+        var host = (EngineTestHost) session.host();
         SessionTestAccess.beginMeeting(session, 100);
         session.onMeetingFinished();
         assertEquals(MatchPhase.RETURN_HOME, session.phase());

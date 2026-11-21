@@ -75,9 +75,6 @@ public final class VeiledKeyMappings {
     public static final KeyMapping OPEN_ERRORS = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_errors", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, CATEGORY));
 
-    public static final KeyMapping OPEN_OBSERVER_OVERVIEW = KeyMappingHelper.registerKeyMapping(
-        new KeyMapping("key.veiled.open_observer_overview", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, CATEGORY));
-
     public static final KeyMapping OPEN_SHOP = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_shop", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
 
@@ -155,10 +152,6 @@ public final class VeiledKeyMappings {
             .END_CLIENT_TICK
             .register(client -> {
                 net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer.trimTextures();
-                while (OPEN_OBSERVER_OVERVIEW.consumeClick()) {
-                    if (client.player != null && client.gui.screen() == null && ClientAudienceState.inObservedMatch())
-                        client.gui.setScreen(new net.methanium.veiled.client.screen.ObserverScreen());
-                }
                 while (OPEN_ERRORS.consumeClick()) {
                     if (client.player != null && client.gui.screen() == null
                             && net.methanium.veiled.client.hud.ClientUiState.errorCount() > 0)

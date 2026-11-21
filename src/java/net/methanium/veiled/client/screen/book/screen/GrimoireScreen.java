@@ -31,14 +31,15 @@ import net.methanium.veiled.client.presentation.VeiledRoleText;
 import net.methanium.veiled.presentation.text.GameTerm;
 
 public final class GrimoireScreen extends VeiledSubScreen {
-    private List<GrimoireEntry> entries;
-    private net.methanium.veiled.client.observer.GrimoireDisplayModel display;
-    private final java.util.function.Supplier<net.methanium.veiled.client.observer.GrimoireDisplayModel> source;
-    private final boolean live;
+    private final List<GrimoireEntry> entries;
+    private final net.methanium.veiled.client.observer.GrimoireDisplayModel display;
     private final VerticalScrollState scroll = new VerticalScrollState();
 
     public GrimoireScreen(Screen back, List<GrimoireEntry> entries) {
-        this(back, frozen(entries), false);
+        super(back, Component.translatable("ui.veiled.grimoire"));
+        display = frozen(entries);
+        this.entries = display.entries();
+        RoomNavigation.child(back, this);
     }
 
     private static net.methanium.veiled.client.observer.GrimoireDisplayModel frozen(List<GrimoireEntry> entries) {
@@ -50,37 +51,10 @@ public final class GrimoireScreen extends VeiledSubScreen {
             view == null ? null : view.matchId(), names, entries, 0, 0);
     }
 
-    private GrimoireScreen(Screen back, net.methanium.veiled.client.observer.GrimoireDisplayModel model, boolean live) {
-        super(back, Component.translatable("ui.veiled.grimoire"));
-        this.live = live;
-        source = live ? net.methanium.veiled.client.observer.ClientObserverGrimoireState::view : () -> model;
-        display = java.util.Objects.requireNonNull(model);
-        entries = display.entries();
-        RoomNavigation.child(back, this);
-    }
-
-    public static GrimoireScreen observer(Screen back) {
-        return new GrimoireScreen(back, net.methanium.veiled.client.observer.ClientObserverGrimoireState.view(), true);
-    }
-
     private net.methanium.veiled.network.view.gameplay.publicview.RolePublicView role(String id) {
         var reference = ClientBookReferenceState.viewForMatch(display.matchId());
         return reference == null ? null : reference.roles().stream().filter(value -> value.id().equals(id)).findFirst().orElse(null);
     }
-
-    @Override public void tick() {
-        super.tick();
-        if (!live) return;
-        var next = source.get();
-        if (next == null) { minecraft.gui.setScreen(null); return; }
-        if (next.revision() != display.revision() || next.publicRevision() != display.publicRevision()) {
-            display = next;
-            entries = next.entries();
-            refreshFromView();
-        }
-    }
-    @Override public boolean isPauseScreen() { return live ? false : super.isPauseScreen(); }
-
 
     private int contentWidth() { return Math.max(1, Math.min(400, width - 40)); }
     private int viewportHeight() { return Math.max(0, height - 78); }
@@ -159,12 +133,6 @@ public final class GrimoireScreen extends VeiledSubScreen {
                     event.x() - left, event.y() - y - font.lineHeight * 3 - 6);
                 if (term != null && minecraft.player != null) {
                     if (RoomNavigation.required()) { RoomNavigation.openTerm(term); return true; }
-                    if (live) {
-                        var book = new net.methanium.veiled.client.observer.ObserverBookScreen(this, display.matchId());
-                        minecraft.gui.setScreen(book);
-                        book.openTerm(term);
-                        return true;
-                    }
                     var book = new BookAndLetterScreen<>(minecraft.player.containerMenu, minecraft.player, this);
                     minecraft.gui.setScreen(book);
                     book.openTerm(term);

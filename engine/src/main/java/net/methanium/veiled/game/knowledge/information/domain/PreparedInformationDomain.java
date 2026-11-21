@@ -40,9 +40,13 @@ public final class PreparedInformationDomain {
 
     public static PreparedInformationDomain fromInputs(UUID matchId,
             ObservationRequest request, DomainInputs inputs) {
-        Objects.requireNonNull(inputs);
-        return new PreparedInformationDomain(matchId, request, inputs,
-            validateValues(request, inputs.enumerate()));
+        return fromCompletedInputs(matchId, request, inputs, inputs.enumerate());
+    }
+
+    public static PreparedInformationDomain fromCompletedInputs(UUID matchId, ObservationRequest request,
+            DomainInputs inputs, List<InformationValue> values) {
+        return new PreparedInformationDomain(matchId, request, Objects.requireNonNull(inputs),
+            validateValues(request, values));
     }
 
     // The caller has invoked the original provider's validation hook.

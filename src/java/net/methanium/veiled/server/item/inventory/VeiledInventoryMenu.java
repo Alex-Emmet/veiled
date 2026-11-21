@@ -1,5 +1,8 @@
 package net.methanium.veiled.server.item.inventory;
 
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
+import net.methanium.veiled.server.ServerRuntime;
+
 import net.methanium.veiled.game.items.item.definitions.*;
 import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.server.item.physical.*;
@@ -15,6 +18,7 @@ import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.ItemMutation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.item.VeiledMenuTypes;
+import net.methanium.veiled.network.payload.inventory.InventoryMenuKey;
 import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -48,7 +52,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
     private final ItemPopupSessionController popupController;
 
     public VeiledInventoryMenu(int containerId, Inventory inventory) {
-        this(containerId, inventory, null, null);
+        this(containerId, inventory, null, null, null);
     }
 
     public VeiledInventoryMenu(int containerId, Inventory inventory, UUID openingRequestId) {
@@ -57,12 +61,20 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
 
     public UUID openingRequestId() { return openingRequestId; }
 
-    public VeiledInventoryMenu(int containerId, Inventory inventory, GameSession session, UUID ownerId) {
-        this(containerId, inventory, session, ownerId, null);
+    public InventoryMenuKey menuKey(UUID matchId) {
+        return openingRequestId == null || matchId == null ? null : new InventoryMenuKey(matchId, openingRequestId, containerId);
+    }
+
+    public InventoryMenuKey menuKey() { return menuKey(session == null ? null : session.matchId().value()); }
+
+    public boolean matches(InventoryMenuKey key) {
+        return key != null && key.equals(menuKey(key.matchId()))
+            && (session == null || session.matchId().value().equals(key.matchId()));
     }
 
     public VeiledInventoryMenu(int containerId, Inventory inventory, GameSession session, UUID ownerId, UUID openingRequestId) {
         super(VeiledMenuTypes.INVENTORY, containerId);
+        if (session != null && openingRequestId == null) throw new IllegalArgumentException("Authoritative menus need an opening identity");
         this.inventory = inventory;
         this.session = session;
         this.ownerId = ownerId;
@@ -121,7 +133,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
     public boolean matchesPopup(UUID sessionId, long generation) { return popupController.matchesPopup(sessionId, generation); }
     public MatchItem validatedPopupSource(Player player) { return popupController.validatedPopupSource(player); }
     public void setPopupState(PopupStatePayload state) { popupController.setPopupState(state); }
-    public PopupStatePayload togglePopup(Player player, UUID itemId, int slot) { return popupController.togglePopup(player, itemId, slot); }
+    public PopupStatePayload openPopup(Player player, UUID itemId, int slot) { return popupController.openPopup(player, itemId, slot); }
     public PopupStatePayload currentPopupState() { return popupController.currentPopupState(); }
     public PopupStatePayload changePopupPage(Player player, UUID id, long generation, int page) {
         return popupController.changePopupPage(player, id, generation, page);
@@ -133,6 +145,13 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
         if (popupController != null) popupController.broadcastChanges();
     }
 
+    // True when the visible popup cell maps to exactly this source container cell on the current page.
+    public boolean popupCellHolds(int menuSlot, MatchItem source, ItemLocation location) {
+        if (!isPopupSlot(menuSlot) || source == null || !source.id().equals(popupSourceItemId())) return false;
+        int containerSlot = popupController.containerSlot(source, menuSlot - POPUP_START);
+        return containerSlot >= 0 && location.equals(new ItemLocation.Contained(source.id(), containerSlot));
+    }
+
     public Slot popupSlot(int index) {
         if (index < 0 || index >= POPUP_CAPACITY) throw new IndexOutOfBoundsException(index);
         return getSlot(POPUP_START + index);
@@ -140,6 +159,15 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
 
     @Override
     public void clicked(int slotIndex, int button, net.minecraft.world.inventory.ContainerInput input, Player player) {
+        try {
+            handleClick(slotIndex, button, input, player);
+        } catch (ItemCommitFailureException failure) {
+            if (!(player instanceof ServerPlayer serverPlayer)) throw failure;
+            ServerRuntime.get(serverPlayer.level().getServer()).recordItemCommitFault(session, failure);
+        }
+    }
+
+    private void handleClick(int slotIndex, int button, net.minecraft.world.inventory.ContainerInput input, Player player) {
         if (session != null && (ownerId == null || !ownerId.equals(player.getUUID())
                 || player.containerMenu != this)) return;
         if (session != null && isPopupOpen() && validatedPopupSource(player) == null) {
@@ -219,8 +247,13 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
     @Override
     public void removed(Player player) {
         if (player instanceof ServerPlayer serverPlayer && session != null) {
-            if (!new InventoryCursorSettlement(this, inventory, session, ownerId, stackAdapter)
-                .settle(serverPlayer, authoritativeStack(getCarried(), true))) return;
+            try {
+                if (!new InventoryCursorSettlement(this, inventory, session, ownerId, stackAdapter)
+                    .settle(serverPlayer, authoritativeStack(getCarried(), true))) return;
+            } catch (ItemCommitFailureException failure) {
+                ServerRuntime.get(serverPlayer.level().getServer()).recordItemCommitFault(session, failure);
+                return;
+            }
         }
         super.removed(player);
     }
@@ -275,6 +308,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
                     stackAdapter.create(targetItem), new java.util.ArrayList<ItemMutation>(moves));
             }
             inventory.setChanged();
+        } catch (ItemCommitFailureException failure) {
+            throw failure;
         } catch (RuntimeException rejected) {
             // The vanilla client predicts clicks. Restoring the full menu state rejects stale or invalid moves.
         }
@@ -369,6 +404,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
             clickCoordinator.commit(session, (ServerPlayer) player, this,
                 new ProposedInventoryClick(java.util.Map.of(clickedInventorySlot, swapped.copy(),
                     swappedInventorySlot, clicked.copy()), getCarried(), new java.util.ArrayList<ItemMutation>(moves)));
+        } catch (ItemCommitFailureException failure) {
+            throw failure;
         } catch (RuntimeException rejected) {
             // Restore client prediction from the authoritative slots.
         }
@@ -437,6 +474,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
             } catch (IllegalArgumentException rejected) {
                 rejectPopupInteraction(player, "screen.veiled.camera.attachment_rejected");
                 return;
+            } catch (ItemCommitFailureException failure) {
+                throw failure;
             } catch (RuntimeException failure) {
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Camera attachment validation failed: camera={}, slot={}", source.id(), absoluteSlot, failure);
@@ -471,6 +510,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
             popupController.projectContents(session.items().require(source.id()));
             rejectPopupInteraction(player, attachmentRejectionKey(source.kind()));
             return;
+        } catch (ItemCommitFailureException failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Item popup transaction failed: source={}, slot={}", source.id(), absoluteSlot, failure);

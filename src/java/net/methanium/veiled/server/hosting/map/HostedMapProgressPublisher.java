@@ -22,7 +22,7 @@ public final class HostedMapProgressPublisher {
             var sent = deliveries.get(player.getUUID());
             if (sent != null && sent.connection() == player && sent.revision() == revision) continue;
             try {
-                packets.send(player, new HostedMapProgressPayload(next.epoch(), revision, next.operation(), next.releaseId(),
+                packets.send(player, new HostedMapProgressPayload(next.epoch(), revision, next.jobId(), next.releaseId(),
                     next.displayName(), next.phase(), next.received(), next.expected(), next.cancellable(), next.error()));
                 deliveries.put(player.getUUID(), new Delivery(player, revision));
             } catch (RuntimeException failure) {

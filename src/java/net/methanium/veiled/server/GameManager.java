@@ -1,6 +1,10 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
+
 import net.methanium.veiled.server.hosting.map.HostedMapService;
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
 
 import net.methanium.veiled.server.lifecycle.MatchRuntimeOwner;
 import net.methanium.veiled.server.match.MatchPortalOperations;
@@ -96,8 +100,6 @@ public final class GameManager {
     private net.methanium.veiled.server.observer.ObserverInteractionServices observerInteractions;
     public net.methanium.veiled.server.observer.ObserverInteractionServices observerInteractions() { return observerInteractions; }
     public ObserverCoordinator observerLifecycle() { return observerCoordinator; }
-    private net.methanium.veiled.server.observer.ObserverReferenceService observerReferences;
-    public net.methanium.veiled.server.observer.ObserverReferenceService observerReferences() { return observerReferences; }
     PlayerTabPresentationService tabs;
 
     final HandStateService hands;
@@ -193,6 +195,14 @@ public final class GameManager {
 
     void startHostedAdvertisement() { if (hostedMaps != null) hostedMaps.start(); }
     public boolean installedSources() { return hostedContext != null; }
+    public void discoverHostedMapLedger(ServerPlayer actor, SelectionLedgerPayload.Discover request) {
+        if (hostedMaps != null) hostedMaps.discover(actor, request);
+    }
+
+    public void refreshHostedMapLedger(ServerPlayer actor, SelectionLedgerPayload.Refresh request) {
+        if (hostedMaps != null) hostedMaps.refresh(actor, request);
+    }
+
     public void selectHostedMap(ServerPlayer actor, net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload command) {
         if (hostedMaps != null) hostedMaps.select(actor, command);
     }
@@ -252,7 +262,6 @@ public final class GameManager {
         this.visibility = matchOwners.visibility();
         this.observerCoordinator = matchOwners.observerCoordinator();
         this.observerInteractions = matchOwners.observerInteractions();
-        this.observerReferences = matchOwners.observerReferences();
         this.tabs = matchOwners.tabs();
         this.hands = matchOwners.hands();
         this.itemThrows = matchOwners.itemThrows();
@@ -338,6 +347,16 @@ public final class GameManager {
     public VoicePolicyService voice() { return voice; }
     public GameState state() { return session() == null ? GameState.WAITING : GameState.PLAYING; }
     public GameSession session() { return matchAccess.session(); }
+
+    public void recordItemCommitFault(GameSession expected, ItemCommitFailureException failure) {
+        if (expected == null || session() != expected) return;
+        UUID matchId = expected.matchId().value();
+        if (matchId.equals(matchRuntime.faultedMatchId())) return;
+
+        matchRuntime.markFaulted(matchId, "Item commit failed");
+        Veiled.LOGGER.error("Authoritative item commit failed", failure);
+    }
+
     public boolean matchMutationsAllowed(GameSession active) {
         return healthyMatch(active);
     }
@@ -424,6 +443,7 @@ public final class GameManager {
     public void declineAutomaticObservation(ServerPlayer player) { automaticObservers.decline(player); }
 
     public void playerReplaced(ServerPlayer previous, ServerPlayer replacement, boolean initialize) {
+        if (hostedMaps != null) hostedMaps.retireSelectionScope(previous);
         tutorials.disconnect(previous);
         automaticObservers.replaced(previous, replacement);
         scenes.disconnect(previous);
@@ -436,6 +456,7 @@ public final class GameManager {
     }
 
     public void onDisconnectEvent(ServerPlayer player) {
+        if (hostedMaps != null) hostedMaps.retireSelectionScope(player);
         tutorials.disconnect(player);
         automaticObservers.disconnected(player);
         recaps.disconnected(player.getUUID());

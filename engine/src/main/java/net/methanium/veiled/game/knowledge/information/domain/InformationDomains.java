@@ -97,14 +97,21 @@ public final class InformationDomains {
             if (eligible.size() < amount) throw new IllegalStateException("Not enough players for information domain");
             List<InformationValue> values = new ArrayList<>();
             combinations(eligible, amount, 0, new ArrayList<>(), values);
-            // Match the same player set without discarding a shuffled mechanical reading's order.
-            if (request != null && request.mechanicalValue().type() == InformationValueType.PLAYERS) {
-                var truth = java.util.Set.copyOf(request.mechanicalValue().players());
-                return values.stream().map(value -> java.util.Set.copyOf(value.players()).equals(truth)
-                    ? request.mechanicalValue() : value).toList();
-            }
-            return values;
+            var truth = request == null ? null : request.mechanicalValue();
+            return values.stream().map(value -> presentPlayers(value.players(), truth)).toList();
         };
+    }
+
+    static List<UUID> requirePlayers(List<UUID> players, int minimum) {
+        if (players.size() < minimum) throw new IllegalStateException("Not enough players for information domain");
+        return List.copyOf(players);
+    }
+
+    // Match the same player set without discarding a shuffled mechanical reading's order.
+    static InformationValue presentPlayers(List<UUID> players, InformationValue truth) {
+        if (truth != null && truth.type() == InformationValueType.PLAYERS
+                && java.util.Set.copyOf(players).equals(java.util.Set.copyOf(truth.players()))) return truth;
+        return InformationValue.players(players);
     }
 
     public static InformationDomain goodPlayerRoleClaim() {
@@ -161,35 +168,7 @@ public final class InformationDomains {
     }
 
     static List<InformationValue> enumerateLookoutTriples(List<LookoutInputs.RoleIdentity> roles) {
-        List<InformationValue> values = new ArrayList<>();
-        for (int first = 0; first < roles.size(); first++) {
-            for (int second = first + 1; second < roles.size(); second++) {
-                for (int third = second + 1; third < roles.size(); third++) {
-                    var triple = List.of(roles.get(first), roles.get(second), roles.get(third));
-                    boolean good = triple.stream().anyMatch(role -> role.team() == Team.GOOD);
-                    boolean bad = triple.stream().anyMatch(role -> role.team() == Team.BAD);
-                    if (!good || !bad) continue;
-                    var ids = triple.stream().map(LookoutInputs.RoleIdentity::id).toList();
-                    permuteRoles(ids, new ArrayList<>(), new boolean[ids.size()], values);
-                }
-            }
-        }
-        return List.copyOf(values);
-    }
-
-    private static void permuteRoles(List<String> triple, List<String> current, boolean[] used,
-            List<InformationValue> result) {
-        if (current.size() == triple.size()) {
-            result.add(InformationValue.roles(current));
-            return;
-        }
-        for (int index = 0; index < triple.size(); index++) {
-            if (used[index]) continue;
-            used[index] = true;
-            current.add(triple.get(index));
-            permuteRoles(triple, current, used, result);
-            current.removeLast();
-            used[index] = false;
-        }
+        var possible = roles.stream().map(LookoutInputs.RoleIdentity::id).collect(java.util.stream.Collectors.toSet());
+        return new LookoutInputs(roles, possible).enumerate();
     }
 }

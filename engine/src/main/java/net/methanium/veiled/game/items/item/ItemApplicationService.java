@@ -216,82 +216,137 @@ public final class ItemApplicationService {
         }
     }
 
-    public ItemOperationResult sealDocument(UUID actor, UUID requestId, UUID paperId, UUID sealId,
-            DocumentRecord.Kind kind, UUID recipient, long tick) {
-        ItemRequest request = new ItemRequest.Seal(paperId, sealId, kind, recipient);
-        ItemOperationResult cached = cached(actor, requestId, request);
-        if (cached != null) return cached;
-        if (closed || seals == null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-        try {
-            seals.seal(actor, paperId, sealId, kind, recipient, tick);
-            return cache(actor, requestId, request, ItemOperationResult.success(List.of(paperId, sealId)));
-        } catch (IllegalArgumentException missing) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL));
-        } catch (IllegalStateException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+    public ItemOperationResult applyPopup(UUID actor, UUID requestId, ItemPopupCommand command,
+            java.util.function.Supplier<ItemPopupCommand.Context> freshContext) {
+        ItemRequest request = new ItemRequest.Popup(Objects.requireNonNull(command));
+        ItemOperationResult recorded = cached(actor, requestId, request);
+        if (recorded != null) return recorded;
+
+        // Phase, recipients, materials and target custody are read only for a fresh invocation.
+        ItemOperationResult result = ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (!closed) {
+            ItemPopupCommand.Context context = Objects.requireNonNull(freshContext.get());
+            result = switch (command) {
+                case ItemPopupCommand.SealDocument seal -> sealDocument(actor, seal, context);
+                case ItemPopupCommand.SendLetter letter -> sendLetter(actor, letter, context);
+                case ItemPopupCommand.SignContract sign -> signContract(actor, sign, context);
+                case ItemPopupCommand.RegisterWill will -> registerWill(actor, will, context);
+                case ItemPopupCommand.Inspect inspect -> investigate(actor, inspect, context);
+            };
         }
+        return cache(actor, requestId, request, result);
     }
 
-    public ItemOperationResult signContract(UUID actor, UUID requestId, UUID contractId, UUID sealId, long tick) {
-        ItemRequest request = new ItemRequest.Sign(contractId, sealId);
-        ItemOperationResult cached = cached(actor, requestId, request);
-        if (cached != null) return cached;
-        if (closed || contracts == null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-        try {
-            var result = contracts.finalizeContract(actor, contractId, sealId, tick);
-            return cache(actor, requestId, request, ItemOperationResult.success(List.of(result.originalItemId(), result.copyItemId(), sealId)));
-        } catch (IllegalArgumentException missing) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.NOT_OWNER));
-        } catch (IllegalStateException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-        }
+    public ItemOperationResult recordedResult(UUID actor, UUID requestId) {
+        if (actor == null || requestId == null) return null;
+        return requests.result(new RequestReplayLog.Key(actor, requestId)) instanceof OrdinaryOutcome.Item item
+            ? item.result() : null;
     }
 
-    public ItemOperationResult sendLetter(UUID actor, UUID requestId, UUID letterId, UUID recipient,
-            MatchPhase phase, int day, long tick) {
-        ItemRequest request = new ItemRequest.SendLetter(letterId, recipient, phase, day);
-        ItemOperationResult cached = cached(actor, requestId, request);
-        if (cached != null) return cached;
-        if (phase != MatchPhase.NIGHT_SELECTION) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_PHASE));
-        if (closed || mail == null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+    private ItemOperationResult sealDocument(UUID actor, ItemPopupCommand.SealDocument command,
+            ItemPopupCommand.Context context) {
+        if (seals == null || !hasKind(command.sourceItem(), ItemKind.TORN_PAGE)) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (context.phase() != MatchPhase.FREE_DAY) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_PHASE);
+        if (!otherLivingParticipant(actor, command.recipient(), context)) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (context.seal() == null) return ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL);
+        return attempt(() -> {
+            seals.seal(actor, command.sourceItem(), context.seal(), command.kind(), command.recipient(), context.tick());
+            return List.of(command.sourceItem(), context.seal());
+        }, ItemOperationResult.ItemError.MISSING_MATERIAL, ItemOperationResult.ItemError.INVALID_TARGET);
+    }
+
+    private ItemOperationResult signContract(UUID actor, ItemPopupCommand.SignContract command,
+            ItemPopupCommand.Context context) {
+        if (contracts == null || !hasKind(command.sourceItem(), ItemKind.CONTRACT)) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (context.seal() == null) return ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL);
+        return attempt(() -> {
+            var signed = contracts.finalizeContract(actor, command.sourceItem(), context.seal(), context.tick());
+            return List.of(signed.originalItemId(), signed.copyItemId(), context.seal());
+        }, ItemOperationResult.ItemError.NOT_OWNER, ItemOperationResult.ItemError.INVALID_TARGET);
+    }
+
+    private ItemOperationResult sendLetter(UUID actor, ItemPopupCommand.SendLetter command,
+            ItemPopupCommand.Context context) {
+        if (mail == null || !hasKind(command.sourceItem(), ItemKind.LETTER)
+                || !otherLivingParticipant(actor, command.recipient(), context)) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (context.phase() != MatchPhase.NIGHT_SELECTION) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_PHASE);
+        return attempt(() -> {
+            mail.sendLetter(actor, command.sourceItem(), command.recipient(), context.round() + 1, context.tick());
+            return List.of(command.sourceItem());
+        }, ItemOperationResult.ItemError.INVALID_TARGET, ItemOperationResult.ItemError.NOT_OWNER);
+    }
+
+    private ItemOperationResult registerWill(UUID actor, ItemPopupCommand.RegisterWill command,
+            ItemPopupCommand.Context context) {
+        if (mail == null || !hasKind(command.sourceItem(), ItemKind.LAST_WILL)) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        if (context.phase() != MatchPhase.FREE_DAY) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_PHASE);
+        // The stored document's recipient is bound here, once, rather than in the replay identity.
+        return attempt(() -> {
+            mail.registerWill(actor, command.sourceItem(), mail.willRecipient(command.sourceItem()), context.tick());
+            return List.of(command.sourceItem());
+        }, ItemOperationResult.ItemError.INVALID_TARGET, ItemOperationResult.ItemError.NOT_OWNER);
+    }
+
+    private static ItemOperationResult attempt(java.util.function.Supplier<List<UUID>> operation,
+            ItemOperationResult.ItemError invalidArgument, ItemOperationResult.ItemError invalidState) {
         try {
-            mail.sendLetter(actor, letterId, recipient, day + 1, tick);
-            return cache(actor, requestId, request, ItemOperationResult.success(List.of(letterId)));
+            return ItemOperationResult.success(operation.get());
         } catch (IllegalArgumentException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+            return ItemOperationResult.rejected(invalidArgument);
         } catch (IllegalStateException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.NOT_OWNER));
+            return ItemOperationResult.rejected(invalidState);
         }
     }
 
-    public ItemOperationResult investigate(UUID actor, UUID requestId, UUID powderId, UUID targetId, long tick) {
-        ItemRequest request = new ItemRequest.Investigate(powderId, targetId);
-        ItemOperationResult cached = cached(actor, requestId, request);
-        if (cached != null) return cached;
-        if (closed || fingerprints == null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+    private ItemOperationResult investigate(UUID actor, ItemPopupCommand.Inspect command, ItemPopupCommand.Context context) {
+        if (fingerprints == null) return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
         try {
-            MatchItem powder = items.require(powderId);
-            MatchItem target = items.require(targetId);
-            if (powder.kind() != ItemKind.FINGERPRINT_POWDER || !items.controls(actor, powderId)) {
-                return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.NOT_OWNER));
+            MatchItem powder = items.require(command.sourceItem());
+            MatchItem target = items.require(command.targetItem());
+            if (powder.kind() != ItemKind.FINGERPRINT_POWDER || !items.controls(actor, powder.id())) {
+                return ItemOperationResult.rejected(ItemOperationResult.ItemError.NOT_OWNER);
             }
-            if (!(target.location() instanceof ItemLocation.Ground) && !items.controls(actor, targetId)) {
-                return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+            var authorization = context.target();
+            if (authorization == null || !authorization.actor().equals(actor) || !authorization.item().equals(target.id())
+                    || !authorization.match().equals(target.matchId())) {
+                return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
             }
-            if (powder.remainingUses() == 0) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL));
-            List<UUID> holders = fingerprints.investigate(targetId, tick);
+            if (target.revision() != command.expectedTargetRevision() || target.revision() != authorization.revision()) {
+                return ItemOperationResult.rejected(ItemOperationResult.ItemError.STALE_REVISION);
+            }
+            boolean reachable = switch (authorization.route()) {
+                case INVENTORY -> !(target.location() instanceof ItemLocation.Ground) && items.controls(actor, target.id());
+                case GROUND -> target.location() instanceof ItemLocation.Ground;
+            };
+            if (!reachable || !target.location().equals(authorization.location())) {
+                return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+            }
+            if (powder.remainingUses() == 0) return ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL);
+            List<UUID> holders = fingerprints.investigate(target.id(), context.tick());
             if (powder.remainingUses() == 1) {
-                items.apply(List.of(new ItemMutation.SetUses(powderId, 0),
-                    new ItemMutation.Move(powderId, new ItemLocation.Consumed(), powder.revision())), tick);
+                items.apply(List.of(new ItemMutation.SetUses(powder.id(), 0),
+                    new ItemMutation.Move(powder.id(), new ItemLocation.Consumed(), powder.revision())), context.tick());
             } else {
-                items.apply(List.of(new ItemMutation.SetUses(powderId, powder.remainingUses() - 1)), tick);
+                items.apply(List.of(new ItemMutation.SetUses(powder.id(), powder.remainingUses() - 1)), context.tick());
             }
-            return cache(actor, requestId, request, ItemOperationResult.success(holders));
+            return ItemOperationResult.success(holders);
         } catch (IllegalArgumentException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+            return ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
         } catch (IllegalStateException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL));
+            return ItemOperationResult.rejected(ItemOperationResult.ItemError.MISSING_MATERIAL);
         }
+    }
+
+    private boolean hasKind(UUID itemId, ItemKind kind) {
+        try {
+            return items.require(itemId).kind() == kind;
+        } catch (IllegalArgumentException missing) {
+            return false;
+        }
+    }
+
+    private static boolean otherLivingParticipant(UUID actor, UUID recipient, ItemPopupCommand.Context context) {
+        return recipient != null && !recipient.equals(actor) && context.livingParticipants().contains(recipient);
     }
 
     public ItemOperationResult placeItem(UUID actor, UUID requestId, UUID itemId,
@@ -377,23 +432,6 @@ public final class ItemApplicationService {
             return cacheNotebook(key, request, new NotebookOperationOutcome.Rejected(ItemOperationResult.ItemError.SLOT_OCCUPIED));
         } catch (IllegalArgumentException failure) {
             return cacheNotebook(key, request, new NotebookOperationOutcome.Rejected(ItemOperationResult.ItemError.NOT_OWNER));
-        }
-    }
-
-    public ItemOperationResult registerWill(UUID actor, UUID requestId, UUID willItemId, UUID recipientId,
-            MatchPhase phase, long tick) {
-        ItemRequest request = new ItemRequest.RegisterWill(willItemId, recipientId, phase);
-        ItemOperationResult cached = cached(actor, requestId, request);
-        if (cached != null) return cached;
-        if (phase != MatchPhase.FREE_DAY) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_PHASE));
-        if (closed || mail == null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-        try {
-            mail.registerWill(actor, willItemId, recipientId, tick);
-            return cache(actor, requestId, request, ItemOperationResult.success(List.of(willItemId)));
-        } catch (IllegalArgumentException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-        } catch (IllegalStateException invalid) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.NOT_OWNER));
         }
     }
 

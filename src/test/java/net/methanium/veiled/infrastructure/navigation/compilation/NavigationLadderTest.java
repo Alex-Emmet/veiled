@@ -119,7 +119,9 @@ class NavigationLadderTest {
             assertTrue(route.segments().contains(TraversalType.CLIMB));
             assertFalse(pathfinder.find(graph, access, new Vec3(exit.x(), exit.y(), exit.z()), bottom).waypoints().isEmpty());
         }
-        assertEquals(graph, NavigationArtifactCodec.decode(NavigationArtifactCodec.encode(graph)));
+        try (var decoded = NavigationArtifactCodec.decode(NavigationArtifactCodec.encode(graph))) {
+            assertEquals(graph, decoded.graph());
+        }
         for (var edges : graph.adjacency()) for (var edge : edges)
             assertTrue(edge.cost() >= graph.nodes().get(edge.from()).position().distanceTo(graph.nodes().get(edge.to()).position()));
     }

@@ -111,7 +111,10 @@ class RelayTransportTest {
         }
     }
     @Test void pairsIndependentTcpLegsAndGatesAuthenticatedVoiceOnOwnerEntitlement() throws Exception {
-        var configuration=new RelayConfiguration("127.0.0.1",port(),root.resolve("catalogue"),1,4,port(),port(),port(),4,8);
+        var options = new Properties();
+        options.setProperty("controlMutationOutcomes", "32");
+        var configuration = new RelayConfiguration("127.0.0.1", port(), root.resolve("catalogue"), 1, 4,
+            port(), port(), port(), 4, 8, RelayTransportPolicy.load(options));
         try (var server=new RelayTransportServer(configuration);
                 var owner=TcpClient.connect("localhost",configuration.controlPort());
                 var guest=TcpClient.connect("localhost",configuration.controlPort())) {
@@ -183,6 +186,33 @@ class RelayTransportTest {
                     send(owner,HEARTBEAT,out -> {}); read(owner,HEARTBEAT);
                     assertEquals(VoiceDatagrams.SendOutcome.ACCEPTED,first.trySend(new byte[]{9,8,7})); assertArrayEquals(new byte[]{9,8,7},hostAudio.poll(2,TimeUnit.SECONDS));
                     assertEquals(VoiceDatagrams.SendOutcome.ACCEPTED,second.trySend(new byte[]{6,5})); assertArrayEquals(new byte[]{6,5},guestAudio.poll(2,TimeUnit.SECONDS));
+                    byte[] lock = HostingProtocol.encode(out -> { HostingProtocol.session(out, key); out.writeBoolean(true); });
+                    int occupied = 4 + configuration.transportPolicy().regenerationsPerMinute();
+                    for (int i = occupied; i < configuration.transportPolicy().controlMutationOutcomes(); i++) {
+                        request(owner, UUID.randomUUID(), LOCK, lock);
+                        assertTrue(read(owner, LOCKED).input().readBoolean());
+                    }
+                    request(owner, regeneration, REGENERATE, regenerateBody);
+                    assertArrayEquals(regenerated.body(), read(owner, CODE).body());
+                    var newLock = UUID.randomUUID();
+                    request(owner, newLock, LOCK, lock);
+                    assertEquals("refresh_required", RelayControlProtocol.decodeResponse(
+                        HostingProtocol.readFrame(owner.getInputStream())).rejection());
+
+                    UUID refresh = UUID.randomUUID();
+                    request(owner, refresh, REFRESH_CONTROL, new byte[0]);
+                    assertEquals(1, read(owner, CONTROL_REFRESHED).input().readLong());
+                    request(owner, refresh, REFRESH_CONTROL, new byte[0]);
+                    assertEquals(1, read(owner, CONTROL_REFRESHED).input().readLong());
+                    request(owner, regeneration, REGENERATE, regenerateBody);
+                    assertEquals("stale_ledger_epoch", RelayControlProtocol.decodeResponse(
+                        HostingProtocol.readFrame(owner.getInputStream())).rejection());
+                    request(owner, newLock, LOCK, 1, lock);
+                    assertTrue(read(owner, LOCKED).input().readBoolean());
+                    guestData.getOutputStream().write(42);
+                    assertEquals(42, hostData.getInputStream().read());
+                    assertEquals(VoiceDatagrams.SendOutcome.ACCEPTED, first.trySend(new byte[]{5}));
+                    assertArrayEquals(new byte[]{5}, hostAudio.poll(2, TimeUnit.SECONDS));
                     owner.close();
                     assertThrows(IOException.class,() -> HostingProtocol.readFrame(guestData.getInputStream()));
                 }
@@ -196,8 +226,11 @@ class RelayTransportTest {
         else HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(body));
     }
     private static void request(Socket socket,UUID operation,int kind,byte[] body) throws IOException {
+        request(socket, operation, kind, 0, body);
+    }
+    private static void request(Socket socket, UUID operation, int kind, long epoch, byte[] body) throws IOException {
         HostingProtocol.writeFrame(socket.getOutputStream(),CONTROL_REQUEST,RelayControlProtocol.encodeRequest(
-            new RelayControlProtocol.Request(UUID.randomUUID(),operation,kind,body)));
+            new RelayControlProtocol.Request(UUID.randomUUID(),operation,kind,epoch,body)));
     }
     private static RelayFrame read(Socket socket,int kind) throws IOException {
         var frame=HostingProtocol.readFrame(socket.getInputStream());

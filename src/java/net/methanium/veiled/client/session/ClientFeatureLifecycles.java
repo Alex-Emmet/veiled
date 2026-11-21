@@ -17,7 +17,18 @@ import net.methanium.veiled.infrastructure.voice.ClientVoiceGainState;
 import net.methanium.veiled.client.voice.VeiledSpatialVoice;
 
 public final class ClientFeatureLifecycles {
+    private static ClientCleanupScope connection;
+
     private ClientFeatureLifecycles() {}
+
+    static ClientCleanupScope newScope() {
+        return new ClientCleanupScope(ClientRoomSession::checkThread, ClientFeatureLifecycles::report);
+    }
+
+    static void connectionOpened() {
+        connection = newScope();
+        connection.own("ClientSpatialState", ClientSpatialState::disconnected);
+    }
 
     public static void matchEnding(java.util.UUID matchId) {
         if (!ownsMatch(matchId)) return;
@@ -40,7 +51,11 @@ public final class ClientFeatureLifecycles {
     }
 
     public static void connectionClosed(net.minecraft.client.Minecraft client) {
+        var previous = connection;
+        connection = null;
+        if (previous != null) previous.close();
         cleanup("ClientGameplayOutbox", net.methanium.veiled.client.network.ClientGameplayOutbox::clear);
+        cleanup("ClientParticipantRequests", net.methanium.veiled.client.network.ClientParticipantRequests::clear);
         cleanup("ClientNotebookSession", net.methanium.veiled.client.notebook.ClientNotebookSession::clear);
         cleanup("ClientPhysicalDocumentSession", net.methanium.veiled.client.document.ClientPhysicalDocumentSession::clear);
         cleanup("ClientOnboarding", net.methanium.veiled.client.onboarding.ClientOnboarding::clear);
@@ -49,8 +64,7 @@ public final class ClientFeatureLifecycles {
         cleanup("ClientPanoramas", net.methanium.veiled.client.panorama.ClientPanoramas::disconnect);
         cleanup("RoomBorderMarkers", net.methanium.veiled.client.panorama.RoomBorderMarkers::clear);
         cleanup("ClientHostedMapProgress", net.methanium.veiled.client.hosting.ClientHostedMapProgress::clear);
-        cleanup("ClientHostedMapSelection", net.methanium.veiled.client.hosting.ClientHostedMapSelection::clear);
-        cleanup("ClientSpatialState", ClientSpatialState::disconnected);
+        cleanup("ClientHostedMapSelection", net.methanium.veiled.client.hosting.ClientHostedMapSelection.get()::clear);
         cleanup("ClientCaptureOperations", net.methanium.veiled.client.photography.ClientCaptureOperations::clear);
         cleanup("ClientPhotographCapture", ClientPhotographCapture::clearPending);
         cleanup("VeiledDiscordPresence", VeiledDiscordPresence::onDisconnect);
@@ -94,8 +108,12 @@ public final class ClientFeatureLifecycles {
         try {
             operation.run();
         } catch (RuntimeException | LinkageError failure) {
-            net.methanium.veiled.Veiled.LOGGER.error("Connection cleanup failed for {} ({})", owner,
-                failure.getClass().getName());
+            report(owner, failure);
         }
+    }
+
+    private static void report(String owner, Throwable failure) {
+        net.methanium.veiled.Veiled.LOGGER.error("Client cleanup failed for {} ({})", owner,
+            failure.getClass().getName());
     }
 }

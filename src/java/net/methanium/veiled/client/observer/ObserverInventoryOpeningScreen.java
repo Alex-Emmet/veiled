@@ -20,7 +20,7 @@ final class ObserverInventoryOpeningScreen extends Screen {
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) {
         graphics.centeredText(font, title, width / 2, 8, 0xFFF2E8D2);
         var view = ClientAudienceState.view();
-        if (view != null) seating.render(graphics, minecraft, view.match(), 8, 48, width - 8, height - 48, x, y);
+        if (view != null) seating.render(graphics, minecraft, view.match(), null, 8, 48, width - 8, height - 48, x, y);
         super.extractRenderState(graphics, x, y, delta);
     }
     @Override public boolean keyPressed(KeyEvent event) {

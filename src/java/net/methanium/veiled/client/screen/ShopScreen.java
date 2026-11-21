@@ -1,11 +1,12 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import net.methanium.veiled.client.network.ClientItemRequestIds;
 
 import net.methanium.veiled.client.session.*;
 
 import java.util.UUID;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientShopState;
 import net.methanium.veiled.network.payload.gameplay.shop.CancelShopOrderPayload;
@@ -56,13 +57,17 @@ public final class ShopScreen extends Screen {
             int x = contentLeft + (index % columns) * (iconSize + iconGap);
             int y = pendingTop + (index / columns) * (iconSize + iconGap);
             var button = new PendingShopOrderButton(x, y, order, ignored -> {
+                if (ClientShopState.retryCancellation(order.orderId())) { rebuild(); return; }
                 if (!view.mutationsAllowed() || !order.cancellable() || ClientShopState.cancellationPending(order.orderId())) return;
                 UUID requestId = ClientItemRequestIds.create();
-                ClientShopState.beginCancellation(order.orderId(), requestId);
-                ClientPlayNetworking.send(new CancelShopOrderPayload(view.matchId(), requestId, order.orderId()));
+                var request = new CancelShopOrderPayload(view.matchId(), requestId, order.orderId());
+                if (ClientParticipantRequests.send(Family.SHOP_CANCEL, view.matchId(), requestId, request, ClientShopState::unresolved)) {
+                    ClientShopState.beginCancellation(request);
+                }
                 rebuild();
             });
-            button.active = view.mutationsAllowed() && order.cancellable() && !ClientShopState.cancellationPending(order.orderId());
+            button.active = ClientShopState.cancellationUnresolved(order.orderId())
+                || view.mutationsAllowed() && order.cancellable() && !ClientShopState.cancellationPending(order.orderId());
             addRenderableWidget(button);
         }
 
@@ -71,13 +76,17 @@ public final class ShopScreen extends Screen {
             var offer = view.offers().get(index);
             ShopItemButton button = new ShopItemButton(contentLeft, productsTop + (index - offset) * ROW_HEIGHT,
                 contentWidth, 22, offer.definitionId(), offer.price(), ignored -> {
+                    if (ClientShopState.retryPurchase(offer.productId())) { rebuild(); return; }
                     if (!view.mutationsAllowed() || ClientShopState.pending(offer.productId()) || ClientGameState.view() == null) return;
                     UUID requestId = ClientItemRequestIds.create();
-                    ClientShopState.beginPurchase(offer.productId(), requestId);
-                    ClientPlayNetworking.send(new PlaceShopOrderPayload(view.matchId(), requestId, offer.productId(), offer.price()));
+                    var request = new PlaceShopOrderPayload(view.matchId(), requestId, offer.productId(), offer.price());
+                    if (ClientParticipantRequests.send(Family.SHOP_PURCHASE, view.matchId(), requestId, request, ClientShopState::unresolved)) {
+                        ClientShopState.beginPurchase(request);
+                    }
                     rebuild();
                 });
-            button.active = view.mutationsAllowed() && !ClientShopState.pending(offer.productId()) && view.coins() >= offer.price();
+            button.active = ClientShopState.purchaseUnresolved(offer.productId())
+                || view.mutationsAllowed() && !ClientShopState.pending(offer.productId()) && view.coins() >= offer.price();
             addRenderableWidget(button);
         }
 

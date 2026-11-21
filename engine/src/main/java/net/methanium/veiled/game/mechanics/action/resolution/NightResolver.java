@@ -38,6 +38,7 @@ public final class NightResolver {
     private NightResolutionState state = NightResolutionState.IDLE;
 
     private StepCursor pending;
+    private Runnable afterSettlement;
     private final class StepCursor {
         final ResolutionStep step;
         final boolean terminal;
@@ -48,25 +49,37 @@ public final class NightResolver {
         final net.methanium.veiled.game.mechanics.resolution.RuleResolutionCoordinator.ExternalEvaluation token;
         int roundIndex, lockedIndex;
         net.methanium.veiled.game.mechanics.event.AutomaticDispatchCursor automatic;
+        net.methanium.veiled.game.mechanics.resolution.ExactWork<AbilityResolution> evaluation;
         StepCursor(ResolutionStep step, boolean terminal) {
             this.step = step; this.terminal = terminal;
             stage = terminal ? null : executor.newEvaluationStage();
             token = session.resolution().beginExternalEvaluation();
         }
         boolean slice(long tick) {
+            var budget = session.resolution().workBudgetForTick(tick);
             while (roundIndex < rounds.size()) {
                 int selectedRound = rounds.get(roundIndex);
                 while (lockedIndex < locked.size()) {
                     var action = locked.get(lockedIndex);
-                    if (!session.resolution().claimExternalCandidate(token, tick, "night:" + step + ":" + action.executionId())) return false;
-                    lockedIndex++;
-                    if (action.selectedRound() != selectedRound || action.ability().definition().resolutionStep() != step) continue;
-                    var actor = session.player(action.actor());
-                    if (!session.nightDeferrals().valid(action) || !actor.alive()
-                            && action.ability().definition().pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) {
-                        recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.INVALIDATED); continue;
+                    if (evaluation == null) {
+                        if (!session.resolution().claimExternalCandidate(token, tick, "night:" + step + ":" + action.executionId())) return false;
+                        if (action.selectedRound() != selectedRound || action.ability().definition().resolutionStep() != step) {
+                            lockedIndex++;
+                            continue;
+                        }
+                        var actor = session.player(action.actor());
+                        if (!session.nightDeferrals().valid(action) || !actor.alive()
+                                && action.ability().definition().pendingDeathPolicy() == PendingActionDeathPolicy.CANCEL_ON_DEATH) {
+                            recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.INVALIDATED);
+                            lockedIndex++;
+                            continue;
+                        }
+                        evaluation = executor.beginLocked(action);
                     }
-                    var resolved = executor.executeLocked(action);
+                    if (!evaluation.advance(budget)) return false;
+                    var resolved = evaluation.completedValue();
+                    evaluation = null;
+                    lockedIndex++;
                     if (mergedNight || action.selectedRound() != session.round())
                         resolved.effects().causalFact(new DeferredActionResolved(action.actor(), action.ability().definition().id(),
                             action.intent().target(), action.selectedRound(), session.round()));
@@ -76,8 +89,8 @@ public final class NightResolver {
                     if (automatic == null) automatic = session.events().automaticCursor(
                         List.of(new GameEvent.NightStep(session.round(), step)), ability -> ability.definition().resolutionStep() == step, false);
                     while (automatic.hasNext()) {
-                        if (!session.resolution().claimExternalCandidate(token, tick, "night automatic:" + step)) return false;
-                        automatic.step();
+                        if (!automatic.evaluating() && !session.resolution().claimExternalCandidate(token, tick, "night automatic:" + step)) return false;
+                        if (!automatic.advance(budget)) return false;
                     }
                     results.addAll(automatic.completedResults()); automatic = null;
                 }
@@ -85,12 +98,26 @@ public final class NightResolver {
             }
             return true;
         }
+
+        void cancel() {
+            if (evaluation != null) evaluation.cancel();
+            if (automatic != null) automatic.cancel();
+        }
     }
 
     public void resumePendingEvaluation(long tick) {
+        if (afterSettlement != null && session.resolution().stable()) {
+            var completeStep = afterSettlement;
+            afterSettlement = null;
+            completeStep.run();
+        }
         var work = pending;
         if (work == null) return;
-        if (!session.resolution().owns(work.token)) return;
+        if (!session.resolution().owns(work.token)) {
+            work.cancel();
+            pending = null;
+            return;
+        }
         try {
             boolean done = session.resolution().observeExternalEvaluation(work.token,
                 () -> work.stage == null ? work.slice(tick) : executor.inStage(work.stage, () -> work.slice(tick)));
@@ -98,11 +125,17 @@ public final class NightResolver {
             pending = null;
             if (work.terminal) { finishTerminalInformation(work); return; }
             stepIndex++;
+            afterSettlement = () -> finishStep(work.step);
             session.resolution().commitExternalEvaluation(work.token, work.results,
                 work.step == ResolutionStep.PROTECTION_AND_LETHAL ? DeathCause.NIGHT_KILL : DeathCause.ABILITY);
-            finishStep(work.step);
+            if (session.resolution().stable()) {
+                afterSettlement = null;
+                finishStep(work.step);
+            }
         } catch (RuntimeException failure) {
-            session.resolution().failAdministrativeMutation(failure);
+            work.cancel();
+            pending = null;
+            session.resolution().failEvaluation(failure);
             throw failure;
         }
     }
@@ -164,6 +197,7 @@ public final class NightResolver {
     public void tick(long currentTick) {
         if (!started || complete) return;
         if (pending != null) { resumePendingEvaluation(currentTick); return; }
+        if (afterSettlement != null) { resumePendingEvaluation(currentTick); return; }
         if (!session.resolution().stable()) return;
         if (state == NightResolutionState.DEATH_EFFECTS) {
             session.resolution().pump();
@@ -234,9 +268,19 @@ public final class NightResolver {
                     : result.successful() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END
                     : net.methanium.veiled.game.history.action.ActionResolutionStatus.NO_EFFECT, List.of()));
         }
+        afterSettlement = this::completeTerminalInformation;
         session.resolution().commitExternalEvaluation(work.token, safe, DeathCause.ABILITY);
+        if (session.resolution().stable()) {
+            afterSettlement = null;
+            completeTerminalInformation();
+        }
+    }
+
+    private void completeTerminalInformation() {
         session.schedule().deliverTerminalObservations(session.round());
-        terminalInformationResolved = true; complete = true; state = NightResolutionState.COMPLETE;
+        terminalInformationResolved = true;
+        complete = true;
+        state = NightResolutionState.COMPLETE;
     }
 
     private NightResolutionState stateFor(ResolutionStep step) {
@@ -278,7 +322,8 @@ public final class NightResolver {
     public boolean complete() { return complete; }
     public NightResolutionState state() { return state; }
     public void reset() {
-        if (pending != null) { session.resolution().cancelExternalEvaluation(pending.token); pending = null; }
+        afterSettlement = null;
+        cancelPendingEvaluation();
         session.nightContinuations().clear();
         started = false;
         complete = false;
@@ -297,6 +342,7 @@ public final class NightResolver {
     }
 
     public void recordTerminalCancellations() {
+        afterSettlement = null;
         if (pending != null) {
             var results = new ArrayList<>(pending.results);
             if (pending.automatic != null) results.addAll(pending.automatic.evaluatedResults());
@@ -305,10 +351,17 @@ public final class NightResolver {
                     result.selectedAbilityInstanceId(), result.selectedAbilityId(), result.selectedRound() == null ? session.round() : result.selectedRound(),
                     result.selectedPhase() == null ? session.phase() : result.selectedPhase(),
                     net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
-            session.resolution().cancelExternalEvaluation(pending.token); pending = null;
+            cancelPendingEvaluation();
         }
         for (var action : lockedActions) recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
         for (var action : session.nightDeferrals().pending()) recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
+    }
+
+    private void cancelPendingEvaluation() {
+        if (pending == null) return;
+        pending.cancel();
+        session.resolution().cancelExternalEvaluation(pending.token);
+        pending = null;
     }
 
 }

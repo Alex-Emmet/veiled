@@ -2,6 +2,7 @@ package net.methanium.veiled.game.knowledge.information.domain;
 
 import java.util.List;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public record LiteralInputs(List<InformationValue> values) implements DomainInputs {
     public LiteralInputs {
@@ -9,7 +10,7 @@ public record LiteralInputs(List<InformationValue> values) implements DomainInpu
     }
 
     @Override
-    public List<InformationValue> enumerate() {
-        return values;
+    public ExactWork<List<InformationValue>> beginEnumeration() {
+        return ExactWork.completed(values);
     }
 }

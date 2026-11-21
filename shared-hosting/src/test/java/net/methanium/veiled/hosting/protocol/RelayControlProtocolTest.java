@@ -13,20 +13,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class RelayControlProtocolTest {
     @Test void envelopeOwnsBodyAndRejectsTrailingData() throws Exception {
         byte[] body={1,2};
-        var request=new RelayControlProtocol.Request(UUID.randomUUID(),UUID.randomUUID(),LOOKUP,body);
+        var request=new RelayControlProtocol.Request(UUID.randomUUID(),UUID.randomUUID(),LOOKUP,7,body);
         body[0]=9; request.body()[0]=8;
         var encoded=RelayControlProtocol.encodeRequest(request);
         var decoded=RelayControlProtocol.decodeRequest(new RelayFrame(CONTROL_REQUEST,encoded));
         assertArrayEquals(new byte[]{1,2},decoded.body());
         assertEquals(request.requestId(),decoded.requestId());
         assertEquals(request.operationId(),decoded.operationId());
+        assertEquals(7, decoded.ledgerEpoch());
         assertThrows(IOException.class,() -> RelayControlProtocol.decodeRequest(new RelayFrame(CONTROL_REQUEST,Arrays.copyOf(encoded,encoded.length+1))));
     }
 
     @Test void oversizedLengthsAndUnknownOperationsFailBeforeBodyAllocation() throws Exception {
         var encoded=HostingProtocol.encode(out -> {
             HostingProtocol.uuid(out,UUID.randomUUID()); HostingProtocol.uuid(out,UUID.randomUUID());
-            out.writeByte(LOOKUP); out.writeInt(Integer.MAX_VALUE);
+            out.writeByte(LOOKUP); out.writeLong(0); out.writeInt(Integer.MAX_VALUE);
         });
         assertThrows(IOException.class,() -> RelayControlProtocol.decodeRequest(new RelayFrame(CONTROL_REQUEST,encoded)));
         encoded[32]=(byte)255;

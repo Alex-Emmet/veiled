@@ -4,6 +4,9 @@ import net.methanium.veiled.game.mechanics.win.evidence.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
 import java.util.Collection;
+import net.methanium.veiled.game.content.core.roles.policies.CoreAcquisitionPolicies;
+import net.methanium.veiled.game.content.role.transition.policy.AcquisitionDescriptor;
+import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -19,7 +22,13 @@ import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 
 public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
         Map<String, RosterPreset> presets, java.util.List<net.methanium.veiled.game.mechanics.win.rules.MatchWinBlockerRule> winBlockers,
-        Map<String, net.methanium.veiled.game.mechanics.win.evidence.WinEvidenceProvider> winEvidence) {
+        Map<String, net.methanium.veiled.game.mechanics.win.evidence.WinEvidenceProvider> winEvidence,
+        Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies) {
+    public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
+            Map<String, RosterPreset> presets, java.util.List<MatchWinBlockerRule> winBlockers,
+            Map<String, WinEvidenceProvider> winEvidence) {
+        this(roles, abilities, presets, winBlockers, winEvidence, Map.of(), Map.of());
+    }
     // Custom catalogues declare their own match blockers; the legacy constructor installs none.
     public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
             Map<String, RosterPreset> presets) { this(roles, abilities, presets, java.util.List.of(), Map.of()); }
@@ -30,6 +39,11 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
     public ContentCatalog {
         winBlockers = java.util.List.copyOf(winBlockers);
         winEvidence = Map.copyOf(winEvidence);
+        acquisitionPolicies = Map.copyOf(acquisitionPolicies);
+        publicLethalDeclarations = Map.copyOf(publicLethalDeclarations);
+        for (String id : publicLethalDeclarations.keySet()) {
+            if (!abilities.containsKey(id)) throw new IllegalArgumentException("Unknown lethal policy ability " + id);
+        }
         roles = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(roles));
         abilities = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(abilities));
         abilities.values().forEach(net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinitionValidator::validate);
@@ -44,7 +58,8 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
             PresetRegistry.all().stream().collect(Collectors.toMap(RosterPreset::id, Function.identity(),
                 (first, second) -> { throw new IllegalArgumentException("Duplicate preset"); }, java.util.LinkedHashMap::new)),
             net.methanium.veiled.game.content.core.rules.CoreWinBlockers.declarations(),
-            net.methanium.veiled.game.content.core.rules.CoreWinEvidence.declarations());
+            net.methanium.veiled.game.content.core.rules.CoreWinEvidence.declarations(),
+            net.methanium.veiled.game.content.core.CorePublicLethalPolicies.declarations(), CoreAcquisitionPolicies.declarations());
     }
 
     public RoleDefinition role(String id) {

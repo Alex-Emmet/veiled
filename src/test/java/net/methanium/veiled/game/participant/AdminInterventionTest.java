@@ -3,13 +3,15 @@ package net.methanium.veiled.game.participant;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.SessionTestAccess;
-import net.methanium.veiled.game.fixtures.FakeMatchHost;
+import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
+import net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy;
+import net.methanium.veiled.game.content.role.transition.policy.AcquisitionDescriptor.Kind;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,7 +39,7 @@ class AdminInterventionTest {
         var pending = session.adminDecisions().pending(player.id()).getFirst();
         var target = new AbilityTarget.PlayerTarget(session.players().get(1).id());
         assertTrue(session.adminDecisions().choose(administrator, player.id(), pending.token(), () -> target).changed());
-        var host = (FakeMatchHost) session.host();
+        var host = (EngineTestHost) session.host();
         int publications = host.publications.size();
         int facts = session.ledger().timeline().size();
         assertEquals(AdminResult.Code.UNCHANGED, session.adminDecisions().choose(administrator, player.id(), pending.token(),
@@ -62,6 +64,7 @@ class AdminInterventionTest {
         var session = TestSessionFactory.createConfiguredRoles("po", "monk", "saint");
         var player = session.players().getFirst();
         var ability = new AbilityInstance(session.content().ability("po_kill"));
+        assertEquals(AutomaticPassPolicy.DISABLED, ability.definition().automaticPassPolicy());
         player.abilities().add(ability);
         SessionTestAccess.beginLaterNight(session, 0);
         var token = session.adminDecisions().pending(player.id()).getFirst().token();
@@ -203,6 +206,39 @@ class AdminInterventionTest {
         assertEquals("monk", player.role().definition().id());
     }
 
+    @Test void preparedAcquisitionRejectsAnIndependentlyCommittedClaim() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var player = session.players().getFirst();
+        var acquisitions = session.roleAcquisitions();
+        var plan = acquisitions.prepare(player.id(), session.content().role("imp"), TeamPolicy.ROLE_DEFAULT);
+        assertFalse(plan.reservations().isEmpty());
+        assertTrue(acquisitions.current(plan));
+
+        session.absentGoodRoles().commitAll(plan.reservations());
+
+        assertStaleAcquisition(acquisitions, plan);
+        assertEquals("monk", player.role().definition().id());
+    }
+
+    @Test void hitmanPreflightRejectsAnEqualReplacementContract() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var player = session.players().getFirst();
+        var key = net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.HITMAN_CONTRACT;
+        var contract = new net.methanium.veiled.game.content.core.roles.state.HitmanContract(List.of("monk"), java.util.Set.of());
+        session.memory().set(key, contract);
+        var acquisitions = session.roleAcquisitions();
+        var request = new RoleAcquisitionService.AcquisitionRequest(Kind.NATURAL, TeamPolicy.ROLE_DEFAULT, null);
+        var plan = acquisitions.prepare(player.id(), session.content().role("hitman"), request);
+        assertTrue(acquisitions.current(plan));
+
+        var replacement = new net.methanium.veiled.game.content.core.roles.state.HitmanContract(List.of("monk"), java.util.Set.of());
+        assertEquals(contract, replacement);
+        session.memory().set(key, replacement);
+
+        assertStaleAcquisition(acquisitions, plan);
+        assertSame(replacement, session.memory().get(key).orElseThrow());
+    }
+
     @Test void prosecutorAcquisitionPreservesSharedTargetAndDeliversInformation() {
         var session = TestSessionFactory.createConfiguredRoles(TestSessionFactory.fastConfig().build(),
             java.util.Set.of("prosecutor"), "monk", "imp", "saint");
@@ -233,14 +269,69 @@ class AdminInterventionTest {
             instanceof net.methanium.veiled.game.knowledge.information.lunatic.LunaticObservationService.BindingCreated));
     }
 
+    @Test void apparentTransformationKeepsItsExplicitIdentityAndObserver() {
+        var session = apparentTransformationSession();
+        var player = session.players().getFirst();
+        var observer = session.players().get(1);
+        var appearance = session.content().role("po");
+
+        session.roles().transform(player.id(), session.content().role("lunatic"), appearance);
+
+        assertEquals("monk", player.role().startingDefinition().id());
+        assertEquals("lunatic", player.role().definition().id());
+        assertSame(appearance, player.role().apparentDefinition());
+        assertTrue(player.abilities().stream().anyMatch(ability ->
+            ability.nature() == AbilityNature.APPARENT && ability.definition().id().equals("po_kill")));
+        assertTrue(session.ledger().timeline().stream().anyMatch(fact -> fact.value()
+            instanceof net.methanium.veiled.game.knowledge.information.lunatic.LunaticObservationService.BindingCreated created
+                && created.binding().observerPlayerId().equals(observer.id())));
+    }
+
+    @Test void apparentPreflightCannotCommitAfterTheObserverLifeChanges() {
+        var session = apparentTransformationSession();
+        var player = session.players().getFirst();
+        var acquisitions = session.roleAcquisitions();
+        var request = new RoleAcquisitionService.AcquisitionRequest(Kind.APPARENT, TeamPolicy.ROLE_DEFAULT,
+            session.content().role("po"));
+        long fact = session.ledger().latestFactId();
+        var plan = acquisitions.prepare(player.id(), session.content().role("lunatic"), request);
+        assertEquals(fact, session.ledger().latestFactId());
+        assertEquals("monk", player.role().definition().id());
+
+        session.players().get(1).markDead();
+
+        assertStaleAcquisition(acquisitions, plan);
+        assertEquals("monk", player.role().definition().id());
+        assertEquals(fact, session.ledger().latestFactId());
+    }
+
+    private static void assertStaleAcquisition(RoleAcquisitionService acquisitions, RoleAcquisitionService.Plan plan) {
+        assertFalse(acquisitions.current(plan));
+        assertThrows(IllegalStateException.class, () -> acquisitions.commit(plan));
+    }
+
+    private static GameSession apparentTransformationSession() {
+        var session = TestSessionFactory.createConfiguredRoles(TestSessionFactory.fastConfig().build(),
+            java.util.Set.of("lunatic", "po"), "monk", "imp", "saint");
+        SessionTestAccess.beginFreeDay(session, 0);
+        return session;
+    }
+
     @Test void pausedPublicAndPrivateViewsRoundTripWithoutLosingTheirRevision() {
         var session = longFreeDaySession();
         session.setPaused(true, 0, administrator);
         var service = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
+        var ready = service.buildPublic(session, 3);
+        session.resolution().failEvaluation(new IllegalStateException("private evaluation detail"));
         var shared = service.buildPublic(session, 3);
+        assertFalse(ready.sameContent(shared));
+        assertNotNull(shared.progress().incidentId());
+        assertEquals(net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress.State.FAILED,
+            shared.progress().state());
         var own = service.buildPrivate(session, session.players().getFirst().id(), 4, shared);
         var combined = own.combine(shared);
         assertTrue(combined.paused());
+        assertEquals(shared.progress(), combined.progress());
         var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), net.minecraft.core.RegistryAccess.EMPTY);
         try {
             var publicCodec = net.methanium.veiled.network.payload.match.PublicMatchViewPayload.CODEC;
@@ -251,6 +342,8 @@ class AdminInterventionTest {
             privateCodec.encode(buffer, new net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload(own));
             assertEquals(combined, privateCodec.decode(buffer).view().combine(decodedShared));
         } finally { buffer.release(); }
-        assertTrue(new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared).applyTo(shared).paused());
+        var sampled = new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared).applyTo(shared);
+        assertTrue(sampled.paused());
+        assertEquals(shared.progress(), sampled.progress());
     }
 }

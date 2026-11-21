@@ -184,9 +184,10 @@ public final class SelectedRoleState {
     public boolean hasPendingRetaliation() { return attackReactions.hasPendingRetaliation(); }
 
     public static List<UUID> yesVoters(GameSession session, ExecutionRecord execution) {
-        if (execution.nominationId() == null) return List.of();
-        return session.ledger().votesInRound(execution.round()).stream()
-            .filter(vote -> vote.nominationId() == execution.nominationId()).filter(VoteRecord::effectiveYes)
+        var ballot = execution.origin().ballot();
+        if (ballot == null) return List.of();
+        return session.ledger().votesInRound(ballot.round()).stream()
+            .filter(vote -> vote.nominationId() == ballot.nominationId()).filter(VoteRecord::effectiveYes)
             .map(VoteRecord::voter).distinct().toList();
     }
 

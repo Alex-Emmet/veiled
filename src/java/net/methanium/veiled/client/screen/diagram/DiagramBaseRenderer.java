@@ -16,10 +16,10 @@ final class DiagramBaseRenderer {
         graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0, 0, size, size, 16, 16, 16, 16, 0xFFFFFFFF);
     }
 
-    void face(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramPlayer occupant, int x, int y, DiagramLayout layout) {
+    void face(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramPlayer occupant, boolean alive, int x, int y, DiagramLayout layout) {
         int face = layout.faceSize();
         PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, occupant.player().id()),
             x + (layout.nodeSize() - face) / 2, y + (layout.nodeSize() - face) / 2, face,
-            occupant.player().alive() ? 0xFFFFFFFF : 0x80FFFFFF);
+            alive ? 0xFFFFFFFF : 0x80FFFFFF);
     }
 }

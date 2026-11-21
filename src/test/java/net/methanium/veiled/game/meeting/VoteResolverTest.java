@@ -316,6 +316,6 @@ class VoteResolverTest {
             net.methanium.veiled.config.model.GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, count + 2)
         );
-        return TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map, roster);
+        return TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map.matchMap(), roster);
     }
 }

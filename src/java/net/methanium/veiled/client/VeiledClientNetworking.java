@@ -1,5 +1,11 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.hosting.ClientHostedMapSelection;
+import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
+import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import net.methanium.veiled.server.item.inventory.*;
 
 import net.methanium.veiled.client.cartography.*;
@@ -37,14 +43,16 @@ public final class VeiledClientNetworking {
         net.methanium.veiled.client.observer.ObserverClientNetworking.register();
         registerRecapReceivers();
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(ClientUiRefresh::flush);
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> ClientHostedMapSelection.get().retry());
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> ClientUiRefresh.clear());
         net.methanium.veiled.client.photography.ClientPhotoViewer.register();
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload.TYPE,(p,c) -> net.methanium.veiled.client.hosting.ClientHostedMapProgress.receive(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Status.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.status(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Info.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.info(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Chunk.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.chunk(p));
-        registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.Result.TYPE,
-            (p, c) -> net.methanium.veiled.client.hosting.ClientHostedMapSelection.receive(p.result()));
+        registerRoomReceiver(SelectHostedMapPayload.Result.TYPE, (p, c) -> ClientHostedMapSelection.get().receive(p));
+        registerRoomReceiver(SelectionLedgerPayload.Discovered.TYPE, (p, c) -> ClientHostedMapSelection.get().receive(p));
+        registerRoomReceiver(SelectionLedgerPayload.RefreshResult.TYPE, (p, c) -> ClientHostedMapSelection.get().receive(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload.Result.TYPE,
             (result, context) -> context.client().execute(() -> {
                 var room = ClientRoomState.view();
@@ -52,8 +60,16 @@ public final class VeiledClientNetworking {
                 net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
                     "screen.veiled.room.participation_result." + result.status().name().toLowerCase(java.util.Locale.ROOT)), 100);
             }));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(RequestDeferredPayload.TYPE, (payload, context) -> {
+            switch (payload.family()) {
+                case PHOTO_UPLOAD, PHOTO_STATUS, EXPOSURE_CANCEL ->
+                    net.methanium.veiled.client.photography.ClientCaptureOperations.deferred(payload);
+                default -> ClientParticipantRequests.deferred(payload);
+            }
+        });
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.TYPE,
             (p,c) -> c.client().execute(() -> {
+                ClientParticipantRequests.completeReady(p.operationId());
                 ClientRoomState.readyResult(p);
                 if (c.client().gui.screen() instanceof net.methanium.veiled.client.screen.LiveVeiledScreen screen) screen.refreshFromView();
             }));
@@ -70,7 +86,7 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomViewPayload.TYPE, (payload, context) -> {
             if (ClientRoomState.update(payload.view(), context.player().getUUID())) {
                 ClientRoomSession.accept(payload.view());
-                net.methanium.veiled.client.hosting.ClientHostedMapSelection.reconcile();
+                ClientHostedMapSelection.get().reconcile();
                 net.methanium.veiled.client.hosting.ClientHostedMapProgress.reconcile();
                 net.methanium.veiled.client.panorama.ClientPanoramas.roomAccepted();
                 net.methanium.veiled.client.screen.setup.room.RoomNavigation.surfaceChanged();
@@ -88,7 +104,9 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE, (payload, context) -> {
             if (context.client().player == null
                     || !(context.client().player.containerMenu instanceof net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu)
-                    || menu.containerId != payload.containerId() || payload.generation() < menu.popupGeneration()) return;
+                    || !menu.matches(payload.menu()) || ClientGameState.view() == null
+                    || !payload.menu().matchId().equals(ClientGameState.view().matchId())
+                    || payload.generation() < menu.popupGeneration()) return;
             boolean contextChanged = !java.util.Objects.equals(menu.popupSessionId(), payload.popupSessionId())
                 || !java.util.Objects.equals(menu.popupSourceItemId(), payload.sourceItemId());
             boolean generationChanged = payload.generation() != menu.popupGeneration();
@@ -97,6 +115,9 @@ public final class VeiledClientNetworking {
                 screen.popupStateChanged(contextChanged, generationChanged);
             }
         });
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(
+            net.methanium.veiled.network.payload.inventory.InventoryOperationResultPayload.TYPE,
+            (payload, context) -> ClientParticipantRequests.result(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 var player = context.client().player;
@@ -127,10 +148,14 @@ public final class VeiledClientNetworking {
             }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.photography.CameraExposurePayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
+                ClientParticipantRequests.complete(payload.matchId(), payload.requestId(), Family.CAMERA_CAPTURE, Family.CAPTURE_CANCEL);
                 CameraViewfinderState.exposureGranted(payload);
             }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> CameraViewfinderState.captureRejected(payload)));
+            (payload, context) -> context.client().execute(() -> {
+                ClientParticipantRequests.complete(payload.matchId(), payload.requestId(), Family.CAMERA_CAPTURE, Family.CAPTURE_CANCEL);
+                CameraViewfinderState.captureRejected(payload);
+            }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.photography.PhotographResultPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 var receipt = net.methanium.veiled.client.photography.ClientCaptureOperations.receive(payload);
@@ -156,7 +181,11 @@ public final class VeiledClientNetworking {
             net.methanium.veiled.network.payload.documents.PhysicalDocumentReadResultPayload.TYPE,
             (payload, context) -> net.methanium.veiled.client.document.ClientPhysicalDocumentSession.receive(context.client(), payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.documents.DocumentViewPayload.TYPE,
-            (payload, context) -> net.methanium.veiled.client.notebook.ClientNotebookSession.receive(context.client(), payload));
+            (payload, context) -> {
+                ClientParticipantRequests.complete(payload.matchId(), payload.requestId(),
+                    Family.DOCUMENT_READ, Family.DOCUMENT_EDIT, Family.DOCUMENT_TEAR);
+                net.methanium.veiled.client.notebook.ClientNotebookSession.receive(context.client(), payload);
+            });
         registerRoomReceiver(net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 var current = ClientGameState.view();
@@ -164,6 +193,7 @@ public final class VeiledClientNetworking {
                 var room = ClientRoomState.view();
                 if (ClientAudienceState.observing() || room != null && (room.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
                         || !java.util.Objects.equals(room.matchId(), payload.matchId()))) return;
+                ClientParticipantRequests.complete(payload.matchId(), payload.openRequestId(), Family.SHOP_READ);
                 if (!ClientShopState.update(payload)) return;
                 net.methanium.veiled.client.diagnostics.ClientUiOpening.accepted("shop");
                 if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.ShopScreen screen) {
@@ -174,6 +204,7 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> {
                 var current = ClientGameState.view();
                 if (current == null || !current.matchId().equals(payload.matchId())) return;
+                ClientParticipantRequests.complete(payload.matchId(), payload.requestId(), Family.SHOP_PURCHASE, Family.SHOP_CANCEL);
                 ClientShopState.completeRequest(payload.requestId());
                 if (payload.code() != net.methanium.veiled.network.payload.gameplay.shop.ShopResultCode.ACCEPTED
                         && payload.code() != net.methanium.veiled.network.payload.gameplay.shop.ShopResultCode.CANCELLED

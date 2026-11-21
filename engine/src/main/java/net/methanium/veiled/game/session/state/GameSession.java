@@ -260,7 +260,7 @@ public final class GameSession {
         this.seatService = new SeatService(this);
         this.grimoireService = new GrimoireService(this);
         this.registrationService = new RegistrationService(this);
-        this.promptService = new PromptService(this);
+        this.promptService = new PromptService(this, abilityExecutor);
         this.resolutionCoordinator = new RuleResolutionCoordinator(this);
         this.lifecycle = new MatchLifecycleController(this, nightResolver);
         income().routeDailyIncome(roleSystems.selectedRoles::incomeDestination, roleSystems.selectedRoles::incomeTransferred);
@@ -476,6 +476,7 @@ public final class GameSession {
         views.mutate(() -> {
             lifecycle.tick(matchTick);
             host.tickNavigation(this);
+            resolution().publishProgress();
         });
         photography().acknowledgeChangedPhotographItems(
             host.synchronizeTransformedItems(this, photography().changedPhotographItems()));
@@ -595,11 +596,6 @@ public final class GameSession {
     public AbilityResolution executeTriggered(AbilityIntent intent, GameEvent event) {
         return abilityExecutor.execute(intent, event);
     }
-    public AbilityResolution executeTriggered(AbilityIntent intent, GameEvent event,
-            net.methanium.veiled.game.history.action.ActionExecutionId execution) {
-        return abilityExecutor.execute(intent, event, execution);
-    }
-
     public void applyAbilityResolutions(List<AbilityResolution> results) {
         applyAbilityResolutions(results, DeathCause.ABILITY);
     }

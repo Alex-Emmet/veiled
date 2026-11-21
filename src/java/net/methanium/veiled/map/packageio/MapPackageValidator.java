@@ -67,10 +67,11 @@ public final class MapPackageValidator {
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
             var topology = acoustics.load(template, artifactRevision);
             if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
-            var navigation = acoustics.navigationArtifacts().loadArtifact(template, artifactRevision).graph();
-            if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
-            NavigationGraphValidator.validateDestinations(navigation, net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
-            new RuntimePositionPlanBuilder().build(map, topology.withNavigation(navigation));
+            try (var navigation = acoustics.navigationArtifacts().loadArtifact(template, artifactRevision)) {
+                if (!navigation.graph().movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
+                navigation.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
+                new RuntimePositionPlanBuilder().build(map, topology);
+            }
             if (manifest.preview() != null) {
                 byte[] preview = Files.readAllBytes(PackagePaths.resolve(root, manifest.preview().path()));
                 if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())

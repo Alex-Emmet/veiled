@@ -353,6 +353,8 @@ class SelectedRolesTest {
 
     @Test void scapegoatOnlyReplacesAnExecutionActuallyPreventedByProtection() {
         var session = session("scapegoat", "fool", "monk", "imp");
+        session.ledger().nomination(new net.methanium.veiled.game.history.meeting.NominationRecord(
+            session.round(), session.currentTick(), session.players().get(2).id(), session.players().get(1).id(), 17L));
         var result = session.execution().execute(new ExecutionEffect(session.players().get(2).id(), session.players().get(1).id(), true, 17L));
         assertFalse(result.execution().died());
         assertTrue(session.players().get(1).alive());

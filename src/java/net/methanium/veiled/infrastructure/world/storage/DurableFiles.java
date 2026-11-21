@@ -65,11 +65,26 @@ public final class DurableFiles {
     }
 
     public static void forceTree(Path root) throws IOException {
+        forceTree(root, new IoCancellation());
+    }
+
+    public static void forceTree(Path root, IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        java.util.List<Path> ordered = new java.util.ArrayList<>();
         try (var paths = Files.walk(root)) {
-            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                if (Files.isDirectory(path)) forceDirectory(path);
-                else forceFile(path);
+            var entries = paths.iterator();
+            while (entries.hasNext()) {
+                cancellation.check();
+                ordered.add(entries.next());
             }
         }
+        cancellation.check();
+        ordered.sort(java.util.Comparator.reverseOrder());
+        for (Path path : ordered) {
+            cancellation.check();
+            if (Files.isDirectory(path)) forceDirectory(path);
+            else forceFile(path);
+        }
+        cancellation.check();
     }
 }

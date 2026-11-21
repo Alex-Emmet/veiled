@@ -46,6 +46,71 @@ public final class RuntimeWorldGameTests {
     private enum FailureStage { UNREGISTER, CLOSE }
 
     @GameTest(maxTicks = 50000)
+    public void acousticChunkCallbacksUseTheLevelOwner(GameTestHelper helper) {
+        var fixture = runtimeFixture(helper, "acoustic-chunks-");
+        var server = helper.getLevel().getServer();
+        var backend = fixture.backend();
+        var runtime = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), fixture.id());
+        var position = new ChunkPos(32, 32);
+        var levels = List.of(runtime, server.overworld());
+        var owners = levels.stream().map(ServerLevel::dimension).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var observedServer = new java.lang.ref.WeakReference<>(server);
+        var loads = new java.util.HashSet<ResourceKey<Level>>();
+        var promotions = new java.util.HashSet<ResourceKey<Level>>();
+        var demotions = new java.util.HashSet<ResourceKey<Level>>();
+        var unloads = new java.util.HashSet<ResourceKey<Level>>();
+        var unloadEarly = new java.util.HashSet<ResourceKey<Level>>();
+        var threadFailure = new java.util.concurrent.atomic.AtomicBoolean();
+        var orderFailure = new java.util.concurrent.atomic.AtomicBoolean();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> {
+            if (observedServer.get() != level.getServer() || !chunk.getPos().equals(position) || !owners.contains(level.dimension())) return;
+            if (!level.getServer().isSameThread()) threadFailure.set(true);
+            else loads.add(level.dimension());
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.register((level, chunk, oldStatus, newStatus) -> {
+            if (observedServer.get() != level.getServer() || !chunk.getPos().equals(position) || !owners.contains(level.dimension())) return;
+            if (!level.getServer().isSameThread()) { threadFailure.set(true); return; }
+            if (oldStatus == net.minecraft.server.level.FullChunkStatus.INACCESSIBLE) {
+                if (!loads.contains(level.dimension())) orderFailure.set(true);
+                promotions.add(level.dimension());
+            }
+            if (newStatus == net.minecraft.server.level.FullChunkStatus.INACCESSIBLE) {
+                if (!promotions.contains(level.dimension())) orderFailure.set(true);
+                demotions.add(level.dimension());
+                if (level.getChunkSource().getChunkNow(position.x(), position.z()) == chunk) unloadEarly.add(level.dimension());
+            }
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            if (observedServer.get() != level.getServer() || !chunk.getPos().equals(position) || !owners.contains(level.dimension())) return;
+            if (!level.getServer().isSameThread()) { threadFailure.set(true); return; }
+            if (!demotions.contains(level.dimension())) orderFailure.set(true);
+            unloads.add(level.dimension());
+        });
+        var preparation = new WorldPreparationService();
+        var result = levels.stream().map(level -> preparation.prepareRequiredChunks(level, java.util.Set.of(net.minecraft.world.level.ChunkPos.pack(position.x(), position.z()))).future()).toList();
+        var loaded = java.util.concurrent.CompletableFuture.allOf(result.toArray(java.util.concurrent.CompletableFuture[]::new));
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(loaded.isDone(), "Waiting for chunk preparation");
+            loaded.join();
+            if (threadFailure.get() || !loads.equals(owners) || !promotions.equals(owners))
+                throw new IllegalStateException("Chunk loads and promotions did not run on the server thread");
+            for (var level : levels) if (level.getChunkSource().getChunkNow(position.x(), position.z()) == null)
+                throw new IllegalStateException("Preparation did not make the promoted chunk accessible");
+        }).thenExecute(() -> result.forEach(future -> future.join().release())).thenWaitUntil(() -> {
+            if (threadFailure.get()) throw new IllegalStateException("Chunk removal ran off the server thread");
+            helper.assertTrue(demotions.equals(owners) && unloads.equals(owners), "Waiting for chunk removal");
+        }).thenExecuteAfter(1, () -> {
+            helper.assertFalse(orderFailure.get(), "Expected chunk load, promotion, demotion, then unload");
+            for (var level : levels) helper.assertTrue(level.getChunkSource().getChunkNow(position.x(), position.z()) == null,
+                "Unloaded chunk remained accessible");
+            net.methanium.veiled.Veiled.LOGGER.info("Acoustic callback test saw the old chunk during demotion in {}", unloadEarly);
+            observedServer.clear();
+            backend.deleteWorld(fixture.id());
+            backend.shutdown();
+        }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 50000)
     public void legacyTemplateRequiresAnEditorUpgradeBeforeMatchUse(GameTestHelper helper) throws Exception {
         String id = "legacy-upgrade-" + UUID.randomUUID();
         Path root = RuntimeBackendGameTestFixture.root(id);

@@ -11,18 +11,11 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.client.setup.ClientRoomState;
-import net.methanium.veiled.client.observer.ClientObserverGrimoireState;
 import net.methanium.veiled.client.observer.ClientObserverInventory;
 import net.methanium.veiled.client.observer.ObserverBookScreen;
 import net.methanium.veiled.client.observer.ObserverInventoryScreen;
-import net.methanium.veiled.client.observer.ObserverReferenceNavigation;
-import net.methanium.veiled.client.screen.book.screen.GrimoireScreen;
-import net.methanium.veiled.client.screen.inventory.HotbarScreenTestAccess;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.audience.ObserverMode;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-import com.mojang.blaze3d.platform.InputConstants;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class ObserverReferenceClientGameTest implements FabricClientGameTest {
@@ -59,26 +52,12 @@ public final class ObserverReferenceClientGameTest implements FabricClientGameTe
                     client.gui.setScreen(null);
                 });
                 context.getInput().pressKey(options -> options.keyInventory);
-                context.waitFor(client -> client.gui.screen() instanceof ObserverInventoryScreen);
-                context.waitFor(client -> client.gui.screen() instanceof ObserverInventoryScreen screen
-                    && screen.getMenu().slots.stream().anyMatch(slot -> slot.getItem().getItem() == net.methanium.veiled.item.VeiledItems.GRIMOIRE));
+                context.waitFor(client -> client.gui.screen() instanceof ObserverInventoryScreen screen && screen.grimoire() != null);
                 context.runOnClient(client -> {
                     var screen = (ObserverInventoryScreen) client.gui.screen();
-                    var menu = screen.getMenu();
-                    int index = -1;
-                    for (int i = 0; i < menu.slots.size(); i++) {
-                        if (menu.getSlot(i).getItem().getItem() == net.methanium.veiled.item.VeiledItems.GRIMOIRE) { index = i; break; }
-                    }
-                    if (index < 0) throw new AssertionError("Observer menu has no Grimoire");
-                    var slot = menu.getSlot(index);
-                    screen.mouseClicked(new MouseButtonEvent(HotbarScreenTestAccess.x(screen.width) + slot.x + 8,
-                        HotbarScreenTestAccess.y(screen.height) + slot.y + 8,
-                        new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
-                });
-                context.waitFor(client -> client.gui.screen() instanceof GrimoireScreen && ClientObserverGrimoireState.view() != null
-                    && net.methanium.veiled.client.setup.ClientBookReferenceState.role(ClientAudienceState.matchId(), "soldier").isPresent());
-                context.runOnClient(client -> {
-                    var grimoire = ClientObserverGrimoireState.view();
+                    var grimoire = screen.grimoire();
+                    if (screen.getMenu().slots.stream().anyMatch(slot -> slot.hasItem()))
+                        throw new AssertionError("Observer hotbar should be empty");
                     var publicView = ClientAudienceState.view().match();
                     for (var player : publicView.players()) {
                         if (!player.name().equals(grimoire.names().get(player.id())))
@@ -86,30 +65,16 @@ public final class ObserverReferenceClientGameTest implements FabricClientGameTe
                     }
                     var entry = grimoire.entries().stream().filter(value -> value.player().equals(participant)).findFirst().orElseThrow();
                     if (!entry.team().equals("BAD")) throw new AssertionError("Grimoire ignored the player's effective team");
-                    var role = net.methanium.veiled.client.setup.ClientBookReferenceState.role(ClientAudienceState.matchId(), entry.roleId()).orElseThrow();
-                    var roleScreen = new net.methanium.veiled.client.screen.book.screen.RoleInfoScreen(client.gui.screen(), role);
-                    var roleRequest = ObserverReferenceNavigation.request(client.gui.screen());
-                    if (roleRequest == null || !roleRequest.equals(ObserverReferenceNavigation.request(roleScreen)))
-                        throw new AssertionError("Role child lost subscription identity");
-                    client.gui.setScreen(roleScreen);
-                    var child = new ObserverBookScreen(roleScreen, ClientAudienceState.matchId());
-                    var request = ObserverReferenceNavigation.request(client.gui.screen());
-                    if (request == null || !request.equals(ObserverReferenceNavigation.request(child)))
-                        throw new AssertionError("Reference child lost subscription identity");
-                    client.gui.setScreen(child);
                 });
                 world.runOnServer(server -> {
                     var manager = ServerRuntime.get(server);
                     var player = server.getPlayerList().getPlayer(playerId);
-                    var binding = manager.observerLifecycle().toolkit().binding(playerId);
                     manager.observerLifecycle().observe(player, ObserverMode.NORMAL);
-                    if (!binding.equals(manager.observerLifecycle().toolkit().binding(playerId)))
-                        throw new AssertionError("Repeated observation replaced the reference binding");
                     match[0].session.player(participant).setTeamOverride(net.methanium.veiled.game.content.role.definition.Team.GOOD);
                     manager.tick();
                 });
                 context.waitFor(client -> {
-                    var detail = ClientObserverGrimoireState.view();
+                    var detail = client.gui.screen() instanceof ObserverInventoryScreen screen ? screen.grimoire() : null;
                     return detail != null && detail.entries().stream()
                         .anyMatch(value -> value.player().equals(participant) && value.team().equals("GOOD"));
                 });

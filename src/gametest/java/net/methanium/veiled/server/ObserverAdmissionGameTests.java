@@ -1,6 +1,5 @@
 package net.methanium.veiled.server;
 
-import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.server.item.inventory.*;
 
 import net.methanium.veiled.server.runtime.*;
@@ -13,7 +12,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.GameType;
 
 public final class ObserverAdmissionGameTests {
-    @GameTest public void referenceInventoryGuardsAndReconciliation(GameTestHelper helper) {
+    @GameTest public void observerInventoryUsesCurrentAssociation(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         var manager = ServerRuntime.get(server);
         var observer = ObserverTestMatch.player(manager, "RefObserver");
@@ -22,88 +21,14 @@ public final class ObserverAdmissionGameTests {
         var spawn = new PositionRegion(pos.getX() + .5, pos.getY(), pos.getZ() + .5, 0, 0, 1);
         try (var match = new ObserverTestMatch(manager, helper.getLevel(), spawn, List.of(participant.getUUID()))) {
             manager.observerLifecycle().observe(observer, ObserverMode.NORMAL);
-            var toolkit = manager.observerLifecycle().toolkit();
-            var binding = toolkit.binding(observer.getUUID());
-            var inventory = observer.getInventory();
-            var original = inventory.getItem(binding.slot()).copy();
-            helper.assertTrue(manager.observerReferences().validInventory(observer, manager.roomEpoch(), binding.matchId(), binding.observerSessionId()),
-                "Current association and tool authorize the menu");
-            helper.assertFalse(manager.observerReferences().validInventory(observer, manager.roomEpoch(), binding.matchId(), java.util.UUID.randomUUID()),
-                "A stale association cannot authorize the menu");
-            var forged = original.copy();
-            forged.set(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE, java.util.UUID.randomUUID().toString());
-            inventory.setItem(binding.slot(), forged);
-            helper.assertFalse(manager.observerReferences().validInventory(observer, manager.roomEpoch(), binding.matchId(), binding.observerSessionId()),
-                "A forged reference identity cannot authorize the menu");
-            inventory.setItem(binding.slot(), original.copy());
-            int other = binding.slot() == 0 ? 1 : 0;
-            int unrelated = binding.slot() == 2 ? 3 : 2;
-            inventory.setItem(other, original.copy());
-            inventory.setItem(unrelated, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
-            observer.containerMenu.setCarried(original.copy());
-            toolkit.markDirty(observer.getUUID());
-            toolkit.reconcileBoundSlots(observer);
-            helper.assertTrue(inventory.getItem(other).isEmpty() && observer.containerMenu.getCarried().isEmpty(),
-                "Reconciliation removes copies of the bound reference");
-            helper.assertTrue(inventory.getItem(unrelated).is(net.minecraft.world.item.Items.DIAMOND),
-                "Reconciliation leaves unrelated items untouched");
-            helper.assertTrue(net.minecraft.world.item.ItemStack.isSameItemSameComponents(original, inventory.getItem(binding.slot())),
-                "Reconciliation retains the authoritative reference");
-
-            var chest = net.minecraft.world.inventory.ChestMenu.threeRows(42, inventory);
-            observer.containerMenu = chest;
-            int referenceMenuSlot = chest.findSlot(inventory, binding.slot()).orElseThrow();
-            var click = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) referenceMenuSlot, (byte) 0, net.minecraft.world.inventory.ContainerInput.PICKUP,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertTrue(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, click),
-                "Chest menu resolves the actual backing reference slot");
-            var swap = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) 0, (byte) binding.slot(), net.minecraft.world.inventory.ContainerInput.SWAP,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertTrue(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, swap),
-                "Number-key swaps protect the reserved hotbar slot");
-            var drag = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) referenceMenuSlot, (byte) 1, net.minecraft.world.inventory.ContainerInput.QUICK_CRAFT,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertTrue(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, drag),
-                "Quick craft cannot target the reserved slot");
-            chest.setCarried(original.copy());
-            var collect = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) 0, (byte) 0, net.minecraft.world.inventory.ContainerInput.PICKUP_ALL,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertTrue(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, collect),
-                "A reference on the cursor cannot be collected or moved");
-            chest.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
-            inventory.setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, original.copy());
-            var offhandSwap = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) 0, (byte) 40, net.minecraft.world.inventory.ContainerInput.SWAP,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertTrue(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, offhandSwap),
-                "Offhand swaps cannot move a reference copy");
-            inventory.setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, net.minecraft.world.item.ItemStack.EMPTY);
-            inventory.setSelectedSlot(binding.slot());
-            observer.connection.handlePlayerAction(new net.minecraft.network.protocol.game.ServerboundPlayerActionPacket(
-                net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND,
-                net.minecraft.core.BlockPos.ZERO, net.minecraft.core.Direction.DOWN));
-            helper.assertTrue(inventory.getItem(binding.slot()).is(net.methanium.veiled.item.VeiledItems.GRIMOIRE)
-                && inventory.getItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND).isEmpty(),
-                "The offhand action packet cannot move the selected reference");
-            var ordinary = new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(42, 0,
-                (short) 0, (byte) 0, net.minecraft.world.inventory.ContainerInput.PICKUP,
-                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY);
-            helper.assertFalse(net.methanium.veiled.server.item.inventory.ObserverReferenceMutationPolicy.containerClick(observer, binding, ordinary),
-                "Unrelated chest slots remain usable");
-            observer.containerMenu = observer.inventoryMenu;
-            helper.assertTrue(observer.drop(original.copy(), false, net.minecraft.util.Prediction.SERVER_ONLY) == null,
-                "Ordinary observers cannot drop the reference");
-            inventory.setItem(binding.slot(), new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.EMERALD));
-            inventory.setItem(other, original.copy());
-            toolkit.retire(observer.getUUID());
-            helper.assertTrue(match.session.items().require(binding.itemId()).location() instanceof net.methanium.veiled.game.items.item.model.ItemLocation.Consumed,
-                "Retirement consumes the reference record");
-            helper.assertTrue(inventory.getItem(other).isEmpty() && inventory.getItem(binding.slot()).is(net.minecraft.world.item.Items.EMERALD),
-                "Retirement clears matching copies and preserves a replacement item");
+            var frame = manager.observerInteractions().capture(observer);
+            var data = new ObserverInventoryMenu.OpeningData(manager.roomEpoch(), match.session.matchId().value(),
+                frame.entry().observerSessionId(), java.util.UUID.randomUUID());
+            helper.assertTrue(data.matches(frame), "Current association authorizes the menu");
+            var stale = new ObserverInventoryMenu.OpeningData(data.roomEpoch(), data.matchId(),
+                java.util.UUID.randomUUID(), data.requestId());
+            helper.assertFalse(stale.matches(frame), "A stale association cannot authorize the menu");
+            helper.assertTrue(observer.getInventory().isEmpty(), "Observing leaves the inventory empty");
         } finally {
             server.getPlayerList().remove(observer);
             server.getPlayerList().remove(participant);
@@ -124,10 +49,10 @@ public final class ObserverAdmissionGameTests {
             reject(() -> manager.observerLifecycle().observe(participant, ObserverMode.NORMAL));
             reject(() -> manager.observerLifecycle().observe(observer, ObserverMode.ADMIN));
             manager.observerLifecycle().observe(observer, ObserverMode.NORMAL);
-            var firstBinding = manager.observerLifecycle().toolkit().binding(observer.getUUID());
+            var ordinary = manager.observers().find(observer.getUUID()).orElseThrow();
             manager.observerLifecycle().observe(observer, ObserverMode.NORMAL);
-            helper.assertTrue(firstBinding.equals(manager.observerLifecycle().toolkit().binding(observer.getUUID())),
-                "Repeating the same admission preserves the association and item IDs");
+            helper.assertTrue(ordinary.equals(manager.observers().find(observer.getUUID()).orElseThrow()),
+                "Repeating the same admission preserves the association");
             helper.assertTrue(match.session.findPlayer(observer.getUUID()) == null, "Observer must remain outside the rules roster");
             helper.assertTrue(manager.waitingRoster.entries().equals(roster), "Observer admission must not edit the waiting roster");
             helper.assertTrue(observer.isInvisible() && observer.gameMode.getGameModeForPlayer() == GameType.ADVENTURE,
@@ -137,28 +62,11 @@ public final class ObserverAdmissionGameTests {
             server.getPlayerList().op(identity, java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
             var before = observer.position();
             manager.observerLifecycle().observe(observer, ObserverMode.ADMIN);
-            var promotedBinding = manager.observerLifecycle().toolkit().binding(observer.getUUID());
-            helper.assertTrue(!firstBinding.observerSessionId().equals(promotedBinding.observerSessionId())
-                && !firstBinding.itemId().equals(promotedBinding.itemId()), "Changing modes issues a new association and reference");
-            helper.assertTrue(match.session.items().require(firstBinding.itemId()).location() instanceof net.methanium.veiled.game.items.item.model.ItemLocation.Consumed,
-                "Changing modes consumes the old reference");
-            int reservedMenuSlot = observer.inventoryMenu.findSlot(observer.getInventory(), promotedBinding.slot()).orElseThrow();
-            observer.connection.handleSetCreativeModeSlot(new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(
-                reservedMenuSlot, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND)));
-            helper.assertTrue(observer.getInventory().getItem(promotedBinding.slot()).is(net.methanium.veiled.item.VeiledItems.GRIMOIRE),
-                "Creative packets cannot replace the reserved reference");
-            int freeInventorySlot = promotedBinding.slot() == 1 ? 2 : 1;
+            var promoted = manager.observers().find(observer.getUUID()).orElseThrow();
+            helper.assertTrue(!ordinary.observerSessionId().equals(promoted.observerSessionId()),
+                "Changing modes issues a new association");
+            int freeInventorySlot = 1;
             int freeMenuSlot = observer.inventoryMenu.findSlot(observer.getInventory(), freeInventorySlot).orElseThrow();
-            observer.connection.handleSetCreativeModeSlot(new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(
-                freeMenuSlot, observer.getInventory().getItem(promotedBinding.slot()).copy()));
-            helper.assertTrue(observer.getInventory().getItem(freeInventorySlot).isEmpty(),
-                "Creative packets cannot insert a reference copy");
-            var forgedDefinition = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE);
-            forgedDefinition.set(net.methanium.veiled.item.VeiledItems.ITEM_DEFINITION, "veiled:grimoire");
-            observer.connection.handleSetCreativeModeSlot(new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(
-                freeMenuSlot, forgedDefinition));
-            helper.assertTrue(observer.getInventory().getItem(freeInventorySlot).isEmpty(),
-                "Creative packets cannot insert a forged reference definition");
             observer.connection.handleSetCreativeModeSlot(new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(
                 freeMenuSlot, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND)));
             helper.assertTrue(observer.getInventory().getItem(freeInventorySlot).is(net.minecraft.world.item.Items.DIAMOND),

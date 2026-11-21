@@ -4,6 +4,7 @@ import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.runtime.DimensionSnapshotCopier;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 
 import java.io.IOException;
@@ -18,6 +19,7 @@ import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 
 import static net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyJournalStore.DIRECTORIES;
 import static net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyJournalStore.DirectoryProgress;
@@ -61,21 +63,32 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
     }
 
     public void recover() throws IOException {
+        recover(new IoCancellation());
+    }
+
+    void recover(IoCancellation cancellation) throws IOException {
+        cancellation.check();
         if (!PrimaryLobbyOwnership.isEnrolled(primary)) return;
         exclusively(owner -> {
-            recover(owner);
+            recover(owner, cancellation);
             return null;
         });
     }
 
     public PreparedPrimaryLobbyInstallation stage(String selectedReleaseId) throws IOException {
+        return stage(selectedReleaseId, new IoCancellation());
+    }
+
+    PreparedPrimaryLobbyInstallation stage(String selectedReleaseId, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         return exclusively(owner -> {
-            recover(owner);
+            recover(owner, cancellation);
+            cancellation.check();
             if (primary.startsWith(worldRoot) || worldRoot.startsWith(primary)) {
                 throw new IOException("Primary lobby source and save overlap");
             }
             var previous = receipt(owner, store.installed());
-            var bundle = selectBundle(selectedReleaseId, previous, owner);
+            var bundle = selectBundle(selectedReleaseId, previous, owner, cancellation);
             var identity = bundle.identity();
             var candidate = new PrimaryLobbyReceipt(owner.ownerId(), UUID.randomUUID(), identity,
                 PrimaryLobbyReceipt.DIMENSION, identity.releaseManifestSha256());
@@ -83,16 +96,18 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             var variant = bundle.templates().matchVariants().require(map.worldTemplateId(), map.artifactRevision());
             var directories = new ArrayList<DirectoryProgress>();
             for (String name : DIRECTORIES) {
-                directories.add(new DirectoryProgress(name, PrimaryLobbyFiles.treeDigest(primary.resolve(name)),
+                directories.add(new DirectoryProgress(name, PrimaryLobbyFiles.treeDigest(primary.resolve(name), cancellation),
                     null, Step.UNTOUCHED));
             }
             var journal = new Journal(candidate, previous, Phase.PREPARING, directories);
+            cancellation.check();
             store.journal(journal);
             checkpoint.reached("preparing");
+            cancellation.check();
             Path staging = staging(journal);
             PrimaryLobbyFiles.mkdir(staging);
             try (var ignored = bundle.retain()) {
-                new DimensionSnapshotCopier().copyDimension(variant.dimension(), staging, Thread.currentThread()::isInterrupted);
+                new DimensionSnapshotCopier().copyDimension(variant.dimension(), staging, cancellation::requested);
             } catch (IOException | RuntimeException failure) {
                 throw failure;
             } catch (Exception failure) {
@@ -101,28 +116,34 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             for (var directory : directories) {
                 Path source = variant.dimension().resolve(directory.name());
                 Path copy = staging.resolve(directory.name());
-                String expected = PrimaryLobbyFiles.treeDigest(source);
+                String expected = PrimaryLobbyFiles.treeDigest(source, cancellation);
                 if (expected == null) {
                     PrimaryLobbyFiles.mkdir(copy);
                     try (var files = Files.list(copy)) {
                         if (files.findAny().isPresent()) throw new IOException("Expected empty staged directory " + copy);
                     }
                 }
-                String actual = PrimaryLobbyFiles.treeDigest(copy);
+                String actual = PrimaryLobbyFiles.treeDigest(copy, cancellation);
                 if (expected != null && !expected.equals(actual)) {
                     throw new IOException("Staged primary lobby snapshot mismatch " + copy);
                 }
                 journal = journal.directory(directory.staged(actual));
             }
-            DurableFiles.forceTree(staging);
+            DurableFiles.forceTree(staging, cancellation);
             store.journal(journal.phase(Phase.STAGED));
             checkpoint.reached("staged");
+            cancellation.check();
             return new PreparedPrimaryLobbyInstallation(selectedReleaseId,
                 new InstalledLobby(candidate, bundle.release(), bundle), variant.stemSourceId());
         });
     }
 
     public InstalledLobby commit(PreparedPrimaryLobbyInstallation prepared) throws IOException {
+        return commit(prepared, new IoCancellation());
+    }
+
+    InstalledLobby commit(PreparedPrimaryLobbyInstallation prepared, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         return exclusively(owner -> {
             var journal = journal(owner);
             if (journal == null || journal.phase() != Phase.STAGED
@@ -132,20 +153,23 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             if (!Objects.equals(receipt(owner, store.installed()), journal.previous())) {
                 throw new IOException("Primary lobby installed receipt changed during staging");
             }
-            verifyBeforeCutover(journal);
+            verifyBeforeCutover(journal, cancellation);
             Path backup = backup(journal);
             PrimaryLobbyFiles.mkdir(backup);
             probeMoves(journal);
+            cancellation.check();
             journal = journal.phase(Phase.CUTOVER);
             store.journal(journal);
             checkpoint.reached("cutover");
             for (var directory : journal.directories()) {
+                cancellation.check();
                 String name = directory.name();
                 journal = saveStep(journal, directory.step(Step.BACKUP_INTENT));
                 checkpoint.reached("before-backup-" + name);
                 if (directory.originalDigest() != null) PrimaryLobbyFiles.move(primary.resolve(name), backup.resolve(name));
                 checkpoint.reached("after-backup-" + name);
                 journal = saveStep(journal, directory.step(Step.BACKED_UP));
+                cancellation.check();
                 journal = saveStep(journal, directory.step(Step.INSTALL_INTENT));
                 checkpoint.reached("before-install-" + name);
                 PrimaryLobbyFiles.move(staging(journal).resolve(name), primary.resolve(name));
@@ -153,8 +177,9 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
                 journal = saveStep(journal, directory.step(Step.INSTALLED));
             }
             for (var directory : journal.directories()) {
-                requireDigest(primary.resolve(directory.name()), directory.candidateDigest());
+                requireDigest(primary.resolve(directory.name()), directory.candidateDigest(), cancellation);
             }
+            cancellation.check();
             journal = journal.phase(Phase.INSTALLED);
             store.journal(journal);
             checkpoint.reached("before-receipt");
@@ -164,6 +189,7 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             checkpoint.reached("committed");
             if (!journal.candidate().equals(store.installed())) throw new IOException("Primary lobby commit receipt mismatch");
             pinReceipts(owner, journal.candidate());
+            cancellation.check();
             return prepared.candidate();
         });
     }
@@ -187,10 +213,12 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         });
     }
 
-    private void recover(PrimaryLobbyOwnership owner) throws IOException {
+    private void recover(PrimaryLobbyOwnership owner, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         Journal journal = journal(owner);
         PrimaryLobbyReceipt installed = receipt(owner, store.installed());
         VerifiedLobbyBundle.clearStaging(bundles);
+        cancellation.check();
         if (journal == null) {
             if (installed != null) throw new IOException("Primary lobby receipt has no transaction journal");
         } else if (journal.phase() == Phase.COMMITTED) {
@@ -209,7 +237,7 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             cleanTransaction(journal);
         } else if (journal.phase() == Phase.PREPARING || journal.phase() == Phase.STAGED) {
             if (!Objects.equals(journal.previous(), installed)) throw new IOException("Unexpected receipt before primary lobby cutover");
-            verifyOriginals(journal);
+            verifyOriginals(journal, cancellation);
             removeProbe(journal);
             store.journal(journal.phase(Phase.ROLLED_BACK));
             cleanTransaction(journal);
@@ -223,7 +251,10 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             store.journal(journal);
             Path discarded = transaction(journal).resolve("discarded");
             PrimaryLobbyFiles.mkdir(discarded);
-            for (var directory : journal.directories()) rollbackDirectory(journal, directory, discarded);
+            for (var directory : journal.directories()) {
+                cancellation.check();
+                rollbackDirectory(journal, directory, discarded, cancellation);
+            }
             DurableFiles.forceDirectory(primary);
             DurableFiles.forceDirectory(staging(journal));
             DurableFiles.forceDirectory(backup(journal));
@@ -236,7 +267,8 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         pinReceipts(owner, installed);
     }
 
-    private void rollbackDirectory(Journal journal, DirectoryProgress directory, Path discarded) throws IOException {
+    private void rollbackDirectory(Journal journal, DirectoryProgress directory, Path discarded,
+            IoCancellation cancellation) throws IOException {
         String name = directory.name();
         Path live = primary.resolve(name);
         Path staged = staging(journal).resolve(name);
@@ -244,12 +276,12 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         Path aside = discarded.resolve(name);
         String original = directory.originalDigest();
         String candidate = directory.candidateDigest();
-        String liveHash = PrimaryLobbyFiles.treeDigest(live);
-        String backupHash = PrimaryLobbyFiles.treeDigest(backup);
+        String liveHash = PrimaryLobbyFiles.treeDigest(live, cancellation);
+        String backupHash = PrimaryLobbyFiles.treeDigest(backup, cancellation);
         boolean stagedPresent = PrimaryLobbyFiles.exists(staged);
         boolean asidePresent = PrimaryLobbyFiles.exists(aside);
-        if (stagedPresent) requireDigest(staged, candidate);
-        if (asidePresent) requireDigest(aside, candidate);
+        if (stagedPresent) requireDigest(staged, candidate, cancellation);
+        if (asidePresent) requireDigest(aside, candidate, cancellation);
 
         if (backupHash != null && (!backupHash.equals(original) || directory.step() == Step.UNTOUCHED)) {
             throw ambiguous(backup);
@@ -273,17 +305,17 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         }
     }
 
-    private void verifyOriginals(Journal journal) throws IOException {
+    private void verifyOriginals(Journal journal, IoCancellation cancellation) throws IOException {
         for (var directory : journal.directories()) {
-            requireDigest(primary.resolve(directory.name()), directory.originalDigest());
-            requireDigest(backup(journal).resolve(directory.name()), null);
+            requireDigest(primary.resolve(directory.name()), directory.originalDigest(), cancellation);
+            requireDigest(backup(journal).resolve(directory.name()), null, cancellation);
         }
     }
 
-    private void verifyBeforeCutover(Journal journal) throws IOException {
-        verifyOriginals(journal);
+    private void verifyBeforeCutover(Journal journal, IoCancellation cancellation) throws IOException {
+        verifyOriginals(journal, cancellation);
         for (var directory : journal.directories()) {
-            requireDigest(staging(journal).resolve(directory.name()), directory.candidateDigest());
+            requireDigest(staging(journal).resolve(directory.name()), directory.candidateDigest(), cancellation);
         }
     }
 
@@ -330,16 +362,19 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
     }
 
     private VerifiedLobbyBundle selectBundle(String selected, PrimaryLobbyReceipt previous,
-            PrimaryLobbyOwnership owner) throws IOException {
+            PrimaryLobbyOwnership owner, IoCancellation cancellation) throws IOException {
         try {
-            var manifest = releases.readManifest(selected);
+            var manifest = releases.readManifest(selected, cancellation);
             var release = LobbyReleaseStore.decodeManifest(selected, manifest);
             var map = release.definition();
             try (var ignored = pins.pin(map.worldTemplateId(), map.artifactRevision())) {
-                releases.verify(release);
-                return VerifiedLobbyBundle.build(bundles, worldRoot, manifest, release, pins);
+                releases.verify(release, cancellation);
+                return VerifiedLobbyBundle.build(bundles, worldRoot, manifest, release, pins, cancellation);
             }
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (Exception unavailable) {
+            cancellation.check();
             var candidates = new java.util.LinkedHashSet<PrimaryLobbyReceipt>();
             if (previous != null) candidates.add(previous);
             try {
@@ -350,12 +385,15 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
                 unavailable.addSuppressed(failure);
             }
             for (var candidate : candidates) {
+                cancellation.check();
                 try {
-                    var retainedBundle = VerifiedLobbyBundle.open(bundles.resolve(candidate.verifiedBundleId()), candidate.identity(), pins);
+                    var retainedBundle = VerifiedLobbyBundle.open(bundles.resolve(candidate.verifiedBundleId()), candidate.identity(), pins, cancellation);
                     net.methanium.veiled.Veiled.LOGGER.warn(
                         "Selected lobby release {} could not be verified; reinstalling {} with retained bundle {}",
                         selected, candidate.identity().releaseId(), candidate.verifiedBundleId(), unavailable);
                     return retainedBundle;
+                } catch (CancellationException cancelled) {
+                    throw cancelled;
                 } catch (IOException | RuntimeException retainedFailure) {
                     unavailable.addSuppressed(retainedFailure);
                 }
@@ -444,14 +482,16 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             return operation.run(owner);
         } catch (OverlappingFileLockException failure) {
             throw new IOException("Primary lobby installer is already active", failure);
+        } catch (CancellationException cancelled) {
+            throw cancelled;
         } catch (IOException | RuntimeException failure) {
             pins.unreadable();
             throw failure;
         }
     }
 
-    private static void requireDigest(Path path, String expected) throws IOException {
-        if (!Objects.equals(PrimaryLobbyFiles.treeDigest(path), expected)) throw ambiguous(path);
+    private static void requireDigest(Path path, String expected, IoCancellation cancellation) throws IOException {
+        if (!Objects.equals(PrimaryLobbyFiles.treeDigest(path, cancellation), expected)) throw ambiguous(path);
     }
 
     private static IOException ambiguous(Path path) {

@@ -227,7 +227,7 @@ final class CoreInformationAbilities {
             boolean value = context.session().ledger().deathsTonight(context.session().round()).stream()
                 .anyMatch(record -> record.causedByGoodAbility());
             var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.BOOLEAN_RESULT,
-                InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY, CorePublicNightHistory.coroner(intent.actorId()));
+                InformationValue.yesNo(value), InformationRecipientPolicy.ALIVE_ONLY, CorePublicNightHistory.coroner(context.session(), intent.actorId()));
             effects.observe(request);
             return true;
         });

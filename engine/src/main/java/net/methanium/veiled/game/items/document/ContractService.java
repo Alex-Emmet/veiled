@@ -32,14 +32,14 @@ public final class ContractService {
         }
         DocumentRecord signed = contract.sign(signer);
         UUID copyId = UUID.randomUUID();
-        ItemTransaction transaction = new ItemTransaction(items.snapshot());
+        ItemTransaction transaction = items.beginTransaction();
         transaction.apply(new ItemMutation.Move(sealItemId, new ItemLocation.Consumed(),
             items.require(sealItemId).revision()));
         transaction.create(new net.methanium.veiled.game.items.item.model.MatchItem(copyId, ItemKind.CONTRACT,
             items.require(contractItemId).matchId(),
             new ItemLocation.Delivery(contract.author(),
                 new net.methanium.veiled.game.items.item.model.DeliveryTarget.AtHouse(contract.author())), 0, 0));
-        items.commit(transaction, tick, () -> documents.commitSignatureAndAttach(contract.revision(),
+        items.commit(transaction, tick, documents.prepareSignatureAndAttach(contract.revision(),
             signed, copyId, documentId));
         return new ContractResult(contractItemId, copyId, documentId);
     }

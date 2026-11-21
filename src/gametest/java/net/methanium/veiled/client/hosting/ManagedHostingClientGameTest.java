@@ -6,6 +6,14 @@ import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
+import java.util.ArrayDeque;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import net.methanium.veiled.client.session.ClientRoomSession;
+import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -124,6 +132,7 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             },server));
             context.waitFor(client -> ClientSetupSnapshotState.revisionsCurrent());
             context.runOnClient(client -> checkMapSelection(client, release));
+            new ManagedMapSelectionChecks(context, server, controller.context().owner(), release).run();
         } finally {
             var controller = context.computeOnClient(client -> PrivateHosting.host());
             if (controller != null && controller.server() != null)
@@ -152,80 +161,115 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
     private static void checkMapSelection(net.minecraft.client.Minecraft client, net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
         var room = ClientRoomState.view();
         var snapshot = ClientSetupSnapshotState.current();
-        var request = new net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload(room.roomEpoch(), java.util.UUID.randomUUID(),
-            room.selectionRevision(), room.configRevision(), release.releaseId(), release.selection(), false);
-        var applied = new net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload(room.roomEpoch(), request.operationId(),
-            net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.Status.APPLIED, room.configRevision() + 1, "");
+        var packets = new ArrayDeque<CustomPacketPayload>();
+        var clock = new AtomicLong();
+        var selection = new ClientHostedMapSelection(packets::add, clock::get);
         var projectedRoom = new net.methanium.veiled.network.view.setup.room.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
             room.surface(), room.capabilities(), room.configRevision() + 1, room.editorContextRevision(), room.rosterRevision(),
             room.publicRulesRevision(), room.players(), room.startStatus(), room.matchId(), room.resultMatchId(), room.waitingCycle(), room.selectionRevision());
         var projectedSnapshot = new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(snapshot.roomEpoch(), snapshot.configRevision() + 1,
             snapshot.editorContextRevision(), snapshot.rosterRevision(), snapshot.requestId(), snapshot.revision() + 1,
             snapshot.matchSetup(), snapshot.rosterSetup(), snapshot.gameSettings(), snapshot.matchPresets(), snapshot.matchPresetLoadFailed());
+        Runnable restore = () -> {
+            selection.clear();
+            setStatic(ClientRoomState.class, "view", room);
+            setStatic(ClientSetupSnapshotState.class, "current", snapshot);
+        };
+
         try {
             var model = net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.get();
             model.stage(new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch(
                 new net.methanium.veiled.network.payload.setup.snapshot.SetupPatch.MapSelection(release.selection().mapId(), false),
                 null, null, null, null, java.util.List.of(), false, java.util.List.of()));
-            if (!model.dirty() || ClientHostedMapSelection.submit(request, release))
+            if (!model.dirty() || selection.submit(release, false))
                 throw new AssertionError("Dirty draft did not block map submission");
             net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.clear();
             setStatic(ClientSetupSnapshotState.class, "current", null);
-            if (ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Missing snapshot did not block submission");
+            if (selection.submit(release, false)) throw new AssertionError("Missing snapshot did not block submission");
             setStatic(ClientSetupSnapshotState.class, "current", snapshot);
-            if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Map submission rejected");
+            if (!selection.submit(release, false)) throw new AssertionError("Map submission rejected");
+            var request = discoverSelection(selection, packets);
+            var applied = new SetupApplyResultPayload(room.roomEpoch(), request.stamp().operation(),
+                SetupApplyResultPayload.Status.APPLIED, room.configRevision() + 1, "");
+            var terminal = new SelectHostedMapPayload.Result(room.roomEpoch(), request.stamp(),
+                SelectHostedMapPayload.Result.Kind.TERMINAL, applied, "");
             var parent = client.gui.screen();
             var browser = new HostCatalogueScreen(parent, true);
             client.gui.setScreen(browser);
             browser.onClose();
-            ClientHostedMapSelection.retry();
-            if (ClientHostedMapSelection.submitted() != request || !ClientHostedMapSelection.awaitingResult())
+            clock.addAndGet(5_000_000_000L);
+            selection.retry();
+            if (packets.remove() != request || !selection.awaitingResult())
                 throw new AssertionError("Closing or retrying replaced the submitted operation");
-            ClientHostedMapSelection.receive(applied);
-            if (!ClientHostedMapSelection.busy()) throw new AssertionError("Receipt completed before projections");
+            selection.receive(terminal);
+            if (!selection.busy()) throw new AssertionError("Receipt completed before projections");
             setStatic(ClientRoomState.class, "view", projectedRoom);
-            if (!ClientHostedMapSelection.busy()) throw new AssertionError("Room projection alone completed selection");
+            if (!selection.busy()) throw new AssertionError("Room projection alone completed selection");
             setStatic(ClientSetupSnapshotState.class, "current", projectedSnapshot);
-            if (ClientHostedMapSelection.busy()) throw new AssertionError("Matching projections did not complete selection");
+            if (selection.busy()) throw new AssertionError("Matching projections did not complete selection");
 
-            ClientHostedMapSelection.clear();
-            setStatic(ClientRoomState.class, "view", room);
-            setStatic(ClientSetupSnapshotState.class, "current", snapshot);
-            if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Second map submission rejected");
+            restore.run();
+            if (!selection.submit(release, false)) throw new AssertionError("Second map submission rejected");
+            var second = discoverSelection(selection, packets);
+            var secondResult = new SetupApplyResultPayload(room.roomEpoch(), second.stamp().operation(),
+                applied.status(), applied.configRevision(), "");
+            var secondTerminal = new SelectHostedMapPayload.Result(room.roomEpoch(), second.stamp(),
+                terminal.kind(), secondResult, "");
             setStatic(ClientRoomState.class, "view", projectedRoom);
             setStatic(ClientSetupSnapshotState.class, "current", projectedSnapshot);
-            if (!ClientHostedMapSelection.busy()) throw new AssertionError("Projections completed before receipt");
-            ClientHostedMapSelection.receive(applied);
-            if (ClientHostedMapSelection.busy()) throw new AssertionError("Receipt did not complete projected selection");
+            if (!selection.busy()) throw new AssertionError("Projections completed before receipt");
+            selection.receive(terminal);
+            if (!selection.busy()) throw new AssertionError("Delayed receipt completed a different operation");
+            selection.receive(secondTerminal);
+            if (selection.busy()) throw new AssertionError("Receipt did not complete projected selection");
 
-            ClientHostedMapSelection.clear();
-            setStatic(ClientRoomState.class, "view", room);
-            setStatic(ClientSetupSnapshotState.class, "current", snapshot);
-            if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Third map submission rejected");
-            setStatic(ClientHostedMapSelection.class, "owner", new net.methanium.veiled.client.session.ClientRoomSession.Token(-1));
-            ClientHostedMapSelection.receive(applied);
-            if (ClientHostedMapSelection.submitted() != null) throw new AssertionError("Stale connection retained operation");
+            restore.run();
+            if (!selection.submit(release, false)) throw new AssertionError("Third map submission rejected");
+            discoverSelection(selection, packets);
+            setField(ClientHostedMapSelection.class, selection, "owner", new ClientRoomSession.Token(-1));
+            selection.receive(terminal);
+            if (selection.intent() != null) throw new AssertionError("Stale connection retained operation");
 
-            if (!ClientHostedMapSelection.submit(request, release)) throw new AssertionError("Fourth map submission rejected");
+            if (!selection.submit(release, false)) throw new AssertionError("Fourth map submission rejected");
+            discoverSelection(selection, packets);
             var revoked = new net.methanium.veiled.network.view.setup.room.RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(),
                 room.surface(), new net.methanium.veiled.network.view.setup.room.SetupCapabilities(true, false, false, false), room.configRevision(),
                 room.editorContextRevision(), room.rosterRevision(), room.publicRulesRevision(), room.players(), room.startStatus(),
                 room.matchId(), room.resultMatchId(), room.waitingCycle(), room.selectionRevision());
             setStatic(ClientRoomState.class, "view", revoked);
-            ClientHostedMapSelection.receive(applied);
-            if (ClientHostedMapSelection.submitted() != null || ClientHostedMapSelection.submit(request, release))
+            selection.receive(terminal);
+            if (selection.intent() != null || selection.submit(release, false))
                 throw new AssertionError("Revoked capability retained or submitted operation");
-        } finally {
-            ClientHostedMapSelection.clear();
+
             setStatic(ClientRoomState.class, "view", room);
-            setStatic(ClientSetupSnapshotState.class, "current", snapshot);
+            if (!selection.submit(release, false)) throw new AssertionError("Recovery map submission rejected");
+            var stale = discoverSelection(selection, packets);
+            selection.receive(new SelectHostedMapPayload.Result(room.roomEpoch(), stale.stamp(),
+                SelectHostedMapPayload.Result.Kind.STALE_SCOPE, null, "error.veiled.setup.unavailable"));
+            clock.addAndGet(5_000_000_000L);
+            selection.retry();
+            if (selection.busy() || !packets.isEmpty() || ClientSetupSnapshotState.revisionsCurrent())
+                throw new AssertionError("Stale scope did not reconcile setup without replaying the old selection");
+        } finally {
+            restore.run();
         }
     }
+    private static SelectHostedMapPayload discoverSelection(ClientHostedMapSelection selection,
+            ArrayDeque<CustomPacketPayload> packets) {
+        var request = (SelectionLedgerPayload.Discover) packets.remove();
+        selection.receive(new SelectionLedgerPayload.Discovered(request, UUID.randomUUID(), 0));
+        return (SelectHostedMapPayload) packets.remove();
+    }
+
     private static void setStatic(Class<?> type, String name, Object value) {
+        setField(type, null, name, value);
+    }
+
+    private static void setField(Class<?> type, Object instance, String name, Object value) {
         try {
             var field = type.getDeclaredField(name);
             field.setAccessible(true);
-            field.set(null, value);
+            field.set(instance, value);
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
     private static <T> T await(ClientGameTestContext context, CompletableFuture<T> future) {

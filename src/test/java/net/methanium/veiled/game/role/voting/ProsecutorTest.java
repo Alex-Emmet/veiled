@@ -45,6 +45,8 @@ class ProsecutorTest {
         var prosecutor = fixture.prosecutor();
         var target = fixture.target();
         long nominationId = fixture.nominationId();
+        session.ledger().nomination(new net.methanium.veiled.game.history.meeting.NominationRecord(
+            session.round(), session.currentTick(), prosecutor.id(), target.id(), nominationId + 1));
 
         var execution = session.execution().execute(new net.methanium.veiled.game.mechanics.action.effect.life.ExecutionEffect(
             prosecutor.id(), target.id(), true, nominationId + 1));
@@ -120,6 +122,8 @@ class ProsecutorTest {
         var prosecutor = fixture.prosecutor();
         var target = fixture.target();
         long nominationId = 42L;
+        session.ledger().nomination(new net.methanium.veiled.game.history.meeting.NominationRecord(
+            session.round(), session.currentTick(), prosecutor.id(), target.id(), nominationId));
         var ability = ExpandedRoleTestSupport.ability(prosecutor, "prosecutor_bind_nomination");
         var resolution = session.executeTriggered(new net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent(
             prosecutor.id(), ability.instanceId(), new AbilityTarget.NoTarget()),

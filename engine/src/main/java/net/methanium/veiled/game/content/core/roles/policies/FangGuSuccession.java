@@ -43,11 +43,7 @@ public final class FangGuSuccession {
             var victim = context.session().player(request.victim());
             if (victim.role().definition().archetype() != RoleArchetype.BURDENER) return LethalReplacement.unchanged(request);
             var source = context.owner().id();
-            var remaining = request.attempts().stream().filter(attempt -> !attempt.equals(attack.get())).toList();
-            DeathRequest remainder = remaining.isEmpty() ? null : new DeathRequest(request.victim(), request.cause(),
-                remaining.stream().map(attempt -> new DeathSource(attempt.source(), attempt.abilityId(), attempt.attackKind(),
-                    attempt.sourceRole().team(), attempt.sourceRole().archetype())).toList(),
-                remaining.stream().allMatch(attempt -> attempt.policy().replaceable()), remaining);
+            DeathRequest remainder = request.withoutAttempt(attack.get());
             var succession = new DeathRequest(source, DeathCause.ABILITY,
                 List.of(new DeathSource(source, "fang_gu_succession", AttackKind.SPECIAL,
                     attack.get().sourceRole().team(), attack.get().sourceRole().archetype())), false);

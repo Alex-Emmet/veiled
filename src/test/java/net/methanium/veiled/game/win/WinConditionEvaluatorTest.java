@@ -247,7 +247,7 @@ class WinConditionEvaluatorTest {
         players.get(3).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(0).markDead();
 
-        session.roles().transform(players.get(1).id(), badRole("new_instigator"));
+        session.roles().transform(players.get(1).id(), session.content().role("imp"));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 

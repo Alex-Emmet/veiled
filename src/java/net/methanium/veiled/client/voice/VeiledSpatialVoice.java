@@ -167,16 +167,14 @@ public final class VeiledSpatialVoice implements ClientVoiceEventBridge.Listener
     public static void geometryChanged(ClientLevel level, BlockPos pos) {
         if (instance != null && instance.level == level && ClientVoicePolicyState.matchSpatialProcessingAllowed()) {
             ClientVoiceMixState.invalidate();
-            // Neighboring cells may have connected fence or other contextual shapes.
-            for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++)
-                instance.coordinator.geometryChanged(pos.offset(x, y, z));
+            instance.coordinator.geometryChanged(level, pos);
         }
     }
 
     private static void chunksChanged(ClientLevel level, int x, int z) {
         if (instance != null && instance.level == level && ClientVoicePolicyState.matchSpatialProcessingAllowed()) {
             ClientVoiceMixState.invalidate();
-            instance.coordinator.chunksChanged(x, z);
+            instance.coordinator.chunksChanged(level, x, z);
         }
     }
 

@@ -73,29 +73,37 @@ final class CameraEquipmentService {
     }
 
     public void applyAttachmentTransaction(UUID cameraId, int slot, UUID itemId,
-            java.util.List<net.methanium.veiled.game.items.item.model.ItemMutation.Move> moves, long tick) {
+            List<ItemMutation.Move> moves, long tick) {
+        items.applyAndCreate(moves, List.of(), tick, prepareAttachment(cameraId, slot, itemId));
+    }
+
+    private PreparedItemCompanion prepareAttachment(UUID cameraId, int slot, UUID itemId) {
         MatchItem attachment = items.require(itemId);
+        MatchItem cameraItem = items.require(cameraId);
         validateAttachment(cameraId, slot, itemId);
-        LensState lens = slot == 0 ? requireRegisteredLens(itemId) : null;
-        FilmState.Type filmType = slot == 1
-            ? attachment.kind() == ItemKind.FILM_BW ? FilmState.Type.BLACK_AND_WHITE : FilmState.Type.COLOR
-            : null;
-        if (filmType != null) {
-            FilmState existing = films.get(itemId);
-            if (existing != null && existing.type() != filmType) throw new IllegalStateException("Film type changed");
-        }
-        items.applyAndCreate(moves, java.util.List.of(), tick, () -> {
-            switch (slot) {
-                case 0 -> {
-                    lenses.putIfAbsent(itemId, lens);
-                    CameraState camera = requireCamera(cameraId);
-                    cameras.put(cameraId, new CameraState(cameraId, lens.clamp(camera.focalLengthMm())));
+        CameraState camera = requireCamera(cameraId);
+        LensState lens = slot == 0 ? lenses.get(itemId) : null;
+        FilmState film = slot == 1 ? films.get(itemId) : null;
+        CameraState nextCamera = lens == null ? camera
+            : new CameraState(cameraId, lens.clamp(camera.focalLengthMm()));
+        FilmState newFilm = slot == 1 && film == null ? new FilmState(itemId,
+            attachment.kind() == ItemKind.FILM_BW ? FilmState.Type.BLACK_AND_WHITE : FilmState.Type.COLOR,
+            attachment.remainingUses()) : null;
+
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (items.require(cameraId) != cameraItem || items.require(itemId) != attachment
+                        || cameras.get(cameraId) != camera || slot == 0 && lenses.get(itemId) != lens
+                        || slot == 1 && films.get(itemId) != film) {
+                    throw new IllegalStateException("Camera attachment changed before installation");
                 }
-                case 1 -> ensureFilm(itemId, filmType);
-                case 2 -> { }
-                default -> throw new IllegalArgumentException("Invalid camera attachment slot");
             }
-        });
+
+            @Override public void applyPrepared() {
+                if (nextCamera != camera) cameras.put(cameraId, nextCamera);
+                if (newFilm != null) films.put(itemId, newFilm);
+            }
+        };
     }
 
     public LensState lensForCamera(UUID cameraId) {
@@ -198,5 +206,15 @@ final class CameraEquipmentService {
 
     void setFocalLength(UUID cameraId, double focal) { cameras.put(cameraId, new CameraState(cameraId, focal)); }
 
-    void commitFilmConsumption(UUID filmId, FilmState consumed) { films.put(filmId, consumed); }
+    PreparedItemCompanion prepareFilmConsumption(FilmState film, FilmState consumed) {
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (films.get(film.filmId()) != film) throw new IllegalStateException("Film changed before exposure");
+            }
+
+            @Override public void applyPrepared() {
+                films.put(film.filmId(), consumed);
+            }
+        };
+    }
 }

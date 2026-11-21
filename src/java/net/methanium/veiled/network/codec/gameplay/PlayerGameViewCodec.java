@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.codec.gameplay;
 
+import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
+
 import static net.methanium.veiled.network.codec.common.BoundedCodecPrimitives.*;
 
 import java.util.List;
@@ -10,6 +12,7 @@ import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.network.codec.common.BoundedCodecPrimitives;
+import net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress;
 import net.methanium.veiled.network.codec.gameplay.AbilityTargetCodec;
 import net.methanium.veiled.network.codec.reference.RolePublicViewCodec;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
@@ -201,22 +204,31 @@ public final class PlayerGameViewCodec {
         return new PublicDeclaration(buffer.readVarLong(), buffer.readVarInt(), string(buffer), string(buffer), string(buffer));
     }
 
+    private static void deathAnnouncement(RegistryFriendlyByteBuf buffer, PublicDeathAnnouncement value) {
+        buffer.writeVarLong(value.sequence());
+        buffer.writeVarInt(value.round());
+        BoundedCodecPrimitives.list(buffer, value.players(), BoundedCodecPrimitives::uuid);
+        string(buffer, value.titleTranslationKey());
+        string(buffer, value.argument());
+    }
+
+    private static PublicDeathAnnouncement deathAnnouncement(RegistryFriendlyByteBuf buffer) {
+        return new PublicDeathAnnouncement(buffer.readVarLong(), buffer.readVarInt(),
+            list(buffer, BoundedCodecPrimitives::uuid), string(buffer), string(buffer));
+    }
+
     private static void result(RegistryFriendlyByteBuf buffer, GameResultView value) {
         string(buffer, value.winningTeam());
         string(buffer, value.ruleId());
         string(buffer, value.descriptionTranslationKey());
         BoundedCodecPrimitives.list(buffer, value.players(), PlayerGameViewCodec::finalPlayer);
-        BoundedCodecPrimitives.list(buffer, value.publicDeathAnnouncements(), (buf, announcement) -> {
-            string(buf, announcement.titleTranslationKey());
-            string(buf, announcement.argument());
-        });
+        BoundedCodecPrimitives.list(buffer, value.publicDeathAnnouncements(), PlayerGameViewCodec::deathAnnouncement);
         BoundedCodecPrimitives.list(buffer, value.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
     }
 
     private static GameResultView result(RegistryFriendlyByteBuf buffer) {
         return new GameResultView(string(buffer), string(buffer), string(buffer),
-            list(buffer, PlayerGameViewCodec::finalPlayer), list(buffer, buf ->
-                new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement(string(buf), string(buf))),
+            list(buffer, PlayerGameViewCodec::finalPlayer), list(buffer, PlayerGameViewCodec::deathAnnouncement),
             list(buffer, PlayerGameViewCodec::publicDeclaration));
     }
 
@@ -283,6 +295,8 @@ public final class PlayerGameViewCodec {
             string(out, marker.presentationId());
             BoundedCodecPrimitives.list(out, marker.players().stream().sorted().toList(), BoundedCodecPrimitives::uuid);
         });
+        buffer.writeEnum(view.progress().state());
+        if (view.progress().incidentId() != null) uuid(buffer, view.progress().incidentId());
     }
 
     private static PublicMatchView readPublic(RegistryFriendlyByteBuf buffer) {
@@ -294,7 +308,15 @@ public final class PlayerGameViewCodec {
             optional(buffer, net.methanium.veiled.network.history.HistoryHead::read),
             optional(buffer, net.methanium.veiled.network.history.HistoryHead::read),
             list(buffer, in -> new net.methanium.veiled.game.history.action.PublicActionMarker(string(in),
-                java.util.Set.copyOf(list(in, BoundedCodecPrimitives::uuid)))));
+                java.util.Set.copyOf(list(in, BoundedCodecPrimitives::uuid)))), resolutionProgress(buffer));
+    }
+
+    private static PublicResolutionProgress resolutionProgress(RegistryFriendlyByteBuf buffer) {
+        var states = PublicResolutionProgress.State.values();
+        int state = buffer.readVarInt();
+        if (state < 0 || state >= states.length) throw new IllegalArgumentException("Invalid resolution progress");
+        return new PublicResolutionProgress(states[state],
+            states[state] == PublicResolutionProgress.State.FAILED ? uuid(buffer) : null);
     }
 
     private static void writePrivate(RegistryFriendlyByteBuf buffer, PrivatePlayerView view) {

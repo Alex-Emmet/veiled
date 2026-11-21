@@ -1,13 +1,10 @@
 package net.methanium.veiled.game.items.item.transaction;
 
-import net.methanium.veiled.game.items.item.*;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.Objects;
 
 public final class ItemCustodyService {
     public record CustodyEntry(UUID playerId, long acquiredTick, long releasedTick) {}
@@ -15,34 +12,36 @@ public final class ItemCustodyService {
     private final Map<UUID, List<CustodyEntry>> history = new HashMap<>();
     private final Map<UUID, CurrentPossession> current = new HashMap<>();
 
-    void created(UUID itemId, UUID holder, long tick) {
-        if (holder != null) current.put(itemId, new CurrentPossession(holder, tick));
-    }
-
-    void transferred(UUID itemId, UUID nextHolder, long tick) {
-        CurrentPossession previous = current.remove(itemId);
-        if (previous != null && !previous.playerId().equals(nextHolder)) {
-            history.computeIfAbsent(itemId, ignored -> new ArrayList<>())
-                .add(new CustodyEntry(previous.playerId(), previous.acquiredTick(), tick));
-        } else if (previous != null) {
-            current.put(itemId, previous);
-            return;
-        }
-        if (nextHolder != null) current.put(itemId, new CurrentPossession(nextHolder, tick));
-    }
-
-    void transferredAll(Map<UUID, UUID> nextHolders, long tick) {
-        for (Map.Entry<UUID, UUID> entry : nextHolders.entrySet()) {
-            UUID itemId = entry.getKey();
-            UUID nextHolder = entry.getValue();
-            CurrentPossession previous = current.get(itemId);
-            if (previous != null && Objects.equals(previous.playerId(), nextHolder)) continue;
-            if (previous != null) {
-                history.computeIfAbsent(itemId, ignored -> new ArrayList<>())
-                    .add(new CustodyEntry(previous.playerId(), previous.acquiredTick(), tick));
+    PreparedTransfer prepare(List<HolderChange> changes, long tick) {
+        Map<UUID, CustodyEntry> released = new HashMap<>();
+        Map<UUID, CurrentPossession> acquired = new HashMap<>();
+        for (HolderChange change : changes) {
+            if (change.previousHolder() != null) {
+                CurrentPossession previous = current.get(change.itemId());
+                released.put(change.itemId(), new CustodyEntry(previous.playerId(), previous.acquiredTick(), tick));
             }
-            current.remove(itemId);
-            if (nextHolder != null) current.put(itemId, new CurrentPossession(nextHolder, tick));
+            if (change.nextHolder() != null) {
+                acquired.put(change.itemId(), new CurrentPossession(change.nextHolder(), tick));
+            }
+        }
+        return new PreparedTransfer(released, acquired);
+    }
+
+    final class PreparedTransfer {
+        private final Map<UUID, CustodyEntry> released;
+        private final Map<UUID, CurrentPossession> acquired;
+
+        private PreparedTransfer(Map<UUID, CustodyEntry> released, Map<UUID, CurrentPossession> acquired) {
+            this.released = released;
+            this.acquired = acquired;
+        }
+
+        void apply() {
+            released.forEach((id, entry) -> {
+                history.computeIfAbsent(id, ignored -> new ArrayList<>()).add(entry);
+                current.remove(id);
+            });
+            current.putAll(acquired);
         }
     }
 

@@ -111,6 +111,7 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.network.ClientGameplayOutbox::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> net.methanium.veiled.client.hosting.ClientCatalogueWorkflows.tick());
         ClientTickEvents.END_CLIENT_TICK.register(ClientShopState::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.network.ClientParticipantRequests::tick);
         ClientTickEvents.END_CLIENT_TICK.register(net.methanium.veiled.client.diagnostics.ClientUiOpening::tick);
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();

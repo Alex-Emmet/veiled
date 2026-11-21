@@ -60,8 +60,14 @@ public final class FingerprintNetworking {
         if (powder == null || powder.kind() != ItemKind.FINGERPRINT_POWDER
                 || !powder.location().equals(new ItemLocation.Held(player.getUUID(), slot))
                 || targetItem == null || !targetItem.location().equals(new ItemLocation.Ground(entity.getUUID()))) return true;
-        var result = session.itemOperations().investigate(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(), powder.id(),
-            targetItem.id(), session.currentTick());
+        // The physical adapter has verified world, entity binding and reach, so only it grants ground access.
+        var authorization = new net.methanium.veiled.game.items.item.ItemPopupCommand.TargetAuthorization(player.getUUID(),
+            session.matchId().value(), targetItem.id(), targetItem.revision(), targetItem.location(),
+            net.methanium.veiled.game.items.item.ItemPopupCommand.TargetAuthorization.Route.GROUND);
+        var result = session.itemOperations().applyPopup(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(),
+            new net.methanium.veiled.game.items.item.ItemPopupCommand.Inspect(powder.id(), targetItem.id(), targetItem.revision()),
+            () -> new net.methanium.veiled.game.items.item.ItemPopupCommand.Context(session.phase(), session.round(),
+                session.currentTick(), java.util.Set.of(), null, authorization));
         if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) return true;
         if (session.items().require(powder.id()).location() instanceof ItemLocation.Consumed) {
             session.host().reconcileMatchInventory(session, player.getUUID());

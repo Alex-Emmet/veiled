@@ -44,6 +44,9 @@ public final class VeiledNetworking {
         net.methanium.veiled.network.boundary.BoundaryNetworking.registerTypes();
         net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(
             net.methanium.veiled.network.payload.spatial.VoiceMixPayload.TYPE, net.methanium.veiled.network.payload.spatial.VoiceMixPayload.CODEC);
+        net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry.clientboundPlay().register(
+            net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.CODEC);
         SetupNetworking.registerTypes();
         PublishedCartographyNetworking.registerTypes();
         CartographyNetworking.registerTypes();

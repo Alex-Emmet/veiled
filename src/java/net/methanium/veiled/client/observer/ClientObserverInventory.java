@@ -54,7 +54,11 @@ public final class ClientObserverInventory {
             return true;
         }
         if (client.player != null) {
-            ClientPlayNetworking.send(new CancelInventoryOpeningPayload(inventory.getMenu().containerId, data.requestId()));
+            UUID nonce = net.methanium.veiled.client.network.ClientGameplayOutbox.nonce();
+            if (nonce != null) ClientPlayNetworking.send(new CancelInventoryOpeningPayload(nonce,
+                net.methanium.veiled.client.network.ClientItemRequestIds.create(),
+                new net.methanium.veiled.network.payload.inventory.InventoryMenuKey(data.matchId(), data.requestId(),
+                    inventory.getMenu().containerId)));
             client.player.containerMenu = client.gui.screen() instanceof MenuAccess<?> current
                 ? current.getMenu() : client.player.inventoryMenu;
         }

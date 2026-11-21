@@ -52,8 +52,6 @@ public final class VeiledHud {
             if (remaining >= 0 && net.methanium.veiled.client.observer.ObserverDisplayPolicy.showPhaseCountdown(observer.match()))
                 label.append("  " + formatTicks(remaining));
             renderText(graphics, label);
-            graphics.text(Minecraft.getInstance().font, Component.translatable("hud.veiled.observe.open",
-                net.methanium.veiled.client.VeiledKeyMappings.OPEN_OBSERVER_OVERVIEW.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
         renderThrowCharge(graphics);
@@ -78,6 +76,19 @@ public final class VeiledHud {
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        switch (view.progress().state()) {
+            case FAILED -> {
+                renderLabel(graphics, Component.translatable("hud.veiled.resolution.failed", view.progress().incidentId().toString()));
+                return;
+            }
+            case PROCESSING -> {
+                boolean waitingForYou = view.prompts().stream().anyMatch(prompt -> prompt.canAnswer());
+                renderLabel(graphics, Component.translatable(waitingForYou
+                    ? "hud.veiled.resolution.waiting_for_you" : "hud.veiled.resolution.processing"));
+                return;
+            }
+            case READY -> { }
+        }
         if (view.phase() == MatchPhase.MEETING
                 && view.meeting().state() == MeetingState.VOTING) {
             renderLabel(graphics, Component.translatable("hud.veiled.phase.voting"));

@@ -7,6 +7,8 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /** The collector owns SDK projection; HTTP and profile processing have independent workers. */
@@ -120,9 +122,7 @@ public final class TelemetryRuntime implements AutoCloseable {
         RollingProfile profile = null;
         var profiler = java.util.concurrent.Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("veiled-telemetry-profile").factory());
-        java.util.concurrent.Future<RollingProfile.Summary> summary = null;
-        Iterator<? extends TelemetryRecord> periodic = List.<TelemetryRecord>of().iterator();
-        RollingProfile.Summary profileEvidence = null;
+        var collector = new Collector();
         try {
             {
                 options = new SentryOptions();
@@ -154,45 +154,14 @@ public final class TelemetryRuntime implements AutoCloseable {
                 try { profile = new RollingProfile(directory, policy.limits()); }
                 catch (Exception | LinkageError unavailable) { failure = "PROFILE_UNAVAILABLE"; }
             }
-            long next = System.nanoTime();
+            var captureClient = client;
+            var recording = profile;
+            collector.next = System.nanoTime();
             while (queue.accepting() || !queue.empty()) {
-                var urgent = queue.pollHighPriority();
-                if (urgent != null) {
-                    capture(client, urgent, profileEvidence);
-                    continue;
-                }
-                if (queue.accepting()) {
-                    if (summary != null && summary.isDone()) {
-                        try {
-                            profileEvidence = summary.get();
-                            admit(new TelemetryMailbox.Entry(profileEvidence.observation(), null));
-                        } catch (java.util.concurrent.ExecutionException failed) { failure = "PROFILE_SUMMARY_FAILED"; }
-                        summary = null;
-                        continue;
-                    }
-                    long now = System.nanoTime();
-                    if (now - next >= 0 && !periodic.hasNext()) {
-                        try {
-                            var batch = new ArrayList<TelemetryRecord>(windowSource.get());
-                            batch.addFirst(health());
-                            periodic = batch.iterator();
-                        } catch (RuntimeException | LinkageError ignored) { failure = "WINDOW_EXPORT_FAILED"; }
-                        if (profile != null && summary == null) {
-                            var recording = profile;
-                            var roles = Map.copyOf(threadRoles);
-                            summary = profiler.submit(() -> recording.summary(roles));
-                        }
-                        next = now + TimeUnit.MILLISECONDS.toNanos(policy.limits().intervalMillis());
-                        continue;
-                    }
-                    if (periodic.hasNext()) {
-                        var record = periodic.next();
-                        admit(new TelemetryMailbox.Entry(record, null));
-                    }
-                }
-                var entry = queue.poll(periodic.hasNext() && queue.accepting() ? 0 : 250);
-                if (entry != null) capture(client, entry, profileEvidence);
-                if (queue.accepting() && transport != null) transport.retryOne();
+                collectorTurn(queue, entry -> capture(captureClient, entry, collector.profileEvidence),
+                    () -> collector.collect(recording, profiler),
+                    () -> { if (transport != null) transport.retryOne(); },
+                    () -> collector.periodic.hasNext() ? 0 : 250);
             }
         } catch (Exception | LinkageError problem) {
             state = "CONFIGURATION_FAILED"; failure = "INITIALIZATION_OR_WORKER_FAILED";
@@ -200,11 +169,11 @@ public final class TelemetryRuntime implements AutoCloseable {
             var discarded = queue.discard();
             lostBeforeExport.addAndGet(discarded.size());
             discarded.forEach(entry -> entry.complete(false));
-            while (periodic.hasNext()) {
-                periodic.next();
+            while (collector.periodic.hasNext()) {
+                collector.periodic.next();
                 lostBeforeExport.incrementAndGet();
             }
-            if (summary != null) summary.cancel(true);
+            if (collector.summary != null) collector.summary.cancel(true);
             if (profile != null) profiler.submit(profile::close);
             profiler.shutdown();
 
@@ -232,6 +201,70 @@ public final class TelemetryRuntime implements AutoCloseable {
             if (interrupted) Thread.currentThread().interrupt();
         }
     }
+    @FunctionalInterface
+    interface CollectorWork {
+        void run() throws InterruptedException;
+    }
+
+    static void collectorTurn(TelemetryMailbox queue, Consumer<TelemetryMailbox.Entry> capture,
+            CollectorWork collect, Runnable retry, LongSupplier waitMillis) throws InterruptedException {
+        var urgent = queue.pollHighPriority();
+        if (urgent != null) capture.accept(urgent);
+
+        if (queue.accepting()) collect.run();
+
+        var routine = queue.pollRoutine();
+        if (routine != null) capture.accept(routine);
+
+        if (queue.accepting()) retry.run();
+
+        if (urgent == null && routine == null) {
+            var entry = queue.poll(queue.accepting() ? waitMillis.getAsLong() : 0);
+            if (entry != null) capture.accept(entry);
+        }
+    }
+
+    private final class Collector {
+        private java.util.concurrent.Future<RollingProfile.Summary> summary;
+        private Iterator<? extends TelemetryRecord> periodic = List.<TelemetryRecord>of().iterator();
+        private RollingProfile.Summary profileEvidence;
+        private long next;
+
+        private void collect(RollingProfile recording, java.util.concurrent.ExecutorService profiler)
+                throws InterruptedException {
+            if (summary != null && summary.isDone()) {
+                try {
+                    profileEvidence = summary.get();
+                    if (!admit(new TelemetryMailbox.Entry(profileEvidence.observation(), null))) {
+                        lostBeforeExport.incrementAndGet();
+                    }
+                } catch (java.util.concurrent.ExecutionException failed) {
+                    failure = "PROFILE_SUMMARY_FAILED";
+                }
+                summary = null;
+            }
+
+            long now = System.nanoTime();
+            if (now - next >= 0 && !periodic.hasNext()) {
+                try {
+                    var batch = new ArrayList<TelemetryRecord>(windowSource.get());
+                    batch.addFirst(health());
+                    periodic = batch.iterator();
+                } catch (RuntimeException | LinkageError ignored) {
+                    failure = "WINDOW_EXPORT_FAILED";
+                }
+                if (recording != null && summary == null) {
+                    var roles = Map.copyOf(threadRoles);
+                    summary = profiler.submit(() -> recording.summary(roles));
+                }
+                next = now + TimeUnit.MILLISECONDS.toNanos(policy.limits().intervalMillis());
+            }
+            if (periodic.hasNext() && !admit(new TelemetryMailbox.Entry(periodic.next(), null))) {
+                lostBeforeExport.incrementAndGet();
+            }
+        }
+    }
+
     private TelemetryObservation health() {
         var memory = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
         long now = System.nanoTime();

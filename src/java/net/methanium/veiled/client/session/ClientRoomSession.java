@@ -36,6 +36,7 @@ public final class ClientRoomSession {
         privateIntent = true;
         phase = Phase.CONNECTING;
         ClientFeatureLifecycles.connectionClosed(Minecraft.getInstance());
+        ClientFeatureLifecycles.connectionOpened();
         return token;
     }
 
@@ -47,6 +48,7 @@ public final class ClientRoomSession {
             privateIntent = false;
             attempt = null;
             ClientFeatureLifecycles.connectionClosed(Minecraft.getInstance());
+            ClientFeatureLifecycles.connectionOpened();
         }
         connection = source;
         phase = privateIntent ? Phase.AWAITING_ROOM : Phase.CONNECTING;
@@ -99,7 +101,7 @@ public final class ClientRoomSession {
         return true;
     }
 
-    private static void checkThread() {
+    static void checkThread() {
         if (!Minecraft.getInstance().isSameThread()) throw new IllegalStateException("Room session requires the client thread");
     }
 }

@@ -90,6 +90,22 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                                 || !server.getWorldData().overworldData().isInitialized()) {
                             throw new AssertionError("The installed lobby did not govern first spawn");
                         }
+                        var acoustic = runtime.prepared().acoustics();
+                        runtime.tick();
+                        if (!acoustic.cacheDiagnostics().endsWith("chunkProbes=1, chunkSnapshots=1"))
+                            throw new AssertionError("The primary lobby should reuse its bootstrapped chunk membership");
+                        var chunk = overworld.getChunkSource().getChunkNow(0, 0);
+                        var inaccessible = net.minecraft.server.level.FullChunkStatus.INACCESSIBLE;
+                        var full = net.minecraft.server.level.FullChunkStatus.FULL;
+                        var status = net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.invoker();
+                        status.onFullChunkStatusChange(overworld, chunk, full, inaccessible);
+                        runtime.tick();
+                        if (!acoustic.cacheDiagnostics().endsWith("chunkProbes=1, chunkSnapshots=2"))
+                            throw new AssertionError("The primary lobby should exclude a demoted chunk without probing it");
+                        status.onFullChunkStatusChange(overworld, chunk, inaccessible, full);
+                        runtime.tick();
+                        if (!acoustic.cacheDiagnostics().endsWith("chunkProbes=2, chunkSnapshots=3"))
+                            throw new AssertionError("The primary lobby should check the promoted chunk before restoring it");
                         for (var level : server.getAllLevels()) {
                             if (RuntimeDimensionIds.isRuntime(level))
                                 throw new AssertionError("Primary lobby allocated a disposable world");

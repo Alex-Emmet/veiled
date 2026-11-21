@@ -22,7 +22,9 @@ Administrative block changes are recorded as `observer_world_change` audit entri
 
 ## Public information and cleanup
 
-The observer overview opens with the book/letter key, R by default, or with the ordinary observer's inventory key. It displays public player states, phase and timer information, the current nominee, execution board and public actions, and provides a leave button. Public match notifications also reach observers. The observer toolkit includes a public role book and an inventory Grimoire with the live canonical match state. A role's delivered Grimoire reading remains a separate recorded report. No private participant view is sent.
+Observers see the gameplay border and stay within it throughout the match. They can move freely inside it during meetings and at night.
+
+The book/letter key, R by default, opens the public role book. Ordinary observers can open their inventory and hover over a player to see their role, team, and current Grimoire marks. Observers receive public match notifications and can see the current phase in the HUD.
 
 Tab categories are living, publicly dead, ordinary observer, admin observer and lobby, with alphabetical ordering inside each category. Secret deaths do not change tab presentation before their public reveal.
 

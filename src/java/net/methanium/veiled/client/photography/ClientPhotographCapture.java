@@ -14,7 +14,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.client.diagnostics.WorkOutcome;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
@@ -110,7 +109,9 @@ public final class ClientPhotographCapture {
                     }
                     Minecraft.getInstance().execute(() -> {
                         if (CameraViewfinderState.isPending(request.requestId())
-                                && Minecraft.getInstance().getConnection() != null) ClientPlayNetworking.send(request);
+                                && Minecraft.getInstance().getConnection() != null) net.methanium.veiled.client.network.ClientParticipantRequests.send(
+                                    net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAMERA_CAPTURE,
+                                    request.matchId(), request.requestId(), request);
                         else captureRejected(request.requestId());
                     });
                     encodeGranted(request.requestId());

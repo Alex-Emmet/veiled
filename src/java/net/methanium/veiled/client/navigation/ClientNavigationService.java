@@ -30,17 +30,18 @@ public final class ClientNavigationService {
     private record Destination(UUID context, long sequence, String dimension, net.methanium.veiled.spatial.GuidanceTarget target,
             long boundaryGeneration, BoundaryGeometryContract boundaryContract) {}
     private static final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-        new ArrayBlockingQueue<>(1), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
+        new ArrayBlockingQueue<>(2), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
         new ThreadPoolExecutor.AbortPolicy());
     private static PreparedNavigationGraph graph;
-    private static NavigationPortalEdgeIndex portalEdges;
+    private static LoadedNavigationArtifact graphLease;
     private static ClientNavigationObstacleTracker obstacleTracker;
     private static final NavigationSearchCache searchCache = new NavigationSearchCache();
     private record PlannerState(long epoch, Destination destination, DStarLitePlanner planner,
-            NavigationAccessSnapshot access) {}
+            NavigationAccessSnapshot access, LoadedNavigationArtifact lease, NavigationAdmission.Reservation scratch) {}
     private static final java.util.concurrent.atomic.AtomicLong plannerEpoch = new java.util.concurrent.atomic.AtomicLong();
     // Read and written only by the navigation worker.
     private static PlannerState plannerState;
+    private static final java.util.concurrent.atomic.AtomicBoolean plannerCleanupQueued = new java.util.concurrent.atomic.AtomicBoolean();
     private static final NavigationRouteProgress progress = new NavigationRouteProgress();
     private static UUID match;
     private static long contextSequence;
@@ -57,11 +58,14 @@ public final class ClientNavigationService {
     public static boolean noRouteAvailable() { return searchCache.unavailable(); }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdownNow(); });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdown(); });
     }
     static int portalCount() { return graph == null ? 0 : graph.graph().portals().size(); }
-    static void install(UUID matchId, long sequence, String level, PreparedNavigationGraph next) {
-        invalidate(); graph = next; portalEdges = NavigationPortalEdgeIndex.build(next.graph());
+    static void install(UUID matchId, long sequence, String level, LoadedNavigationArtifact next) {
+        invalidate();
+        if (graphLease != null) graphLease.close();
+        graphLease = next;
+        graph = next.prepared();
         obstacleTracker = new ClientNavigationObstacleTracker(); match = matchId; dimension = level;
         contextSequence = sequence;
     }
@@ -75,7 +79,10 @@ public final class ClientNavigationService {
         }
     }
     public static void clear() {
-        invalidate(); graph = null; portalEdges = null; obstacleTracker = null; match = null; dimension = null;
+        invalidate();
+        if (graphLease != null) graphLease.close();
+        graphLease = null;
+        graph = null; obstacleTracker = null; match = null; dimension = null;
         access = new NavigationAccessSnapshot(0, false, Set.of());
     }
     public static void boundaryChanged() {
@@ -85,8 +92,23 @@ public final class ClientNavigationService {
         searches.cancel();
         searchCache.clear();
         destination = null; route = NavigationRoute.EMPTY; routePlan = null; nextWaypoint = 0; retryAt = 0;
-        plannerEpoch.incrementAndGet(); progress.reset();
+        plannerEpoch.incrementAndGet();
+        if (graphLease != null && plannerCleanupQueued.compareAndSet(false, true)) {
+            worker.execute(() -> {
+                plannerCleanupQueued.set(false);
+                if (plannerState != null && plannerState.epoch() != plannerEpoch.get()) clearPlanner();
+            });
+        }
+        progress.reset();
         NavigationPathRenderer.clear();
+    }
+
+    private static void clearPlanner() {
+        if (plannerState == null) return;
+        var previous = plannerState;
+        plannerState = null;
+        previous.scratch().close();
+        previous.lease().close();
     }
     private static void tick(Minecraft client) {
         tick++;
@@ -148,7 +170,7 @@ public final class ClientNavigationService {
             return;
         }
         var immutableGraph = graph; var immutableAccess = access;
-        var immutablePortalEdges = portalEdges;
+        var immutablePortalEdges = immutableGraph.portalEdgeIndex();
         if (obstacles == null) {
             var obstacleUpdate = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
             obstacles = obstacleUpdate.obstacles();
@@ -174,15 +196,25 @@ public final class ClientNavigationService {
         }
         searchCache.clear();
         var requestDestination = destination;
-        long connectionEpoch = net.methanium.veiled.client.session.ClientSpatialState.connectionEpoch();
+        var owner = net.methanium.veiled.client.session.SpatialWorkOwner.capture(client);
+        if (owner == null) return;
+        var requestLevel = client.level;
         var requestStart = start;
         long requestEpoch = plannerEpoch.get();
+        var workerLease = graphLease.retain();
         searches.request(() -> {
             var state = plannerState;
             if (state == null || state.epoch() != requestEpoch || !requestDestination.equals(state.destination())) {
-                var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess, boundary);
-                plannerState = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess);
-                state = plannerState;
+                clearPlanner();
+                var scratch = NavigationAdmission.CLIENT.reserveTemporary(workerLease.shape().nodes() * 6 + workerLease.shape().edges());
+                try {
+                    var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess, boundary);
+                    state = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess, workerLease.retain(), scratch);
+                    plannerState = state;
+                } catch (Throwable failure) {
+                    scratch.close();
+                    throw failure;
+                }
             } else {
                 state.planner().moveStart(requestStart);
                 if (!state.access().equals(immutableAccess)) {
@@ -190,7 +222,7 @@ public final class ClientNavigationService {
                     state.planner().access(immutableAccess, changedEdges);
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                         net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES, changedEdges.size());
-                    state = new PlannerState(state.epoch(), state.destination(), state.planner(), immutableAccess);
+                    state = new PlannerState(state.epoch(), state.destination(), state.planner(), immutableAccess, state.lease(), state.scratch());
                     plannerState = state;
                 }
             }
@@ -204,8 +236,7 @@ public final class ClientNavigationService {
         }, completed -> {
             if (requestEpoch != plannerEpoch.get() || requestDestination.boundaryGeneration() != ClientBoundaryState.generation()
                     || !requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access
-                    || connectionEpoch != net.methanium.veiled.client.session.ClientSpatialState.connectionEpoch()
-                    || !net.methanium.veiled.client.session.ClientSpatialState.matches(target.contextId(), requestDestination.sequence())
+                    || !owner.current() || client.level != requestLevel
                     || !target.equals(net.methanium.veiled.client.session.ClientSpatialState.target())) return;
             if (completed instanceof NavigationSearchResult.Incomplete) { retryAt = tick + 1; return; }
             accessDirty = false;
@@ -248,7 +279,7 @@ public final class ClientNavigationService {
             route = NavigationRoute.EMPTY; routePlan = null; retryAt = tick + 40; NavigationPathRenderer.clear();
             net.methanium.veiled.Veiled.LOGGER.warn("Navigation search failed", failure);
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_SEARCH, failure);
-        });
+        }, workerLease::close);
     }
     private static double segmentDistance(Vec3 point, Vec3 a, Vec3 b) {
         Vec3 delta = b.subtract(a);

@@ -9,6 +9,24 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class RequestReplayLogTest {
     @Test
+    void replayKeepsTheOriginalCommittedIdentityAfterAnInterveningItemMutation() {
+        var replay = new RequestReplayLog<String, UUID>();
+        UUID actor = UUID.randomUUID();
+        var items = new ItemService(UUID.randomUUID(), new ItemCustodyService());
+        var key = new RequestReplayLog.Key(actor, ItemRequestIds.create());
+        var held = new net.methanium.veiled.game.items.item.model.ItemLocation.Held(actor, 0);
+        var consumed = new net.methanium.veiled.game.items.item.model.ItemLocation.Consumed();
+
+        assertInstanceOf(RequestReplayLog.Admission.Fresh.class, replay.admit(key, "create notebook"));
+        var notebook = items.create(net.methanium.veiled.game.items.item.model.ItemKind.NOTEBOOK, held, 0, 1);
+        replay.remember(key, "create notebook", notebook.id());
+        items.moveFromSystem(notebook.id(), consumed, 2);
+
+        assertEquals(new RequestReplayLog.Admission.Replay<>(notebook.id()), replay.admit(key, "create notebook"));
+        assertEquals(consumed, items.require(notebook.id()).location());
+    }
+
+    @Test
     void expiredRequestsStayExpiredAcrossClockRollbackAndReleaseOwnerCapacity() {
         long start = 1_000_000;
         var clock = new AtomicLong(start);

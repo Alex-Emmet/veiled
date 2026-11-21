@@ -109,6 +109,13 @@ public final class HostController implements AutoCloseable {
     }
 
     public boolean lanReady() { return lan!=null && server!=null && server.isPublished(); }
+    public net.methanium.veiled.hosting.relay.RelayControl.OperationHealth relayOperationHealth() {
+        var agent = relay;
+        return agent == null ? net.methanium.veiled.hosting.relay.RelayControl.OperationHealth.HEALTHY : agent.operationHealth();
+    }
+    public boolean relayControlsAvailable() {
+        return !relayReady() || relayOperationHealth() == net.methanium.veiled.hosting.relay.RelayControl.OperationHealth.HEALTHY;
+    }
     public boolean relayReady() { return relay!=null && relay.available(); }
     public boolean ownsCurrentClientSession() { return net.methanium.veiled.client.session.ClientRoomSession.ownsAttempt(ownerToken,this); }
     public JoinCode code() { return inviteView().code(); }
@@ -131,7 +138,7 @@ public final class HostController implements AutoCloseable {
         return new InviteView(status==CodeState.CONFIRMED?candidate:null,status,lanEnabled,connected,locked,mapFailed);
     }
     public boolean locked() { return server!=null && HostedAdmissions.locked(server); }
-    public boolean canRegenerate() { return relayReady() && !regenerating && System.nanoTime()>=regenerateAfter; }
+    public boolean canRegenerate() { return relayReady() && relayControlsAvailable() && !regenerating && System.nanoTime()>=regenerateAfter; }
     public boolean internetDisconnected() { return state==State.RUNNING && sharing!=SharingMode.LAN_ONLY && !relayReady(); }
     public void start() {
         ownerToken=net.methanium.veiled.client.session.ClientRoomSession.begin(this);
@@ -369,7 +376,7 @@ public final class HostController implements AutoCloseable {
         net.methanium.veiled.client.screen.setup.room.RoomNavigation.reconcile(net.methanium.veiled.debug.client.NavigationReason.HOST_START_COMPLETED);
     }
     public void lock(boolean locked) {
-        if (server==null) return;
+        if (server == null || !relayControlsAvailable()) return;
         var expectedServer = server;
         var agent = relay;
         onServer(expectedServer, () -> HostedAdmissions.locked(expectedServer, locked)).thenCompose(ignored -> {

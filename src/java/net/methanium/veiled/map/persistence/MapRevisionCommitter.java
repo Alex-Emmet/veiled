@@ -107,11 +107,12 @@ public final class MapRevisionCommitter {
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED && definition.kind() == MapKind.LOBBY) {
             return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
                 var topology = acoustics.load(definition.worldTemplateId(), definition.artifactRevision());
-                var graph = acoustics.navigationArtifacts().loadArtifact(definition.worldTemplateId(), definition.artifactRevision()).graph();
                 if (!topology.requiresMatchTemplate() || !topology.requiresNavigation() || !worlds.hasRuntimeTemplate(definition))
                     throw new IllegalStateException("Lobby publication artifacts are incomplete");
-                net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(graph,
-                    net.methanium.veiled.map.spatial.SpatialDestinations.required(definition));
+                try (var navigation = acoustics.navigationArtifacts().loadArtifact(
+                        definition.worldTemplateId(), definition.artifactRevision())) {
+                    navigation.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(definition));
+                }
                 return null;
             }).handleAsync((ignored, failure) -> failure == null
                 ? commitAsync(kind, null, definition, null, mapCommit, progress)

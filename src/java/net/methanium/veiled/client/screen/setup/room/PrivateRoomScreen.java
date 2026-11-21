@@ -461,7 +461,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
             ? (net.methanium.veiled.client.setup.ClientSetupRecovery.error() == null
                 ? Component.translatable("screen.veiled.setup.synchronizing")
                 : net.methanium.veiled.client.setup.ClientSetupRecovery.error().copy().append(" · ").append(Component.translatable("screen.veiled.setup.retrying")))
-            : model.error() != null ? model.error() : ClientHostedMapSelection.busy() || model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
+            : model.error() != null ? model.error() : ClientHostedMapSelection.get().busy() || model.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
             : model.dirty() ? Component.translatable("screen.veiled.setup.unsaved_changes").append(" · ").append(model.changedAreas()) : Component.translatable("screen.veiled.setup.configuration_ready");
         if (state.section() == Section.MAP && !model.dirty() && setupPhase == ClientSetupOperations.Phase.IDLE
                 && ClientSetupSnapshotState.revisionsCurrent()) {
@@ -475,10 +475,12 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
             status = Component.translatable("screen.veiled.room.ready_result." + ClientRoomState.readyFeedback().status().name().toLowerCase(java.util.Locale.ROOT));
         else if (ClientRoomState.readyContextChange() != null) status = Component.translatable(ClientRoomState.readyContextChange());
         else if (ClientHostedMapProgress.active()) status = ClientHostedMapProgress.label();
-        else if (ClientHostedMapSelection.awaitingResult())
-            status = Component.translatable("hosting.veiled.selecting").append(" · ").append(ClientHostedMapSelection.submitted().selection().mapId());
-        else if (ClientHostedMapSelection.result() != null && !ClientHostedMapSelection.result().errorKey().isEmpty())
-            status = Component.translatable(ClientHostedMapSelection.result().errorKey());
+        else if (!ClientHostedMapSelection.get().diagnostic().isEmpty())
+            status = Component.translatable(ClientHostedMapSelection.get().diagnostic());
+        else if (ClientHostedMapSelection.get().awaitingResult())
+            status = Component.translatable("hosting.veiled.selecting").append(" · ").append(ClientHostedMapSelection.get().intendedSelection().mapId());
+        else if (ClientHostedMapSelection.get().result() != null && !ClientHostedMapSelection.get().result().errorKey().isEmpty())
+            status = Component.translatable(ClientHostedMapSelection.get().result().errorKey());
         g.text(font, font.plainSubstrByWidth(status.getString(), Math.max(1, width - 16)), 8, layout.status().top() + 2, 0xFFFFFF77, false);
         if (drawerBody != null) {
             for (var widget : coveredWidgets) widget.extractRenderState(g, -1, -1, delta);

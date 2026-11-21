@@ -143,7 +143,7 @@ class SpecializedLetterModelFactoryTest {
             var reference = LetterTestViews.reference();
             var result = new GameResultView("GOOD", "test", "screen.veiled.result.title", List.of(
                 new FinalPlayerView(LetterTestViews.ALICE, "Alice", "chef", "imp", false)), List.of(
-                    new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement("splash.veiled.public_death.single", "Bob")), List.of());
+                    new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement(0, 1, List.of(LetterTestViews.ALICE), "splash.veiled.public_death.single", "Bob")), List.of());
             var letters = LetterModelFactory.build(reference, null, result);
             assertEquals(List.of(LetterKind.ROSTER), letters.stream().map(LetterModel::kind).toList());
             assertFalse(LetterModelFactory.build(reference, game("chef", List.of(), List.of())).stream()

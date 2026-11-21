@@ -125,7 +125,9 @@ class NavigationGraphTest {
     @Test void artifactRoundTripChecksumAndBounds() throws Exception {
         var graph = simple();
         byte[] bytes = NavigationArtifactCodec.encode(graph);
-        assertEquals(graph, NavigationArtifactCodec.decode(bytes));
+        try (var decoded = NavigationArtifactCodec.decode(bytes)) {
+            assertEquals(graph, decoded.graph());
+        }
         bytes[bytes.length / 2] ^= 1;
         assertThrows(java.io.IOException.class, () -> NavigationArtifactCodec.decode(bytes));
         assertThrows(java.io.IOException.class, () -> NavigationArtifactCodec.decode(new byte[4]));
@@ -133,17 +135,105 @@ class NavigationGraphTest {
         assertThrows(IllegalArgumentException.class, () -> new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
             List.of(new NavigationNode(0, Vec3.ZERO)), List.of(List.of(new NavigationEdge(0, 99, 1, List.of(Vec3.ZERO), List.of()))), List.of()));
     }
-    @Test void fragmentsAllowReorderingAndIdenticalDuplicatesButRejectConflictsAndLoss() {
+    @Test void preflightCountsVariableEdgeDataAndRejectsBeforeGraphAdmission() throws Exception {
+        var small = simple();
+        var last = small.nodes().get(1).position();
+        var larger = new NavigationGraph(small.revision(), small.movementProfile(), small.nodes(),
+            List.of(List.of(new NavigationEdge(0, 1, 1, List.of(Vec3.ZERO, last), List.of(0, 0))), List.of(), List.of()),
+            small.portals());
+        var admission = new NavigationAdmission(4096, 100, 100, 1);
+        try (var encoded = NavigationBytes.copyOf(NavigationArtifactCodec.encode(larger), admission, null)) {
+            var expected = NavigationShape.of(larger);
+            var smaller = NavigationShape.of(small);
+            assertEquals(smaller.nodes(), expected.nodes());
+            assertEquals(smaller.edges(), expected.edges());
+            assertTrue(expected.estimatedGraphBytes() > smaller.estimatedGraphBytes());
+            assertEquals(2, expected.passagePoints());
+            assertEquals(2, expected.portalReferences());
+
+            var defaults = NavigationArtifactCodec.DEFAULT_POLICY;
+            var preflight = NavigationArtifactCodec.preflight(encoded, defaults);
+            assertEquals(expected.passagePoints(), preflight.passagePoints());
+            assertEquals(expected.portalReferences(), preflight.portalReferences());
+            var limited = new NavigationArtifactCodec.DecodePolicy(3, 1, 1, 2, 12, preflight.inflatedBytes());
+            assertThrows(NavigationCapacityException.class, () ->
+                NavigationArtifactCodec.decode(encoded, true, admission, limited, null));
+            assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+
+            var boundary = new NavigationArtifactCodec.DecodePolicy(3, 1, 2, 2, 12, preflight.inflatedBytes());
+            try (var decoded = NavigationArtifactCodec.decode(encoded, true, admission, boundary, null)) {
+                assertEquals(preflight, decoded.shape());
+                assertEquals(larger, decoded.graph());
+                var indexes = decoded.prepared().indexShape();
+                assertEquals(2, indexes.portalEdgeReferences());
+                assertEquals(1, indexes.allEdgeReferences());
+                assertEquals(1, indexes.spatialBuckets());
+                assertEquals(8 * Integer.BYTES, indexes.primitivePayloadBytes());
+                assertEquals(0, admission.usage().temporaryUnits());
+            }
+        }
+        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+    }
+
+    @Test void malformedGzipAndInterruptedPreflightDiscardOnlyTheirReservations() throws Exception {
+        var admission = new NavigationAdmission(4096, 100, 100, 1);
+        var intact = NavigationArtifactCodec.encode(simple());
+        for (var bad : List.of(new byte[] {1, 2, 3}, Arrays.copyOf(intact, intact.length - 34))) {
+            var output = new java.io.ByteArrayOutputStream();
+            output.write(bad);
+            output.write(java.util.HexFormat.of().parseHex(NavigationArtifactCodec.hash(bad)));
+            try (var encoded = NavigationBytes.copyOf(output.toByteArray(), admission, null)) {
+                assertThrows(InvalidNavigationArtifactException.class, () ->
+                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null));
+                assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+            }
+        }
+
+        try (var encoded = NavigationBytes.copyOf(intact, admission, null)) {
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(java.io.InterruptedIOException.class, () ->
+                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null));
+                assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+            } finally {
+                Thread.interrupted();
+            }
+        }
+        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+    }
+
+    @Test void destinationValidationUsesTheGraphsTemporaryBudget() throws Exception {
+        var graph = simple();
+        var admission = new NavigationAdmission(4096, 100, 13, 1);
+        try (var encoded = NavigationBytes.copyOf(NavigationArtifactCodec.encode(graph), admission, null);
+             var decoded = NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null)) {
+            var active = admission.usage();
+            assertThrows(NavigationCapacityException.class, () ->
+                decoded.validateDestinations(List.of(new PositionRegion(0, 1, 0, 0, 0, .1))));
+            assertEquals(active, admission.usage());
+        }
+        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+    }
+
+    @Test void fragmentsAllowReorderingAndIdenticalDuplicatesButRejectConflictsAndLoss() throws Exception {
         byte[] first = new byte[16384], last = new byte[] {42};
-        var assembler = new NavigationFragmentAssembler(16385, 2);
-        assertFalse(assembler.accept(1, last));
-        assertFalse(assembler.accept(1, last));
-        assertThrows(IllegalStateException.class, assembler::finish);
-        assertThrows(IllegalArgumentException.class, () -> assembler.accept(1, new byte[] {43}));
-        assertThrows(IllegalArgumentException.class, () -> assembler.accept(0, last));
-        assertTrue(assembler.accept(0, first));
-        assertEquals(42, assembler.finish()[16384]);
-        assertThrows(IllegalArgumentException.class, () -> new NavigationFragmentAssembler(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        var admission = new NavigationAdmission(16385, 0, 0, 0);
+        try (var assembler = new NavigationFragmentAssembler(16385, 2, admission, null)) {
+            assertFalse(assembler.accept(1, last));
+            assertFalse(assembler.accept(1, last));
+            assertThrows(IllegalStateException.class, assembler::finish);
+            assertThrows(IllegalArgumentException.class, () -> assembler.accept(1, new byte[] {43}));
+            assertThrows(IllegalArgumentException.class, () -> assembler.accept(0, last));
+            assertTrue(assembler.accept(0, first));
+            last[0] = 43;
+            try (var assembled = assembler.finish()) {
+                assertEquals(42, assembled.copy(16384, 1)[0]);
+                assertEquals(16385, admission.usage().encodedBytes());
+            }
+        }
+        assertEquals(0, admission.usage().encodedBytes());
+        assertThrows(IllegalArgumentException.class, () ->
+            new NavigationFragmentAssembler(Integer.MAX_VALUE, Integer.MAX_VALUE, admission, null));
     }
     @Test void snapshotCompilationReusesWalkabilityForSlabsHazardsAndDetachedGeometry() {
         var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
@@ -235,14 +325,17 @@ class NavigationGraphTest {
     @Test void storedArtifactTransferPreservesBytesAndDoesNotExposeBackingStorage(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         var store = new NavigationArtifactStore(root);
         var graph = simple(); store.save("village", graph.revision(), graph);
-        var artifact = store.loadArtifact("village", graph.revision());
-        byte[] original = artifact.encoded();
-        var transfer = new NavigationTransferData(artifact);
-        artifact.encoded()[0] ^= 1;
-        var assembled = new java.io.ByteArrayOutputStream();
-        for (int i = 0; i < transfer.fragments(); i++) assembled.write(transfer.fragment(i));
-        assertArrayEquals(original, assembled.toByteArray());
-        assertEquals(NavigationArtifactCodec.hash(original), transfer.hash());
-        assertEquals(graph, NavigationArtifactCodec.decode(assembled.toByteArray()));
+        try (var artifact = store.loadArtifact("village", graph.revision())) {
+            byte[] original = artifact.copy(0, artifact.length());
+            var transfer = new NavigationTransferData(artifact);
+            transfer.fragment(0)[0] ^= 1;
+            var assembled = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i < transfer.fragments(); i++) assembled.write(transfer.fragment(i));
+            assertArrayEquals(original, assembled.toByteArray());
+            assertEquals(NavigationArtifactCodec.hash(original), transfer.hash());
+            try (var decoded = NavigationArtifactCodec.decode(assembled.toByteArray())) {
+                assertEquals(graph, decoded.graph());
+            }
+        }
     }
 }

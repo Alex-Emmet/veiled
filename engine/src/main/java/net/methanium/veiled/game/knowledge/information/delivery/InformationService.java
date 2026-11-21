@@ -49,21 +49,40 @@ public final class InformationService {
     public InformationGeneration resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
             InformationProvenance provenance, int sourceRound,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
+        return beginResolve(request, delivery, sourceAbilityId, provenance, sourceRound, executionId).finish();
+    }
+
+    public net.methanium.veiled.game.mechanics.resolution.ExactWork<InformationGeneration> beginResolve(
+            ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId, InformationProvenance provenance,
+            int sourceRound, net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
         if (sourceAbilityId == null || sourceAbilityId.isBlank()) throw new IllegalArgumentException("Observation requires a source ability");
+        if (!valid(request.validity())) {
+            cancel(executionId, 0, request.observer());
+            return net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(InformationGeneration.INVALIDATED);
+        }
+        var observer = session.player(request.observer());
+        if (!canReceive(observer, request.recipientPolicy())) {
+            return net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(InformationGeneration.RECIPIENT_INELIGIBLE);
+        }
+        var source = request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()
+            ? new InformationProvenance(provenance.registrations(), java.util.Set.of(InformationUnreliabilityCause.FORCED))
+            : provenance;
+        var plausible = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
+            ? request.domain().beginPreparation(session, request, request.preparedDomain())
+                .map(net.methanium.veiled.game.knowledge.information.domain.PreparedInformationDomain::values)
+            : net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(java.util.List.of(request.mechanicalValue()));
+        return plausible.map(values -> generate(request, delivery, sourceAbilityId, source, sourceRound, executionId, values));
+    }
+
+    private InformationGeneration generate(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
+            InformationProvenance provenance, int sourceRound,
+            net.methanium.veiled.game.history.action.ActionExecutionId executionId, java.util.List<InformationValue> plausible) {
         if (!valid(request.validity())) {
             cancel(executionId, 0, request.observer());
             return InformationGeneration.INVALIDATED;
         }
-        if (request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()) {
-            provenance = new InformationProvenance(provenance.registrations(),
-                java.util.Set.of(InformationUnreliabilityCause.FORCED));
-        }
-        GamePlayer observer = session.player(request.observer());
-        if (!canReceive(observer, request.recipientPolicy())) return InformationGeneration.RECIPIENT_INELIGIBLE;
-
-        InformationValue truth = request.mechanicalValue();
-        var plausible = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-            ? request.domain().prepare(session, request, request.preparedDomain()).values() : java.util.List.of(truth);
+        if (!canReceive(session.player(request.observer()), request.recipientPolicy())) return InformationGeneration.RECIPIENT_INELIGIBLE;
+        var truth = request.mechanicalValue();
         InformationValue delivered = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
                 && request.forceUnreliable() ? session.random().choose(plausible) : truth;
 

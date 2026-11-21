@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.receiver.setup;
 
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
+import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
 import net.methanium.veiled.connection.JoinState;
 
 import net.methanium.veiled.server.runtime.*;
@@ -138,6 +140,10 @@ public final class SetupNetworking {
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Status.TYPE,net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Status.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Info.TYPE,net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Info.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Chunk.TYPE,net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Chunk.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SelectionLedgerPayload.Discover.TYPE, SelectionLedgerPayload.Discover.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SelectionLedgerPayload.Discovered.TYPE, SelectionLedgerPayload.Discovered.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SelectionLedgerPayload.Refresh.TYPE, SelectionLedgerPayload.Refresh.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SelectionLedgerPayload.RefreshResult.TYPE, SelectionLedgerPayload.RefreshResult.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.TYPE,
             net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.Result.TYPE,
@@ -175,12 +181,15 @@ public final class SetupNetworking {
     }
 
     public static void registerServer() {
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload.TYPE,
-            (p, c) -> ServerRuntime.get(c.server()).roomPresence().publishReady(c.player(), p));
+        ParticipantRequestRoute.READY.register((p, c) -> ServerRuntime.get(c.server()).roomPresence().publishReady(c.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Command.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().command(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Upload.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().upload(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Finish.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().finish(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Request.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().request(c.player(),p));
+        ServerPlayNetworking.registerGlobalReceiver(SelectionLedgerPayload.Discover.TYPE,
+            (p, c) -> ServerRuntime.get(c.server()).discoverHostedMapLedger(c.player(), p));
+        ServerPlayNetworking.registerGlobalReceiver(SelectionLedgerPayload.Refresh.TYPE,
+            (p, c) -> ServerRuntime.get(c.server()).refreshHostedMapLedger(c.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.TYPE,
             (p, c) -> ServerRuntime.get(c.server()).selectHostedMap(c.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload.Cancel.TYPE,(p,c) -> ServerRuntime.get(c.server()).cancelHostedMap(c.player(),p));

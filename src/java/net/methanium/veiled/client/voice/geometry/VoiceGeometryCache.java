@@ -5,6 +5,8 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.minecraft.core.BlockPos;
 
 /** Client-thread-owned geometry, indexed by chunk and ordered by recency. */
@@ -33,10 +35,15 @@ public final class VoiceGeometryCache {
     }
 
     public int invalidateChunk(int x, int z) {
+        long started = ClientDiagnostics.start();
         var positions = chunks.remove(new Chunk(x, z));
-        if (positions == null) return 0;
-        positions.forEach(cells::remove);
-        return positions.size();
+        int count = positions == null ? 0 : positions.size();
+        try {
+            if (positions != null) positions.forEach(cells::remove);
+            return count;
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.VOICE_CHUNK_INVALIDATION, started, count);
+        }
     }
 
     public void clear() { cells.clear(); chunks.clear(); }

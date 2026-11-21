@@ -1,16 +1,12 @@
 package net.methanium.veiled.server.item.physical;
 
-import net.methanium.veiled.game.items.item.model.*;
-import net.methanium.veiled.server.item.inventory.*;
-
-import net.methanium.veiled.server.item.*;
-
-import net.methanium.veiled.game.session.state.*;
-
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
+import net.methanium.veiled.server.item.ItemStackAdapter;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,7 +26,7 @@ public final class MatchItemCoordinator {
         ServerPlayer player = host.player(playerId);
         if (player == null) return;
         var inventory = player.getInventory();
-        java.util.Set<UUID> seenItems = new java.util.HashSet<>();
+        Set<UUID> seenItems = new HashSet<>();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack.isEmpty()) continue;
@@ -56,7 +52,8 @@ public final class MatchItemCoordinator {
             inventory.setItem(slot, stacks.create(item));
         }
 
-        for (MatchItem item : session.items().snapshot().values()) {
+        for (UUID itemId : session.items().itemsHeldBy(playerId)) {
+            MatchItem item = session.items().require(itemId);
             if (!(item.location() instanceof ItemLocation.Held held) || !held.playerId().equals(playerId)) continue;
             if (!VeiledInventoryPolicy.allowedSlot(held.slot()) || seenItems.contains(item.id())) continue;
             ItemStack target = inventory.getItem(held.slot());
@@ -69,12 +66,31 @@ public final class MatchItemCoordinator {
         player.containerMenu.broadcastChanges();
     }
 
-    public boolean refreshTransformedItem(GameSession session, MatchItem item) {
+    public Set<UUID> refreshTransformedItems(GameSession session, Set<UUID> itemIds) {
+        Set<UUID> holders = new HashSet<>();
+        for (UUID itemId : itemIds) {
+            if (session.items().require(itemId).location() instanceof ItemLocation.Held held) {
+                holders.add(held.playerId());
+            }
+        }
+        for (UUID holder : holders) {
+            reconcilePlayer(session, holder);
+        }
+
+        Set<UUID> refreshed = new HashSet<>();
+        for (UUID itemId : itemIds) {
+            if (refreshTransformedItem(session, session.items().require(itemId))) {
+                refreshed.add(itemId);
+            }
+        }
+        return Set.copyOf(refreshed);
+    }
+
+    private boolean refreshTransformedItem(GameSession session, MatchItem item) {
         return switch (item.location()) {
             case ItemLocation.Held held -> {
                 ServerPlayer player = host.player(held.playerId());
                 if (player == null) yield false;
-                reconcilePlayer(session, held.playerId());
                 ItemStack physical = player.getInventory().getItem(held.slot());
                 var represented = stacks.inspectCurrent(physical, session.matchId().value(), session.items());
                 yield represented.identity() == ItemStackAdapter.StackIdentity.MATCH_ITEM

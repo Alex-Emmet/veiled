@@ -150,6 +150,14 @@ public final class MapSaveRecovery {
         return local == null ? global : global + "\n" + local;
     }
 
+    private void validateNavigation(String template, long revision) {
+        try (var artifact = acoustics.navigationArtifacts().loadArtifact(template, revision)) {
+            // Loading verifies the artifact and its revision.
+        } catch (java.io.IOException failure) {
+            throw new IllegalStateException("Could not verify navigation " + template + "@" + revision, failure);
+        }
+    }
+
     private void recoverTransaction(MapSaveTransaction transaction) {
         final MapSaveTransaction original = transaction;
         verifiedMetadata.remove(transaction.mapId());
@@ -218,7 +226,7 @@ public final class MapSaveRecovery {
         }
         if (committed) {
             if (transaction.requirements().navigationRequired()) {
-                acoustics.navigationArtifacts().load(transaction.templateId(), artifactRevision);
+                validateNavigation(transaction.templateId(), artifactRevision);
             }
             if (transaction.requirements().matchTemplateRequired()) {
                 var match = templates.matchVariants().validate(transaction.templateId(), artifactRevision, true);
@@ -232,7 +240,7 @@ public final class MapSaveRecovery {
             if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED) {
                 try {
                     var topology = acoustics.load(transaction.templateId(), artifactRevision);
-                    if (topology.requiresNavigation()) acoustics.navigationArtifacts().load(transaction.templateId(), artifactRevision);
+                    if (topology.requiresNavigation()) validateNavigation(transaction.templateId(), artifactRevision);
                     if (topology.requiresMatchTemplate()
                             && !templates.matchVariants().validate(transaction.templateId(), artifactRevision, true).valid())
                         throw new IllegalStateException("Missing or invalid committed match template");

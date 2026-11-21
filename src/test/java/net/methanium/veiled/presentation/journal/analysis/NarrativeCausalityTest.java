@@ -100,17 +100,20 @@ class NarrativeCausalityTest {
     }
 
     @Test
-    void executionIncludesNominationAndExactThresholdContext() {
+    void delayedExecutionIncludesOriginalNominationAndExactThresholdContext() {
         var ledger = new MatchLedger();
         ledger.nomination(new NominationRecord(1, 1, actor, victim, 7));
         ledger.voteOutcome(1, 7, 2, victim, List.of(), List.of(), 3, 3, 3, true, 3, false, List.of(), null);
-        ledger.death(new DeathRecord(victim, DeathCause.EXECUTION, 1, MatchPhase.MEETING, List.of()));
-        ledger.execution(ExecutionRecord.successful(1, 4, victim, null, 0L, 7L));
+        ledger.death(new DeathRecord(victim, DeathCause.EXECUTION, 2, MatchPhase.MEETING, List.of()));
+        var ballot = new net.methanium.veiled.game.history.meeting.BallotRef(1, 7L);
+        var origin = new net.methanium.veiled.game.history.life.ExecutionOrigin(1, 4, ballot);
+        ledger.execution(ExecutionRecord.successfulWithOrigin(2, 4, victim, null, 0L, origin));
         var threads = new PostGameNarrativeAnalyzer(format).analyze(ledger);
         assertEquals(1, threads.size());
         assertEquals(StoryThread.Kind.EXECUTION, threads.getFirst().kind());
         assertTrue(threads.getFirst().supportingFacts().containsAll(List.of(1L, 2L, 3L, 4L)));
         assertTrue(threads.getFirst().narratorHint().contains("The vote reached the threshold exactly"));
+        assertTrue(threads.getFirst().narratorHint().contains("settled in round 2"));
     }
 
     @Test

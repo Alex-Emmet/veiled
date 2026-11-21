@@ -20,6 +20,10 @@ repositories {
 	}
 }
 
+dependencyLocking {
+	lockAllConfigurations()
+}
+
 loom {
 	splitEnvironmentSourceSets()
 
@@ -118,15 +122,32 @@ dependencies {
 	include("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+	testImplementation(testFixtures(project(':engine')))
 	testImplementation("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 }
 
 test {
 	useJUnitPlatform()
+	systemProperty "veiled.sourceRoot", rootProject.projectDir.absolutePath
 	environment "ALSOFT_DRIVERS", "null"
 	jvmArgumentProviders.add({ -> ["-Dveiled.test.runtimeClasspath=${classpath.asPath}"] } as org.gradle.process.CommandLineArgumentProvider)
 	// Tests use declared dependencies, not the developer's runtime mods directory.
 	systemProperty "fabric.modsFolder", layout.buildDirectory.dir("unit-test-mods").get().asFile.absolutePath
+}
+
+tasks.register('verifyPinnedPluginInput') {
+    def loomVersion = providers.gradleProperty('loom_version')
+    inputs.property('loomVersion', loomVersion)
+    doLast {
+        def version = loomVersion.get()
+        if (version.endsWith('-SNAPSHOT') || version.contains('+') || version.startsWith('latest.')) {
+            throw new GradleException('loom_version must identify the reviewed immutable artifact')
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'verifyPinnedPluginInput'
 }
 
 apply from: 'gradle/quality.gradle'

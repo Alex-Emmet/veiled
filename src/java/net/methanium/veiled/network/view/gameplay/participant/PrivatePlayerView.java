@@ -99,6 +99,6 @@ public record PrivatePlayerView(
             shared.result(),
             roleState,
             shared.publicDeclarations(),
-            shared.paused(), shared.publicActionMarkers());
+            shared.paused(), shared.publicActionMarkers(), shared.progress());
     }
 }

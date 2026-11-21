@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.UUID;
 
 import net.minecraft.resources.Identifier;
+import net.methanium.veiled.game.knowledge.information.grimoire.GrimoireEntry;
 import net.methanium.veiled.game.knowledge.information.value.InformationValueType;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
@@ -171,31 +172,43 @@ enum DiagramBadge {
                 ? view.knowledge().stream() : java.util.stream.Stream.<net.methanium.veiled.network.view.gameplay.participant.KnowledgeView>empty())
             .filter(knowledge -> knowledge.value().type() == InformationValueType.GRIMOIRE)
             .reduce((previous, current) -> current);
-        latestGrimoire.ifPresent(knowledge -> {
-            for (var entry : knowledge.value().grimoire()) {
-                if (!entry.player().equals(player.player().id())) continue;
-                for (var mark : entry.marks()) {
-                    switch (mark.type()) {
-                        case BADGE -> badges.add(fromId(mark.detailId()));
-                        case PROTECTED -> badges.add(PROTECTED);
-                        case MURDER_TARGET -> badges.add(MURDER_TARGET);
-                        case STATUS -> {
-                            switch (mark.detailId()) {
-                                case "poisoned" -> badges.add(POISONED);
-                                case "witch_curse" -> badges.add(WITCH_CURSE);
-                                case "vote_curse" -> badges.add(VOTE_CURSE);
-                                case "plague_infected" -> badges.add(PLAGUE);
-                                default -> {}
-                            }
-                        }
-                    }
-                }
-            }
-        });
+        latestGrimoire.ifPresent(knowledge -> knowledge.value().grimoire().stream()
+            .filter(entry -> entry.player().equals(player.player().id())).forEach(entry -> addGrimoireBadges(badges, entry)));
         markers.stream().filter(marker -> marker.source() == DiagramMarkerSource.ACTIVE_SELECTION
                 || marker.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst()
             .filter(marker -> marker.abilityId() != null)
             .ifPresent(marker -> badges.remove(fromId(ActionPresentationRegistry.badgeIdForAbility(marker.abilityId()))));
+        return distinctEffects(badges);
+    }
+
+    static List<DiagramBadge> observerBadges(List<DiagramBadge> publicBadges, GrimoireEntry entry) {
+        if (entry == null) return publicBadges;
+        var badges = EnumSet.noneOf(DiagramBadge.class);
+        badges.addAll(publicBadges);
+        addGrimoireBadges(badges, entry);
+        return distinctEffects(badges);
+    }
+
+    private static void addGrimoireBadges(EnumSet<DiagramBadge> badges, GrimoireEntry entry) {
+        for (var mark : entry.marks()) {
+            switch (mark.type()) {
+                case BADGE -> badges.add(fromId(mark.detailId()));
+                case PROTECTED -> badges.add(PROTECTED);
+                case MURDER_TARGET -> badges.add(MURDER_TARGET);
+                case STATUS -> {
+                    switch (mark.detailId()) {
+                        case "poisoned" -> badges.add(POISONED);
+                        case "witch_curse" -> badges.add(WITCH_CURSE);
+                        case "vote_curse" -> badges.add(VOTE_CURSE);
+                        case "plague_infected" -> badges.add(PLAGUE);
+                        default -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    private static List<DiagramBadge> distinctEffects(EnumSet<DiagramBadge> badges) {
         var effects = new EnumMap<DiagramBadge, DiagramBadge>(DiagramBadge.class);
         for (var badge : badges) {
             effects.merge(badge.effect(), badge,

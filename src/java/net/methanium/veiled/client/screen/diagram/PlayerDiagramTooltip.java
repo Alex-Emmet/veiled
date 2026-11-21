@@ -6,6 +6,8 @@ import net.methanium.veiled.game.knowledge.information.value.*;
 
 import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.screen.book.reference.KnowledgeTextFormatter;
+import net.methanium.veiled.client.presentation.ClientText;
+import net.methanium.veiled.game.knowledge.information.grimoire.GrimoireEntry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,7 +55,8 @@ final class PlayerDiagramTooltip {
         for (KnowledgeView entry : view.knowledge()) {
             if (!referencesPlayer(entry, player.player().id())) continue;
             List<Component> entryLines = entry.value().type() == InformationValueType.GRIMOIRE
-                ? grimoireLines(view, entry, player.player().id())
+                ? entry.value().grimoire().stream().filter(detail -> detail.player().equals(player.player().id()))
+                    .findFirst().map(PlayerDiagramTooltip::grimoireLines).orElseGet(List::of)
                 : List.of(KnowledgeTextFormatter.format(view, entry));
             if (!entryLines.isEmpty()) knowledge.add(new PlayerTooltipSection(KnowledgeTextFormatter.timing(entry), entryLines));
         }
@@ -90,27 +93,20 @@ final class PlayerDiagramTooltip {
         };
     }
 
-    private static List<Component> grimoireLines(PlayerGameView view, KnowledgeView knowledge, UUID playerId) {
-        return knowledge.value().grimoire().stream().filter(entry -> entry.player().equals(playerId)).findFirst()
-            .map(entry -> {
-                List<Component> lines = new ArrayList<>();
-                lines.add(roleName(view, entry.roleId()));
-                for (var mark : entry.marks()) {
-                    lines.add(switch (mark.type()) {
-                        case STATUS -> Component.translatable("status.veiled." + mark.detailId());
-                        case PROTECTED -> Component.translatable("knowledge.veiled.grimoire.protected");
-                        case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target");
-                        case BADGE -> Component.literal(mark.detailId().replace('_', ' '));
-                    });
-                }
-                return List.copyOf(lines);
-            }).orElseGet(List::of);
-    }
-
-    private static Component roleName(PlayerGameView view, String roleId) {
-        return net.methanium.veiled.client.setup.ClientBookReferenceState.role(roleId)
+    static List<Component> grimoireLines(GrimoireEntry entry) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(ClientBookReferenceState.role(entry.roleId())
             .<Component>map(role -> Component.translatable(role.name()))
-            .orElseGet(() -> Component.translatable("role.veiled." + roleId + ".name"));
+            .orElseGet(() -> ClientText.role(entry.roleId())));
+        for (var mark : entry.marks()) {
+            lines.add(switch (mark.type()) {
+                case STATUS -> Component.translatable("status.veiled." + mark.detailId());
+                case PROTECTED -> Component.translatable("knowledge.veiled.grimoire.protected");
+                case MURDER_TARGET -> Component.translatable("knowledge.veiled.grimoire.murder_target");
+                case BADGE -> Component.literal(mark.detailId().replace('_', ' '));
+            });
+        }
+        return List.copyOf(lines);
     }
 
     private static boolean referencesPlayer(KnowledgeView entry, UUID playerId) {

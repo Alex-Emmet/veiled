@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.world.template;
 
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -65,9 +66,16 @@ public final class WorldTemplateStore {
     public TemplateValidation validate(String id, long revision) { return validate(id, revision, false); }
 
     public TemplateValidation validate(String id, long revision, boolean verifyHashes) {
+        return validate(id, revision, verifyHashes, new IoCancellation());
+    }
+
+    public TemplateValidation validate(String id, long revision, boolean verifyHashes,
+            IoCancellation cancellation) {
         try {
-            TemplateManifest.validate(revisionPath(id, revision), id, revision, verifyHashes);
+            TemplateManifest.validate(revisionPath(id, revision), id, revision, verifyHashes, cancellation);
             return new TemplateValidation(true, "");
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
         } catch (IOException | RuntimeException failure) {
             return new TemplateValidation(false, revisionPath(id, revision) + ": " + failure.getMessage());
         }

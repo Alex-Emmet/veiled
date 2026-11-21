@@ -33,8 +33,8 @@ public final class ClientHostedMapProgress {
         if(!net.methanium.veiled.client.session.ClientRoomSession.owns(incomingOwner,incomingSource))return;
         var room=ClientRoomState.view();if(room==null || !room.capabilities().editSetup() || !room.roomEpoch().equals(incoming.epoch()))return;
         if(view!=null && view.epoch().equals(incoming.epoch()) && view.revision()>=incoming.revision())return;
-        if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.operation(),incoming.operation())) {
-            boolean replaced=view!=null && !java.util.Objects.equals(view.operation(),incoming.operation());
+        if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.jobId(),incoming.jobId())) {
+            boolean replaced=view!=null && !java.util.Objects.equals(view.jobId(),incoming.jobId());
             var outcome=replaced?WorkOutcome.CANCELLED:switch(incoming.phase()) {
                 case FAILED -> WorkOutcome.FAILED;
                 case CANCELLED, IDLE -> WorkOutcome.CANCELLED;
@@ -42,8 +42,8 @@ public final class ClientHostedMapProgress {
             };
             finishPhase(outcome);
             if(replaced)finishRoot(WorkOutcome.CANCELLED);
-            if(permission==null && incoming.operation()!=null)
-                permission=ClientDiagnostics.beginOperation(incoming.operation());
+            if(permission==null && incoming.jobId()!=null)
+                permission=ClientDiagnostics.beginOperation(incoming.jobId());
             if(stage(incoming.phase())!=null)phaseWork=ClientDiagnostics.beginWork(permission);
             if(incoming.phase()==PackageWorkPhase.COMPLETED || incoming.phase()==PackageWorkPhase.FAILED
                     || incoming.phase()==PackageWorkPhase.CANCELLED || incoming.phase()==PackageWorkPhase.IDLE)finishRoot(outcome);
@@ -58,7 +58,7 @@ public final class ClientHostedMapProgress {
         if(view.phase()==PackageWorkPhase.DOWNLOADING && view.expected()>0)text.append(" · "+view.received()/1024+" / "+view.expected()/1024+" KiB");
         return text;
     }
-    public static void cancel(){reconcile();if(view!=null && view.operation()!=null && view.cancellable())net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new HostedMapProgressPayload.Cancel(view.epoch(),view.operation()));}
+    public static void cancel(){reconcile();if(view!=null && view.jobId()!=null && view.cancellable())net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new HostedMapProgressPayload.Cancel(view.epoch(),view.jobId()));}
     private static net.methanium.veiled.debug.client.DiagnosticStage stage(PackageWorkPhase phase) {
         return switch(phase) {
             case AUTHENTICATING -> net.methanium.veiled.debug.client.DiagnosticStage.CLIENT_MAP_AUTHENTICATION_WAIT;

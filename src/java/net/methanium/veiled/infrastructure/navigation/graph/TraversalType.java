@@ -18,7 +18,11 @@ public enum TraversalType {
     public int id() { return id; }
 
     public static TraversalType fromId(int id) {
-        for (var type : values()) if (type.id == id) return type;
-        throw new IllegalArgumentException("Unknown traversal type: " + id);
+        return switch (id) {
+            case 1 -> WALK;
+            case 2 -> JUMP;
+            case 3 -> CLIMB;
+            default -> throw new IllegalArgumentException("Unknown traversal type: " + id);
+        };
     }
 }

@@ -49,7 +49,6 @@ public final class VeiledItems {
         for (ItemKind kind : ItemKind.values()) ITEMS.put(kind, DEFINITIONS.get(catalogue.require(kind).id()));
     }
 
-    public static final Item GRIMOIRE = get("veiled:grimoire");
     public static final Item NOTEBOOK = get("veiled:notebook");
     public static final Item TORN_PAGE = get("veiled:torn_page");
     public static final Item SEAL = get("veiled:seal");

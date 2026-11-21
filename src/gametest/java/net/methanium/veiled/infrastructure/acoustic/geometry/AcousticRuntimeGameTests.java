@@ -12,7 +12,21 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticClassifier;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode;
 
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.methanium.veiled.config.model.MatchEndAudioSettings;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot;
+import net.methanium.veiled.infrastructure.world.RuntimeBackendGameTestFixture;
+import net.methanium.veiled.infrastructure.world.WorldSource;
+import net.methanium.veiled.infrastructure.world.preparation.WorldPreparationService;
+import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.FullChunkStatus;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -22,6 +36,90 @@ import net.methanium.veiled.infrastructure.voice.VeiledVoiceRouting;
 import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntimeGameTests {
+    @GameTest(maxTicks = 50000)
+    public void chunkUnloadFencesObserverRoutesAndTerminalFields(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var id = "acoustic-routing-" + UUID.randomUUID();
+        var backend = RuntimeBackendGameTestFixture.backend(server, RuntimeBackendGameTestFixture.root(id));
+        var level = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
+        var preparation = new WorldPreparationService().prepareRequiredChunks(level, Set.of(ChunkPos.pack(0, 0))).future();
+        helper.startSequence().thenWaitUntil(() ->
+            helper.assertTrue(preparation.isDone(), "Waiting for acoustic test chunk")).thenExecute(() -> {
+                var source = new BlockPos(2, 80, 2);
+                var door = source.east();
+                var target = door.east();
+                var last = target.east(2);
+                var topology = openDoorCorridor(level, source, door, last);
+                var worker = new ArrayDeque<Runnable>();
+                var runtime = new AcousticRuntime(level, topology, AcousticSearchMode.ASYNCHRONOUS_INDEXED, worker::add);
+                var speaker = new ServerPlayer(server, level, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Speaker"), ClientInformation.createDefault());
+                var observer = new ServerPlayer(server, level, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Observer"), ClientInformation.createDefault());
+                var extra = new ServerPlayer(server, level, new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Extra"), ClientInformation.createDefault());
+                speaker.setPos(source.getX() + .5, source.getY(), source.getZ() + .5);
+                observer.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
+                extra.setPos(last.getX() + .5, last.getY(), last.getZ() + .5);
+
+                var chunk = level.getChunkSource().getChunkNow(0, 0);
+                var registry = VoiceRoutingRegistry.forServer(server);
+                Runnable tick = () -> runtime.tick(List.of(speaker, extra), List.of(observer), List.of(), AcousticMode.DAY);
+                Runnable runFields = () -> { while (!worker.isEmpty()) worker.removeFirst().run(); };
+                java.util.function.BooleanSupplier audible = () ->
+                    registry.snapshot().proximity(speaker, observer) == SpatialVoiceSnapshot.Decision.ALLOW;
+                Runnable awaitAudible = () -> {
+                    tick.run();
+                    runFields.run();
+                    helper.assertTrue(audible.getAsBoolean(), "Waiting for current observer fields");
+                };
+                var sequence = helper.startSequence().thenWaitUntil(awaitAudible);
+                for (boolean terminal : new boolean[] {false, true}) {
+                    if (terminal) {
+                        sequence.thenExecute(() -> {
+                            extra.setPos(last.getX() + .5, last.getY(), last.getZ() + .5);
+                            runtime.terminal(.5, MatchEndAudioSettings.defaults());
+                        }).thenWaitUntil(awaitAudible);
+                    }
+                    sequence.thenExecute(() -> {
+                        extra.setPos(extra.getX() - .9, extra.getY(), extra.getZ());
+                        tick.run();
+                        helper.assertTrue(!worker.isEmpty(), "A field must be in flight before removal");
+                        runFields.run();
+                        helper.assertTrue(audible.getAsBoolean(), "The existing route must still be published");
+                        ServerChunkEvents.CHUNK_UNLOAD.invoker().onChunkUnload(level, chunk);
+                        helper.assertFalse(audible.getAsBoolean(), "Chunk removal must retire the published route immediately");
+                        helper.assertFalse(runtime.portalState(door).valid(), "The unloaded portal must be invalid before the next tick");
+                        helper.assertTrue(level.getChunkSource().getChunkNow(0, 0) == chunk, "Minecraft still exposes the simulated unloading chunk");
+                        ServerChunkEvents.CHUNK_LOAD.invoker().onChunkLoad(level, chunk, false);
+                    }).thenExecuteAfter(1, () -> {
+                        tick.run();
+                        helper.assertFalse(audible.getAsBoolean(), "A queued completion or duplicate load must not restore voice");
+                        helper.assertFalse(runtime.portalState(door).valid(), "An excluded portal must remain invalid");
+                        ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.invoker().onFullChunkStatusChange(
+                            level, chunk, FullChunkStatus.INACCESSIBLE, FullChunkStatus.FULL);
+                        tick.run();
+                        helper.assertTrue(runtime.portalState(door).valid(), "Promotion must restore portal state after observation");
+                        helper.assertFalse(audible.getAsBoolean(), "Promotion must request new fields");
+                        runFields.run();
+                    }).thenWaitUntil(awaitAudible);
+                }
+
+                sequence.thenExecute(() -> {
+                    extra.setPos(last.getX() + .5, last.getY(), last.getZ() + .5);
+                    tick.run();
+                    runFields.run();
+                    preparation.join().release();
+                    backend.deleteWorld(id);
+                    helper.assertTrue(runtime.voiceSnapshot().audible().isEmpty(), "Attached level detachment must release its acoustic runtime");
+                    ServerChunkEvents.CHUNK_LOAD.invoker().onChunkLoad(level, chunk, false);
+                }).thenExecuteAfter(1, () -> {
+                    helper.assertTrue(runtime.voiceSnapshot().audible().isEmpty(), "Late events and worker completions must leave detached routing retired");
+                    registry.disconnect(speaker);
+                    registry.disconnect(extra);
+                    registry.disconnect(observer);
+                    backend.shutdown();
+                }).thenSucceed();
+            });
+    }
+
     @GameTest public void observerListenersAndAdministrativeSourcesUseExistingRoomsAndAttenuation(GameTestHelper helper) {
         var level = helper.getLevel();
         var source = helper.absolutePos(new BlockPos(1, 2, 1));
@@ -83,16 +181,8 @@ public final class AcousticRuntimeGameTests {
         var door = source.east();
         var target = source.east(2);
         var moved = source.east(3);
-        var open = Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
-            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST);
-        level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
-        level.setBlock(door, open, 2);
-        var grid = new AcousticGrid(source.getX(), moved.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
-        for (int i = 0; i < grid.cellCount(); i++) grid.set(i, AcousticCellType.AIR);
-        grid.set(grid.index(door), AcousticCellType.PORTAL);
-        var descriptors = List.of(PortalDescriptor.capture(door, open));
-        var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid,
-            new PublishedAcousticGeometry(grid, descriptors)), List.of(), descriptors);
+        var topology = openDoorCorridor(level, source, door, moved);
+        var open = level.getBlockState(door);
         var worker = new java.util.ArrayDeque<Runnable>();
         var runtime = new AcousticRuntime(level, topology, AcousticSearchMode.ASYNCHRONOUS_INDEXED, worker::add);
         var speaker = helper.makeMockServerPlayerInLevel();
@@ -136,6 +226,20 @@ public final class AcousticRuntimeGameTests {
             });
         });
     }
+    private static AcousticTopology openDoorCorridor(net.minecraft.server.level.ServerLevel level, BlockPos source, BlockPos door, BlockPos end) {
+        var open = Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST);
+        level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
+        level.setBlock(door, open, 2);
+
+        var grid = new AcousticGrid(source.getX(), end.getX(), source.getY(), source.getY(), source.getZ(), source.getZ());
+        for (int i = 0; i < grid.cellCount(); i++) grid.set(i, AcousticCellType.AIR);
+        grid.set(grid.index(door), AcousticCellType.PORTAL);
+        var descriptors = List.of(PortalDescriptor.capture(door, open));
+        return new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid,
+            new PublishedAcousticGeometry(grid, descriptors)), List.of(), descriptors);
+    }
+
     @GameTest public void trapdoorRotationAndRedstoneChangeDaySoundButNotNightGeometry(GameTestHelper helper) {
         var level = helper.getLevel();
         var source = helper.absolutePos(new BlockPos(1, 2, 1));

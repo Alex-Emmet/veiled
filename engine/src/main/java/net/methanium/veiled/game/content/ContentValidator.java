@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.content;
 
+import net.methanium.veiled.game.content.role.synergy.RoleCapabilities;
+import net.methanium.veiled.game.content.role.synergy.RoleCapability;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -40,7 +43,12 @@ public final class ContentValidator {
             }
         }
         ContentCatalog content = ContentCatalog.fromRegistries();
-        net.methanium.veiled.game.content.role.synergy.RoleCapabilities.validate(content);
+        RoleCapabilities.validate(content);
+        for (String id : content.abilities().keySet()) {
+            if (RoleCapabilities.abilityHas(id, RoleCapability.CAUSES_ABILITY_ATTACK_DEATH)
+                    && !content.publicLethalDeclarations().containsKey(id))
+                throw new IllegalArgumentException("Missing public lethal declaration for " + id);
+        }
         RosterPlanner planner = new RosterPlanner(content);
         RosterConfigurationValidator validator = new RosterConfigurationValidator(content, planner);
         for (var preset : content.presets().values()) {

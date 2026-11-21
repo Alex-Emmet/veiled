@@ -235,9 +235,8 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         session.apparentRoles().committed(player, ability, NightDecisionState.SELECTED, target);
         decisionChanged(player, ability, DecisionOrigin.PLAYER, true);
         if (ability.definition().resolutionTiming() == ResolutionTiming.IMMEDIATE) {
-            var result = executor.executeLocked(action);
-            input.complete(ability.instanceId(), target);
-            session.resolution().enqueueResolutions(List.of(result), net.methanium.veiled.game.mechanics.death.model.DeathCause.ABILITY);
+            session.resolution().enqueueChoiceEvaluation(executor.beginLocked(action).map(List::of),
+                () -> input.complete(ability.instanceId(), target));
         }
     }
 

@@ -61,6 +61,7 @@ public final class SourceInventory {
         if (path.startsWith("buildSrc/src/test/java/")) return "test";
         if (path.startsWith("src/test/java/") || path.startsWith("src/gametest/java/")) return "test";
         if (path.startsWith("src/java/")) return "production";
+        if (path.startsWith("engine/src/testFixtures/java/")) return "test";
         for (String module : List.of("shared-hosting", "relay-server", "telemetry", "engine")) {
             if (path.startsWith(module + "/src/main/java/")) return "production";
             if (path.startsWith(module + "/src/test/java/")) return "test";

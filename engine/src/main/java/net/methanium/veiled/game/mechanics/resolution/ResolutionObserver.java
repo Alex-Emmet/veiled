@@ -4,7 +4,7 @@ package net.methanium.veiled.game.mechanics.resolution;
 public interface ResolutionObserver {
     record Observation(ResolutionStatus status, long executionNanos, long candidatesProcessed,
             long cascadeCandidates, long cascadeEvents, int pendingBatches, int pendingEffects, int promptCandidates) {}
-    enum FailureKind { CANDIDATE_LIMIT_EXCEEDED, EVENT_LIMIT_EXCEEDED, DISPATCH_FAILED, ADMIN_MUTATION_FAILED, EFFECT_APPLICATION_FAILED }
+    enum FailureKind { CANDIDATE_LIMIT_EXCEEDED, EVENT_LIMIT_EXCEEDED, DISPATCH_FAILED, ADMIN_MUTATION_FAILED, EVALUATION_FAILED, WORK_LIMIT_EXCEEDED, EFFECT_APPLICATION_FAILED }
     record Failure(FailureKind kind, long cascadeCandidates, long cascadeEvents, int pendingBatches,
             int pendingEffects, int promptCandidates, Throwable cause) { }
     ResolutionObserver NONE = new ResolutionObserver() {};

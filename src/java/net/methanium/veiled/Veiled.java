@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.methanium.veiled.command.VeiledCommands;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticChunkEvents;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
 import net.methanium.veiled.game.content.ContentValidator;
 import net.methanium.veiled.game.content.role.definition.RoleRegistry;
@@ -50,6 +51,7 @@ public final class Veiled implements ModInitializer {
         VeiledCommands.register();
         PlayerRestrictionHooks.register();
         ServerRuntime.register();
+        AcousticChunkEvents.register();
 
         LOGGER.info("Veiled initialized");
         } catch (RuntimeException | LinkageError failure) {

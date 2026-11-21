@@ -89,6 +89,7 @@ public final class MatchLifecycleController {
     public void advanceRound() { round++; }
     public void queueMorningObservation(Observation observation) { session.schedule().observe(observation); }
     public void clearTransientState() {
+        nightResolver.reset();
         session.nightResponses().clear();
         session.nightContinuations().clear();
         session.schedule().clear();

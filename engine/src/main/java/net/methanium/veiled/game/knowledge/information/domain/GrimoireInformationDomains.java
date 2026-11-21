@@ -6,11 +6,11 @@ public final class GrimoireInformationDomains {
     private GrimoireInformationDomains() {}
 
     public static InformationDomain plausibleSnapshot() {
-        return (session, request) -> {
+        return InputInformationDomain.resumable((session, request) -> {
             if (request.mechanicalValue().type() != InformationValueType.GRIMOIRE) {
                 throw new IllegalArgumentException("Grimoire domain requires GRIMOIRE value");
             }
-            return session.grimoire().plausibleSnapshots(request.mechanicalValue(), request.observer());
-        };
+            return session.grimoire().beginPlausibleCapture(request.mechanicalValue(), request.observer());
+        });
     }
 }

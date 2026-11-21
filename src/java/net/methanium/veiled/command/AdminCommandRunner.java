@@ -37,7 +37,8 @@ public final class AdminCommandRunner {
                 };
                 var message = Component.translatable("command.veiled.admin." + (reasonKey == null
                     ? "result." + result.code().name().toLowerCase(Locale.ROOT) : reasonKey));
-                if (result.code() == AdminResult.Code.APPLIED || result.code() == AdminResult.Code.UNCHANGED)
+                if (result.code() == AdminResult.Code.APPLIED || result.code() == AdminResult.Code.UNCHANGED
+                        || result.code() == AdminResult.Code.PENDING)
                     CommandOutput.send(source, message);
                 else source.sendFailure(message);
             } catch (RuntimeException failure) {

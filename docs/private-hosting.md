@@ -110,6 +110,8 @@ Create a properties file outside the catalogue root:
 ```properties
 bindAddress=0.0.0.0
 port=24459
+managementAddress=127.0.0.1
+managementPort=24463
 catalogueRoot=/srv/veiled/catalogue
 contentWorkers=4
 contentQueue=32
@@ -134,14 +136,16 @@ controlMutationOutcomes=256
 
 Set `tls=true` for authenticated relay listeners and configure the JVM key store through the service's protected configuration. The client and relay must agree on transport. Open the catalogue, control, and data TCP ports and the voice UDP port. Use a persistent writable catalogue directory and an unprivileged service account under the machine's declarative service configuration.
 
-These clients require relay frame major version `3`, relay contract `veiled-relay-v3`, and room wire contract `veiled-private-wire-v10`. Deploy matching relay and client builds together. The correlated `UPDATE_ROOM_MAP` operation advertises only committed selections and rejects conflicting equal revisions. LAN advertisements read the same committed projection. Each control retains bounded mutation outcomes without eviction. Exhaustion requires reopening the control; an evicted retry must never repeat a mutation. Server/shared changes alter the host-build fingerprint, so reexport compatible maps rather than editing existing descriptors.
+These clients require relay frame major version `3`, relay contract `veiled-relay-v4`, and room wire contract `veiled-private-wire-v12`. Deploy matching relay and client builds together. The correlated `UPDATE_ROOM_MAP` operation advertises only committed selections and rejects conflicting equal revisions. LAN advertisements read the same committed projection. Each control retains bounded mutation outcomes. At capacity, the client resolves its outstanding operation and rotates the ledger on the same relay connection. Server/shared changes alter the host-build fingerprint, so reexport compatible maps rather than editing existing descriptors.
 
 ```sh
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --release-dir /path/to/release --config /path/to/relay.properties
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar serve --config /path/to/relay.properties
 ```
 
-Use the filename matching your build version. Import is an administrator filesystem operation, not a public upload endpoint.
+Use the filename matching your build version. Import runs as an administrator filesystem operation. The publisher activates a validated catalogue generation after preparing the release objects and indexes. The server keeps serving its last validated generation when a reload fails.
+
+Check `http://127.0.0.1:24463/ready` with the example configuration. The management listener has its own connection limit and reports `catalogueGeneration` and `catalogueReloadFailed`. A failed reload can report ready while the previous generation remains available. Without a validated generation, readiness returns HTTP 503. The loopback-only `/ready` on the catalogue port shares its connection limit with downloads.
 
 The policy values after `maxPeers` are optional and show their defaults. Request rates apply per source IP, with an additional per-IP, canonical-code lookup limit. Adjust these limits for the deployment's expected traffic. The host renews its lease every 10 seconds. Its Minecraft admission gate has a separate 90-second timeout.
 

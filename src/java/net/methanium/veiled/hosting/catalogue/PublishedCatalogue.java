@@ -5,6 +5,8 @@ import net.methanium.veiled.map.cartography.validation.*;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.BoundedHttpBody;
+import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
+import net.methanium.veiled.hosting.catalogue.json.MapReleaseIndexJson;
 import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
@@ -28,19 +30,10 @@ public final class PublishedCatalogue implements AutoCloseable {
     private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
     public PublishedCatalogue(URI origin) { this.origin=Objects.requireNonNull(origin); }
     public List<MapRelease> list() throws IOException,InterruptedException {
-        var json=StrictJson.parseDocument(fetch("v2/maps",8*1024*1024));
-        if (!json.isJsonArray() || json.getAsJsonArray().size()>10_000) throw new IOException("Catalogue list limit");
-        var result=new ArrayList<MapRelease>();
-        var ids=new HashSet<String>();
-        for (var entry : json.getAsJsonArray()) {
-            if (!entry.isJsonObject()) throw new IOException("Invalid catalogue row");
-            var release=VersionedCatalogueJson.decodeRelease(entry.getAsJsonObject());
-            if (!ids.add(release.releaseId())) throw new IOException("Duplicate release identity"); result.add(release);
-        }
-        return List.copyOf(result);
+        return MapReleaseIndexJson.decode(StrictJson.parseDocument(fetch("v2/maps", CatalogueIndexLimits.INDEX_BYTES)));
     }
     public List<MapFamily> families() throws IOException,InterruptedException {
-        return MapFamilyJson.decode(StrictJson.parse(fetch("v3/map-families",8*1024*1024)));
+        return MapFamilyJson.decode(StrictJson.parse(fetch("v3/map-families",CatalogueIndexLimits.INDEX_BYTES)));
     }
     public MapFamily family(MapRelease release) throws IOException,InterruptedException {
         var matches=families().stream().filter(f -> f.releases().stream().anyMatch(v -> v.release().equals(release))).toList();
@@ -48,7 +41,7 @@ public final class PublishedCatalogue implements AutoCloseable {
         return matches.getFirst();
     }
     public MapRelease authenticate(MapRelease selected) throws IOException,InterruptedException {
-        var descriptor=VersionedCatalogueJson.decodeRelease(StrictJson.parse(fetch("v2/map-releases/"+selected.releaseId(),128*1024)));
+        var descriptor=VersionedCatalogueJson.decodeRelease(StrictJson.parse(fetch("v2/map-releases/"+selected.releaseId(),CatalogueIndexLimits.RELEASE_BYTES)));
         if (!descriptor.equals(selected)) throw new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Pinned catalogue release changed"); return descriptor;
     }
     public CartographyDefinition preview(MapRelease selected) throws Exception {

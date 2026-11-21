@@ -66,4 +66,39 @@ class NavigationSearchControllerTest {
         assertFalse(rejected.searching());
         assertEquals(1, failures.size());
     }
+    @Test void runningCancellationWaitsForWorkerExitAndQueuedRemovalClosesImmediately() throws Exception {
+        var admitted = new java.util.concurrent.CountDownLatch(1);
+        var exit = new java.util.concurrent.CountDownLatch(1);
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        var queuedClosed = new java.util.concurrent.atomic.AtomicInteger();
+        var owner = new ManualExecutor();
+        try (var worker = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
+                java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(1))) {
+            var searches = new NavigationSearchController(worker, owner);
+            try {
+                searches.request(() -> {
+                    admitted.countDown();
+                    while (exit.getCount() != 0) {
+                        try { exit.await(); }
+                        catch (InterruptedException ignored) {}
+                    }
+                    return NavigationRoute.EMPTY;
+                }, route -> fail("Cancelled search published"), error -> fail(error), finished::countDown);
+                assertTrue(admitted.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                searches.cancel();
+                assertEquals(1, finished.getCount());
+
+                searches.request(() -> { fail("Removed search ran"); return NavigationRoute.EMPTY; },
+                    route -> fail("Removed search published"), error -> fail(error), queuedClosed::incrementAndGet);
+                searches.cancel();
+                assertEquals(1, queuedClosed.get());
+                assertTrue(worker.getQueue().isEmpty());
+            } finally {
+                exit.countDown();
+            }
+            assertTrue(finished.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            worker.shutdown();
+        }
+        owner.runNext();
+    }
 }

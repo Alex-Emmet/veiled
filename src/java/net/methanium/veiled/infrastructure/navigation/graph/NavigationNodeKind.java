@@ -18,7 +18,10 @@ public enum NavigationNodeKind {
     public int id() { return id; }
 
     public static NavigationNodeKind fromId(int id) {
-        for (var kind : values()) if (kind.id == id) return kind;
-        throw new IllegalArgumentException("Unknown navigation node kind: " + id);
+        return switch (id) {
+            case 1 -> GROUND;
+            case 2 -> LADDER;
+            default -> throw new IllegalArgumentException("Unknown navigation node kind: " + id);
+        };
     }
 }

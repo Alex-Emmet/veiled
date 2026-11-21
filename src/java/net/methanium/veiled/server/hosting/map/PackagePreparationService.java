@@ -1,31 +1,13 @@
 package net.methanium.veiled.server.hosting.map;
-import net.methanium.veiled.server.WaitingConfigurationCoordinator;
-
-import net.methanium.veiled.config.model.GameConfigOverrides;
-import net.methanium.veiled.config.model.WaitingConfig;
-
-import net.methanium.veiled.hosting.catalogue.CatalogueException;
-import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
-import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
-import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
-import net.methanium.veiled.hosting.catalogue.json.StrictJson;
-import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
-
-import net.methanium.veiled.server.runtime.*;
-import net.methanium.veiled.server.presentation.MatchPacketSender;
-import net.methanium.veiled.server.setup.*;
 
 import java.io.IOException;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
-import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
 import net.methanium.veiled.hosting.HostCompatibility;
-import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.hosting.catalogue.CatalogueException;
+import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
-import net.methanium.veiled.server.hosting.HostedRoomStateStore;
-import net.methanium.veiled.server.hosting.HostedServerContext;
-import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
+import net.minecraft.server.level.ServerPlayer;
 
 final class PackagePreparationService {
     private final net.minecraft.server.MinecraftServer server;
@@ -37,17 +19,26 @@ final class PackagePreparationService {
             var thread = new Thread(task, "Veiled-Room-Content"); thread.setDaemon(true); return thread;
         }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     static final class Job {
-        net.minecraft.server.level.ServerPlayer actor;
+        final ServerPlayer actor;
+        final UUID jobId = UUID.randomUUID();
+        final SelectionReplayLedger.Ticket operation;
         final SelectHostedMapPayload command;
         volatile PackageWorkPhase phase=PackageWorkPhase.QUEUED;
         volatile boolean cancelled;
-        volatile boolean promoting;
+        private boolean promoting;
         volatile long received,expected=-1;
         volatile String name="",error="";
         volatile AutoCloseable transport;
         volatile InstalledPackageRegistry.Lease prepared;
-        java.util.concurrent.Future<?> task;
-        Job(net.minecraft.server.level.ServerPlayer actor,SelectHostedMapPayload command){this.actor=actor;this.command=command;}
+        private Runnable task;
+        private Thread worker;
+
+        Job(ServerPlayer actor, SelectionReplayLedger.Ticket operation) {
+            this.actor = actor;
+            this.operation = operation;
+            this.command = operation.command;
+        }
+
         synchronized void phase(PackageWorkPhase phase){
             if(cancelled)throw new java.util.concurrent.CancellationException();
             if(phase==PackageWorkPhase.PROMOTING_CACHE)promoting=true;
@@ -55,7 +46,7 @@ final class PackagePreparationService {
         }
         synchronized void cancel() {
             cancelled=true;
-            if(!promoting && task!=null)task.cancel(true);
+            if (!promoting && worker != null) worker.interrupt();
             var active=transport;if(active!=null)try{active.close();}catch(Exception closing){net.methanium.veiled.Veiled.LOGGER.debug("Cancelled package transport close failed",closing);}
         }
     }
@@ -66,8 +57,9 @@ final class PackagePreparationService {
     void submit(Job job, java.util.function.BiConsumer<Job, Throwable> completed) {
         var command = job.command;
         jobs.add(job);
-        try { job.task=content.submit(() -> {
-            Throwable failure=null;
+        job.task = () -> {
+            synchronized (job) { job.worker = Thread.currentThread(); }
+            Throwable failure = null;
             try {
                 job.phase(PackageWorkPhase.AUTHENTICATING);
                 var release=packages.installed().stream().filter(value -> value.selection().equals(command.selection()) && value.releaseId().equals(command.releaseId())).findFirst().orElse(null);
@@ -102,14 +94,28 @@ final class PackagePreparationService {
                 if(job.prepared==null)job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));
                 if(!job.prepared.release().releaseId().equals(command.releaseId()))throw new IOException("Selection receipt identity mismatch");
                 job.phase(PackageWorkPhase.READY_TO_COMMIT);
-            }catch(Throwable rejected){failure=rejected;}finally{job.promoting=false;}
-            var result=failure;server.execute(() -> completed.accept(job,result));
-        });}catch(java.util.concurrent.RejectedExecutionException full){ jobs.remove(job); throw full; }
+            } catch (Throwable rejected) {
+                failure = rejected;
+            } finally {
+                synchronized (job) {
+                    job.worker = null;
+                    job.promoting = false;
+                }
+            }
+            var result = failure;
+            server.execute(() -> completed.accept(job, result));
+        };
+        try {
+            content.execute(job.task);
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            jobs.remove(job);
+            throw full;
+        }
     }
     void finished(Job job) { jobs.remove(job); }
     void cancel(Job job) {
         job.cancel();
-        if (job.task instanceof Runnable queued && content.remove(queued)) jobs.remove(job);
+        if (content.remove(job.task)) jobs.remove(job);
     }
     void shutdown() {
         for (var job : java.util.List.copyOf(jobs)) cancel(job);

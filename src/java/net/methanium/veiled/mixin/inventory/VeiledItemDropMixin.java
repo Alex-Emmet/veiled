@@ -24,8 +24,12 @@ public abstract class VeiledItemDropMixin {
         var manager = ServerRuntime.find(player.level().getServer());
         if (veiled$blocksDrop(manager, player)) { ci.cancel(); return; }
         if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
-        new GroundItemInteractionService().dropSelected(player, entireStack);
         ci.cancel();
+        try {
+            new GroundItemInteractionService().dropSelected(player, entireStack);
+        } catch (net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException failure) {
+            net.methanium.veiled.network.VeiledNetworking.sendFailure(player, "drop_match_item", failure);
+        }
     }
 
     @Inject(method = "drop(Lnet/minecraft/world/item/ItemStack;ZLnet/minecraft/util/Prediction;)Lnet/minecraft/world/entity/item/ItemEntity;",

@@ -20,7 +20,7 @@ public final class ObserverBookScreen extends BookPanelScreen {
             new BookReferenceContext(() -> matchId, true));
         this.back = back;
         this.matchId = Objects.requireNonNull(matchId);
-        ObserverReferenceNavigation.register(this, null);
+        ObserverReferenceNavigation.register(this);
         ObserverReferenceNavigation.child(back, this);
         roomEpoch = ClientRoomState.view() == null ? null : ClientRoomState.view().roomEpoch();
         association = ClientAudienceState.observerSessionId();

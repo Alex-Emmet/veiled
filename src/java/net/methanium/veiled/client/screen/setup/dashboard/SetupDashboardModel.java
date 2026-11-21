@@ -87,7 +87,7 @@ public final class SetupDashboardModel {
         return !revoked && room != null && room.capabilities().editSetup() && Objects.equals(epoch, room.roomEpoch());
     }
     public static void tick() { if (instance != null) instance.previewIfDue(); }
-    public boolean busy() { return pendingStart != null || ClientSetupOperations.pending() || net.methanium.veiled.client.hosting.ClientHostedMapSelection.busy(); }
+    public boolean busy() { return pendingStart != null || ClientSetupOperations.pending() || net.methanium.veiled.client.hosting.ClientHostedMapSelection.get().busy(); }
     public boolean startPending() { return pendingStart != null; }
     public void start(RoomView reviewed) {
         var room = ClientRoomState.view();

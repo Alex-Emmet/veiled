@@ -1,46 +1,65 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
-import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
-import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
-
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
-import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.storage.LoadedNavigationArtifact;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
+import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.map.runtime.RuntimeMap;
 
 final class RuntimeArtifactResidency {
     interface Submitter {
         <T> CompletableFuture<T> submit(PerformanceStage stage, Callable<T> operation);
     }
 
-    record LoadedArtifacts(AcousticTopology topology, NavigationTransferData navigation, boolean matchTemplate) {}
+    record LoadedArtifacts(AcousticTopology topology, LoadedNavigationArtifact artifact,
+            NavigationTransferData navigation, boolean matchTemplate) implements AutoCloseable {
+        @Override public void close() { if (artifact != null) artifact.close(); }
+    }
+
     private record Key(String namespace, String templateId, long revision) {}
 
-    private final DynamicDimensionBackend backend;
+    private static final class LoadEntry {
+        final CompletableFuture<LoadedArtifacts> loading;
+        final Map<MatchChunkPreparation, CompletableFuture<LoadedArtifacts>> subscribers = new IdentityHashMap<>();
+
+        LoadEntry(CompletableFuture<LoadedArtifacts> loading) {
+            this.loading = loading;
+        }
+    }
+
+    private final BiPredicate<String, Long> hasMatchTemplate;
     private final AcousticArtifactStore acousticArtifacts;
     private final Submitter submitter;
     private final Executor server;
     private final Function<String, ResolvedMatchSource> sources;
     private final ArtifactResidency<Key, LoadedArtifacts> artifacts;
+    private final Runnable evictOptional;
     private final Map<String, ArtifactResidency<Key, LoadedArtifacts>.Lease> runtimeArtifacts = new HashMap<>();
-    private final Map<MatchChunkPreparation, ArtifactResidency<Key, LoadedArtifacts>.Lease> preparationArtifacts = new java.util.IdentityHashMap<>();
-    private final Map<Key, CompletableFuture<LoadedArtifacts>> loads = new HashMap<>();
+    private final Map<MatchChunkPreparation, ArtifactResidency<Key, LoadedArtifacts>.Lease> preparationArtifacts = new IdentityHashMap<>();
+    private final Map<MatchChunkPreparation, LoadEntry> subscriptions = new IdentityHashMap<>();
+    private final Map<Key, LoadEntry> loads = new HashMap<>();
 
-    RuntimeArtifactResidency(long retentionBytes, DynamicDimensionBackend backend, AcousticArtifactStore acousticArtifacts,
+    RuntimeArtifactResidency(long retentionBytes, BiPredicate<String, Long> hasMatchTemplate, AcousticArtifactStore acousticArtifacts,
             Submitter submitter, Executor server, Function<String, ResolvedMatchSource> sources) {
-        this.backend = backend;
+        this.hasMatchTemplate = hasMatchTemplate;
         this.acousticArtifacts = acousticArtifacts;
         this.submitter = submitter;
         this.server = server;
         this.sources = sources;
-        this.artifacts = new ArtifactResidency<>(retentionBytes);
+        this.artifacts = new ArtifactResidency<>(retentionBytes, 2_000_000);
+        evictOptional = artifacts::evictOptional;
+        NavigationAdmission.SERVER.registerOptionalEvictor(evictOptional);
     }
 
     ArtifactResidency.Status status() { return artifacts.status(); }
@@ -55,11 +74,14 @@ final class RuntimeArtifactResidency {
             var map = release.definition();
             net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
             var topology = store.load(map.worldTemplateId(), map.artifactRevision());
-            var navigation = new NavigationTransferData(
-                store.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision()));
-            net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(
-                navigation.graph(), net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
-            return new LoadedArtifacts(topology, navigation, true);
+            var artifact = store.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision());
+            try {
+                artifact.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
+                return new LoadedArtifacts(topology, artifact, new NavigationTransferData(artifact), true);
+            } catch (Throwable failure) {
+                artifact.close();
+                throw failure;
+            }
         };
     }
 
@@ -73,9 +95,15 @@ final class RuntimeArtifactResidency {
                 net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ARTIFACT_CACHE_HITS, 1);
             return CompletableFuture.completedFuture(retained.value());
         }
+
+        var result = new CompletableFuture<LoadedArtifacts>();
         var pending = loads.get(key);
-        if (pending != null) return pending;
-        // Each read owns its source until the read future completes, even after cancellation.
+        if (pending != null) {
+            pending.subscribers.put(preparation, result);
+            subscriptions.put(preparation, pending);
+            return result;
+        }
+
         var readPin = source == null ? null : source.retain();
         CompletableFuture<LoadedArtifacts> loading;
         try {
@@ -83,81 +111,145 @@ final class RuntimeArtifactResidency {
                 var store = source == null ? acousticArtifacts : source.acoustics();
                 var topology = store.load(key.templateId(), key.revision());
                 var navigation = store.navigationArtifacts();
-                boolean matchTemplate = source == null ? backend.hasMatchTemplate(key.templateId(), key.revision())
+                boolean matchTemplate = source == null ? hasMatchTemplate.test(key.templateId(), key.revision())
                     : source.templates().matchVariants().exists(key.templateId(), key.revision());
                 if (topology.requiresMatchTemplate() && !matchTemplate)
                     throw new IllegalStateException("Published revision is missing its required match template");
                 if (topology.requiresNavigation() || navigation.exists(key.templateId(), key.revision())) {
                     var artifact = navigation.loadArtifact(key.templateId(), key.revision());
-                    return new LoadedArtifacts(topology.withNavigation(artifact.graph()),
-                        new NavigationTransferData(artifact), matchTemplate);
+                    return new LoadedArtifacts(topology, artifact, new NavigationTransferData(artifact), matchTemplate);
                 }
-                return new LoadedArtifacts(topology, null, matchTemplate);
+                return new LoadedArtifacts(topology, null, null, matchTemplate);
             });
         } catch (RuntimeException failure) {
             if (readPin != null) readPin.close();
             throw failure;
         }
-        var owned = loading.whenComplete((ignored, failure) -> { if (readPin != null) readPin.close(); });
-        loads.put(key, owned);
-        owned.whenCompleteAsync((ignored, failure) -> loads.remove(key, owned), server);
-        return owned;
+
+        var entry = new LoadEntry(loading);
+        loads.put(key, entry);
+        entry.subscribers.put(preparation, result);
+        subscriptions.put(preparation, entry);
+        loading.whenComplete((data, failure) -> {
+            try {
+                if (readPin != null) readPin.close();
+            } finally {
+                server.execute(() -> finishLoad(key, entry, data, failure));
+            }
+        });
+        return result;
     }
 
-    LoadedArtifacts retainRuntime(RuntimeMap runtime, LoadedArtifacts loaded) {
-        return retainRuntime(runtime, loaded, key(runtime));
+    private void finishLoad(Key key, LoadEntry entry, LoadedArtifacts data, Throwable failure) {
+        boolean current = loads.remove(key, entry);
+        if (!current || entry.subscribers.isEmpty()) {
+            if (data != null) data.close();
+            return;
+        }
+
+        ArtifactResidency<Key, LoadedArtifacts>.Lease owner = null;
+        try {
+            if (failure == null && entry.subscribers.values().stream().anyMatch(result -> !result.isDone())) owner = admit(key, data);
+            else if (data != null) data.close();
+            for (var subscriber : new IdentityHashMap<>(entry.subscribers).entrySet()) {
+                var preparation = subscriber.getKey();
+                var result = subscriber.getValue();
+                if (!entry.subscribers.remove(preparation, result)) continue;
+                subscriptions.remove(preparation, entry);
+                if (result.isDone()) continue;
+                if (owner == null) {
+                    result.completeExceptionally(failure);
+                    continue;
+                }
+
+                var lease = owner.retain();
+                preparationArtifacts.put(preparation, lease);
+                if (!result.complete(lease.value())) releasePreparation(preparation);
+            }
+        } catch (RuntimeException problem) {
+            if (owner == null && data != null) data.close();
+            entry.subscribers.forEach((preparation, result) -> {
+                subscriptions.remove(preparation, entry);
+                result.completeExceptionally(problem);
+            });
+        } finally {
+            entry.subscribers.clear();
+            if (owner != null) owner.close();
+        }
+    }
+
+    ArtifactResidency<Key, LoadedArtifacts>.Lease retainPreparation(MatchChunkPreparation preparation) {
+        return preparationArtifacts.get(preparation).retain();
+    }
+
+    LoadedArtifacts retainRuntime(RuntimeMap runtime, MatchChunkPreparation preparation) {
+        var existing = runtimeArtifacts.get(runtime.runtimeId());
+        if (existing != null) return existing.value();
+        var lease = retainPreparation(preparation);
+        runtimeArtifacts.put(runtime.runtimeId(), lease);
+        return lease.value();
     }
 
     LoadedArtifacts retainLobby(RuntimeMap runtime, LoadedArtifacts loaded,
             net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
         var key = installed == null ? key(runtime) : new Key("lobby:" + installed.receipt().installationId(),
             runtime.definition().worldTemplateId(), runtime.definition().artifactRevision());
-        return retainRuntime(runtime, loaded, key);
-    }
-
-    private LoadedArtifacts retainRuntime(RuntimeMap runtime, LoadedArtifacts loaded, Key key) {
         var existing = runtimeArtifacts.get(runtime.runtimeId());
-        if (existing != null) return existing.value();
-        var topology = loaded.topology();
-        long cells = topology.grid().cellCount();
-        long decoded = Math.addExact(cells * (Byte.BYTES + Integer.BYTES),
-            topology.portals().size() * 160L + topology.roomBorderPositions().size() * 32L);
-        var graph = loaded.navigation() == null ? topology.navigation() : loaded.navigation().graph();
-        if (graph != null) decoded += graph.nodes().size() * 96L
-            + graph.adjacency().stream().mapToLong(edges -> 24L + edges.size() * 48L).sum() + graph.portals().size() * 32L;
-        var lease = artifacts.admit(key, loaded, new ArtifactResidency.Weight(
-            loaded.navigation() == null ? 0 : loaded.navigation().length(), decoded),
-            (data, retain) -> new LoadedArtifacts(data.topology(), data.navigation() == null ? null
-                : data.navigation().withOwnership(retain), data.matchTemplate()));
+        if (existing != null) {
+            loaded.close();
+            return existing.value();
+        }
+
+        var lease = admit(key, loaded);
         runtimeArtifacts.put(runtime.runtimeId(), lease);
         return lease.value();
     }
 
+    private ArtifactResidency<Key, LoadedArtifacts>.Lease admit(Key key, LoadedArtifacts loaded) {
+        var topology = loaded.topology();
+        long decoded = topology.grid().cellCount() * (long) (Byte.BYTES + Integer.BYTES)
+            + topology.portals().size() * 160L + topology.roomBorderPositions().size() * 32L;
+        var artifact = loaded.artifact();
+        return artifacts.admit(key, loaded, new ArtifactResidency.Weight(artifact == null ? 0 : artifact.length(), decoded,
+            artifact == null ? 0 : artifact.shape().estimatedGraphBytes(), artifact == null ? 0 : artifact.retainedUnits()),
+            (data, retain) -> new LoadedArtifacts(data.topology(), data.artifact(), data.navigation() == null ? null
+                : data.navigation().withOwnership(retain), data.matchTemplate()), loaded::close);
+    }
+
     void releaseRuntime(String runtimeId) {
-        var retained = runtimeArtifacts.get(runtimeId);
-        if (retained == null) return;
-        retained.close();
-        runtimeArtifacts.remove(runtimeId, retained);
+        var retained = runtimeArtifacts.remove(runtimeId);
+        if (retained != null) retained.close();
     }
 
     void releasePreparation(MatchChunkPreparation preparation) {
-        var retained = preparationArtifacts.get(preparation);
-        if (retained == null) return;
-        retained.close();
-        preparationArtifacts.remove(preparation, retained);
+        var pending = subscriptions.remove(preparation);
+        if (pending != null) pending.subscribers.remove(preparation).cancel(false);
+        var retained = preparationArtifacts.remove(preparation);
+        if (retained != null) retained.close();
     }
 
     void invalidate(String templateId, long revision) {
-        artifacts.invalidate(new Key("editable", templateId, revision));
+        var key = new Key("editable", templateId, revision);
+        artifacts.invalidate(key);
+        var obsolete = loads.remove(key);
+        if (obsolete != null) discard(obsolete);
     }
 
     void clear() {
+        NavigationAdmission.SERVER.unregisterOptionalEvictor(evictOptional);
         runtimeArtifacts.values().forEach(ArtifactResidency.Lease::close);
         runtimeArtifacts.clear();
         preparationArtifacts.values().forEach(ArtifactResidency.Lease::close);
         preparationArtifacts.clear();
-        artifacts.clear();
+        var pending = java.util.List.copyOf(loads.values());
         loads.clear();
+        pending.forEach(this::discard);
+        artifacts.clear();
+    }
+
+    private void discard(LoadEntry entry) {
+        for (var preparation : java.util.List.copyOf(entry.subscribers.keySet())) releasePreparation(preparation);
+        entry.loading.thenAccept(LoadedArtifacts::close);
     }
 
     private Key key(RuntimeMap runtime) {

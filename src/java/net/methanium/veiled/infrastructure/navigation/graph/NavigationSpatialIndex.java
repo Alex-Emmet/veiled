@@ -28,9 +28,15 @@ public final class NavigationSpatialIndex {
             temporary.computeIfAbsent(ChunkPos.pack(Mth.floor(pos.x) >> 4, Mth.floor(pos.z) >> 4), ignored -> new IntArrayList()).add(node.id());
         }
         var result = new Long2ObjectOpenHashMap<int[]>();
-        temporary.long2ObjectEntrySet().forEach(entry -> result.put(entry.getLongKey(), entry.getValue().toIntArray()));
+        int buckets = 0;
+        for (var entry : temporary.long2ObjectEntrySet()) {
+            if ((buckets++ & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            result.put(entry.getLongKey(), entry.getValue().toIntArray());
+        }
         return new NavigationSpatialIndex(result);
     }
+    int bucketCount() { return byChunk.size(); }
+
     public int nearest(NavigationGraph graph, Vec3 origin, NavigationObstacles obstacles) {
         return nearest(graph, origin, obstacles, false);
     }

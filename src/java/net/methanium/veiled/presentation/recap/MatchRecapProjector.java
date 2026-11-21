@@ -108,6 +108,8 @@ public final class MatchRecapProjector {
             List<Long> evidence = new ArrayList<>(List.of(fact.id()));
             if (source.id() != fact.id()) evidence.add(source.id());
             List<RecapMessage> details = new ArrayList<>();
+            if (fact.value() instanceof ExecutionRecord execution)
+                index.executionBallotFactId(execution).ifPresent(evidence::add);
             ActionExecutionId grouped = null;
             if (fact.value() instanceof AbilityDecisionRecord decision && decision.executionId() != null) {
                 var resolution = index.resolution(decision.executionId()).orElse(null);

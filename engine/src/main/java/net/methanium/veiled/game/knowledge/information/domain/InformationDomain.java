@@ -3,6 +3,7 @@ package net.methanium.veiled.game.knowledge.information.domain;
 import java.util.List;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.session.state.GameSession;
 
 @FunctionalInterface
@@ -22,5 +23,10 @@ public interface InformationDomain {
         // Legacy providers retain their validation hooks and late-state behavior.
         return PreparedInformationDomain.fromValidatedLegacy(session.matchId().value(), request,
             validatedCandidates(session, request));
+    }
+
+    default ExactWork<PreparedInformationDomain> beginPreparation(GameSession session, ObservationRequest request,
+            PreparedInformationDomain previous) {
+        return ExactWork.once(() -> prepare(session, request, previous));
     }
 }

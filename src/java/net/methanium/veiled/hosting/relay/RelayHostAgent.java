@@ -39,6 +39,9 @@ public final class RelayHostAgent implements AutoCloseable {
     private final AtomicBoolean closed=new AtomicBoolean();
     private volatile JoinCode code;
     private UUID regeneration;
+    private final java.util.concurrent.atomic.AtomicReference<Boolean> desiredAccepting = new java.util.concurrent.atomic.AtomicReference<>();
+    private final AtomicBoolean updatingLock = new AtomicBoolean();
+    public RelayControl.OperationHealth operationHealth() { return control.operationHealth(); }
     private final java.util.concurrent.atomic.AtomicReference<HostedMapAdvertisement> pendingMap=new java.util.concurrent.atomic.AtomicReference<>();
     private final AtomicBoolean advertising=new AtomicBoolean();
     private volatile long advertisedRevision=-1,mapRetry;
@@ -51,12 +54,19 @@ public final class RelayHostAgent implements AutoCloseable {
         workers.execute(() -> {
             try {
                 var latest=pendingMap.get();
-                var response=control.request(UPDATE_ROOM_MAP,ROOM_MAP_UPDATED,out -> {
+                control.requestAndApply(UUID.randomUUID(), UPDATE_ROOM_MAP, ROOM_MAP_UPDATED, out -> {
                     HostingProtocol.session(out,epoch.remoteSession());out.writeLong(latest.selectionRevision());
                     HostingProtocol.text(out,latest.displayName(),128);HostingProtocol.text(out,latest.selection().archiveSha256(),64);
+                }, response -> {
+                    try (var in = response.input()) {
+                        long revision = in.readLong();
+                        HostingProtocol.end(in);
+                        requireCurrent();
+                        advertisedRevision = revision;
+                        advertisementFailed = false;
+                    }
+                    return null;
                 });
-                try(var in=response.input()) {advertisedRevision=in.readLong();HostingProtocol.end(in);}
-                advertisementFailed=false;
             } catch(IOException | InterruptedException failure) {
                 mapRetry=System.nanoTime()+java.time.Duration.ofSeconds(5).toNanos();
                 advertisementFailed=true;
@@ -119,19 +129,43 @@ public final class RelayHostAgent implements AutoCloseable {
         requireCurrent();
         if (regeneration==null) regeneration=UUID.randomUUID();
         try {
-            var reply=control.request(regeneration,REGENERATE,CODE,out -> HostingProtocol.session(out,epoch.remoteSession()));
-            var in=reply.input(); var next=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
-            code=next; regeneration=null; publishCode(); return next;
+            return control.requestAndApply(regeneration, REGENERATE, CODE,
+                out -> HostingProtocol.session(out, epoch.remoteSession()), reply -> {
+                    var in = reply.input();
+                    var next = JoinCode.parse(HostingProtocol.text(in, 4));
+                    HostingProtocol.end(in);
+                    requireCurrent();
+                    code = next;
+                    regeneration = null;
+                    publishCode();
+                    return next;
+                });
         } catch (RelayRejectedException rejected) { regeneration=null; throw rejected; }
     }
-    public void accepting(boolean accepting) throws IOException,InterruptedException {
+    public void accepting(boolean accepting) throws IOException, InterruptedException {
         requireCurrent();
-        var response=control.request(LOCK,LOCKED,out -> { HostingProtocol.session(out,epoch.remoteSession()); out.writeBoolean(accepting); });
-        var in=response.input();
-        if (in.readBoolean()!=accepting) throw new IOException("Relay lock state mismatch");
-        HostingProtocol.end(in);
-        publishCode();
+        desiredAccepting.set(accepting);
+        while (desiredAccepting.get() != null && updatingLock.compareAndSet(false, true)) {
+            try {
+                Boolean desired = desiredAccepting.getAndSet(null);
+                if (desired == null) continue;
+                control.requestAndApply(UUID.randomUUID(), LOCK, LOCKED, out -> {
+                    HostingProtocol.session(out, epoch.remoteSession());
+                    out.writeBoolean(desired);
+                }, response -> {
+                    var in = response.input();
+                    if (in.readBoolean() != desired) throw new IOException("Relay lock state mismatch");
+                    HostingProtocol.end(in);
+                    requireCurrent();
+                    publishCode();
+                    return null;
+                });
+            } finally {
+                updatingLock.set(false);
+            }
+        }
     }
+
     private void publishCode() {
         var confirmed = code;
         server.execute(() -> { if (available()) RelayBindings.confirmCode(server, context, epoch, confirmed); });

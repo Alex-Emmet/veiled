@@ -219,6 +219,22 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             if (client.gui.screen() instanceof MatchRecapScreen) throw new AssertionError("Remapped inventory binding did not return to letters");
             net.methanium.veiled.client.recap.ClientMatchRecapStore.open(key);
             if (net.methanium.veiled.client.recap.ClientMatchRecapStore.locked(key)) throw new AssertionError("Acknowledged archive visit replayed its gate");
+            var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+            try {
+                MatchSetupClientGameTest.acceptNavigation(MatchSetupClientGameTest.privateProjection(room, room.roomRevision() + 1,
+                    new SetupCapabilities(true, true, true, true), RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, room.players()));
+                RoomNavigation.clear();
+                ((MatchRecapScreen) client.gui.screen()).onClose();
+                if (!(client.gui.screen() instanceof net.methanium.veiled.client.screen.book.workspace.LocalBookAndLetterScreen book)
+                        || !RoomNavigation.permitted(book))
+                    throw new AssertionError("Recap Back did not open the owned book after room root recreation");
+                book.onClose();
+                if (client.gui.screen() != RoomNavigation.root()) throw new AssertionError("Book Back lost the recreated room root");
+            } finally {
+                net.methanium.veiled.client.setup.ClientRoomState.clear();
+                MatchSetupClientGameTest.acceptNavigation(room);
+                RoomNavigation.clear();
+            }
             var lease = entry.automaticPresentation;
             net.methanium.veiled.client.recap.ClientMatchRecapStore.available(new net.methanium.veiled.network.recap.RecapAvailablePayload(
                 key, 999, 2, 2, net.methanium.veiled.network.recap.RecapDeliveryPurpose.LIVE_MATCH_END,

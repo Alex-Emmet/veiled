@@ -15,6 +15,8 @@ import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 
 final class StatusKnowledgeEffectApplier {
     private final GameSession session;
@@ -79,19 +81,40 @@ final class StatusKnowledgeEffectApplier {
         }
     }
 
-    void deliverObservations(List<AbilityResolution> results) {
-        for (AbilityResolution result : results) {
-            var provenance = new net.methanium.veiled.game.knowledge.information.delivery.InformationProvenance(
-                result.effects().registrationTrace(), result.effects().unreliabilityCauses());
-            for (ObservationRequest request : result.effects().observations()) {
-                ObservationRequest effective = result.effects().unreliableInformationForced()
-                    ? request.forcedUnreliable() : request;
-                var generation = session.information().resolve(effective, result.ability().definition().deliveryTiming(),
-                    result.ability().definition().id(), provenance, result.selectedRound() == null ? session.round() : result.selectedRound(),
-                    result.executionId());
-                if (generation == net.methanium.veiled.game.knowledge.information.delivery.InformationGeneration.GENERATED)
-                    result.effects().applied();
+    private record Delivery(AbilityResolution result, ObservationRequest request) {}
+
+    ExactWork<List<InformationGeneration>> beginObservations(List<AbilityResolution> results) {
+        var deliveries = results.stream().flatMap(result -> result.effects().observations().stream()
+            .map(request -> new Delivery(result, request))).toList();
+        return ExactWork.sequence(deliveries, this::beginDelivery);
+    }
+
+    private ExactWork<InformationGeneration> beginDelivery(Delivery delivery) {
+        var result = delivery.result();
+        var effects = result.effects();
+        var provenance = new InformationProvenance(effects.registrationTrace(), effects.unreliabilityCauses());
+        var effective = effects.unreliableInformationForced() ? delivery.request().forcedUnreliable() : delivery.request();
+
+        return new ExactWork<>() {
+            private ExactWork<InformationGeneration> pending;
+
+            public boolean advance(ResolutionWorkBudget budget) {
+                try (var ignored = session.ledger().captureFacts(effects::committedFact)) {
+                    if (pending == null) {
+                        pending = session.information().beginResolve(effective, result.ability().definition().deliveryTiming(),
+                            result.ability().definition().id(), provenance,
+                            result.selectedRound() == null ? session.round() : result.selectedRound(), result.executionId())
+                            .map(generation -> {
+                                if (generation == InformationGeneration.GENERATED) effects.applied();
+                                return generation;
+                            });
+                    }
+                    return pending.advance(budget);
+                }
             }
-        }
+
+            public InformationGeneration completedValue() { return pending.completedValue(); }
+            public void cancel() { if (pending != null) pending.cancel(); }
+        };
     }
 }

@@ -127,6 +127,89 @@ class ProposedRoleEngineTest {
         assertTrue(second.schedule().pending().isEmpty());
     }
 
+    @Test void deferredExecutionKeepsTheBallotAndUsesOnlyCountedVotes() {
+        var base = session("forgetful", "chef", "butler", "tribunal", "monk", "vendetta");
+        var hands = new net.methanium.veiled.game.mechanics.meeting.HandStateService();
+        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.participant.player.GamePlayer>();
+        base.players().forEach(player -> players.put(player.id(), player));
+        var session = new GameSession(base.matchId(), new net.methanium.veiled.game.fixtures.FakeMatchHost(),
+            base.config(), base.rosterConfiguration(), base.map(), players, base.roster(), 0, hands,
+            new net.methanium.veiled.debug.InMemoryMatchAuditStore(), base.content());
+        SessionTestAccess.beginMeeting(session, 0);
+        session.beginMeetingDiscussion();
+        var victim = session.players().getFirst();
+        var counted = session.players().get(1);
+        var butler = session.players().get(2);
+        var master = session.players().get(4);
+        var memory = butler.role().memory();
+        memory.set(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.BUTLER_MASTER_DAY, session.round());
+        memory.set(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.BUTLER_MASTER, master.id());
+        session.nominate(counted.id(), victim.id());
+        hands.set(counted.id(), net.methanium.veiled.game.mechanics.meeting.HandState.UP);
+        hands.set(butler.id(), net.methanium.veiled.game.mechanics.meeting.HandState.UP);
+        TestSessionFactory.finishNominationVote(session);
+
+        var nomination = session.ledger().nominationsInRound(session.round()).getFirst();
+        var initial = session.executePlayerRecord(victim.id(), nomination.nominationId());
+        assertFalse(initial.died());
+        assertEquals(nomination.round(), initial.origin().ballot().round());
+        var commitment = (ScheduledDeath) session.schedule().pending().getFirst();
+        assertEquals(initial.origin(), commitment.request().executionOrigin());
+        assertEquals(List.of(counted.id()),
+            net.methanium.veiled.game.content.core.roles.state.SelectedRoleState.yesVoters(session, initial));
+        assertTrue(session.ledger().votesInRound(nomination.round()).stream().anyMatch(vote ->
+            vote.voter().equals(butler.id()) && vote.lockedIntent() == net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent.YES
+                && !vote.effectiveYes()));
+
+        session.roles().transform(victim.id(), session.content().role("poisoner"));
+        SessionTestAccess.advanceRound(session);
+        session.schedule().settleDeaths(PhaseOccurrence.execution(session.round()));
+        var settled = session.ledger().executions().getLast();
+        assertTrue(settled.died());
+        assertEquals(nomination.round() + 1, settled.round());
+        assertEquals(initial.origin(), settled.origin());
+        assertEquals(List.of(counted.id()),
+            net.methanium.veiled.game.content.core.roles.state.SelectedRoleState.yesVoters(session, settled));
+
+        var tribunal = session.players().get(3);
+        var excluded = net.methanium.veiled.game.content.core.abilities.action.TribunalAttackAbilities
+            .tribunalSpec(session, tribunal.id(), session.round()).excludedPlayers();
+        assertFalse(excluded.contains(counted.id()));
+        assertTrue(excluded.contains(butler.id()));
+        var retaliation = session.selectedRoles()
+            .facts(net.methanium.veiled.game.content.core.roles.state.SelectedRoleState.Retaliation.class).getFirst();
+        assertEquals("poisoner", settled.executedRole().roleId());
+        assertEquals(List.of(counted.id()), retaliation.voters());
+    }
+
+    @Test void committedExecutionIgnoresLaterProtectionAndAnotherDeathCancelsIt() {
+        for (boolean diesBeforeMaturity : List.of(false, true)) {
+            var session = session("forgetful", "chef", "headsman", "soldier", "monk");
+            SessionTestAccess.beginMeeting(session, 0);
+            session.beginMeetingDiscussion();
+            var victim = session.players().getFirst();
+            var attempt = session.executePlayerRecord(victim.id());
+            assertFalse(attempt.died());
+            assertNull(attempt.origin().ballot());
+
+            if (diesBeforeMaturity) session.deaths().resolve(victim.id(), DeathCause.ABILITY);
+            else session.roles().transform(victim.id(), session.content().role("fool"));
+
+            SessionTestAccess.advanceRound(session);
+            session.schedule().settleDeaths(PhaseOccurrence.execution(session.round()));
+            assertFalse(victim.alive());
+            assertTrue(session.schedule().pending().isEmpty());
+            assertEquals(1, session.ledger().deaths().size());
+            var executions = session.ledger().executions().stream().filter(execution -> execution.died()).toList();
+            assertEquals(diesBeforeMaturity ? 0 : 1, executions.size());
+            if (!diesBeforeMaturity) {
+                assertEquals(attempt.origin(), executions.getFirst().origin());
+                assertTrue(net.methanium.veiled.game.content.core.roles.state.SelectedRoleState
+                    .yesVoters(session, executions.getFirst()).isEmpty());
+            }
+        }
+    }
+
     @Test void forgerOverridesACompleteIdentityOnlyForInformationAndExpires() {
         var session = session("forger", "recluse", "headsman", "monk");
         SessionTestAccess.beginLaterNight(session, 0);

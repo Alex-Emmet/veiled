@@ -6,11 +6,16 @@ import net.methanium.veiled.client.session.*;
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.photography.CameraViewfinderState;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.network.ClientGameplayOutbox;
+import net.methanium.veiled.client.network.ClientItemRequestIds;
+import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Context;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import net.methanium.veiled.network.payload.inventory.BeginItemThrowPayload;
+import net.methanium.veiled.network.payload.inventory.CancelItemThrowPayload;
 import net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
@@ -21,6 +26,7 @@ public final class VeiledItemInputController {
     private static UUID matchId;
     private static long token;
     private static long nextToken;
+    private static UUID beginOperation;
     private static int selectedSlot = -1;
     private static ItemStack original = ItemStack.EMPTY;
     private static int chargeTicks;
@@ -52,7 +58,10 @@ public final class VeiledItemInputController {
         token = ++nextToken;
         chargeTicks = 0;
         net.methanium.veiled.client.onboarding.OnboardingExposure.itemThrowStarted(matchId);
-        ClientPlayNetworking.send(new BeginItemThrowPayload(matchId, token, selectedSlot));
+        UUID nonce = ClientGameplayOutbox.nonce();
+        beginOperation = ClientItemRequestIds.create();
+        if (nonce != null) ClientParticipantRequests.send(Family.THROW_BEGIN, new Context.Match(matchId), beginOperation,
+            new BeginItemThrowPayload(nonce, beginOperation, matchId, token, selectedSlot), result -> {}, () -> {});
         return true;
     }
 
@@ -81,9 +90,21 @@ public final class VeiledItemInputController {
         return net.methanium.veiled.item.ItemThrowState.sameStack(original, client.player.getMainHandItem());
     }
 
+    // A release while begin is unresolved cancels, so a delayed begin can never start a charge after release.
     private static void finish(Minecraft client, boolean commit, boolean entireStack) {
-        if (matchId == null || client.getConnection() == null) return;
-        ClientPlayNetworking.send(new FinishItemThrowPayload(matchId, token, commit, entireStack));
+        UUID nonce = ClientGameplayOutbox.nonce();
+        if (matchId == null || client.getConnection() == null || nonce == null) return;
+        var context = new Context.Match(matchId);
+        boolean beginUnresolved = beginOperation != null && ClientParticipantRequests.pending(Family.THROW_BEGIN, context, beginOperation);
+        UUID operation = ClientItemRequestIds.create();
+        if (commit && !beginUnresolved) {
+            ClientParticipantRequests.send(Family.THROW_FINISH, context, operation,
+                new FinishItemThrowPayload(nonce, operation, matchId, token, entireStack), result -> {}, () -> {});
+            return;
+        }
+        if (beginUnresolved) ClientParticipantRequests.abandon(Family.THROW_BEGIN, context, beginOperation);
+        ClientParticipantRequests.send(Family.THROW_CANCEL, context, operation,
+            new CancelItemThrowPayload(nonce, operation, matchId, token), result -> {}, () -> {});
     }
 
     public static boolean charging() { return action == Action.CHARGING_THROW; }
@@ -99,6 +120,7 @@ public final class VeiledItemInputController {
     private static void clearState() {
         action = Action.NONE;
         matchId = null;
+        beginOperation = null;
         selectedSlot = -1;
         original = ItemStack.EMPTY;
         chargeTicks = 0;

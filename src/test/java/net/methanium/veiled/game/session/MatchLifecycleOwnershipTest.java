@@ -64,6 +64,73 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
+    void repeatedDeathsUnderTheSameNameGetConsecutivePublicIdentities() {
+        var session = TestSessionFactory.createConfiguredRoles("chef", "soldier", "monk", "imp");
+        var victim = session.players().getFirst().id();
+        var other = session.players().get(1).id();
+        SessionTestAccess.beginLaterNight(session, 0);
+        session.deaths().resolve(other, net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
+        session.life().revive(other);
+        session.onResolutionStable();
+        assertTrue(session.publicDeathAnnouncements().isEmpty());
+
+        session.deaths().resolve(victim, net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
+        session.announceDeaths();
+        session.life().revive(victim);
+        session.deaths().resolve(victim, net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
+        session.announceDeaths();
+        session.announceDeaths();
+
+        var announcements = session.publicDeathAnnouncements();
+        assertEquals(2, announcements.size());
+        assertEquals(0L, announcements.getFirst().sequence());
+        assertEquals(1L, announcements.getLast().sequence());
+        assertEquals(java.util.List.of(victim), announcements.getFirst().players());
+        assertEquals(java.util.List.of(victim), announcements.getLast().players());
+        assertEquals(announcements.getFirst().argument(), announcements.getLast().argument());
+    }
+
+    @Test
+    void revealRetryReusesTheBatchWithPlayersInSeatOrder() {
+        var base = TestSessionFactory.createConfiguredRoles("chef", "soldier", "monk", "imp");
+        var attempts = new java.util.ArrayList<MatchNotice>();
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
+            @Override public String playerName(UUID player) { return "Same name"; }
+            @Override public MatchPresentation presentation(GameSession session) {
+                var delegate = super.presentation(session);
+                return (MatchPresentation) java.lang.reflect.Proxy.newProxyInstance(
+                    MatchPresentation.class.getClassLoader(), new Class<?>[] {MatchPresentation.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("noticeAll") && args[0] instanceof MatchNotice notice
+                                && notice.kind() == MatchNotice.Kind.LIFE_EVENT) {
+                            attempts.add(notice);
+                            if (attempts.size() == 1) throw new IllegalStateException("Synthetic presentation failure");
+                        }
+                        return method.invoke(delegate, args);
+                    });
+            }
+        };
+        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.participant.player.GamePlayer>();
+        base.players().forEach(player -> players.put(player.id(), player));
+        var session = new GameSession(base.matchId(), host, base.config(), base.rosterConfiguration(), base.map(),
+            players, base.roster(), 0, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(), base.content());
+        var seats = session.playersBySeat().stream().map(player -> player.id()).toList();
+        SessionTestAccess.beginLaterNight(session, 0);
+        session.deaths().resolve(seats.get(1), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
+        session.deaths().resolve(seats.getFirst(), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
+
+        assertThrows(IllegalStateException.class, session::announceDeaths);
+        var retained = session.publicDeathAnnouncements();
+        assertEquals(1, retained.size());
+        assertEquals(seats.subList(0, 2), retained.getFirst().players());
+        assertEquals("Same name, Same name", retained.getFirst().argument());
+        session.announceDeaths();
+        session.announceDeaths();
+
+        assertEquals(retained, session.publicDeathAnnouncements());
+        assertEquals(java.util.List.of(attempts.getFirst(), attempts.getFirst()), attempts);
+    }
+
+    @Test
     void gameEndExpiresWithoutShuttingDownSession() {
         GameSession session = TestSessionFactory.create(1);
         session.beginGameEnd();

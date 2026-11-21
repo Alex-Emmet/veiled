@@ -135,8 +135,11 @@ public final class MatchSchedule {
             var events = new ArrayList<net.methanium.veiled.game.mechanics.event.GameEvent>(GameEvents.forDeaths(deaths));
             for (var death : deaths) {
                 if (death.cause() != net.methanium.veiled.game.mechanics.death.model.DeathCause.EXECUTION) continue;
-                var execution = net.methanium.veiled.game.history.life.ExecutionRecord.successful(session.round(), session.currentTick(),
-                    death.victim(), death.victimRole(), death.batchId(), null);
+                var origin = due.stream().map(ScheduledDeath::request)
+                    .filter(request -> request.victim().equals(death.victim()) && request.executionOrigin() != null)
+                    .findFirst().orElseThrow().executionOrigin();
+                var execution = net.methanium.veiled.game.history.life.ExecutionRecord.successfulWithOrigin(session.round(), session.currentTick(),
+                    death.victim(), death.victimRole(), death.batchId(), origin);
                 session.ledger().execution(session.factContext(), execution);
                 events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerExecuted(execution));
             }

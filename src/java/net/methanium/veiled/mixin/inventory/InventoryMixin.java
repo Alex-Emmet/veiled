@@ -18,13 +18,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Inventory.class)
 public abstract class InventoryMixin {
-    @Inject(method = "setChanged", at = @At("RETURN"))
-    private void veiled$observerInventoryChanged(org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
-        Inventory inventory = (Inventory) (Object) this;
-        if (!(inventory.player instanceof ServerPlayer player) || !player.level().getServer().isSameThread()) return;
-        var manager = ServerRuntime.find(player.level().getServer());
-        if (manager != null) manager.observerLifecycle().toolkit().markDirty(player.getUUID());
-    }
     @Unique
     private boolean veiled$isRestricted() {
         Inventory inventory = (Inventory) (Object) this;

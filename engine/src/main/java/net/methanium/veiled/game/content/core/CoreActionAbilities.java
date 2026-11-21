@@ -25,11 +25,15 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityRule;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityInputSpec;
+import net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy;
 import net.methanium.veiled.game.mechanics.ability.event.EventRules;
 import net.methanium.veiled.game.mechanics.ability.policy.OwnerLifePolicy;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionVisibility;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
+import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies;
+import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep;
 import net.methanium.veiled.game.mechanics.ability.target.TargetRule;
 import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
@@ -207,11 +211,12 @@ final class CoreActionAbilities {
             int count = charged ? 3 : 1;
             return list.players().size() == count && TargetRules.exactlyLivingPlayers(count, true).valid(context, target);
         };
-        AbilityBuilders.requiredNightAction("po_kill", poTargets,
+        var poInput = new AbilityInputSpec(ActionWindow.NIGHT, poTargets,
             TargetSpec.playerList(0, 1, true, true),
             context -> isPoChargedForRound(context.ability(), context.session().round())
                 ? TargetSpec.exactlyPlayers(3, true, true) : TargetSpec.playerList(0, 1, true, true),
-            AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
+            ChoiceRequirement.REQUIRED, PromptTimeoutPolicies.WAIT, AutomaticPassPolicy.DISABLED);
+        AbilityBuilders.requiredNightAction("po_kill", poInput, AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT,
             ActionPolicy.lockedDeferred(ResolutionStep.PROTECTION_AND_LETHAL),
             (context, intent, effects) -> {
                 var ability = context.ability();

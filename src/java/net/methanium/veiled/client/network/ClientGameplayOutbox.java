@@ -71,6 +71,10 @@ public final class ClientGameplayOutbox {
 
     private ClientGameplayOutbox() {}
 
+    public static UUID nonce() {
+        return Objects.equals(owner, ClientRoomSession.token()) ? nonce : null;
+    }
+
     public static void register() {
         ClientPayloadDispatch.register(GameplayRequestProtocol.Scope.TYPE, (payload, context) -> {
             if (Objects.equals(nonce, payload.nonce()) && Objects.equals(owner, ClientRoomSession.token())) return;

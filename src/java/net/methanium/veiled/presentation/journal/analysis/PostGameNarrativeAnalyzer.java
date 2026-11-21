@@ -159,8 +159,9 @@ public final class PostGameNarrativeAnalyzer {
         }
         for (var nomination : ledger.nominations()) {
             var execution = ledger.executions().stream().filter(value -> value.died())
-                .filter(value -> value.round() == nomination.round() && value.player().equals(nomination.nominee())
-                    && value.nominationId() != null && value.nominationId() == nomination.nominationId())
+                .filter(value -> value.player().equals(nomination.nominee())
+                    && new net.methanium.veiled.game.history.meeting.BallotRef(nomination.round(), nomination.nominationId())
+                        .equals(value.origin().ballot()))
                 .findFirst().orElse(null);
             if (execution == null) continue;
             var priorInformation = observations.stream().filter(observation -> observation.observer().equals(nomination.nominator()))
@@ -300,8 +301,9 @@ public final class PostGameNarrativeAnalyzer {
                 hint, terms));
         } else if (simple && outcome.scoreRequiredForBoard() != null && outcome.yesVotes() == outcome.scoreRequiredForBoard()) {
             boolean executed = ledger.executions().stream().filter(value -> value.died())
-                .anyMatch(value -> value.round() == outcome.round() && value.player().equals(outcome.nominee())
-                    && value.nominationId() != null && value.nominationId() == outcome.nominationId());
+                .anyMatch(value -> value.player().equals(outcome.nominee())
+                    && new net.methanium.veiled.game.history.meeting.BallotRef(outcome.round(), outcome.nominationId())
+                        .equals(value.origin().ballot()));
             if (executed) return;
             threads.add(new StoryThread(StoryThread.Kind.VOTE_QUALIFICATION,
                 StoryThread.Relationship.CAUSAL, StoryThread.Importance.TURNING_POINT,

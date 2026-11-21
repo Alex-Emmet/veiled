@@ -4,6 +4,7 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 @FunctionalInterface
 public interface AbilityEffect {
@@ -20,4 +21,19 @@ public interface AbilityEffect {
         AbilityIntent intent,
         ResolutionAccumulator accumulator
     );
+
+    default ExactWork<Boolean> begin(ResolutionContext context, AbilityIntent intent, ResolutionAccumulator output) {
+        return ExactWork.once(() -> resolve(context, intent, output));
+    }
+
+    @FunctionalInterface
+    interface Resumable extends AbilityEffect {
+        @Override
+        ExactWork<Boolean> begin(ResolutionContext context, AbilityIntent intent, ResolutionAccumulator output);
+
+        @Override
+        default boolean resolve(ResolutionContext context, AbilityIntent intent, ResolutionAccumulator output) {
+            return begin(context, intent, output).finish();
+        }
+    }
 }

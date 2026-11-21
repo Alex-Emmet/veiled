@@ -83,7 +83,7 @@ public final class LetterLinkFocus {
         return switch (action) {
             case LetterAction.OpenRole role -> referenceName(role.roleId());
             case LetterAction.OpenTerm term -> referenceName("term:" + term.termId());
-            case LetterAction.OpenGrimoire ignored -> Component.translatable("screen.veiled.grimoire");
+            case LetterAction.OpenGrimoire ignored -> Component.translatable(net.methanium.veiled.presentation.text.GameTerm.GRIMOIRE.nameTranslationKey());
         };
     }
 

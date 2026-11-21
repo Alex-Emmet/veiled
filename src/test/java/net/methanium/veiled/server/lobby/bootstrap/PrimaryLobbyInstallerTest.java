@@ -8,6 +8,7 @@ import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStor
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
@@ -27,8 +28,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -97,6 +102,97 @@ class PrimaryLobbyInstallerTest {
                 .require("lobby", 2).dimension().resolve("region/r.0.0.mca")));
             assertEquals("second", installer.stage("unavailable").release().releaseId());
         }
+    }
+
+    @Test
+    void cancellationDuringCutoverWaitsForTheWriterBeforeRecoveryAndPinRelease() throws Exception {
+        var fixture = enrolledFixture(temporary);
+        var first = fixture.installFirst();
+        var writerReached = new CountDownLatch(1);
+        var returnWriter = new CountDownLatch(1);
+        var attempt = new PrimaryLobbyAttempt(Duration.ofSeconds(1), Duration.ofMillis(20));
+        attempt.installer = new PrimaryLobbyInstaller(fixture.save(), fixture.releases(), fixture.worlds(), attempt.pins, step -> {
+            if (!step.equals("after-backup-region")) return;
+            writerReached.countDown();
+            try {
+                if (!returnWriter.await(10, TimeUnit.SECONDS)) throw new IOException("Test writer was never released");
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new IOException(failure);
+            }
+        });
+        var staged = attempt.installer.stage("second");
+        var journal = new PrimaryLobbyJournalStore(PrimaryLobbyOwnership.directory(fixture.save()));
+        try {
+            var timeout = assertThrows(TimeoutException.class, () -> attempt.await("cutover", token ->
+                attempt.installer.commit(staged, token)));
+            assertEquals(0, writerReached.getCount());
+            var settlement = attempt.settleFailure();
+            attempt.waitForSettlement(settlement, timeout);
+            assertEquals(PrimaryLobbyAttempt.State.RECOVERY_REQUIRED, attempt.state.get());
+            assertFalse(settlement.isDone());
+            assertTrue(attempt.pins.pinned("lobby", 1));
+            assertEquals(PrimaryLobbyJournalStore.Phase.CUTOVER, journal.journal().phase());
+
+            returnWriter.countDown();
+            settlement.get(10, TimeUnit.SECONDS);
+            assertEquals(PrimaryLobbyAttempt.State.SETTLED, attempt.state.get());
+            assertFalse(attempt.pins.pinned("lobby", 1));
+            assertEquals(first, journal.installed());
+            assertEquals("first", Files.readString(fixture.save().resolve("region/r.0.0.mca")));
+        } finally {
+            returnWriter.countDown();
+            attempt.worker.drain().get(10, TimeUnit.SECONDS);
+        }
+        try (var restarted = fixture.installer()) {
+            restarted.recover();
+            assertEquals(first, journal.installed());
+        }
+    }
+
+    @Test
+    void cancellingBeforeWorkerStartSettlesWithoutCallingTheQueuedPhase() throws Exception {
+        var attempt = new PrimaryLobbyAttempt(Duration.ofMillis(20), Duration.ofMillis(20));
+        var workerStarted = new CountDownLatch(1);
+        var releaseWorker = new CountDownLatch(1);
+        attempt.worker.submit(() -> {
+            workerStarted.countDown();
+            return releaseWorker.await(10, TimeUnit.SECONDS);
+        });
+        try {
+            assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
+            assertThrows(TimeoutException.class, () -> attempt.await("queued", token -> fail("Cancelled phase started")));
+            var settlement = attempt.settleFailure();
+            releaseWorker.countDown();
+            settlement.get(10, TimeUnit.SECONDS);
+            assertEquals(PrimaryLobbyAttempt.State.SETTLED, attempt.state.get());
+        } finally {
+            releaseWorker.countDown();
+            attempt.worker.drain().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void cancelledVerificationAndStagingStopWithoutChangingAnInstalledReceipt() throws Exception {
+        var fixture = enrolledFixture(temporary);
+        var first = fixture.installFirst();
+        var cancelled = new IoCancellation();
+        cancelled.request();
+        assertThrows(CancellationException.class, () -> PrimaryLobbyFiles.treeDigest(fixture.save(), cancelled));
+        assertThrows(CancellationException.class, () -> fixture.releases().verify(fixture.releases().read("second"), cancelled));
+
+        var duringStage = new IoCancellation();
+        try (var installer = fixture.installer(step -> {
+            if (step.equals("preparing")) duringStage.request();
+        })) {
+            assertThrows(CancellationException.class, () -> installer.stage("second", duringStage));
+        }
+        try (var restarted = fixture.installer()) {
+            restarted.recover();
+        }
+        var store = new PrimaryLobbyJournalStore(PrimaryLobbyOwnership.directory(fixture.save()));
+        assertEquals(first, store.installed());
+        assertEquals("first", Files.readString(fixture.save().resolve("region/r.0.0.mca")));
     }
 
     @TestFactory

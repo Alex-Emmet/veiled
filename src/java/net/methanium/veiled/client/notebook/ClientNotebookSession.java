@@ -1,9 +1,10 @@
 package net.methanium.veiled.client.notebook;
 
+import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.screen.notebook.NotebookScreen;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientRoomSession;
@@ -77,10 +78,10 @@ public final class ClientNotebookSession {
         pending.put(entry.getKey(), new Pending(key, request.pageId(), request.savedText(), false, request.generation(),
             request.revision(), request.destinationSlot(), System.nanoTime()));
         if (request.savedText() != null) {
-            ClientPlayNetworking.send(new EditDocumentPayload(key.match(), entry.getKey(), key.notebook(), key.page(),
+            ClientParticipantRequests.send(Family.DOCUMENT_EDIT, key.match(), entry.getKey(), new EditDocumentPayload(key.match(), entry.getKey(), key.notebook(), key.page(),
                 request.revision(), request.savedText()));
         } else {
-            ClientPlayNetworking.send(new TearOutPagePayload(key.match(), entry.getKey(), key.notebook(), key.page(),
+            ClientParticipantRequests.send(Family.DOCUMENT_TEAR, key.match(), entry.getKey(), new TearOutPagePayload(key.match(), entry.getKey(), key.notebook(), key.page(),
                 request.destinationSlot(), request.revision()));
         }
     }
@@ -106,7 +107,7 @@ public final class ClientNotebookSession {
         UUID request = UUID.randomUUID();
         Key key = new Key(page.matchId(), page.notebookId(), target);
         pending.put(request, new Pending(key, null, null, true, ++navigation, 0, -1, System.nanoTime()));
-        ClientPlayNetworking.send(new RequestDocumentPayload(page.matchId(), request, page.notebookId(), target));
+        ClientParticipantRequests.send(Family.DOCUMENT_READ, page.matchId(), request, new RequestDocumentPayload(page.matchId(), request, page.notebookId(), target));
     }
 
     public static void mutation(UUID request, DocumentViewPayload page, String savedText, int destinationSlot) {
@@ -131,7 +132,7 @@ public final class ClientNotebookSession {
         UUID request = net.methanium.veiled.client.network.ClientItemRequestIds.create();
         if (draft.dirty()) {
             mutation(request, draft.page, draft.text, -1);
-            ClientPlayNetworking.send(new EditDocumentPayload(key.match(), request, key.notebook(), key.page(),
+            ClientParticipantRequests.send(Family.DOCUMENT_EDIT, key.match(), request, new EditDocumentPayload(key.match(), request, key.notebook(), key.page(),
                 draft.page.revision(), draft.text));
             return;
         }
@@ -139,7 +140,7 @@ public final class ClientNotebookSession {
         for (int i = 0; i < 9; i++) if (client.player.getInventory().getItem(i).isEmpty()) { slot = i; break; }
         if (slot < 0) { draft.failed = true; tearIntent = null; return; }
         mutation(request, draft.page, null, slot);
-        ClientPlayNetworking.send(new TearOutPagePayload(key.match(), request, key.notebook(), key.page(), slot, draft.page.revision()));
+        ClientParticipantRequests.send(Family.DOCUMENT_TEAR, key.match(), request, new TearOutPagePayload(key.match(), request, key.notebook(), key.page(), slot, draft.page.revision()));
     }
 
     public static void receive(Minecraft client, DocumentViewPayload page) {

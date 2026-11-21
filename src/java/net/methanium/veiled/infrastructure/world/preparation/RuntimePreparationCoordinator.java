@@ -79,11 +79,18 @@ final class RuntimePreparationCoordinator {
         try {
             var read = artifactResidency.lobbyRead(release, installed);
             var work = artifactIo.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-                PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), () -> {});
+                PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), () -> {}, RuntimeArtifactResidency.LoadedArtifacts::close);
             attempt.trackWorker(work);
             work.workerFinished().thenCompose(ignored -> work.completion()).thenComposeAsync(data -> {
-                requireLease(runtime, purpose);
-                attempt.advance(LobbyPreparationStage.LOADING_CHUNKS);
+                RuntimeArtifactResidency.LoadedArtifacts loaded;
+                try {
+                    requireLease(runtime, purpose);
+                    attempt.advance(LobbyPreparationStage.LOADING_CHUNKS);
+                    loaded = artifactResidency.retainLobby(runtime, data, installed);
+                } catch (RuntimeException | Error failure) {
+                    data.close();
+                    throw failure;
+                }
                 var handle = preparation.prepareAcousticAreaAsync(runtime.level(), runtime.definition());
                 var chunks = registerPreparation(runtime, purpose, handle);
                 return chunks.thenComposeAsync(ignored -> {
@@ -91,7 +98,6 @@ final class RuntimePreparationCoordinator {
                     var report = new net.methanium.veiled.map.validation.MapWorldValidator().validate(runtime.definition(), runtime.level());
                     if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
                     net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
-                    var loaded = artifactResidency.retainLobby(runtime, data, installed);
                     var residentChunks = new java.util.HashSet<Long>();
                     var spawn = runtime.definition().daySpawn();
                     residentChunks.add(net.minecraft.world.level.ChunkPos.pack(net.minecraft.util.Mth.floor(spawn.x()) >> 4,
@@ -111,7 +117,11 @@ final class RuntimePreparationCoordinator {
                         return new PreparedSpatialRuntime(runtime, acoustic, loaded.navigation(), runtime.definition().spatial());
                     }, server);
                 }, server);
-            }, server).whenComplete((prepared, failure) -> attempt.complete(prepared, failure));
+            }, server).whenCompleteAsync((prepared, failure) -> {
+                if (failure != null && states.get(runtime.runtimeId()) == owned)
+                    artifactResidency.releaseRuntime(runtime.runtimeId());
+                attempt.complete(prepared, failure);
+            }, server);
         } catch (RuntimeException failure) {
             attempt.complete(null, failure);
         }
@@ -155,21 +165,18 @@ final class RuntimePreparationCoordinator {
                 requireMatchPreparation(runtime, owned, chunks);
                 var definition = runtime.definition();
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
-                var planning = geometryTasks.submit(() -> {
-                    var positions = net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-                        net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD,
-                        () -> new net.methanium.veiled.position.RuntimePositionPlanBuilder().build(definition, loaded.topology()));
-                    return new PlannedArtifacts(loaded, positions);
-                });
+                var topology = loaded.topology();
+                var planning = geometryTasks.submit(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
+                    net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD,
+                    () -> new net.methanium.veiled.position.RuntimePositionPlanBuilder().build(definition, topology)));
                 return planning.workerFinished().thenCompose(nothing -> planning.completion());
-            }, server).thenComposeAsync(planned -> {
+            }, server).thenComposeAsync(positions -> {
                 requireMatchPreparation(runtime, owned, chunks);
-                var loaded = artifactResidency.retainRuntime(runtime, planned.loaded());
+                var loaded = artifactResidency.retainRuntime(runtime, chunks);
                 var topology = loaded.topology();
                 if (topology.requiresMatchTemplate() && !loaded.matchTemplate())
                     throw new IllegalStateException("Published revision is missing its match template");
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
-                var positions = planned.positions();
                 var ownedRooms = new java.util.HashSet<>(positions.houseRooms().values());
                 var portalRooms = new net.methanium.veiled.infrastructure.acoustic.access.PortalRoomIndex(topology);
                 var requiredEntrances = new java.util.HashSet<Long>();
@@ -204,8 +211,6 @@ final class RuntimePreparationCoordinator {
             }, server);
     }
 
-    private record PlannedArtifacts(RuntimeArtifactResidency.LoadedArtifacts loaded, net.methanium.veiled.position.RuntimePositionPlan positions) {}
-
     private void requireMatchPreparation(RuntimeMap runtime, State owned, MatchChunkPreparation handle) {
         requireLease(runtime, WorldPurpose.MATCH);
         if (owned == null || handle == null || states.get(runtime.runtimeId()) != owned || owned.match != handle)
@@ -239,7 +244,13 @@ final class RuntimePreparationCoordinator {
     void releasePreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
         if (owned == null) return;
-        if (owned.match != null) { owned.match.cancel(); owned.match = null; }
+        if (owned.match != null) {
+            var pending = owned.match;
+            owned.match = null;
+            pending.cancel();
+            artifactResidency.releasePreparation(pending);
+            artifactResidency.releaseRuntime(runtime.runtimeId());
+        }
         if (owned.prefetch != null) { owned.prefetch.cancel(); owned.prefetch = null; }
         if (owned.preparation != null) { owned.preparation.cancel(); owned.preparation = null; }
         prune(runtime.runtimeId(), owned);

@@ -37,16 +37,21 @@ public final class WorldIoExecutor implements AutoCloseable {
     }
 
     public <T> Submission<T> submit(Callable<T> operation) {
-        var work = enqueue(operation, null);
+        var work = enqueue(operation, null, null);
         return new Submission<>(work.admitted(), work.result, work.finished);
     }
 
     public <T> CancellableSubmission<T> submitCancellable(Callable<T> operation, Runnable cancelResources) {
-        return enqueue(operation, java.util.Objects.requireNonNull(cancelResources));
+        return enqueue(operation, java.util.Objects.requireNonNull(cancelResources), null);
     }
 
-    private <T> Work<T> enqueue(Callable<T> operation, Runnable cancelResources) {
-        var work = new Work<>(operation, cancelResources);
+    public <T> CancellableSubmission<T> submitCancellable(Callable<T> operation, Runnable cancelResources,
+            java.util.function.Consumer<T> discardResult) {
+        return enqueue(operation, java.util.Objects.requireNonNull(cancelResources), java.util.Objects.requireNonNull(discardResult));
+    }
+
+    private <T> Work<T> enqueue(Callable<T> operation, Runnable cancelResources, java.util.function.Consumer<T> discardResult) {
+        var work = new Work<>(operation, cancelResources, discardResult);
         RuntimeException rejection = null;
         synchronized (this) {
             if (!accepting) rejection = new java.util.concurrent.RejectedExecutionException("World I/O is draining");
@@ -65,12 +70,17 @@ public final class WorldIoExecutor implements AutoCloseable {
     private final class Work<T> implements Runnable, CancellableSubmission<T> {
         private final Callable<T> operation;
         private final Runnable cancelResources;
+        private final java.util.function.Consumer<T> discardResult;
         private final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger();
         private final java.util.concurrent.atomic.AtomicBoolean cancellation = new java.util.concurrent.atomic.AtomicBoolean();
         private final CompletableFuture<T> result = new CompletableFuture<>();
         private final CompletableFuture<Void> finished = new CompletableFuture<>();
         private volatile boolean admitted;
-        Work(Callable<T> operation, Runnable cancelResources) { this.operation = operation; this.cancelResources = cancelResources; }
+        Work(Callable<T> operation, Runnable cancelResources, java.util.function.Consumer<T> discardResult) {
+            this.operation = operation;
+            this.cancelResources = cancelResources;
+            this.discardResult = discardResult;
+        }
         @Override public boolean admitted() { return admitted; }
         @Override public CompletableFuture<T> completion() { return result; }
         @Override public CompletableFuture<Void> workerFinished() { return finished; }
@@ -91,7 +101,12 @@ public final class WorldIoExecutor implements AutoCloseable {
             finished.complete(null);
         }
         @Override public void run() {
-            try { if (state.compareAndSet(0, 1)) result.complete(operation.call()); }
+            try {
+                if (state.compareAndSet(0, 1)) {
+                    var value = operation.call();
+                    if (!result.complete(value) && discardResult != null) discardResult.accept(value);
+                }
+            }
             catch (Throwable failure) { result.completeExceptionally(failure); }
             finally { finish(); }
         }

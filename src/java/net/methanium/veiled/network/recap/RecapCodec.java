@@ -222,8 +222,7 @@ public final class RecapCodec {
         }
         count(out, history.deathAnnouncements().size(), RecapProtocol.LIMITS.maxRows());
         for (var announcement : history.deathAnnouncements()) {
-            text(out, announcement.titleTranslationKey());
-            text(out, announcement.argument());
+            deathAnnouncement(out, announcement);
         }
     }
 
@@ -252,9 +251,26 @@ public final class RecapCodec {
         }
         var announcements = new ArrayList<PublicDeathAnnouncement>();
         for (int i = count(in, RecapProtocol.LIMITS.maxRows()); i > 0; i--) {
-            announcements.add(new PublicDeathAnnouncement(text(in), text(in)));
+            announcements.add(deathAnnouncement(in));
         }
         return new FinalPublicHistory(actions, declarations, announcements);
+    }
+
+    private static void deathAnnouncement(DataOutputStream out, PublicDeathAnnouncement value) throws IOException {
+        out.writeLong(value.sequence());
+        out.writeInt(value.round());
+        count(out, value.players().size(), RecapProtocol.MAX_PLAYERS);
+        for (var player : value.players()) uuid(out, player);
+        text(out, value.titleTranslationKey());
+        text(out, value.argument());
+    }
+
+    private static PublicDeathAnnouncement deathAnnouncement(DataInputStream in) throws IOException {
+        long sequence = in.readLong();
+        int round = in.readInt();
+        var players = new ArrayList<UUID>();
+        for (int remaining = count(in, RecapProtocol.MAX_PLAYERS); remaining > 0; remaining--) players.add(uuid(in));
+        return new PublicDeathAnnouncement(sequence, round, players, text(in), text(in));
     }
 
     private static void optionalText(DataOutputStream out, String value) throws IOException {

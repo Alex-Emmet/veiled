@@ -23,7 +23,7 @@ public final class VoiceSceneCapture {
     private List<VoiceGeometrySnapshot.Opening> openings = new ArrayList<>();
     private final java.util.Map<BlockPos, VoiceGeometrySnapshot.Panel> panels = new java.util.HashMap<>();
     private final VoiceGeometryCache sharedCells;
-    private boolean dirty, sealed;
+    private boolean sealed;
     private int completedCells;
 
     public VoiceSceneCapture(Vec3 speaker, Vec3 listener, int padding, int maximumSpan) {
@@ -64,9 +64,6 @@ public final class VoiceSceneCapture {
     public int depth() { return depth; }
     /** Visited cells, including unloaded cells recorded as unknown. */
     public int capturedCells() { return sealed ? completedCells : cells.size(); }
-
-    public void changed(BlockPos pos) { ensureOpen(); if (contains(pos)) dirty = true; }
-    public boolean dirty() { return dirty; }
 
     public boolean overlapsChunk(int x, int z) {
         return VoiceGeometrySnapshot.overlapsChunk(origin, width, depth, x, z);

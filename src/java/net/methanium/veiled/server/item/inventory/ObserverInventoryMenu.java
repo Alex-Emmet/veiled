@@ -6,6 +6,7 @@ import java.util.OptionalInt;
 import java.util.UUID;
 import net.methanium.veiled.item.VeiledMenuTypes;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.observer.ObserverAccessFrame;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.server.level.ServerPlayer;
@@ -24,6 +25,10 @@ public final class ObserverInventoryMenu extends AbstractContainerMenu implement
             buffer -> new OpeningData(buffer.readUUID(), buffer.readUUID(), buffer.readUUID(), buffer.readUUID()));
         public OpeningData { java.util.Objects.requireNonNull(roomEpoch); java.util.Objects.requireNonNull(matchId);
             java.util.Objects.requireNonNull(observerSessionId); java.util.Objects.requireNonNull(requestId); }
+
+        public boolean matches(ObserverAccessFrame frame) {
+            return frame.matches(roomEpoch, matchId, observerSessionId);
+        }
     }
 
     private final OpeningData openingData;
@@ -49,14 +54,6 @@ public final class ObserverInventoryMenu extends AbstractContainerMenu implement
     @Override public boolean stillValid(Player player) {
         if (!(player instanceof ServerPlayer serverPlayer)) return true;
         var manager = ServerRuntime.find(serverPlayer.level().getServer());
-        return manager != null && manager.observerReferences().validInventory(serverPlayer, openingData.roomEpoch(),
-            openingData.matchId(), openingData.observerSessionId());
-    }
-    @Override public void removed(Player player) {
-        super.removed(player);
-        if (player instanceof ServerPlayer serverPlayer) {
-            var manager = ServerRuntime.find(serverPlayer.level().getServer());
-            if (manager != null) manager.observerLifecycle().toolkit().markDirty(player.getUUID());
-        }
+        return manager != null && openingData.matches(manager.observerInteractions().capture(serverPlayer));
     }
 }

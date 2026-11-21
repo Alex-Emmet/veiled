@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.TreeMap;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 public record TemplateManifest(String templateId, long revision, String stemSourceId, Map<String, FileDigest> files) {
     private static final com.google.gson.Gson GSON = new com.google.gson.GsonBuilder().setPrettyPrinting().create();
@@ -19,7 +20,7 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             for (Path path : paths.filter(Files::isRegularFile).toList()) {
                 if (path.equals(root.resolve("manifest.json"))) continue;
                 if (Files.isSymbolicLink(path)) throw new IOException("Symlink in template");
-                files.put(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path), new FileDigest(Files.size(path), digest(path)));
+                files.put(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path), new FileDigest(Files.size(path), digest(path, new IoCancellation())));
             }
         }
         Files.writeString(root.resolve("manifest.json"), GSON.toJson(new TemplateManifest(id, revision, stem, files)));
@@ -44,7 +45,13 @@ public record TemplateManifest(String templateId, long revision, String stemSour
     }
 
     public static void validate(Path root, String id, long revision, boolean hashes) throws IOException {
+        validate(root, id, revision, hashes, new IoCancellation());
+    }
+
+    public static void validate(Path root, String id, long revision, boolean hashes, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         TemplateManifest manifest = read(root);
+        cancellation.check();
         if (manifest == null || !id.equals(manifest.templateId()) || revision != manifest.revision()
                 || manifest.stemSourceId() == null || !manifest.stemSourceId().matches("[a-z0-9_.-]+:[a-z0-9/._-]+")
                 || !manifest.stemSourceId().equals(Files.readString(root.resolve("stem")).trim())
@@ -55,6 +62,7 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         var expected = new java.util.HashSet<>(manifest.files().keySet());
         var portableNames = new java.util.HashSet<String>();
         for (String name : expected) {
+            cancellation.check();
             try { net.methanium.veiled.hosting.catalogue.archive.PackagePaths.requireCanonical(name); }
             catch (IllegalArgumentException invalid) { throw new IOException("Invalid manifest path", invalid); }
             if (!portableNames.add(name.toLowerCase(java.util.Locale.ROOT)) || name.equals("manifest.json")) {
@@ -63,7 +71,10 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         }
         expected.add("manifest.json");
         try (var paths = Files.walk(root)) {
-            for (Path path : paths.toList()) {
+            var entries = paths.iterator();
+            while (entries.hasNext()) {
+                cancellation.check();
+                Path path = entries.next();
                 if (Files.isSymbolicLink(path)) throw new IOException("Symlink in template: " + path);
                 if (Files.isRegularFile(path) && !expected.remove(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path))) {
                     throw new IOException("Undeclared template file: " + path);
@@ -72,12 +83,13 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         }
         if (!expected.isEmpty()) throw new IOException("Missing template files: " + expected);
         for (var entry : manifest.files().entrySet()) {
+            cancellation.check();
             Path path = net.methanium.veiled.hosting.catalogue.archive.PackagePaths.resolve(root, entry.getKey());
             FileDigest file = entry.getValue();
             if (file == null || file.size() < 0
                     || file.sha256() == null || !file.sha256().matches("[a-f0-9]{64}")
                     || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != file.size()
-                    || hashes && !digest(path).equals(file.sha256())) {
+                    || hashes && !digest(path, cancellation).equals(file.sha256())) {
                 throw new IOException("Template integrity check failed: " + path);
             }
         }
@@ -99,14 +111,19 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         catch (RuntimeException invalid) { throw new IOException("Invalid template manifest", invalid); }
     }
 
-    private static String digest(Path path) throws IOException {
+    private static String digest(Path path, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (var input = Files.newInputStream(path)) {
                 byte[] buffer = new byte[64 * 1024];
                 int read;
-                while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+                while ((read = input.read(buffer)) != -1) {
+                    cancellation.check();
+                    digest.update(buffer, 0, read);
+                }
             }
+            cancellation.check();
             return HexFormat.of().formatHex(digest.digest());
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);

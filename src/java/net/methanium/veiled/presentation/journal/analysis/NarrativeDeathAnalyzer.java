@@ -132,18 +132,24 @@ final class NarrativeDeathAnalyzer {
         var execution = ledger.executions().stream()
             .filter(value -> value.player().equals(death.victim()) && value.round() == death.round())
             .filter(value -> death.batchId() < 0 || value.deathBatchId() == death.batchId()).findFirst();
+        var ballot = execution.map(value -> value.origin().ballot()).orElse(null);
+        if (ballot == null) return Optional.empty();
+
         var outcome = ledger.voteOutcomes().stream()
-            .filter(value -> value.round() == death.round() && value.nominee().equals(death.victim()) && value.qualified())
-            .filter(value -> index.requireId(value) < fact.id()).reduce((first, second) -> second);
-        if (execution.isEmpty() || outcome.isEmpty()) return Optional.empty();
+            .filter(value -> value.round() == ballot.round() && value.nominationId() == ballot.nominationId() && value.qualified())
+            .filter(value -> index.requireId(value) < fact.id()).findFirst();
+        if (outcome.isEmpty()) return Optional.empty();
+
         var vote = outcome.get();
         var nomination = ledger.nominations().stream()
-            .filter(value -> value.nominationId() == vote.nominationId() && value.round() == vote.round()).findFirst();
+            .filter(value -> value.nominationId() == ballot.nominationId() && value.round() == ballot.round()).findFirst();
         if (nomination.isEmpty()) return Optional.empty();
         List<Long> supporting = new ArrayList<>(List.of(index.requireId(nomination.get()), index.requireId(vote),
             index.requireId(execution.get()), fact.id()));
-        String hint = format.player(nomination.get().nominator()) + " nominated " + format.player(death.victim())
+        String hint = format.player(nomination.get().nominator()) + " nominated " + format.player(nomination.get().nominee())
             + ". The nomination qualified, and " + format.player(death.victim()) + " was later executed.";
+        if (execution.get().origin().round() != death.round())
+            hint += " The execution settled in round " + death.round() + ".";
         if (!vote.thresholdBypassed() && vote.scoreRequiredForBoard() != null
                 && vote.yesVotes() == vote.scoreRequiredForBoard())
             hint += " The vote reached the threshold exactly.";

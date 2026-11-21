@@ -36,6 +36,7 @@ public final class RecapFactIndex {
     private final Map<Long, Map<UUID, VoteLockedRecord>> lockedVotes = new HashMap<>();
     private final Set<Long> deliveredGenerations = new HashSet<>();
     private record ExecutionDeath(UUID player, long batch) {}
+    private final Map<net.methanium.veiled.game.history.meeting.BallotRef, Long> nominations = new HashMap<>();
     private final Set<ExecutionDeath> executionDeaths = new HashSet<>();
     private record ClaimKey(String rule, UUID owner, int generation) {}
     private final Map<ClaimKey, List<RecordedFact<net.methanium.veiled.game.history.outcome.VictoryClaimEvidence>>> claims = new HashMap<>();
@@ -82,6 +83,8 @@ public final class RecapFactIndex {
                 executionsByPlayer.computeIfAbsent(execution.player(), ignored -> new java.util.ArrayList<>()).add(new RecordedFact<>(fact.id(), fact.context(), execution));
             if (fact.value() instanceof net.methanium.veiled.game.history.outcome.WinSuppressionRecord suppression)
                 suppressions.add(new RecordedFact<>(fact.id(), fact.context(), suppression));
+            if (fact.value() instanceof net.methanium.veiled.game.history.meeting.NominationRecord nomination)
+                nominations.put(new net.methanium.veiled.game.history.meeting.BallotRef(nomination.round(), nomination.nominationId()), fact.id());
             if (fact.value() instanceof BallotCheckpointRecord checkpoint)
                 checkpoints.put(checkpoint.nominationId(), new RecordedFact<>(fact.id(), fact.context(), checkpoint));
             if (fact.value() instanceof BallotCloseRecord close)
@@ -116,6 +119,10 @@ public final class RecapFactIndex {
     public Optional<RecordedFact<BallotCheckpointRecord>> checkpoint(long id) { return Optional.ofNullable(checkpoints.get(id)); }
     public Optional<RecordedFact<BallotCloseRecord>> close(long id) { return Optional.ofNullable(closes.get(id)); }
     public Optional<RecordedFact<net.methanium.veiled.game.history.meeting.VoteOutcomeRecord>> voteOutcome(long id) { return Optional.ofNullable(voteOutcomes.get(id)); }
+    public Optional<Long> executionBallotFactId(ExecutionRecord execution) {
+        return Optional.ofNullable(nominations.get(execution.origin().ballot()));
+    }
+
     public boolean isExecutionDeath(UUID player, long batch) { return executionDeaths.contains(new ExecutionDeath(player, batch)); }
     public long outcomeId() { return outcomeId; }
     public Optional<RecordedFact<?>> decision(ActionExecutionId id) { return Optional.ofNullable(decisions.get(id)); }

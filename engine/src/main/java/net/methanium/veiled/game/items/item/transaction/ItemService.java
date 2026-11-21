@@ -1,9 +1,13 @@
 package net.methanium.veiled.game.items.item.transaction;
 
-import net.methanium.veiled.game.items.item.definitions.*;
-import net.methanium.veiled.game.items.item.model.*;
-
-import net.methanium.veiled.game.items.item.*;
+import net.methanium.veiled.game.items.item.definitions.ItemContainerService;
+import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry;
+import net.methanium.veiled.game.items.item.definitions.ItemUsageScope;
+import net.methanium.veiled.game.items.item.model.ItemCreation;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.ItemMutation;
+import net.methanium.veiled.game.items.item.model.MatchItem;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -15,6 +19,14 @@ import java.util.UUID;
 
 /** Authoritative match item records. Mutations are confined to the match's server thread. */
 public final class ItemService {
+    private static final PreparedItemCompanion NO_COMPANION = new PreparedItemCompanion() {
+        @Override
+        public void validateCurrent() {}
+
+        @Override
+        public void applyPrepared() {}
+    };
+
     private final UUID matchId;
     private final Map<UUID, MatchItem> items = new HashMap<>();
     private final Map<ItemLocation, UUID> occupancy = new HashMap<>();
@@ -24,6 +36,10 @@ public final class ItemService {
     private final ItemCustodyService custody;
     private final ItemContainerService containers = new ItemContainerService();
     private final ItemDefinitionRegistry definitions = ItemDefinitionRegistry.standard();
+    private final ItemCommitPlanner planner = new ItemCommitPlanner(this);
+    private long itemEpoch;
+    private boolean committing;
+    private Throwable commitFailure;
 
     public ItemService(UUID matchId, ItemCustodyService custody) {
         this.matchId = matchId;
@@ -45,59 +61,61 @@ public final class ItemService {
     }
 
     public List<MatchItem> createBatch(List<ItemCreation> creations, long tick) {
-        ItemTransaction transaction = new ItemTransaction(items);
-        addCreations(transaction, creations);
-        commit(transaction, tick);
-        return creations.stream().map(creation -> items.get(creation.id())).toList();
+        return applyAndCreate(List.of(), creations, tick, NO_COMPANION);
     }
 
     public MatchItem require(UUID itemId) {
+        requireUsable();
+        return requireItem(itemId);
+    }
+
+    private MatchItem requireItem(UUID itemId) {
         MatchItem item = items.get(itemId);
         if (item == null) throw new IllegalArgumentException("Unknown item instance");
         return item;
     }
 
     public boolean controls(UUID actor, UUID itemId) {
+        requireUsable();
         if (actor == null || itemId == null || !items.containsKey(itemId)) return false;
-        return actor.equals(effectiveHolder(itemId, items, new HashSet<>()));
+        return holderBucket(actor).contains(itemId);
     }
 
     public MatchItem transfer(UUID actor, UUID itemId, ItemLocation destination, long tick) {
         MatchItem item = require(itemId);
         requireActorControls(actor, item);
-        return transferValidated(item, destination, tick);
+        return moveFromSystem(itemId, destination, tick);
     }
 
     public MatchItem moveFromSystem(UUID itemId, ItemLocation destination, long tick) {
-        return transferValidated(require(itemId), destination, tick);
+        ItemTransaction transaction = beginTransaction();
+        transaction.move(itemId, destination);
+        commit(transaction, tick);
+        return items.get(itemId);
     }
 
     /** Applies all changes against one projected state, so swaps never encounter transient occupancy. */
     public void apply(List<? extends ItemMutation> mutations, long tick) {
-        ItemTransaction transaction = new ItemTransaction(items);
+        ItemTransaction transaction = beginTransaction();
         mutations.forEach(transaction::apply);
         commit(transaction, tick);
     }
 
     public List<MatchItem> applyAndCreate(List<? extends ItemMutation> mutations,
             List<ItemCreation> creations, long tick) {
-        return applyAndCreate(mutations, creations, tick, () -> {});
+        return applyAndCreate(mutations, creations, tick, NO_COMPANION);
     }
 
     public List<MatchItem> applyAndCreate(List<? extends ItemMutation> mutations,
-            List<ItemCreation> creations, long tick, Runnable companionCommit) {
-        ItemTransaction transaction = new ItemTransaction(items);
+            List<ItemCreation> creations, long tick, PreparedItemCompanion companion) {
+        ItemTransaction transaction = beginTransaction();
         mutations.forEach(transaction::apply);
-        addCreations(transaction, creations);
-        commit(transaction, tick, companionCommit);
-        return creations.stream().map(creation -> items.get(creation.id())).toList();
-    }
-
-    private void addCreations(ItemTransaction transaction, List<ItemCreation> creations) {
         for (ItemCreation creation : creations) {
-            transaction.create(new MatchItem(creation.id(), creation.definitionId(), creation.kind(), matchId, creation.location(),
-                0, initialUses(creation)));
+            transaction.create(new MatchItem(creation.id(), creation.definitionId(), creation.kind(), matchId,
+                creation.location(), 0, initialUses(creation)));
         }
+        commit(transaction, tick, companion);
+        return creations.stream().map(creation -> items.get(creation.id())).toList();
     }
 
     // Zero film uses means a fresh roll; zero tool uses stays zero.
@@ -109,54 +127,71 @@ public final class ItemService {
         };
     }
 
+    public ItemTransaction beginTransaction() {
+        requireUsable();
+        if (committing) throw new IllegalStateException("Reentrant item transaction");
+        return new ItemTransaction(this, itemEpoch);
+    }
+
+    void requireEpoch(long expected) {
+        requireUsable();
+        if (itemEpoch != expected) throw new IllegalStateException("Item state changed during transaction");
+    }
+
+    MatchItem findAt(long expected, UUID id) {
+        requireEpoch(expected);
+        return items.get(id);
+    }
+
+    MatchItem requireAt(long expected, UUID id) {
+        requireEpoch(expected);
+        return requireItem(id);
+    }
+
+    private void requireUsable() {
+        if (commitFailure != null) throw new ItemCommitFailureException(commitFailure);
+    }
+
     public void commit(ItemTransaction transaction, long tick) {
-        commit(transaction, tick, () -> {});
+        commit(transaction, tick, NO_COMPANION);
     }
 
-    public void commit(ItemTransaction transaction, long tick, Runnable companionCommit) {
-        Map<UUID, MatchItem> before = transaction.original();
-        Map<UUID, MatchItem> after = transaction.proposed();
-        if (!before.equals(items)) throw new IllegalStateException("Item state changed during transaction");
-        validateProjectedState(after);
-        ItemReferenceTransitionPolicy.validateReferenceTransitions(definitions, before, after);
+    public void commit(ItemTransaction transaction, long tick, PreparedItemCompanion companion) {
+        requireUsable();
+        if (committing) throw new IllegalStateException("Reentrant item commit");
+        committing = true;
+        try {
+            ItemChanges changes = transaction.freezeFor(this);
+            PreparedItemCommit plan = planner.prepare(changes, tick, Objects.requireNonNull(companion), matchId, custody);
+            requireEpoch(changes.baseEpoch());
+            plan.companion().validateCurrent();
+            requireEpoch(changes.baseEpoch());
+            long nextEpoch = changes.writes().isEmpty() ? itemEpoch : Math.incrementExact(itemEpoch);
 
-        Map<UUID, UUID> oldHolders = calculateEffectiveHolders(before);
-        Map<UUID, UUID> newHolders = calculateEffectiveHolders(after);
-        Map<UUID, UUID> custodyChanges = new HashMap<>();
-        after.keySet().forEach(id -> {
-            if (!Objects.equals(oldHolders.get(id), newHolders.get(id))) {
-                custodyChanges.put(id, newHolders.get(id));
+            try {
+                items.putAll(plan.changes().writes());
+                plan.indexes().apply(occupancy, byContainer, byHolder, pendingDeliveries);
+                plan.custody().apply();
+                plan.companion().applyPrepared();
+                itemEpoch = nextEpoch;
+            } catch (RuntimeException failure) {
+                commitFailure = failure;
+                throw new ItemCommitFailureException(failure);
+            } catch (Error fatal) {
+                commitFailure = fatal;
+                throw fatal;
             }
-        });
-
-        companionCommit.run();
-        items.clear();
-        items.putAll(after);
-        rebuildIndexes(after);
-        custody.transferredAll(custodyChanges, tick);
-    }
-
-    private MatchItem transferValidated(MatchItem item, ItemLocation destination, long tick) {
-        UUID itemId = item.id();
-        ensureLocationAvailable(destination, itemId);
-        ensureCompatibleDestination(item.kind(), destination);
-        ensureNoContainmentCycle(itemId, destination);
-
-        MatchItem updated = item.withLocation(destination);
-        ItemTransaction transaction = new ItemTransaction(items);
-        transaction.move(itemId, destination);
-        commit(transaction, tick);
-        return updated;
+        } finally {
+            committing = false;
+        }
     }
 
     public MatchItem changeKind(UUID actor, UUID itemId, ItemKind kind) {
-        MatchItem item = require(itemId);
-        requireActorControls(actor, item);
-        MatchItem updated = item.withKind(kind);
-        ItemTransaction transaction = new ItemTransaction(items);
+        requireActorControls(actor, require(itemId));
+        ItemTransaction transaction = beginTransaction();
         transaction.changeKind(itemId, kind);
         commit(transaction, 0);
-        return updated;
+        return items.get(itemId);
     }
 
     public MatchItem consumeUse(UUID actor, UUID itemId, int uses) {
@@ -164,11 +199,11 @@ public final class ItemService {
         MatchItem item = require(itemId);
         requireActorControls(actor, item);
         if (item.remainingUses() < uses) throw new IllegalStateException("Insufficient remaining uses");
-        MatchItem updated = item.withRemainingUses(item.remainingUses() - uses);
-        ItemTransaction transaction = new ItemTransaction(items);
-        transaction.setUses(itemId, updated.remainingUses());
+
+        ItemTransaction transaction = beginTransaction();
+        transaction.setUses(itemId, item.remainingUses() - uses);
         commit(transaction, 0);
-        return updated;
+        return items.get(itemId);
     }
 
     public Map<UUID, MatchItem> snapshot() {
@@ -178,144 +213,74 @@ public final class ItemService {
     public ItemUsageScope usageScope(UUID itemId) { return definitions.require(require(itemId).definitionId()).scope(); }
 
     private void requireActorControls(UUID actor, MatchItem item) {
-        if (definitions.require(item.definitionId()).scope() != ItemUsageScope.MATCH_ITEM)
+        if (definitions.require(item.definitionId()).scope() != ItemUsageScope.MATCH_ITEM) {
             throw new IllegalArgumentException("Reference tools do not support gameplay actions");
-        if (actor == null || !actor.equals(effectiveHolder(item.location()))) {
-            throw new IllegalArgumentException("Actor does not control item");
+        }
+        if (!controls(actor, item.id())) throw new IllegalArgumentException("Actor does not control item");
+    }
+
+    Set<UUID> holderBucket(UUID playerId) { return byHolder.getOrDefault(playerId, Set.of()); }
+    Set<UUID> containerBucket(UUID containerId) { return byContainer.getOrDefault(containerId, Set.of()); }
+
+    public Set<UUID> itemsHeldBy(UUID playerId) {
+        requireUsable();
+        return Set.copyOf(holderBucket(playerId));
+    }
+
+    public Set<UUID> itemsIn(UUID containerId) {
+        requireUsable();
+        return Set.copyOf(containerBucket(containerId));
+    }
+
+    public UUID occupant(ItemLocation location) {
+        requireUsable();
+        return occupancy.get(location);
+    }
+
+    public Set<UUID> pendingDeliveries() {
+        requireUsable();
+        return Set.copyOf(pendingDeliveries);
+    }
+
+    public ItemContainerService containers() { return containers; }
+
+    public void requireSlotFree(ItemLocation location) {
+        requireUsable();
+        if (ItemCommitPlanner.exclusive(location) && occupancy.containsKey(location)) {
+            throw new IllegalStateException("Item location is occupied");
         }
     }
 
-    private void ensureLocationAvailable(ItemLocation destination, UUID movingItem) {
-        if (destination instanceof ItemLocation.Consumed || destination instanceof ItemLocation.Mail
-                || destination instanceof ItemLocation.Delivery) return;
-        UUID occupant = occupancy.get(destination);
-        if (occupant != null && !occupant.equals(movingItem)) throw new IllegalStateException("Item location is occupied");
-    }
+    void rebuildIndexes() {
+        requireUsable();
+        if (committing) throw new IllegalStateException("Cannot rebuild indexes during an item commit");
+        Map<ItemLocation, UUID> claims = new HashMap<>();
+        Map<UUID, Set<UUID>> holders = new HashMap<>();
+        Map<UUID, Set<UUID>> children = new HashMap<>();
+        Set<UUID> deliveries = new HashSet<>();
+        var effectiveHolders = new ItemCommitPlanner.EffectiveHolders(items::get);
 
-    private void ensureCompatibleDestination(ItemKind kind, ItemLocation destination) {
-        ensureCompatibleDestination(kind, destination, items);
-    }
-
-    private void ensureCompatibleDestination(ItemKind kind, ItemLocation destination, Map<UUID, MatchItem> state) {
-        if (destination instanceof ItemLocation.Placed && kind != ItemKind.LANTERN) {
-            throw new IllegalArgumentException("Only lanterns can be placed in the world");
-        }
-        if (!(destination instanceof ItemLocation.Contained contained)) return;
-        MatchItem parent = state.get(contained.parentItemId());
-        if (parent == null) throw new IllegalArgumentException("Missing container item");
-        if (!containers.accepts(parent.kind(), contained.slot(), kind)) {
-            throw new IllegalArgumentException("Item kind cannot be stored in this container");
-        }
-    }
-
-    private void validateProjectedState(Map<UUID, MatchItem> projected) {
-        Map<ItemLocation, UUID> occupied = new HashMap<>();
-        for (MatchItem item : projected.values()) {
-            if (!item.matchId().equals(matchId)) throw new IllegalArgumentException("Item belongs to another match");
+        for (MatchItem item : items.values()) {
+            UUID id = item.id();
             ItemLocation location = item.location();
-            if (!(location instanceof ItemLocation.Consumed || location instanceof ItemLocation.Mail
-                    || location instanceof ItemLocation.Delivery)) {
-                UUID previous = occupied.putIfAbsent(location, item.id());
-                if (previous != null) throw new IllegalStateException("Duplicate item location: " + location);
+            if (!matchId.equals(item.matchId())) throw new IllegalArgumentException("Item belongs to another match");
+            if (ItemCommitPlanner.exclusive(location) && claims.putIfAbsent(location, id) != null) {
+                throw new IllegalStateException("Duplicate item location: " + location);
             }
-            ensureCompatibleDestination(item.kind(), location, projected);
-            ensureNoContainmentCycle(item.id(), location, projected);
+            ItemCommitPlanner.validateDestination(item, items::get, containers);
+
+            UUID holder = effectiveHolders.resolve(id);
+            if (holder != null) holders.computeIfAbsent(holder, ignored -> new HashSet<>()).add(id);
+            UUID parent = ItemCommitPlanner.parentOf(location);
+            if (parent != null) children.computeIfAbsent(parent, ignored -> new HashSet<>()).add(id);
+            if (location instanceof ItemLocation.Delivery) deliveries.add(id);
         }
-    }
 
-    private void ensureNoContainmentCycle(UUID itemId, ItemLocation destination, Map<UUID, MatchItem> state) {
-        if (!(destination instanceof ItemLocation.Contained contained)) return;
-        UUID parent = contained.parentItemId();
-        Set<UUID> visited = new HashSet<>();
-        while (true) {
-            if (itemId.equals(parent)) throw new IllegalArgumentException("Containment cycle");
-            if (!visited.add(parent)) throw new IllegalArgumentException("Existing containment cycle");
-            MatchItem parentItem = state.get(parent);
-            if (parentItem == null) throw new IllegalArgumentException("Missing container item");
-            if (parentItem.location() instanceof ItemLocation.Contained ancestor) parent = ancestor.parentItemId();
-            else return;
-        }
-    }
-
-    private Map<UUID, UUID> calculateEffectiveHolders(Map<UUID, MatchItem> state) {
-        Map<UUID, UUID> result = new HashMap<>();
-        for (UUID id : state.keySet()) result.put(id, effectiveHolder(id, state, new HashSet<>()));
-        return result;
-    }
-
-    private UUID effectiveHolder(UUID id, Map<UUID, MatchItem> state, Set<UUID> visited) {
-        if (!visited.add(id)) throw new IllegalArgumentException("Containment cycle");
-        MatchItem item = state.get(id);
-        if (item == null) return null;
-        if (item.location() instanceof ItemLocation.Held held) return held.playerId();
-        if (item.location() instanceof ItemLocation.Cursor cursor) return cursor.playerId();
-        if (item.location() instanceof ItemLocation.Contained contained) return effectiveHolder(contained.parentItemId(), state, visited);
-        return null;
-    }
-
-    private void rebuildIndexes(Map<UUID, MatchItem> state) {
         occupancy.clear();
         byHolder.clear();
         byContainer.clear();
         pendingDeliveries.clear();
-        for (MatchItem item : state.values()) {
-            ItemLocation location = item.location();
-            if (!(location instanceof ItemLocation.Consumed || location instanceof ItemLocation.Mail
-                    || location instanceof ItemLocation.Delivery)) occupancy.put(location, item.id());
-            UUID holder = effectiveHolder(item.id(), state, new HashSet<>());
-            if (holder != null) byHolder.computeIfAbsent(holder, ignored -> new HashSet<>()).add(item.id());
-            if (location instanceof ItemLocation.Contained contained) {
-                byContainer.computeIfAbsent(contained.parentItemId(), ignored -> new HashSet<>()).add(item.id());
-            }
-            if (location instanceof ItemLocation.Delivery) pendingDeliveries.add(item.id());
-        }
-    }
-
-    public Set<UUID> itemsHeldBy(UUID playerId) { return Set.copyOf(byHolder.getOrDefault(playerId, Set.of())); }
-    public Set<UUID> itemsIn(UUID containerId) { return Set.copyOf(byContainer.getOrDefault(containerId, Set.of())); }
-    public UUID occupant(ItemLocation location) { return occupancy.get(location); }
-    public Set<UUID> pendingDeliveries() { return Set.copyOf(pendingDeliveries); }
-    public ItemContainerService containers() { return containers; }
-
-    public void requireSlotFree(ItemLocation location) {
-        if (location instanceof ItemLocation.Consumed || location instanceof ItemLocation.Mail
-                || location instanceof ItemLocation.Delivery) return;
-        if (occupancy.containsKey(location)) throw new IllegalStateException("Item location is occupied");
-    }
-
-    private void ensureNoContainmentCycle(UUID itemId, ItemLocation destination) {
-        if (!(destination instanceof ItemLocation.Contained contained)) return;
-        if (itemId.equals(contained.parentItemId())) throw new IllegalArgumentException("Item cannot contain itself");
-        UUID parent = contained.parentItemId();
-        while (true) {
-            MatchItem parentItem = require(parent);
-            if (parentItem.location() instanceof ItemLocation.Contained ancestor) {
-                parent = ancestor.parentItemId();
-                if (itemId.equals(parent)) throw new IllegalArgumentException("Containment cycle");
-            } else {
-                return;
-            }
-        }
-    }
-
-    private void updateContainedCustody(UUID parentId, UUID previousHolder, UUID nextHolder, long tick) {
-        if (java.util.Objects.equals(previousHolder, nextHolder)) return;
-        for (MatchItem child : items.values()) {
-            if (child.location() instanceof ItemLocation.Contained contained
-                    && contained.parentItemId().equals(parentId)) {
-                custody.transferred(child.id(), nextHolder, tick);
-                updateContainedCustody(child.id(), previousHolder, nextHolder, tick);
-            }
-        }
-    }
-
-    private UUID effectiveHolder(ItemLocation location) {
-        if (location instanceof ItemLocation.Held held) return held.playerId();
-        if (location instanceof ItemLocation.Cursor cursor) return cursor.playerId();
-        if (location instanceof ItemLocation.Contained contained) {
-            MatchItem parent = items.get(contained.parentItemId());
-            return parent == null ? null : effectiveHolder(parent.location());
-        }
-        return null;
+        new ItemIndexDelta(Set.of(), claims, children, holders, Set.of(), deliveries)
+            .apply(occupancy, byContainer, byHolder, pendingDeliveries);
     }
 }

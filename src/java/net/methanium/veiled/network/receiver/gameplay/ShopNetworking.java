@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.receiver.gameplay;
 
+import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
 import net.methanium.veiled.server.item.physical.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -68,7 +69,7 @@ public final class ShopNetworking {
     }
 
     public static void registerServer() {
-        ServerPlayNetworking.registerGlobalReceiver(RequestShopViewPayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.SHOP_READ.register((payload, context) -> {
             var player = context.player();
             try {
                 var manager = ServerRuntime.get(context.server());
@@ -77,7 +78,7 @@ public final class ShopNetworking {
                 ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, payload.openRequestId());
             } catch (RuntimeException failure) { VeiledNetworking.sendFailure(player, "request_shop_view", failure); }
         });
-        ServerPlayNetworking.registerGlobalReceiver(PlaceShopOrderPayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.SHOP_PURCHASE.register((payload, context) -> {
             var player = context.player();
             try {
                 var manager = ServerRuntime.get(context.server());
@@ -102,7 +103,7 @@ public final class ShopNetworking {
                 refreshAfterRejection(player, context.server(), payload.matchId());
             } catch (RuntimeException failure) { VeiledNetworking.sendFailure(player, "place_shop_order", failure); }
         });
-        ServerPlayNetworking.registerGlobalReceiver(CancelShopOrderPayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.SHOP_CANCEL.register((payload, context) -> {
             var player = context.player();
             try {
                 GameSession session = ServerRuntime.get(context.server()).session();

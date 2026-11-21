@@ -120,7 +120,7 @@ public final class PlayerViewService {
                 session.meeting().discussionRemainingTicks(), session.meeting().nominationEndTick()),
             new net.methanium.veiled.network.view.gameplay.participant.ClientTimingView(session.config().eventSplashTicks(),
                 session.config().votingPopupTicks()), result(session, includeHistory), includeHistory ? session.publicDeclarations() : List.of(), session.paused(),
-            null, null, session.ledger().publicActionMarkers(session.round()));
+            null, null, session.ledger().publicActionMarkers(session.round()), session.resolution().publicProgress());
     }
 
     public net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView buildPrivate(GameSession session, UUID viewerId, long revision,
@@ -297,7 +297,8 @@ public final class PlayerViewService {
         NightDecisionState decisionState = decision.state();
         boolean selectionLocked = decision.locked();
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
-        boolean available = session.actions().manualSelectionAvailable(viewer, ability);
+        boolean available = !session.paused() && session.resolution().stable()
+            && session.actions().manualSelectionAvailable(viewer, ability);
         var presentation = ActionPresentationRegistry.forAbility(ability.definition().id());
         var display = ability.definition();
         return new AbilityView(
@@ -318,7 +319,7 @@ public final class PlayerViewService {
             CollectiveNightActionService.HYDRA_TARGETS,
             decision.target() == null ? null : AbilityTargetData.from(decision.target()),
             ChoiceRequirement.REQUIRED, decision.state(), decision.locked(), true,
-            decision.available(), 0, CollectiveNightActionService.HYDRA_CONCEPTS);
+            !session.paused() && session.resolution().stable() && decision.available(), 0, CollectiveNightActionService.HYDRA_CONCEPTS);
     }
 
     private List<PendingPromptView> prompts(GameSession session, GamePlayer viewer) {

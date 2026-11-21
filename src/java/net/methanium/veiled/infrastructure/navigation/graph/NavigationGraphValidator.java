@@ -23,6 +23,7 @@ public final class NavigationGraphValidator {
             throw new IllegalArgumentException("Invalid navigation graph header");
         long edges = 0;
         for (int i = 0; i < nodes.size(); i++) {
+            checkInterrupted(i);
             if (nodes.get(i).id() != i || !finite(nodes.get(i).position())) throw new IllegalArgumentException("Invalid navigation node");
             if (adjacency.get(i).size() > 256) throw new IllegalArgumentException("Navigation node has too many edges");
             for (var edge : adjacency.get(i)) {
@@ -39,6 +40,10 @@ public final class NavigationGraphValidator {
             }
         }
     }
+    static void checkInterrupted(int index) {
+        if ((index & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+    }
+
     private static boolean finite(Vec3 point) {
         return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z)
             && Math.abs(point.x) <= 30_000_000 && Math.abs(point.z) <= 30_000_000 && Math.abs(point.y) <= 4096;
@@ -47,32 +52,64 @@ public final class NavigationGraphValidator {
     public static void validateDestinations(NavigationGraph graph, List<net.methanium.veiled.map.model.position.PositionRegion> destinations) {
         var required = destinations.stream().filter(java.util.Objects::nonNull).toList();
         if (required.isEmpty()) return;
-        int start = graph.nodes().stream().filter(node -> contains(required.getFirst(), node.position()))
-            .mapToInt(NavigationNode::id).findFirst().orElseThrow(() -> destinationFailure("origin_invalid", required.getFirst()));
-        int[] offsets = new int[graph.nodes().size() + 1];
-        for (var edges : graph.adjacency()) for (var edge : edges) offsets[edge.to() + 1]++;
-        for (int i = 1; i < offsets.length; i++) offsets[i] += offsets[i - 1];
-        int[] reversed = new int[offsets[offsets.length - 1]], cursors = offsets.clone();
-        for (var edges : graph.adjacency()) for (var edge : edges) reversed[cursors[edge.to()]++] = edge.from();
-        var forward = new java.util.BitSet(graph.nodes().size());
-        var backward = new java.util.BitSet(graph.nodes().size());
-        var queue = new it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue();
-        forward.set(start); queue.enqueue(start);
-        while (!queue.isEmpty()) for (var edge : graph.adjacency().get(queue.dequeueInt())) {
-            if (!forward.get(edge.to())) { forward.set(edge.to()); queue.enqueue(edge.to()); }
-        }
-        backward.set(start); queue.enqueue(start);
-        while (!queue.isEmpty()) {
-            int node = queue.dequeueInt();
-            for (int i = offsets[node]; i < offsets[node + 1]; i++) if (!backward.get(reversed[i])) {
-                backward.set(reversed[i]); queue.enqueue(reversed[i]);
+        int start = -1;
+        for (var node : graph.nodes()) {
+            checkInterrupted(node.id());
+            if (contains(required.getFirst(), node.position())) {
+                start = node.id();
+                break;
             }
         }
+        if (start < 0) throw destinationFailure("origin_invalid", required.getFirst());
+
+        var reverse = NavigationReverseIndex.build(graph);
+        var forward = new java.util.BitSet(graph.nodes().size());
+        var backward = new java.util.BitSet(graph.nodes().size());
+        var queue = new int[graph.nodes().size()];
+        int count = 1;
+        forward.set(start);
+        queue[0] = start;
+        for (int head = 0; head < count; head++) {
+            checkInterrupted(head);
+            for (var edge : graph.adjacency().get(queue[head])) {
+                if (!forward.get(edge.to())) {
+                    forward.set(edge.to());
+                    queue[count++] = edge.to();
+                }
+            }
+        }
+
+        backward.set(start);
+        queue[0] = start;
+        count = 1;
+        var offsets = reverse.offsets();
+        var predecessors = reverse.predecessors();
+        int visited = 0;
+        for (int head = 0; head < count; head++) {
+            int node = queue[head];
+            for (int i = offsets[node]; i < offsets[node + 1]; i++) {
+                checkInterrupted(visited++);
+                int predecessor = predecessors[i];
+                if (!backward.get(predecessor)) {
+                    backward.set(predecessor);
+                    queue[count++] = predecessor;
+                }
+            }
+        }
+
         for (var target : required) {
-            if (graph.nodes().stream().noneMatch(node -> forward.get(node.id()) && backward.get(node.id()) && contains(target, node.position())))
-                throw destinationFailure("destination_unreachable", target);
+            boolean reachable = false;
+            for (var node : graph.nodes()) {
+                checkInterrupted(node.id());
+                if (forward.get(node.id()) && backward.get(node.id()) && contains(target, node.position())) {
+                    reachable = true;
+                    break;
+                }
+            }
+            if (!reachable) throw destinationFailure("destination_unreachable", target);
         }
     }
+
     private static boolean contains(net.methanium.veiled.map.model.position.PositionRegion target, Vec3 point) {
         return target.target().contains(point.x, point.y, point.z);
     }

@@ -46,10 +46,12 @@ final class TelemetryMailbox {
         return entry;
     }
 
+    synchronized Entry pollRoutine() { return routine.pollFirst(); }
+
     synchronized Entry poll(long waitMillis) throws InterruptedException {
         if (waitMillis > 0 && accepting && empty()) TimeUnit.MILLISECONDS.timedWait(this, waitMillis);
         Entry priority = pollHighPriority();
-        return priority == null ? routine.pollFirst() : priority;
+        return priority == null ? pollRoutine() : priority;
     }
 
     synchronized boolean accepting() { return accepting; }

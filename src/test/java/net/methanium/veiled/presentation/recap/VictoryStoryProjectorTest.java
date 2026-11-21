@@ -37,7 +37,7 @@ class VictoryStoryProjectorTest {
         var claim = new WinClaim(Team.BAD, WinPriority.ROLE_OVERRIDE, "martyr_executed", "reason", owner.player(), "martyr", owner);
         var context = new net.methanium.veiled.game.history.FactContext(4, net.methanium.veiled.game.session.state.MatchPhase.MEETING, 20);
         var facts = new RecapFactIndex(List.of(
-            new RecordedFact<>(1, context, new net.methanium.veiled.game.history.life.ExecutionRecord(4, 20, owner.player(),
+            new RecordedFact<>(1, context, net.methanium.veiled.game.history.life.ExecutionRecord.successful(4, 20, owner.player(),
                 new net.methanium.veiled.game.history.role.RoleSnapshot("martyr", Team.BAD, net.methanium.veiled.game.content.role.definition.RoleArchetype.ACCOMPLICE), 3, null)),
             new RecordedFact<>(2, context, new net.methanium.veiled.game.history.outcome.VictoryClaimEvidence("martyr_executed", owner.player(), 2, owner.player(), null, 4L, List.of(1L)))));
         var decision = new WinDecision(new GameOutcome(Team.BAD, claim.ruleId(), "reason"), claim, List.of(claim), List.of(), List.of());
@@ -170,7 +170,7 @@ class VictoryStoryProjectorTest {
             new RecordedFact<>(2, context, new SuccessionRecord(new SuccessionRecord.Ability("imp_succession"), inherited, nextBefore, next, null, null, List.of())),
             new RecordedFact<>(3, context, new net.methanium.veiled.game.history.role.PairedRoleTransitionRecord(UUID.randomUUID(),
                 "snake_charmer_choose", charmerBefore, charmerAfter, next, formerAfter, List.of())),
-            new RecordedFact<>(4, context, new net.methanium.veiled.game.history.life.ExecutionRecord(2, 20, martyr,
+            new RecordedFact<>(4, context, net.methanium.veiled.game.history.life.ExecutionRecord.successful(2, 20, martyr,
                 new net.methanium.veiled.game.history.role.RoleSnapshot("martyr", Team.BAD, net.methanium.veiled.game.content.role.definition.RoleArchetype.ACCOMPLICE), 1, null)),
             new RecordedFact<>(5, context, new net.methanium.veiled.game.history.outcome.MatchOutcomeRecord(outcome, 4, List.of(
                 new net.methanium.veiled.game.history.role.PlayerFinalState(charmerAfter.player(), true,

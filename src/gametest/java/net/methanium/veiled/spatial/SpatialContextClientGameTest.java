@@ -57,6 +57,7 @@ import net.minecraft.world.phys.Vec3;
 @SuppressWarnings("UnstableApiUsage")
 public final class SpatialContextClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext test) {
+        var graphLease = new LoadedNavigationArtifact[1];
         try (var world = test.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             test.waitFor(client -> client.player != null && client.gui.screen() == null);
             var playerId = test.computeOnClient(client -> client.player.getUUID());
@@ -74,10 +75,9 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER, List.of(a, b),
                     List.of(List.of(new NavigationEdge(0, 1, 2, List.of(b.position()), List.of())),
                         List.of(new NavigationEdge(1, 0, 2, List.of(a.position()), List.of()))), List.of());
-                byte[] bytes;
-                try { bytes = NavigationArtifactCodec.encode(graph); }
+                try { graphLease[0] = NavigationArtifactCodec.decode(NavigationArtifactCodec.encode(graph)); }
                 catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
-                var data = new NavigationTransferData(new LoadedNavigationArtifact(graph, bytes, NavigationArtifactCodec.hash(bytes)));
+                var data = new NavigationTransferData(graphLease[0]);
                 graphData[0] = data;
                 manager.spatialContexts().attach(player, view);
                 oldUpdate[0] = manager.spatialContexts().current(player);
@@ -126,6 +126,8 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 && ClientLiveCartographyState.state() == ClientCartographyState.CartographyState.READY);
             test.runOnClient(client -> {
                 if (ClientGameState.inGame()) throw new AssertionError("Lobby spatial delivery created match presentation");
+                if (NavigationAdmission.CLIENT.usage().temporaryUnits() == 0)
+                    throw new AssertionError("The route planner is missing its retained allocation");
             });
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
@@ -152,7 +154,8 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.SessionEndedPayload(UUID.randomUUID()));
             });
             test.waitFor(client -> ClientSpatialState.context() != null && ClientSpatialState.context().id().equals(replacement)
-                && ClientSpatialState.target() != null && ClientSpatialState.target().targetId().equals("new-objective"));
+                && ClientSpatialState.target() != null && ClientSpatialState.target().targetId().equals("new-objective")
+                && NavigationAdmission.CLIENT.usage().temporaryUnits() == 0);
             test.waitTicks(5);
             test.runOnClient(client -> {
                 if (!ClientSpatialState.context().id().equals(replacement) || !route().waypoints().isEmpty())
@@ -218,6 +221,8 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 test.waitFor(client -> restore.isDone());
                 restore.join();
             }
+        } finally {
+            if (graphLease[0] != null) graphLease[0].close();
         }
     }
 

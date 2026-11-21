@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.position.PositionState;
+import net.methanium.veiled.position.boundary.BoundarySnapshot;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -55,15 +56,18 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         if (session == null || !(session.host() instanceof MinecraftMatchHost host)
                 || player.level() != host.runtimeLevel() && override.isEmpty())
             return lobby.readyLobby().map(runtime -> runtime.boundary(player)).orElse(null);
-        if (observers.find(player.getUUID()).filter(entry -> entry.matchId().equals(session.matchId())).isPresent())
-            return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), PlayerMovementPlan.UNRESTRICTED);
+        var map = host.runtimeDefinition();
+        if (observers.find(player.getUUID()).filter(entry -> entry.matchId().equals(session.matchId())).isPresent()) {
+            var plan = map.playArea() == null ? PlayerMovementPlan.UNRESTRICTED
+                : new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0);
+            return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan);
+        }
         if (session.findPlayer(player.getUUID()) == null)
             return lobby.readyLobby().map(runtime -> runtime.boundary(player)).orElse(null);
         if (session != latchSession || session.phase() != MatchPhase.MEETING) {
             meetingLatched.clear();
             latchSession = session;
         }
-        var map = host.runtimeDefinition();
         UUID id = player.getUUID();
         if (session.phase() == MatchPhase.MEETING && map.meetingArea() != null && player.level() == host.runtimeLevel()
                 && MatchBoundaryPolicy.insideHorizontal(map.meetingArea().horizontalRegion(), player.getBoundingBox()))

@@ -18,6 +18,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.client.observer.GrimoireDisplayModel;
+import net.methanium.veiled.client.presentation.ClientText;
+import net.methanium.veiled.game.knowledge.information.grimoire.GrimoireEntry;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.client.setup.ClientBookReferenceState;
 import net.methanium.veiled.game.knowledge.information.value.InformationValueType;
@@ -141,20 +144,9 @@ public final class PlayerDiagramRenderer {
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
             Identifier relationship = knownSeatTexture(view, occupant, knownArchetypes);
-            if (execution && relationship != null) {
-                int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
-                int frameSize = layout.nodeSize() + framePadding * 2;
-                blitScaledTexture(graphics, relationship,
-                    (int) Math.round(point.centerX() - frameSize / 2.0),
-                    (int) Math.round(point.centerY() - frameSize / 2.0),
-                    frameSize, frameSize, NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
-            }
-            Identifier baseTexture = execution
-                ? EXECUTION_TEXTURE
-                : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
-            base.seat(graphics, baseTexture, x, y, layout.nodeSize());
+            extractSeat(graphics, layout, point, occupant, execution, relationship);
             if (occupant != null) {
-                base.face(graphics, minecraft, occupant, x, y, layout);
+                base.face(graphics, minecraft, occupant, occupant.player().alive(), x, y, layout);
                 if (execution && cachedViewport != null && x >= cachedViewport.left() && y >= cachedViewport.top()
                         && x + layout.nodeSize() <= cachedViewport.right() && y + layout.nodeSize() <= cachedViewport.bottom())
                     net.methanium.veiled.client.onboarding.OnboardingExposure.executionBoardVisible(view.matchId());
@@ -172,22 +164,36 @@ public final class PlayerDiagramRenderer {
     }
 
     private UUID hoveredPlayer;
+    private GrimoireDisplayModel observerGrimoire;
+    private Map<UUID, GrimoireEntry> observerEntries = Map.of();
 
     void extractPublic(GuiGraphicsExtractor graphics, Minecraft minecraft,
-            net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView view, DiagramViewport viewport, int mouseX, int mouseY) {
+            net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView view, GrimoireDisplayModel grimoire,
+            DiagramViewport viewport, int mouseX, int mouseY) {
+        if (observerGrimoire != grimoire) {
+            observerGrimoire = grimoire;
+            observerEntries = grimoire == null ? Map.of() : grimoire.entries().stream()
+                .collect(java.util.stream.Collectors.toMap(GrimoireEntry::player, entry -> entry));
+        }
         var layout = layout(viewport, view.tableLayout());
         var model = ClientDiagramModels.observer(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
-        renderPlayerBadges(graphics, layout, model,
-            player -> DiagramBadge.publicBadges(view.publicActionMarkers(), player.player().id()));
+        renderPlayerBadges(graphics, layout, model, player -> DiagramBadge.observerBadges(
+            DiagramBadge.publicBadges(view.publicActionMarkers(), player.player().id()), observerEntries.get(player.player().id())));
         var hovered = playerAt(mouseX, mouseY);
         if (hovered != null) {
             var lines = new ArrayList<Component>();
             lines.add(Component.literal(hovered.player().name()));
-            lines.add(Component.translatable(hovered.player().alive() ? "status.veiled.alive" : "status.veiled.dead"));
+            var entry = observerEntries.get(hovered.player().id());
+            boolean alive = entry == null ? hovered.player().alive() : entry.alive();
+            lines.add(Component.translatable(alive ? "status.veiled.alive" : "status.veiled.dead"));
+            if (entry != null) {
+                lines.add(ClientText.team(entry.team()));
+                lines.addAll(PlayerDiagramTooltip.grimoireLines(entry));
+            }
             for (var marker : publicMarkers(view, hovered.player().id()))
                 lines.add(DiagramMarkerText.description(marker));
             graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
@@ -202,14 +208,33 @@ public final class PlayerDiagramRenderer {
             int x = left(point, layout.nodeSize());
             int y = top(point, layout.nodeSize());
             var occupant = occupants.get(index);
-            base.seat(graphics, execution ? EXECUTION_TEXTURE : occupant == null ? EMPTY_SEAT_TEXTURE : SEAT_TEXTURE,
-                x, y, layout.nodeSize());
+            var entry = occupant == null ? null : observerEntries.get(occupant.player().id());
+            Identifier relationship = entry == null ? null : seatTexture(RoleArchetype.valueOf(entry.archetype()));
+            if (relationship == null && entry != null && entry.team().equals("BAD")) relationship = BAD_SEAT_TEXTURE;
+            extractSeat(graphics, layout, point, occupant, execution, relationship);
             if (occupant == null) continue;
-            base.face(graphics, minecraft, occupant, x, y, layout);
+
+            base.face(graphics, minecraft, occupant, entry == null ? occupant.player().alive() : entry.alive(), x, y, layout);
             for (var marker : publicMarkers(view, occupant.player().id())) {
                 if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
             }
         }
+    }
+
+    private void extractSeat(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point,
+            DiagramPlayer occupant, boolean execution, Identifier relationship) {
+        if (execution && relationship != null) {
+            int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
+            int frameSize = layout.nodeSize() + framePadding * 2;
+            blitScaledTexture(graphics, relationship,
+                (int) Math.round(point.centerX() - frameSize / 2.0),
+                (int) Math.round(point.centerY() - frameSize / 2.0),
+                frameSize, frameSize, NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
+        }
+
+        Identifier texture = execution ? EXECUTION_TEXTURE
+            : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
+        base.seat(graphics, texture, left(point, layout.nodeSize()), top(point, layout.nodeSize()), layout.nodeSize());
     }
 
     private static void renderMarker(GuiGraphicsExtractor graphics, DiagramLayout layout,
@@ -264,7 +289,10 @@ public final class PlayerDiagramRenderer {
         if (player == null) return null;
         if (!player.player().id().equals(view.selfId()) && view.roleState().knownLunaticPlayers().contains(player.player().id()))
             return LUNATIC_TEXTURE;
-        RoleArchetype archetype = knownArchetypes.get(player.player().id());
+        return seatTexture(knownArchetypes.get(player.player().id()));
+    }
+
+    private static Identifier seatTexture(RoleArchetype archetype) {
         if (archetype == null) return null;
         return switch (archetype) {
             case INSTIGATOR -> THRONE_TEXTURE;

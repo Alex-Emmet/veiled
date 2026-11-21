@@ -12,6 +12,7 @@ import net.methanium.veiled.position.boundary.BoundaryVector;
 import net.methanium.veiled.position.boundary.BoundaryVolume;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.server.runtime.MapBoundaryController;
+import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.server.spatial.ServerBoundaryCollision;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -133,7 +134,7 @@ public final class BoundaryMovementGameTests {
         helper.succeed();
     }
 
-    @GameTest public void observerReceivesAnEmptyPolicyWhileParticipantHasAnActiveSeat(GameTestHelper helper) {
+    @GameTest public void observerReceivesTheMapBorderWhileParticipantHasAnActiveSeat(GameTestHelper helper) {
         participate(helper, (match, participant) -> {
             var seat = match.world.definition().daySpawn();
             match.session.positionController().assignAndTransition(participant.getUUID(),
@@ -147,8 +148,8 @@ public final class BoundaryMovementGameTests {
                 match.manager.observerCoordinator.observe(observer, net.methanium.veiled.audience.ObserverMode.NORMAL);
                 match.manager.boundaries().refreshAll();
                 var projected = match.manager.boundaries().installed(observer).orElseThrow();
-                helper.assertTrue(projected.snapshot().volumes().isEmpty(),
-                    "The observer must receive only their own unrestricted movement policy");
+                helper.assertTrue(projected.snapshot().volumes().equals(List.of(PlayerMovementPlan.mapVolume(match.world.definition()))),
+                    "The observer must receive only the gameplay area boundary");
             } finally {
                 match.manager.observerCoordinator.evacuateMatch(match.session.matchId());
                 observer.level().getServer().getPlayerList().remove(observer);

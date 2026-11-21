@@ -42,7 +42,7 @@ final class ObserverAssembly {
             public void beginWaitingPlacement(UUID id) { room.beginWaitingPlacement(id); }
             public void observerActivated(ServerPlayer player) { room.observerActivated(player); }
             public void prepareWaitingPlayer(ServerPlayer player) { connections.prepareWaitingPlayer(player); }
-        }, new ObserverToolkitService(server, observers), publishModeration, refreshVoice);
+        }, publishModeration, refreshVoice);
     }
     static Runnable voiceRefresh(MinecraftServer server, net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
             MatchAudienceService audience) {

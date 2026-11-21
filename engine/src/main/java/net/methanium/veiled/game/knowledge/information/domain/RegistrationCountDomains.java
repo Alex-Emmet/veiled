@@ -1,45 +1,41 @@
 package net.methanium.veiled.game.knowledge.information.domain;
 
-import net.methanium.veiled.game.knowledge.information.publicmodel.*;
-import net.methanium.veiled.game.knowledge.information.value.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.game.session.state.GameSession;
+import java.util.stream.IntStream;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.knowledge.information.publicmodel.PublicWorldQuery;
+import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
+import net.methanium.veiled.game.knowledge.information.search.PlayerCombinations;
+import net.methanium.veiled.game.knowledge.information.value.InformationValue;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public final class RegistrationCountDomains {
     private RegistrationCountDomains() {}
 
     public static InformationDomain evilPlayers(UUID observer, List<UUID> players) {
         var subjects = List.copyOf(players);
-        return (session, request) -> {
-            var values = new ArrayList<InformationValue>();
-            for (int count = 0; count <= subjects.size(); count++) {
-                if (possible(session, observer, subjects, new boolean[subjects.size()], 0, count))
-                    values.add(InformationValue.integer(count));
-            }
-            return List.copyOf(values);
-        };
+        return InputInformationDomain.resumable((session, request) -> PublicWorldQuery.beginCapture(session, observer, Set.of())
+            .map(world -> new EvilPlayersInputs(world, subjects)));
     }
 
-    private static boolean possible(GameSession session, UUID observer, List<UUID> players,
-            boolean[] evil, int index, int remaining) {
-        if (remaining < 0 || remaining > players.size() - index) return false;
-        if (index == players.size()) {
-            var world = new PublicWorldQuery(session, observer);
-            for (int subject = 0; subject < players.size(); subject++) {
-                boolean bad = evil[subject];
-                world.registration(players.get(subject), identity -> (identity.team() == Team.BAD) == bad);
-            }
-            return world.possible();
+    record EvilPlayersInputs(PublicWorldQuery.Inputs world, List<UUID> subjects) implements DomainInputs {
+        EvilPlayersInputs {
+            subjects = List.copyOf(subjects);
         }
-        evil[index] = false;
-        if (possible(session, observer, players, evil, index + 1, remaining)) return true;
-        evil[index] = true;
-        return possible(session, observer, players, evil, index + 1, remaining - 1);
+
+        // Each count is possible when some complete joint assignment with that many Evil subjects is possible.
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration() {
+            return DomainSearch.filter(IntStream.rangeClosed(0, subjects.size()).iterator(),
+                count -> DomainSearch.any(new PlayerCombinations(subjects, count), evil -> {
+                    var query = new PublicWorldQuery(world);
+                    var bad = Set.copyOf(evil);
+                    subjects.forEach(subject -> query.registration(subject,
+                        identity -> (identity.team() == Team.BAD) == bad.contains(subject)));
+                    return query.beginWork();
+                }), InformationValue::integer);
+        }
     }
 }

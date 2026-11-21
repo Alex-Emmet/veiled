@@ -24,4 +24,9 @@ final class ParticipantIngressBudget {
         remaining--;
         return true;
     }
+
+    int retryAfterTicks(long tick) {
+        long delay = sampledTick - tick + Math.ceilDiv(1, refill);
+        return Math.toIntExact(Math.max(1, delay));
+    }
 }

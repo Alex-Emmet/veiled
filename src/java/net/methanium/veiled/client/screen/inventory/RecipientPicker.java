@@ -16,7 +16,7 @@ import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.session.ClientGameState;
 
 final class RecipientPicker {
-    interface Request { void send(String action, UUID recipient, UUID targetItem); }
+    interface Request { void send(String action, UUID recipient); }
     private final VeiledScreen screen;
     private final Request request;
     private final Runnable cancel;
@@ -106,7 +106,7 @@ final class RecipientPicker {
         var confirm = screen.addRailWidget(Button.builder(Component.translatable("screen.veiled.recipient.confirm").append(": ")
             .append(selection), ignored -> {
             if (eligibleRecipients().stream().noneMatch(candidate -> candidate.id().equals(selectedRecipient))) return;
-            request.send(action, selectedRecipient, null);
+            request.send(action, selectedRecipient);
             screen.rebuildRailWidgets();
         }).bounds(x, bottom - 42, w, 20).build());
         confirm.setTooltip(Tooltip.create(selection));

@@ -45,7 +45,6 @@ public abstract class ObserverMaintenanceMixin {
     private InteractionResult veiled$useItem(ServerPlayer player, Level level, ItemStack stack,
             InteractionHand hand, Operation<InteractionResult> original) {
         var manager = ServerRuntime.find(player.level().getServer());
-        if (manager != null && manager.observerReferences().mayUse(player, hand)) return InteractionResult.SUCCESS;
         if (manager != null && !ObserverInteractionPolicy.mayInteract(player, manager)) return InteractionResult.FAIL;
         return ObserverMaintenancePolicy.perform(player, () -> original.call(player, level, stack, hand));
     }

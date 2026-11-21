@@ -33,19 +33,18 @@ public final class NavigationArtifactStore {
         }
     }
     public boolean hasRevisions(String template) { return !revisions(template).isEmpty(); }
-    public NavigationGraph load(String template, long revision) {
-        return loadArtifact(template, revision).graph();
+    public LoadedNavigationArtifact loadArtifact(String template, long revision) throws IOException {
+        var admission = NavigationAdmission.SERVER;
+        try (var encoded = NavigationBytes.read(path(template, revision), admission, null)) {
+            var artifact = NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null);
+            if (artifact.graph().revision() != revision) {
+                artifact.close();
+                throw new InvalidNavigationArtifactException("Navigation revision mismatch");
+            }
+            return artifact;
+        }
     }
-    public LoadedNavigationArtifact loadArtifact(String template, long revision) {
-        try {
-            Path path = path(template, revision);
-            if (Files.size(path) > NavigationArtifactCodec.MAX_BYTES) throw new IOException("Navigation artifact is too large");
-            byte[] encoded = Files.readAllBytes(path);
-            var graph = NavigationArtifactCodec.decode(encoded);
-            if (graph.revision() != revision) throw new IOException("Navigation revision mismatch");
-            return new LoadedNavigationArtifact(graph, encoded, NavigationArtifactCodec.hash(encoded));
-        } catch (IOException failure) { throw new IllegalStateException("Could not load navigation " + template + "@" + revision, failure); }
-    }
+
     public long save(String template, long revision, NavigationGraph graph) {
         requireWritable();
         if (graph.revision() != revision) throw new IllegalArgumentException("Navigation revision mismatch");

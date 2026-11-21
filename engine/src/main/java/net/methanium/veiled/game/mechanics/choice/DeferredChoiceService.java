@@ -23,6 +23,7 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
@@ -253,33 +254,29 @@ public final class DeferredChoiceService {
         group.forEach(value -> value.state = State.RESOLVING);
         if (first.input.trigger() instanceof GameEvent.PlayerDied death)
             session.resolution().carryLogicalPhase(death.death().logicalPhase());
-        var results = new ArrayList<AbilityResolution>();
-        try {
+        var evaluation = ExactWork.sequence(group, choice -> {
+            if (!(choice.answer instanceof PromptAnswer.Target target)) return ExactWork.completed(null);
+            var execution = net.methanium.veiled.game.history.action.ActionExecutionId.create();
+            session.adminDecisionProvenance().execution(choice.owner(), choice.id(), execution);
+            return executor.beginAcquired(choice.owner(), choice.capability, target.value(), choice.input.trigger(), execution)
+                .map(result -> {
+                    choice.result = result;
+                    result.effects().captureSourceRole(choice.owner(), choice.sourceRole);
+                    return result;
+                });
+        });
+        session.resolution().enqueueChoiceEvaluation(evaluation, () -> {
             for (var choice : group) {
-                if (choice.answer instanceof PromptAnswer.Target target) {
-                    var execution = net.methanium.veiled.game.history.action.ActionExecutionId.create();
-                    session.adminDecisionProvenance().execution(choice.owner(), choice.id(), execution);
-                    choice.result = executor.executeAcquired(choice.owner(), choice.capability, target.value(), choice.input.trigger(), execution);
-                    choice.result.effects().captureSourceRole(choice.owner(), choice.sourceRole);
-                    results.add(choice.result);
+                if (choice.result != null && choice.result.successful()) {
+                    choice.result.effects().causalFacts().stream().filter(WinClaim.class::isInstance)
+                        .map(WinClaim.class::cast).forEach(claims::add);
+                    if (choice.capability.definition().actionVisibility() == ActionVisibility.PUBLIC)
+                        session.ledger().publicAction(session.factContext(), new PublicActionRecord(session.round(),
+                            session.currentTick(), choice.owner(), choice.capability.definition().id(), choice.result.intent().target()));
                 }
+                choice.state = State.RESOLVED;
             }
-            session.resolution().enqueueChoiceResolutions(results, () -> {
-                for (var choice : group) {
-                    if (choice.result != null && choice.result.successful()) {
-                        choice.result.effects().causalFacts().stream().filter(WinClaim.class::isInstance)
-                            .map(WinClaim.class::cast).forEach(claims::add);
-                        if (choice.capability.definition().actionVisibility() == ActionVisibility.PUBLIC)
-                            session.ledger().publicAction(session.factContext(), new PublicActionRecord(session.round(),
-                                session.currentTick(), choice.owner(), choice.capability.definition().id(), choice.result.intent().target()));
-                    }
-                    choice.state = State.RESOLVED;
-                }
-            });
-        } catch (RuntimeException exception) {
-            group.forEach(value -> value.failure = exception.toString());
-            throw exception;
-        }
+        });
         return true;
     }
 

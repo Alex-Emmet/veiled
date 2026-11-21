@@ -1,37 +1,48 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
+import java.io.IOException;
+import java.util.BitSet;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
+import static net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData.FRAGMENT_BYTES;
 
-
-import java.util.Arrays;
-
-/** One bounded transfer. Duplicate fragments must agree byte-for-byte. */
-public final class NavigationFragmentAssembler {
-    private final int length;
-    private final byte[][] fragments;
+public final class NavigationFragmentAssembler implements AutoCloseable {
+    private final int length, count;
+    private final NavigationBytes.Buffer buffer;
+    private final BitSet fragments;
     private int received;
-    public NavigationFragmentAssembler(int length, int count) {
-        if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES || count != (length + 16383) / 16384)
+
+    public NavigationFragmentAssembler(int length, int count, NavigationAdmission admission, Runnable evictOptional) throws IOException {
+        if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES || count != (length + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES)
             throw new IllegalArgumentException("Invalid transfer bounds");
-        this.length = length; fragments = new byte[count][];
+        this.length = length;
+        this.count = count;
+        fragments = new BitSet(count);
+        buffer = NavigationBytes.allocate(length, admission, evictOptional);
     }
+
     public boolean accept(int index, byte[] bytes) {
-        if (index < 0 || index >= fragments.length || bytes.length != Math.min(16384, length - index * 16384))
+        if (index < 0 || index >= count || bytes.length != Math.min(FRAGMENT_BYTES, length - index * FRAGMENT_BYTES))
             throw new IllegalArgumentException("Invalid fragment length or index");
-        if (fragments[index] != null) {
-            if (!Arrays.equals(fragments[index], bytes)) throw new IllegalArgumentException("Conflicting fragment");
-        } else { fragments[index] = bytes.clone(); received++; }
-        return received == fragments.length;
+        int offset = index * FRAGMENT_BYTES;
+        if (fragments.get(index)) {
+            if (!buffer.matches(offset, bytes)) throw new IllegalArgumentException("Conflicting fragment");
+        } else {
+            buffer.copy(offset, bytes);
+            fragments.set(index);
+            received++;
+        }
+        return received == count;
     }
-    public byte[] finish() {
-        if (received != fragments.length) throw new IllegalStateException("Incomplete navigation transfer");
-        byte[] result = new byte[length];
-        for (int i = 0; i < fragments.length; i++) System.arraycopy(fragments[i], 0, result, i * 16384, fragments[i].length);
-        return result;
+
+    public NavigationBytes finish() {
+        if (received != count) throw new IllegalStateException("Incomplete navigation transfer");
+        return buffer.seal();
+    }
+
+    @Override
+    public void close() {
+        buffer.close();
     }
 }

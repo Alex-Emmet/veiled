@@ -24,6 +24,8 @@ import net.methanium.veiled.world.spatial.ObserverPortalCollisionPolicy;
 import net.methanium.veiled.server.observer.ObserverTrackingRefresher;
 import net.methanium.veiled.server.connection.PlayerSafetyPolicy;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.spatial.ServerBoundaryCollision;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
@@ -36,7 +38,6 @@ public final class ObserverCoordinator {
     private final ObserverPresentation presentation;
     private final ObserverAdmissionAccess admission;
     private final ObserverTransitions transitions;
-    private final ObserverToolkitService toolkit;
     private final Runnable publishModeration;
     private final Runnable refreshObserverVoice;
     // Privileges are revoked immediately; failed physical evacuation still owns its runtime.
@@ -45,19 +46,17 @@ public final class ObserverCoordinator {
     private boolean synchronizationPending;
 
     public ObserverCoordinator(MinecraftServer server, MatchAudienceService observers, ObserverPresentation presentation,
-            ObserverAdmissionAccess admission, ObserverTransitions transitions, ObserverToolkitService toolkit,
+            ObserverAdmissionAccess admission, ObserverTransitions transitions,
             Runnable publishModeration, Runnable refreshObserverVoice) {
         this.server = server;
         this.observers = observers;
         this.presentation = presentation;
         this.admission = admission;
         this.transitions = transitions;
-        this.toolkit = toolkit;
         this.publishModeration = publishModeration;
         this.refreshObserverVoice = refreshObserverVoice;
     }
 
-    public ObserverToolkitService toolkit() { return toolkit; }
 
     private net.methanium.veiled.game.session.state.GameSession session() {
         var active = admission.activeMatch();
@@ -74,7 +73,6 @@ public final class ObserverCoordinator {
         ObserverAccessPolicy.validate(session(), player.getUUID(), mode,
             VeiledPermissions.canAdminister(player.createCommandSourceStack()));
         var active = admission.activeMatch();
-        toolkit.retry();
         UUID id = player.getUUID();
         if (admission.hasWorkspace(id) || evacuating.containsKey(id))
             throw new IllegalStateException("Leave the current workspace before observing");
@@ -83,7 +81,6 @@ public final class ObserverCoordinator {
             throw new IllegalStateException("Stale observer association");
         ServerLevel destination = active.level();
         if (previous != null && previous.mode() == mode && player.level() == destination) {
-            toolkit.reconcile(player, active.session(), previous);
             resynchronize(player);
             return;
         }
@@ -98,7 +95,6 @@ public final class ObserverCoordinator {
                 observers.remove(id);
                 clearPresentation(player, previous.matchId());
                 changed();
-                toolkit.retire(id);
             }
             applyState(player, mode);
             if (previous == null || player.level() != destination) {
@@ -109,7 +105,6 @@ public final class ObserverCoordinator {
             observers.register(new ObserverEntry(id, active.session().matchId(), mode, UUID.randomUUID()),
                 active.session().outcome() == null && !active.session().historySealed()
                     && active.session().phase() != net.methanium.veiled.game.session.state.MatchPhase.GAME_END);
-            toolkit.reconcile(player, active.session(), observers.find(id).orElseThrow());
             transitions.observerActivated(player);
             endedViews.remove(id);
             if (active.session().host() instanceof MinecraftMatchHost host)
@@ -119,7 +114,6 @@ public final class ObserverCoordinator {
             observers.remove(id);
             forgetReference(id);
             evacuating.put(id, active.session().matchId());
-            try { toolkit.retire(id); } catch (RuntimeException recovery) { failure.addSuppressed(recovery); }
             try { evacuate(player); } catch (RuntimeException recovery) { failure.addSuppressed(recovery); }
             throw failure;
         } finally {
@@ -146,10 +140,7 @@ public final class ObserverCoordinator {
             presentation.prepareVisibility(player.getUUID());
             observers.remove(player.getUUID());
             try { clearPresentation(player, entry.matchId()); }
-            finally {
-                changed();
-                toolkit.retire(player.getUUID());
-            }
+            finally { changed(); }
         }
         changed();
         try { evacuate(player); } finally { changed(); }
@@ -177,8 +168,6 @@ public final class ObserverCoordinator {
         observers.remove(player.getUUID());
         forgetReference(player.getUUID());
         changed();
-        try { toolkit.retire(player.getUUID()); }
-        catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Observer toolkit retirement will retry", failure); }
         evacuating.remove(player.getUUID());
         endedViews.remove(player.getUUID());
         presentation.finishVisibilityPreparation(player.getUUID());
@@ -198,8 +187,6 @@ public final class ObserverCoordinator {
                 try { clearPresentation(player, match); }
                 catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
             }
-            try { toolkit.retire(entry.playerId()); }
-            catch (RuntimeException exception) { failure = appendFailure(failure, exception); }
         }
         changed();
         for (var entry : List.copyOf(evacuating.entrySet())) {
@@ -214,9 +201,7 @@ public final class ObserverCoordinator {
             }
         }
         changed();
-        toolkit.retry();
         if (failure != null) throw failure;
-        if (toolkit.pendingForMatch(match)) throw new IllegalStateException("Observer toolkit retirement remains pending");
         if (evacuating.containsValue(match)) throw new IllegalStateException("Observer evacuation remains pending");
     }
 
@@ -239,18 +224,16 @@ public final class ObserverCoordinator {
     }
 
     public void tick() {
-        toolkit.retry();
+        var active = admission.activeMatch();
         for (var entry : observers.entries()) {
             var player = server.getPlayerList().getPlayer(entry.playerId());
             if (player == null) {
                 observers.remove(entry.playerId());
                 changed();
-                try { toolkit.retire(entry.playerId()); }
-                catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Observer toolkit retirement will retry", failure); }
                 continue;
             }
-            if (session() == null || session().finished() || !session().matchId().equals(entry.matchId())
-                    || !isActiveMatchLevel(player.level())) {
+            if (active == null || active.session().finished() || !active.session().matchId().equals(entry.matchId())
+                    || player.level() != active.level()) {
                 try { leave(player); }
                 catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.debug("Observer evacuation will retry", failure); }
                 continue;
@@ -264,6 +247,11 @@ public final class ObserverCoordinator {
             if (player.gameMode.getGameModeForPlayer() != expected) player.setGameMode(expected);
             player.setInvisible(!entry.administrative());
             player.setGlowingTag(false);
+            var plan = ServerRuntime.get(server).boundaries().collisionPlan(player);
+            if (active.spawn() != null && !ServerBoundaryCollision.acceptsPose(plan, player)) {
+                player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+                MinecraftPlayerAdapter.teleport(player, active.level(), active.spawn());
+            }
         }
         for (UUID id : List.copyOf(evacuating.keySet())) {
             var player = server.getPlayerList().getPlayer(id);

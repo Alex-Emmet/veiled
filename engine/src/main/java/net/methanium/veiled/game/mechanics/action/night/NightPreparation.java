@@ -142,8 +142,8 @@ public final class NightPreparation {
                         var action = admitted.get(controlCursor++);
                         if (action.ability().definition().resolutionTiming()
                                 != net.methanium.veiled.game.mechanics.ability.policy.ResolutionTiming.NIGHT_LOCK) continue;
-                        session.applyAbilityResolutions(List.of(new AbilityExecutor(session).executeLocked(action)),
-                            net.methanium.veiled.game.mechanics.death.model.DeathCause.ABILITY);
+                        session.resolution().enqueueChoiceEvaluation(new AbilityExecutor(session).beginLocked(action).map(List::of), () -> {});
+                        session.resolution().pump();
                         if (!session.resolution().stable()) return;
                     }
                     step = PreparationStep.START_RESOLVER;

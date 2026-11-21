@@ -10,14 +10,14 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 // Popup identity plus the accepted page mapping; item contents travel through menu synchronization.
-public record PopupStatePayload(int containerId, boolean open, UUID popupSessionId, UUID sourceItemId,
+public record PopupStatePayload(InventoryMenuKey menu, boolean open, UUID popupSessionId, UUID sourceItemId,
         int sourceMenuSlot, int page, int pageCount, List<Integer> containerSlots, long generation)
         implements CustomPacketPayload {
-    // The page metadata changed the layout, so this ID replaces the original popup_state payload.
-    public static final Type<PopupStatePayload> TYPE = new Type<>(Veiled.id("popup_state_v2"));
+    // The menu identity changed the layout, so this ID replaces the earlier popup state payloads.
+    public static final Type<PopupStatePayload> TYPE = new Type<>(Veiled.id("popup_state_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, PopupStatePayload> CODEC = StreamCodec.of(
         (buf, value) -> {
-            buf.writeVarInt(value.containerId());
+            InventoryMenuKey.STREAM_CODEC.encode(buf, value.menu());
             buf.writeBoolean(value.open());
             if (value.open()) {
                 buf.writeUUID(value.popupSessionId());
@@ -31,8 +31,8 @@ public record PopupStatePayload(int containerId, boolean open, UUID popupSession
             buf.writeVarLong(value.generation());
         },
         buf -> {
-            int containerId = buf.readVarInt();
-            if (!buf.readBoolean()) return closed(containerId, buf.readVarLong());
+            var menu = InventoryMenuKey.STREAM_CODEC.decode(buf);
+            if (!buf.readBoolean()) return closed(menu, buf.readVarLong());
             UUID popupId = buf.readUUID();
             UUID sourceId = buf.readUUID();
             int sourceSlot = buf.readVarInt();
@@ -44,13 +44,13 @@ public record PopupStatePayload(int containerId, boolean open, UUID popupSession
             }
             var slots = new ArrayList<Integer>(slotCount);
             for (int i = 0; i < slotCount; i++) slots.add(buf.readVarInt());
-            return new PopupStatePayload(containerId, true, popupId, sourceId, sourceSlot, page, pageCount, slots,
+            return new PopupStatePayload(menu, true, popupId, sourceId, sourceSlot, page, pageCount, slots,
                 buf.readVarLong());
         });
 
     public PopupStatePayload {
         containerSlots = List.copyOf(containerSlots);
-        if (pageCount < 1 || page < 0 || page >= pageCount
+        if (menu == null || pageCount < 1 || page < 0 || page >= pageCount
                 || containerSlots.size() > PopupPresentation.STORAGE_PAGE_SIZE
                 || containerSlots.stream().anyMatch(slot -> slot < 0)
                 || containerSlots.stream().distinct().count() != containerSlots.size()
@@ -60,8 +60,8 @@ public record PopupStatePayload(int containerId, boolean open, UUID popupSession
         }
     }
 
-    public static PopupStatePayload closed(int containerId, long generation) {
-        return new PopupStatePayload(containerId, false, null, null, -1, 0, 1, List.of(), generation);
+    public static PopupStatePayload closed(InventoryMenuKey menu, long generation) {
+        return new PopupStatePayload(menu, false, null, null, -1, 0, 1, List.of(), generation);
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

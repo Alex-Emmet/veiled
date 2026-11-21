@@ -29,6 +29,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntime {
@@ -57,10 +58,14 @@ public final class AcousticRuntime {
     private boolean released;
     private boolean routingRetired;
     private final Set<BlockPos> geometryChanges = new HashSet<>();
-    private Set<Long> loadedChunks = Set.of();
+    private final AcousticChunkMembership<LevelChunk> chunkMembership;
+    private Set<Long> loadedChunks;
     private AcousticMode mode = AcousticMode.DAY;
     private final String metricOwner = java.util.UUID.randomUUID().toString();
-    public String cacheDiagnostics() { return fieldCache.diagnostics(); }
+    public String cacheDiagnostics() {
+        return fieldCache.diagnostics() + ", chunkProbes=" + chunkMembership.probes()
+            + ", chunkSnapshots=" + chunkMembership.publications();
+    }
     private volatile AcousticVoiceSnapshot voiceSnapshot = AcousticVoiceSnapshot.empty();
     private long audioPendingSince;
     private Set<UUID> ordinaryObservers = Set.of();
@@ -101,15 +106,58 @@ public final class AcousticRuntime {
         this.routingSink = java.util.Objects.requireNonNull(routingSink);
         this.level = level;
         this.topology = topology;
+        if (level != null) requireChunkThread(level);
         runtimeTopology = topology;
-        portals = new PortalStateTracker(level, topology);
-        var traversal = new AcousticTraversal(topology, portals);
-        locator = new AcousticPlayerLocator(topology, traversal);
-        observerLocator = new AcousticPlayerLocator(topology, new AcousticTraversal(topology, portals, loadedChunks),
-            AcousticListeningProfile.OBSERVER);
-        pathfinder = new AcousticPathfinder(traversal);
         fieldCache = new AcousticFieldCache(level, searchMode, worker, () -> routingDirty = true);
-        runtimes.put(level, new java.lang.ref.WeakReference<>(this));
+        var grid = topology.grid();
+        chunkMembership = new AcousticChunkMembership<>(grid.minX() >> 4, grid.minZ() >> 4,
+            (grid.minX() + grid.sizeX() - 1) >> 4, (grid.minZ() + grid.sizeZ() - 1) >> 4,
+            (x, z) -> level.getChunkSource().getChunkNow(x, z), this::invalidateChunkRouting);
+        if (level != null) chunkMembership.bootstrap();
+        loadedChunks = chunkMembership.synchronizePending().loaded();
+        portals = new PortalStateTracker(topology, chunkMembership);
+        refreshResolvers();
+        if (level != null) runtimes.put(level, new java.lang.ref.WeakReference<>(this));
+    }
+
+    enum ChunkTransition { LOAD, PROMOTION, REMOVAL }
+
+    static void chunkChanged(ServerLevel level, LevelChunk chunk, ChunkTransition transition) {
+        var runtime = chunkOwner(level);
+        if (runtime == null) return;
+        var position = chunk.getPos();
+        if (transition == ChunkTransition.REMOVAL)
+            runtime.chunkMembership.unavailable(position.x(), position.z(), chunk);
+        else
+            runtime.chunkMembership.mayBeAvailable(position.x(), position.z(), chunk, transition == ChunkTransition.PROMOTION);
+    }
+
+    private static AcousticRuntime chunkOwner(ServerLevel level) {
+        requireChunkThread(level);
+        var reference = runtimes.get(level);
+        return reference == null ? null : reference.get();
+    }
+
+    private static void requireChunkThread(ServerLevel level) {
+        if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic chunk lifecycle requires the server thread");
+    }
+
+    private void invalidateChunkRouting(long chunk) {
+        if (released || routingRetired) return;
+        portals.markChunkDirty(chunk);
+        fieldCache.invalidate(true, true);
+        routingDirty = true;
+        traversalRevision = -1;
+        markAudioIncomplete();
+        voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of(), Set.of());
+        publishVoice();
+    }
+
+    private void synchronizeChunks() {
+        var update = chunkMembership.synchronizePending();
+        if (!update.changed()) return;
+        loadedChunks = update.loaded();
+        refreshResolvers();
     }
 
     public static void blockChanging(ServerLevel level, BlockPos pos) {
@@ -118,8 +166,7 @@ public final class AcousticRuntime {
         if (runtime != null) runtime.blockChanging(pos);
     }
     public static void release(ServerLevel level) {
-        var reference = runtimes.get(level);
-        var runtime = reference == null ? null : reference.get();
+        var runtime = chunkOwner(level);
         if (runtime != null) runtime.release();
         else runtimes.remove(level);
     }
@@ -138,7 +185,7 @@ public final class AcousticRuntime {
     private void rebuildRuntimeGeometry() {
         if (geometryChanges.isEmpty()) return;
         runtimeTopology = RuntimeAcousticGeometry.refresh(topology, runtimeTopology, geometryChanges, level::getBlockState);
-        portals = new PortalStateTracker(level, runtimeTopology);
+        portals = new PortalStateTracker(runtimeTopology, chunkMembership);
         refreshResolvers();
         traversalRevision = -1;
         geometryChanges.clear();
@@ -157,6 +204,8 @@ public final class AcousticRuntime {
         if (released) return;
         retireRouting();
         fieldCache.release();
+        chunkMembership.close();
+        loadedChunks = Set.of();
         released = true;
         var reference = runtimes.get(level);
         if (reference != null && reference.get() == this) runtimes.remove(level);
@@ -185,6 +234,8 @@ public final class AcousticRuntime {
     }
 
     public void tick(net.methanium.veiled.server.spatial.VoiceAudience audience, AcousticMode nextMode) {
+        if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic tick requires the server thread");
+        if (released || routingRetired) return;
         routingDirty |= !sampledMembershipEpochs.equals(audience.membershipEpochs());
         sampledMembershipEpochs = audience.membershipEpochs();
         var players = audience.participants();
@@ -206,13 +257,8 @@ public final class AcousticRuntime {
     }
 
     private void updateTerminal(net.methanium.veiled.server.spatial.VoiceAudience audience) {
-        if (released || routingRetired) return;
         rebuildRuntimeGeometry();
-        var chunks = loadedChunks();
-        if (!chunks.equals(loadedChunks)) {
-            loadedChunks = chunks;
-            fieldCache.invalidate(true, true);
-        }
+        synchronizeChunks();
         portals.tick();
         if (traversalRevision != portals.revision()) {
             fieldCache.invalidate(true, false);
@@ -222,31 +268,9 @@ public final class AcousticRuntime {
         publishVoice();
     }
 
-    private Set<Long> loadedChunks() {
-        var grid = runtimeTopology.grid();
-        Set<Long> result = new HashSet<>();
-        int maxX = grid.minX() + grid.sizeX() - 1, maxZ = grid.minZ() + grid.sizeZ() - 1;
-        for (int x = grid.minX() >> 4; x <= maxX >> 4; x++)
-            for (int z = grid.minZ() >> 4; z <= maxZ >> 4; z++)
-                if (level.getChunkSource().getChunkNow(x, z) != null)
-                    result.add(net.minecraft.world.level.ChunkPos.pack(x, z));
-        return Set.copyOf(result);
-    }
-
     private void update(Collection<ServerPlayer> players, Collection<ServerPlayer> receivers, AcousticMode nextMode) {
-        if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic tick requires the server thread");
-        if (released) return;
         rebuildRuntimeGeometry();
-        var currentChunks = loadedChunks();
-        if (!currentChunks.equals(loadedChunks)) {
-            loadedChunks = currentChunks;
-            fieldCache.invalidate(true, true);
-            routingDirty = true;
-            refreshResolvers();
-            traversalRevision = -1;
-            voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of());
-            publishVoice();
-        }
+        synchronizeChunks();
         if (mode != nextMode) {
             routingDirty = true;
             mode = nextMode;

@@ -26,10 +26,10 @@ public final class SealService {
         UUID documentId = documents.documentForItem(paperItem);
         DocumentRecord original = documents.require(documentId);
         DocumentRecord proposed = original.transform(kind, player, recipient);
-        var transaction = new net.methanium.veiled.game.items.item.transaction.ItemTransaction(items.snapshot());
+        var transaction = items.beginTransaction();
         transaction.changeKind(paperItem, toItemKind(kind));
         transaction.move(sealItem, new ItemLocation.Consumed());
-        items.commit(transaction, tick, () -> documents.commitTransform(original.revision(), proposed));
+        items.commit(transaction, tick, documents.prepareTransform(original.revision(), proposed));
         return paperItem;
     }
 

@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.item.physical;
 
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
+
 import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.server.item.inventory.*;
 
@@ -99,6 +101,7 @@ public final class GroundItemInteractionService {
             return Outcome.NO_CHANGE;
         } catch (RuntimeException failure) {
             if (replacement != null) replacement.discard();
+            if (failure instanceof ItemCommitFailureException fault) manager.recordItemCommitFault(session, fault);
             Veiled.LOGGER.error("Ground-item exchange failed in match {} for ground item {} and held item {}",
                 session.matchId().value(), groundItem == null ? null : groundItem.id(),
                 heldItem == null ? null : heldItem.id(), failure);
@@ -168,6 +171,7 @@ public final class GroundItemInteractionService {
                 return Outcome.NO_CHANGE;
             } catch (RuntimeException failure) {
                 entity.discard();
+                if (failure instanceof ItemCommitFailureException fault) manager.recordItemCommitFault(session, fault);
                 Veiled.LOGGER.error("Ground drop failed in match {} for item {}", session.matchId().value(), item.id(), failure);
                 throw failure;
             }
@@ -202,6 +206,7 @@ public final class GroundItemInteractionService {
                 return Outcome.NO_CHANGE;
             } catch (RuntimeException failure) {
                 entity.discard();
+                if (failure instanceof ItemCommitFailureException fault) manager.recordItemCommitFault(session, fault);
                 Veiled.LOGGER.error("Cursor drop failed in match {} for item {}", session.matchId().value(), item.id(), failure);
                 throw failure;
             }

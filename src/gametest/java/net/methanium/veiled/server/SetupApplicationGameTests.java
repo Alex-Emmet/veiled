@@ -117,6 +117,32 @@ public final class SetupApplicationGameTests {
             manager.roomPresence().publishReady(actor, new SetRoomReadyPayload(token, true));
             helper.assertTrue(manager.roomPresence.view(actor).players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY),
                 "Current personal readiness was not retained");
+            var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(actor.getGameProfile(), false);
+            var obsolete = new net.minecraft.server.level.ServerPlayer(server, server.overworld(), cookie.gameProfile(), cookie.clientInformation());
+            var staleConnection = manager.participantNetwork().tryAdmit(server, obsolete,
+                net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic.READY);
+            helper.assertTrue(staleConnection instanceof net.methanium.veiled.server.connection.network.AdmissionDecision.ObsoleteConnection,
+                "A player object displaced from its connection must not reach readiness");
+            var sharedField = WaitingRoomCoordinator.class.getDeclaredField("shared");
+            sharedField.setAccessible(true);
+            Object sharedReady = sharedField.get(manager.roomPresence);
+            var acknowledgement = new AtomicReference<RoomReadyResultPayload>();
+            var sender = manager.packetSender.get();
+            var repeat = new SetRoomReadyPayload(token, true);
+            manager.packetSender.set((player, payload) -> {
+                if (player == actor && payload instanceof RoomReadyResultPayload readyReply) acknowledgement.set(readyReply);
+                else sender.send(player, payload);
+            });
+            try {
+                manager.roomPresence().publishReady(actor, repeat);
+                var acknowledgementValue = acknowledgement.get();
+                helper.assertTrue(acknowledgementValue != null && acknowledgementValue.operationId().equals(repeat.operationId()) && acknowledgementValue.ready(),
+                    "Idempotent readiness must acknowledge the original operation");
+                helper.assertTrue(sharedReady != null && sharedField.get(manager.roomPresence) == sharedReady,
+                    "Idempotent readiness invalidated the shared view");
+            } finally {
+                manager.packetSender.set(sender);
+            }
             manager.waitingVoice.refresh();
             helper.assertTrue(manager.roomPresence.view(actor).players().stream().anyMatch(p -> p.playerId().equals(actor.getUUID()) && p.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY),
                 "Voice presentation invalidated personal readiness");

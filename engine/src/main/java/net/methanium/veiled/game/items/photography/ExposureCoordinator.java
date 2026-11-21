@@ -169,6 +169,8 @@ final class ExposureCoordinator {
             if (items.require(pending.cameraId()).revision() != prepared.cameraRevision()
                     || items.require(pending.filmId()).revision() != prepared.filmRevision()
                     || equipment.requireFilm(pending.filmId()).type() != prepared.filmType()) throw new IllegalStateException("Item changed");
+        } catch (ItemCommitFailureException fatal) {
+            throw fatal;
         } catch (RuntimeException changed) {
             removeExposure(prepared.exposureId());
             return false;
@@ -211,6 +213,8 @@ final class ExposureCoordinator {
                 if (items.require(exposure.cameraId()).revision() != prepared.cameraRevision()
                         || items.require(exposure.filmId()).revision() != prepared.filmRevision()
                         || film.type() != prepared.filmType()) throw new IllegalStateException("Exposure items changed");
+            } catch (ItemCommitFailureException fatal) {
+                throw fatal;
             } catch (RuntimeException changed) {
                 storedReservations.remove(exposureId);
                 discardedPhotos.add(record.photoId());
@@ -223,33 +227,46 @@ final class ExposureCoordinator {
         UUID photoId = record.photoId();
         String imageHash = record.storedImageHash();
         if (imageHash == null) throw new IllegalStateException("Stored exposure has no image hash");
-        CaptureMetadata metadata = captureMetadata.getOrDefault(exposureId, CaptureMetadata.EMPTY);
+        CaptureMetadata captured = captureMetadata.get(exposureId);
+        CaptureMetadata metadata = captured == null ? CaptureMetadata.EMPTY : captured;
         PhotoRecord photo = new PhotoRecord(photoId, matchId, exposure.playerId(), exposure.requestTick(),
             film.type(), exposure.cameraId(), exposure.lensId(), exposure.focalLengthMm(), imageHash, false,
             metadata.dimension(), metadata.x(), metadata.y(), metadata.z(), metadata.yaw(), metadata.pitch(),
             metadata.phase(), metadata.targetEntityId());
         UUID cassetteId = record.cassetteId();
         FilmState consumed = film.consumeExposure();
-        var itemMutations = new java.util.ArrayList<net.methanium.veiled.game.items.item.model.ItemMutation>(2);
+        MatchItem cameraItem = items.require(exposure.cameraId());
         MatchItem filmItem = items.require(film.filmId());
-        if (consumed.remainingExposures() == 0) {
-            itemMutations.add(new net.methanium.veiled.game.items.item.model.ItemMutation.Move(filmItem.id(),
-                new ItemLocation.Consumed(), filmItem.revision()));
-        } else {
-            itemMutations.add(new net.methanium.veiled.game.items.item.model.ItemMutation.SetUses(filmItem.id(),
-                consumed.remainingExposures()));
-        }
+        ItemMutation filmMutation = consumed.remainingExposures() == 0
+            ? new ItemMutation.Move(filmItem.id(), new ItemLocation.Consumed(), filmItem.revision())
+            : new ItemMutation.SetUses(filmItem.id(), consumed.remainingExposures());
         ExposureRecord committedRecord = new ExposureRecord(record.exposureId(), record.photographer(),
             record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.COMMITTED,
             imageHash);
-        items.applyAndCreate(itemMutations, java.util.List.of(new net.methanium.veiled.game.items.item.model.ItemCreation(
-            cassetteId, ItemKind.CASSETTE,
-            new ItemLocation.Delivery(exposure.playerId(),
-                new net.methanium.veiled.game.items.item.model.DeliveryTarget.AtPlayer(exposure.playerId())), 0)), tick, () -> {
-            equipment.commitFilmConsumption(film.filmId(), consumed);
-            development.registerCapturedPhoto(photo, cassetteId);
-            markCommitted(committedRecord, exposure);
-        });
+        PreparedItemCompanion filmConsumption = equipment.prepareFilmConsumption(film, consumed);
+        PreparedItemCompanion photoRegistration = development.prepareCapturedPhoto(photo, cassetteId);
+        items.applyAndCreate(List.of(filmMutation), List.of(new ItemCreation(cassetteId, ItemKind.CASSETTE,
+            new ItemLocation.Delivery(exposure.playerId(), new DeliveryTarget.AtPlayer(exposure.playerId())), 0)),
+            tick, new PreparedItemCompanion() {
+                @Override
+                public void validateCurrent() {
+                    if (exposureRecords.get(exposureId) != record || exposures.get(exposureId) != exposure
+                            || storedReservations.get(exposureId) != prepared || captureMetadata.get(exposureId) != captured
+                            || !exposureId.equals(pendingByCamera.get(exposure.cameraId()))
+                            || items.require(cameraItem.id()) != cameraItem || items.require(filmItem.id()) != filmItem) {
+                        throw new IllegalStateException("Stored exposure changed before settlement");
+                    }
+                    filmConsumption.validateCurrent();
+                    photoRegistration.validateCurrent();
+                }
+
+                @Override
+                public void applyPrepared() {
+                    filmConsumption.applyPrepared();
+                    photoRegistration.applyPrepared();
+                    markCommitted(committedRecord, exposure);
+                }
+            });
         if (recoveringStoredImage) {
             exposureCompletions.put(exposureId,
                 new ExposureCompletion(playerId, exposureId, cassetteId));
@@ -301,10 +318,12 @@ final class ExposureCoordinator {
             .filter(exposure -> !timedOutOnly || tick - exposure.requestTick() >= EXPOSURE_TIMEOUT_TICKS)
             .filter(exposure -> tick - recoveryAttemptedAt.getOrDefault(exposure.exposureId(), tick - 20) >= 20)
             .toList().forEach(exposure -> {
-                recoveryAttemptedAt.put(exposure.exposureId(), tick);
                 try {
                     commitStoredExposure(exposure.playerId(), exposure.exposureId(), tick, true);
+                } catch (ItemCommitFailureException fatal) {
+                    throw fatal;
                 } catch (RuntimeException failure) {
+                    if (exposures.containsKey(exposure.exposureId())) recoveryAttemptedAt.put(exposure.exposureId(), tick);
                     String message = timedOutOnly
                         ? "Photograph recovery failed for match " + matchId + ", camera " + exposure.cameraId()
                             + ", exposure " + exposure.exposureId()

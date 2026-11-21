@@ -44,8 +44,10 @@ public final class RoomNavigation {
     private static Screen previousScreen;
     private RoomNavigation() {}
     public static void openBook() {
-        root().showBook();
+        if (!required() || ClientRoomState.view() == null) return;
+        var roomRoot = root();
         openRoot();
+        roomRoot.showBook();
     }
 
     public static boolean required() {
@@ -183,7 +185,9 @@ public final class RoomNavigation {
             if (client.gui.screen() instanceof LocalBookAndLetterScreen reference && children.containsKey(reference)) {
                 reason = NavigationReason.SHORTCUT; reference.onClose(); return true;
             }
-            reason=NavigationReason.SHORTCUT; var roomRoot = root(); openRoot(); roomRoot.showBook(); return true;
+            reason = NavigationReason.SHORTCUT;
+            openBook();
+            return true;
         }
         return false;
     }

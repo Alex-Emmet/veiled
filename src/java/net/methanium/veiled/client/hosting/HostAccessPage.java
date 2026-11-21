@@ -25,7 +25,7 @@ public class HostAccessPage implements RoomPage {
     private RoomPageHost pageHost;
     private HostAdmissionPresenter.Summary shown;
     private boolean shownRemember, shownDeciding;
-    private String shownResult;
+    private String shownResult, shownRelayStatus;
     private int contentHeight;
 
     public HostAccessPage(HostAccessModel access) { this(access, false); }
@@ -46,7 +46,8 @@ public class HostAccessPage implements RoomPage {
         shownRemember = access.rememberingFailed();
         shownDeciding = access.deciding();
         shownResult = access.result();
-        int y = requestsOnly ? 4 : 44;
+        shownRelayStatus = access.relayStatus();
+        int y = requestsOnly ? 4 : shownRelayStatus == null ? 44 : 56;
         int x = pageHost.body().left() + 4, width = Math.max(1, pageHost.body().width() - 8);
         if (!requestsOnly && shown != null) {
             var controller = access.host();
@@ -56,7 +57,8 @@ public class HostAccessPage implements RoomPage {
             var regenerate = button("regenerate", Component.translatable(key), x, y, width, access::regenerate);
             regenerate.active = controller.canReconnect() || controller.canRegenerate();
             y += 24;
-            button("lock", Component.translatable(shown.locked() ? "hosting.veiled.unlock" : "hosting.veiled.lock"), x, y, width, access::lock);
+            button("lock", Component.translatable(shown.locked() ? "hosting.veiled.unlock" : "hosting.veiled.lock"),
+                x, y, width, access::lock).active = access.relayControlsAvailable();
             y += 24;
         }
         if (shownRemember) {
@@ -94,7 +96,8 @@ public class HostAccessPage implements RoomPage {
     @Override public void refresh() {
         if (pageHost == null) return;
         if (!java.util.Objects.equals(shown, access.summary()) || shownRemember != access.rememberingFailed()
-                || shownDeciding != access.deciding() || !java.util.Objects.equals(shownResult, access.result())) rebuild();
+                || shownDeciding != access.deciding() || !java.util.Objects.equals(shownResult, access.result())
+                || !java.util.Objects.equals(shownRelayStatus, access.relayStatus())) rebuild();
         else if (!requestsOnly && shown != null && !controls.isEmpty()) {
             var button = (Button) controls.getFirst().widget();
             var host = access.host();
@@ -122,6 +125,8 @@ public class HostAccessPage implements RoomPage {
             graphics.text(font, Component.translatable("hosting.veiled.access.sharing", sharing), pageHost.body().left() + 4, y, 0xFFFFFFFF, false);
             graphics.text(font, Component.translatable("hosting.veiled.access.admission", policy), pageHost.body().left() + 4, y + 12, 0xFFFFFFFF, false);
             graphics.text(font, Component.translatable("hosting.veiled.access.offline", Component.translatable(context.launch().allowOfflineAccounts() ? "gui.yes" : "gui.no")), pageHost.body().left() + 4, y + 24, 0xFFFFFFFF, false);
+            if (shownRelayStatus != null) graphics.text(font, Component.translatable(shownRelayStatus),
+                pageHost.body().left() + 4, y + 36, 0xFFFFFF77, false);
         }
         if (shownResult != null) graphics.text(font, Component.translatable(shownResult), pageHost.body().left() + 4,
             pageHost.body().top() + contentHeight - 20 - scroll.offset(), 0xFFFFFF77, false);

@@ -6,7 +6,6 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.session.state.*;
 
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -22,16 +21,22 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTargetValidator
 import net.methanium.veiled.game.mechanics.ability.policy.ActionVisibility;
 import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
+import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class PromptService {
     private final GameSession session;
+    private final AbilityExecutor executor;
     private final Map<UUID, PendingAbilityPrompt> prompts = new LinkedHashMap<>();
     private final Map<UUID, PromptAnswer> answers = new HashMap<>();
     private boolean discarded;
 
-    public PromptService(GameSession session) { this.session = session; }
+    public PromptService(GameSession session, AbilityExecutor executor) {
+        this.session = session;
+        this.executor = executor;
+    }
     public boolean hasPending() { return !prompts.isEmpty(); }
     public void discardForGameEnd() {
         discarded = true;
@@ -164,36 +169,35 @@ public final class PromptService {
         return changed;
     }
 
-    private List<AbilityResolution> resolveCurrentBatch() {
-        if (prompts.isEmpty()) return List.of();
+    private record AnsweredPrompt(PendingAbilityPrompt prompt, PromptAnswer answer) {}
+
+    private ExactWork<List<AbilityResolution>> resolveCurrentBatch() {
         if (!answers.keySet().containsAll(prompts.keySet())) {
             throw new IllegalStateException("Cannot resolve incomplete prompt batch");
         }
-        List<AbilityResolution> results = new ArrayList<>();
-        for (PendingAbilityPrompt prompt : prompts.values()) {
-            PromptAnswer answer = answers.get(prompt.promptId());
-            if (!current(prompt)) continue;
-            if (prompt.route() != PromptRoute.TRIGGER_NOW) {
-                session.nightContinuations().accept(prompt, answer);
-                continue;
-            }
-            if (answer instanceof PromptAnswer.Target target) {
-                AbilityInstance ability = session.findAbility(
-                    session.player(prompt.player()), prompt.abilityInstance());
-                if (ability.definition().actionVisibility() == ActionVisibility.PUBLIC) {
-                    session.ledger().publicAction(session.factContext(), new PublicActionRecord(
-                        session.round(), session.currentTick(), prompt.player(),
-                        ability.definition().id(), target.value()));
-                }
-                var execution = net.methanium.veiled.game.history.action.ActionExecutionId.create();
-                session.adminDecisionProvenance().execution(prompt.player(), prompt.promptId(), execution);
-                results.add(session.executeTriggered(
-                    new AbilityIntent(prompt.player(), prompt.abilityInstance(), target.value()), prompt.trigger(), execution));
-            }
-        }
+        var batch = prompts.values().stream().map(prompt -> new AnsweredPrompt(prompt, answers.get(prompt.promptId()))).toList();
         prompts.clear();
         answers.clear();
-        return List.copyOf(results);
+        return ExactWork.sequence(batch, accepted -> {
+            var prompt = accepted.prompt();
+            var answer = accepted.answer();
+            if (!current(prompt)) return ExactWork.completed(null);
+            if (prompt.route() != PromptRoute.TRIGGER_NOW) {
+                session.nightContinuations().accept(prompt, answer);
+                return ExactWork.completed(null);
+            }
+            if (!(answer instanceof PromptAnswer.Target target)) return ExactWork.completed(null);
+
+            var ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
+            if (ability.definition().actionVisibility() == ActionVisibility.PUBLIC) {
+                session.ledger().publicAction(session.factContext(), new PublicActionRecord(
+                    session.round(), session.currentTick(), prompt.player(), ability.definition().id(), target.value()));
+            }
+            var execution = net.methanium.veiled.game.history.action.ActionExecutionId.create();
+            session.adminDecisionProvenance().execution(prompt.player(), prompt.promptId(), execution);
+            return executor.begin(new AbilityIntent(prompt.player(), prompt.abilityInstance(), target.value()),
+                prompt.trigger(), execution);
+        });
     }
 
     public int forceResolveAccordingToPolicy() {
@@ -225,7 +229,7 @@ public final class PromptService {
             session.audit("prompt_admin_abort", prompt.player() + ":" + prompt.abilityInstance() + ":" + prompt.promptId());
             forced++;
         }
-        session.resolution().completePromptLayer(resolveCurrentBatch());
+        session.resolution().completePromptEvaluation(resolveCurrentBatch());
         return forced;
     }
 
@@ -238,7 +242,7 @@ public final class PromptService {
 
     private void completeIfReady() {
         if (answers.keySet().containsAll(prompts.keySet())) {
-            session.resolution().completePromptLayer(resolveCurrentBatch());
+            session.resolution().completePromptEvaluation(resolveCurrentBatch());
         }
     }
 

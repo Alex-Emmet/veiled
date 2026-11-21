@@ -122,13 +122,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override public java.util.Set<UUID> synchronizeTransformedItems(GameSession session,
             java.util.Set<UUID> itemIds) {
-        var synchronizedItems = new java.util.HashSet<UUID>();
-        for (UUID itemId : itemIds) {
-            if (itemCoordinator.refreshTransformedItem(session, session.items().require(itemId))) {
-                synchronizedItems.add(itemId);
-            }
-        }
-        return java.util.Set.copyOf(synchronizedItems);
+        return itemCoordinator.refreshTransformedItems(session, itemIds);
     }
 
     @Override public java.util.Set<UUID> deliverExposureCompletions(GameSession session,
@@ -439,8 +433,7 @@ public final class MinecraftMatchHost implements MatchHost {
     @Override
     public MatchViews views(GameSession session) {
         if (viewPublisher == null) viewPublisher = new MatchViewPublisher(session, this, player ->
-            net.methanium.veiled.server.ServerRuntime.get(server).observerInteractions().capture(player),
-            id -> net.methanium.veiled.server.ServerRuntime.get(server).observerLifecycle().toolkit().binding(id));
+            net.methanium.veiled.server.ServerRuntime.get(server).observerInteractions().capture(player));
         return viewPublisher;
     }
 

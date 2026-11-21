@@ -158,9 +158,9 @@ public final class ClientOnboarding {
     }
 
     public static void observerPortalEncountered() {
-        if (currentRuntime() == null) return;
+        if (currentRuntime() == null || PROGRESS.covered("observer.portal")) return;
         if (runtime.audience.observerSession != null && runtime.audience.observerSession.equals(net.methanium.veiled.client.session.ClientAudienceState.observerSessionId())
-                && ClientRoomSession.token().equals(runtime.audience.observerConnection)) runtime.audience.observerPortalTick = runtime.exposures.tickCount;
+                && ClientRoomSession.token().equals(runtime.audience.observerConnection)) runtime.audience.observerPortalEncountered = true;
     }
 
     public static void actionControlsVisible(net.methanium.veiled.client.screen.diagram.DiagramInteractionController interaction,
@@ -467,7 +467,7 @@ public final class ClientOnboarding {
             runtime.lastPresented = null;
             runtime.lastPresentedScope = null;
             runtime.replayRequested = false;
-            runtime.audience.observerPortalTick = 0;
+            runtime.audience.observerPortalEncountered = false;
             cancelActive(); runtime.rendered = false;
         }
         if (!PROGRESS.loaded() || !PROGRESS.preference("enabled")
@@ -478,8 +478,11 @@ public final class ClientOnboarding {
         if (runtime.active != null && !passivePresentationCurrent()) cancelActive();
         advancePassivePresentation(client);
         if (runtime.active == null && OnboardingPolicy.visible(client)) {
-            if (runtime.audience.observerPortalTick > 0 && runtime.exposures.tickCount - runtime.audience.observerPortalTick <= 60 && !runtime.deferred(runtime.audience.observerScope(), "observer.portal", null) && !runtime.layoutDeferred.contains("observer.portal")
-                    && OnboardingPresentation.hasOutput("observer.portal", client) && !PROGRESS.covered("observer.portal")) start("observer.portal", runtime.audience.observerScope());
+            if (runtime.audience.observerPortalEncountered && !runtime.layoutDeferred.contains("observer.portal")
+                    && OnboardingPresentation.hasOutput("observer.portal", client) && !PROGRESS.covered("observer.portal")) {
+                runtime.audience.observerPortalEncountered = false;
+                start("observer.portal", runtime.audience.observerScope());
+            }
             else if (!runtime.deferred(runtime.audience.observerScope(), "observer.enter", null) && !runtime.layoutDeferred.contains("observer.enter") && OnboardingPresentation.hasOutput("observer.enter", client) && !PROGRESS.covered("observer.enter")) start("observer.enter", runtime.audience.observerScope());
         }
     }
@@ -526,8 +529,7 @@ public final class ClientOnboarding {
             return true;
         }
         if (runtime.lastPresentedScope instanceof OnboardingScope.Recap && runtime.audience.currentRecap(client, runtime.exposures.tickCount) && !resultInProgress()
-                || runtime.lastPresentedScope instanceof OnboardingScope.Observer && runtime.audience.currentObserver(client)
-                    && (!clip.equals("observer.portal") || runtime.audience.observerPortalTick > 0 && runtime.exposures.tickCount - runtime.audience.observerPortalTick <= 60)) {
+                || runtime.lastPresentedScope instanceof OnboardingScope.Observer && runtime.audience.currentObserver(client)) {
             start(clip, runtime.lastPresentedScope);
             return true;
         }
@@ -541,8 +543,11 @@ public final class ClientOnboarding {
                 || runtime.anchors.captionTick == 0 || runtime.exposures.tickCount - runtime.anchors.captionTick > 1 || !OnboardingPolicy.visible(Minecraft.getInstance())) return false;
         boolean current = runtime.activeToken == 0 ? passivePresentationCurrent() : runtime.scheduler.defer(runtime.activeToken);
         if (!current) return false;
-        if (runtime.activeToken == 0 && runtime.deferredPassive.size() < 256)
+        if ("observer.enter".equals(runtime.active)) {
+            PROGRESS.dismissed(runtime.active);
+        } else if (runtime.activeToken == 0 && runtime.deferredPassive.size() < 256) {
             runtime.deferredPassive.add(new OnboardingRuntime.PassiveOccurrence(runtime.activeScope, runtime.active, runtime.passiveSubject));
+        }
         cancelActive();
         return true;
     }
@@ -577,8 +582,7 @@ public final class ClientOnboarding {
             case OnboardingScope.Recap recap -> recap.equals(runtime.audience.recapScope)
                 && runtime.audience.currentRecap(client, runtime.exposures.tickCount) && !resultInProgress();
             case OnboardingScope.Observer observer -> observer.equals(runtime.audience.observerScope())
-                && runtime.audience.currentObserver(client) && (!"observer.portal".equals(runtime.active)
-                    || runtime.audience.observerPortalTick > 0 && runtime.exposures.tickCount - runtime.audience.observerPortalTick <= 60);
+                && runtime.audience.currentObserver(client);
             case OnboardingScope.Room ignored -> auxiliaryCurrent();
             case OnboardingScope.Editor ignored -> auxiliaryCurrent();
             case null, default -> false;

@@ -11,7 +11,7 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.SessionTestAccess;
 import net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport;
-import net.methanium.veiled.game.fixtures.FakeMatchHost;
+import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import static net.methanium.veiled.game.role.attack.HydraTestSupport.*;
@@ -46,7 +46,7 @@ class HydraSuccessionTest {
         assertEquals(session.players().get(1).id(), session.memory().get(CoreMemoryKeys.HYDRA_ACTIVE_HOLDER).orElseThrow());
         assertEquals(1, session.ledger().roleChanges().size());
         assertEquals(5, session.ledger().knowledgeGrants().size());
-        assertTrue(((FakeMatchHost) session.host()).publicSplashes.contains(new FakeMatchHost.PublicSplash(
+        assertTrue(((EngineTestHost) session.host()).publicSplashes.contains(new EngineTestHost.PublicSplash(
             "splash.veiled.hydra_revealed.title", "splash.veiled.hydra_revealed.subtitle")));
         for (var player : session.players()) {
             var knowledge = player.knowledge().entries().stream()
@@ -91,7 +91,7 @@ class HydraSuccessionTest {
         assertTrue(session.ledger().knowledgeGrants().isEmpty());
         assertTrue(session.ledger().roleChanges().isEmpty());
         assertTrue(HydraRules.isActiveHolder(session, hydra.id()));
-        assertFalse(((FakeMatchHost) session.host()).publicSplashes.stream()
+        assertFalse(((EngineTestHost) session.host()).publicSplashes.stream()
             .anyMatch(splash -> splash.title().equals("splash.veiled.hydra_revealed.title")));
     }
 
@@ -121,7 +121,7 @@ class HydraSuccessionTest {
                 assertEquals("hydra", session.players().get(1).role().definition().id());
                 assertEquals("baron", session.players().get(2).role().definition().id());
                 assertTrue(session.ledger().knowledgeGrants().isEmpty());
-                assertFalse(((FakeMatchHost) session.host()).publicSplashes.stream()
+                assertFalse(((EngineTestHost) session.host()).publicSplashes.stream()
                     .anyMatch(splash -> splash.title().equals("splash.veiled.hydra_revealed.title")));
                 assertEquals(1, session.ledger().timeline().stream().map(fact -> fact.value())
                     .filter(net.methanium.veiled.game.history.role.RoleChangeCauseRecord.class::isInstance)

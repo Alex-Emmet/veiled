@@ -76,6 +76,8 @@ public final class LanternNetworking {
             if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) {
                 return InteractionResult.FAIL;
             }
+        } catch (net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             return InteractionResult.FAIL;
         }

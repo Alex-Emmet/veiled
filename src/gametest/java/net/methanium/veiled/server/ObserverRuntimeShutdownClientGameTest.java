@@ -1,7 +1,5 @@
 package net.methanium.veiled.server;
 
-import net.methanium.veiled.game.items.item.model.*;
-
 import net.methanium.veiled.client.session.*;
 
 import net.methanium.veiled.server.presentation.*;
@@ -26,9 +24,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
         var owned = new RuntimeMap[1];
         UUID[] id = new UUID[1];
         UUID[] recapMatch = new UUID[1];
-        UUID[] firstTool = new UUID[1];
-        UUID[] shutdownTool = new UUID[1];
-        Object[] offlineOwnership = new Object[1];
         try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort())) {
             try {
                 try (var connection = world.connect()) {
@@ -43,12 +38,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         var spawn = new PositionRegion(.5, 80, .5, 0, 0, 1);
                         match[0] = new ObserverTestMatch(manager, level, spawn, List.of(UUID.randomUUID()), owned[0]);
                         manager.observerLifecycle().observe(server.getPlayerList().getPlayer(id[0]), ObserverMode.NORMAL);
-                        firstTool[0] = manager.observerLifecycle().toolkit().binding(id[0]).itemId();
-                        try {
-                            var bindings = manager.observerLifecycle().toolkit().getClass().getDeclaredField("bindings");
-                            bindings.setAccessible(true);
-                            offlineOwnership[0] = ((java.util.Map<?, ?>) bindings.get(manager.observerLifecycle().toolkit())).remove(id[0]);
-                        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                     });
                     context.waitFor(client -> ClientAudienceState.inObservedMatch() && ClientAudienceState.view() != null);
                 }
@@ -56,17 +45,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                 world.runOnServer(server -> {
                     var manager = ServerRuntime.get(server);
                     if (manager.observers().observing(id[0])) throw new AssertionError("Disconnect retained observer privileges");
-                    try {
-                        var toolkit = manager.observerLifecycle().toolkit();
-                        var bindings = toolkit.getClass().getDeclaredField("bindings");
-                        bindings.setAccessible(true);
-                        @SuppressWarnings("unchecked") var records = (java.util.Map<UUID, Object>) bindings.get(toolkit);
-                        records.put(id[0], offlineOwnership[0]);
-                        toolkit.retire(id[0]);
-                        if (records.containsKey(id[0])) throw new AssertionError("Offline retirement retained the match session");
-                    } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-                    if (!(match[0].session.items().require(firstTool[0]).location() instanceof net.methanium.veiled.game.items.item.model.ItemLocation.Consumed))
-                        throw new AssertionError("Disconnected observer retained a live reference");
                 });
                 try (var connection = world.connect()) {
                     context.waitFor(client -> client.player != null && client.gui.screen() == null);
@@ -80,7 +58,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         if (!player.level().dimension().equals(manager.lobbyAccess().lobbyDimension()) || match[0].session.findPlayer(id[0]) != null)
                             throw new AssertionError("Reconnecting observer must remain a nonparticipant in the lobby");
                         manager.observerLifecycle().observe(player, ObserverMode.NORMAL);
-                        shutdownTool[0] = manager.observerLifecycle().toolkit().binding(id[0]).itemId();
                         recapMatch[0] = match[0].session.matchId().value();
                     });
                     context.waitFor(client -> ClientAudienceState.inObservedMatch());
@@ -102,29 +79,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                     context.runOnClient(client -> {
                         if (client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen)
                             throw new AssertionError("Recap opened before observer evacuation and runtime release");
-                    });
-                    world.runOnServer(server -> {
-                        var manager = ServerRuntime.get(server);
-                        var binding = manager.observerLifecycle().toolkit().binding(id[0]);
-                        var items = match[0].session.items();
-                        try {
-                            var field = items.getClass().getDeclaredField("items");
-                            field.setAccessible(true);
-                            @SuppressWarnings("unchecked")
-                            var records = (java.util.Map<UUID, net.methanium.veiled.game.items.item.model.MatchItem>) field.get(items);
-                            var saved = records.remove(binding.itemId());
-                            if (saved == null) throw new AssertionError("Reference record missing before fault");
-                            try {
-                                manager.shutdown.faultInjector = stage -> {};
-                                manager.shutdown.finishRetryNotBeforeTick = 0;
-                                manager.tick();
-                                if (manager.session() != match[0].session || server.getLevel(owned[0].level().dimension()) == null)
-                                    throw new AssertionError("Failed reference retirement released the match or world");
-                            } finally {
-                                records.put(binding.itemId(), saved);
-                                manager.shutdown.finishRetryNotBeforeTick = Long.MAX_VALUE;
-                            }
-                        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                     });
                     world.runOnServer(server -> {
                         var manager = ServerRuntime.get(server);
@@ -151,8 +105,6 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         finally { manager.packetSender.set(sender); }
                         if (!failedOperationalSend.get()) throw new AssertionError("Operational failure was not exercised");
                         if (manager.session() != null) throw new AssertionError("Operational failure prevented termination recovery");
-                        if (!(match[0].session.items().require(shutdownTool[0]).location() instanceof net.methanium.veiled.game.items.item.model.ItemLocation.Consumed))
-                            throw new AssertionError("Shutdown retry did not consume the observer reference");
                         if (server.getLevel(owned[0].level().dimension()) != null) throw new AssertionError("Observer prevented runtime release");
                         if (manager.observers().observing(id[0])) throw new AssertionError("Runtime release retained audience membership");
                         if (!server.getPlayerList().getPlayer(id[0]).level().dimension().equals(manager.lobbyAccess().lobbyDimension()))

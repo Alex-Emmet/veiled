@@ -330,6 +330,12 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, previous.players());
             acceptNavigation(view);
             var root = RoomNavigation.root();
+            RoomNavigation.openBook();
+            if (!(client.gui.screen() instanceof LocalBookAndLetterScreen book) || !RoomNavigation.permitted(book))
+                throw new AssertionError("Book navigation did not finish on an owned reference screen");
+            book.onClose();
+            if (client.gui.screen() != root) throw new AssertionError("Book Back lost the private-room root");
+
             net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
             RoomNavigation.openTerm(root, "fixture");
             if (!(client.gui.screen() instanceof LocalBookAndLetterScreen reference) || !RoomNavigation.permitted(reference))

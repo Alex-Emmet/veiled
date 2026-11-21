@@ -33,6 +33,6 @@ public record MatchClockView(UUID matchId, long publicRevision, long sampledTick
             view.players(), view.publicActions(), view.publicRoster(), view.publicParameters(), view.tableLayout(),
             new MeetingPublicView(meeting.state(), meeting.currentNominee(), meeting.boardOccupants(),
                 meetingRemainingTicks, meeting.nominationEndTick()),
-            view.clientTiming(), view.result(), view.publicDeclarations(), view.paused(), view.actionsHead(), view.declarationsHead(), view.publicActionMarkers());
+            view.clientTiming(), view.result(), view.publicDeclarations(), view.paused(), view.actionsHead(), view.declarationsHead(), view.publicActionMarkers(), view.progress());
     }
 }

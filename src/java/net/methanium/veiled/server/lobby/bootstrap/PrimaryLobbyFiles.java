@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -74,29 +75,48 @@ final class PrimaryLobbyFiles {
     }
 
     static String treeDigest(Path root) throws IOException {
+        return treeDigest(root, new IoCancellation());
+    }
+
+    static String treeDigest(Path root, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         checkDirectories(root);
         if (!exists(root)) return null;
-        var digest = sha256();
+
+        var entries = new java.util.ArrayList<Path>();
         try (var paths = Files.walk(root)) {
-            for (Path path : paths.sorted().toList()) {
-                byte[] name = root.relativize(path).toString().getBytes(StandardCharsets.UTF_8);
-                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(name.length).array());
-                digest.update(name);
-                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                    digest.update((byte) 0);
-                    continue;
-                }
-                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new IOException("Unsafe primary lobby snapshot entry " + path);
-                }
-                digest.update((byte) 1);
-                digest.update(ByteBuffer.allocate(Long.BYTES).putLong(Files.size(path)).array());
-                try (var stream = Files.newInputStream(path)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    for (int size; (size = stream.read(buffer)) != -1;) digest.update(buffer, 0, size);
+            var iterator = paths.iterator();
+            while (iterator.hasNext()) {
+                cancellation.check();
+                entries.add(iterator.next());
+            }
+        }
+        cancellation.check();
+        entries.sort(java.util.Comparator.naturalOrder());
+        var digest = sha256();
+        byte[] buffer = new byte[64 * 1024];
+        for (Path path : entries) {
+            cancellation.check();
+            byte[] name = root.relativize(path).toString().getBytes(StandardCharsets.UTF_8);
+            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(name.length).array());
+            digest.update(name);
+            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                digest.update((byte) 0);
+                continue;
+            }
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Unsafe primary lobby snapshot entry " + path);
+            }
+            digest.update((byte) 1);
+            digest.update(ByteBuffer.allocate(Long.BYTES).putLong(Files.size(path)).array());
+            try (var stream = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                for (int size; (size = stream.read(buffer)) != -1;) {
+                    cancellation.check();
+                    digest.update(buffer, 0, size);
                 }
             }
         }
+        cancellation.check();
         return HexFormat.of().formatHex(digest.digest());
     }
 

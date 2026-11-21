@@ -852,7 +852,7 @@
           "textKey": "onboarding.veiled.observer.enter",
           "bindingArguments": [
             "BOOK",
-            "OBSERVER"
+            "INVENTORY"
           ],
           "timing": null
         }

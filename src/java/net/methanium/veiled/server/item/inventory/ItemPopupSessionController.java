@@ -79,22 +79,20 @@ final class ItemPopupSessionController {
         for (int i = 0; i < popupContainerSlots.size(); i++) popupSlots[i].setPopupActive(true);
     }
 
-    public PopupStatePayload togglePopup(Player player, UUID claimedItemId, int sourceMenuSlot) {
+    // Opening the already-open source keeps it open; closing is a separate command.
+    public PopupStatePayload openPopup(Player player, UUID claimedItemId, int sourceMenuSlot) {
         if (session == null || ownerId == null || !ownerId.equals(player.getUUID())
                 || player.containerMenu != menu || !menu.isPlayerInventorySlot(sourceMenuSlot)) return null;
         int inventorySlot = VeiledInventoryMenu.inventorySlot(sourceMenuSlot);
         MatchItem item = heldSource(inventorySlot, claimedItemId);
         if (item == null || !supportsPopup(item.definitionId())) return null;
-
-        if (popup != null && popup.sourceItemId().equals(item.id())) {
-            popupGeneration++;
-            popup = null;
-            clearProjection();
-        } else {
-            popupGeneration++;
-            popup = new PopupSession(UUID.randomUUID(), item.id(), sourceMenuSlot, 0, popupGeneration);
-            projectContents(item);
+        if (popup != null && popup.sourceItemId().equals(item.id()) && popup.sourceMenuSlot() == sourceMenuSlot) {
+            return currentPopupState();
         }
+
+        popupGeneration++;
+        popup = new PopupSession(UUID.randomUUID(), item.id(), sourceMenuSlot, 0, popupGeneration);
+        projectContents(item);
         return currentPopupState();
     }
 
@@ -110,8 +108,8 @@ final class ItemPopupSessionController {
 
     public PopupStatePayload currentPopupState() {
         return popup == null
-            ? PopupStatePayload.closed(menu.containerId, popupGeneration)
-            : new PopupStatePayload(menu.containerId, true, popup.sessionId(), popup.sourceItemId(),
+            ? PopupStatePayload.closed(menu.menuKey(), popupGeneration)
+            : new PopupStatePayload(menu.menuKey(), true, popup.sessionId(), popup.sourceItemId(),
                 popup.sourceMenuSlot(), popup.page(), popupPageCount, popupContainerSlots, popupGeneration);
     }
 
@@ -148,8 +146,9 @@ final class ItemPopupSessionController {
     public PopupStatePayload changePopupPage(Player player, UUID popupSessionId, long expectedGeneration, int page) {
         if (session == null || popup == null || player.containerMenu != menu
                 || !ownerId.equals(player.getUUID()) || !popup.sessionId().equals(popupSessionId)
-                || popup.generation() != expectedGeneration || page == popup.page()) return null;
+                || popup.generation() != expectedGeneration) return null;
         MatchItem source = validatedPopupSource(player);
+        if (source != null && page == popup.page()) return currentPopupState();
         if (source == null || page < 0 || page >= popupPageCount || storagePage(source, page) == null) return null;
         popupGeneration++;
         popup = new PopupSession(popup.sessionId(), popup.sourceItemId(), popup.sourceMenuSlot(), page, popupGeneration);

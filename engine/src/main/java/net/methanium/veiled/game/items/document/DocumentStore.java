@@ -1,5 +1,7 @@
 package net.methanium.veiled.game.items.document;
 
+import net.methanium.veiled.game.items.item.transaction.PreparedItemCompanion;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -64,7 +66,7 @@ public final class DocumentStore {
         notebooks.put(state.itemId(), state);
     }
 
-    public void commitNotebookTearOut(NotebookState nextNotebook, DocumentRecord detachedPage,
+    public PreparedItemCompanion prepareNotebookTearOut(NotebookState nextNotebook, DocumentRecord detachedPage,
             UUID itemId, long expectedPageRevision) {
         NotebookState current = notebooks.get(nextNotebook.itemId());
         DocumentRecord currentPage = documents.get(detachedPage.id());
@@ -75,9 +77,20 @@ public final class DocumentStore {
                 || detachedPage.revision() != expectedPageRevision + 1) {
             throw new IllegalStateException("Notebook page changed before tear-out");
         }
-        notebooks.put(nextNotebook.itemId(), nextNotebook);
-        documents.put(detachedPage.id(), detachedPage);
-        physicalDocuments.put(itemId, detachedPage.id());
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (notebooks.get(nextNotebook.itemId()) != current || documents.get(detachedPage.id()) != currentPage
+                        || physicalDocuments.containsKey(itemId)) {
+                    throw new IllegalStateException("Notebook page changed before tear-out");
+                }
+            }
+
+            @Override public void applyPrepared() {
+                notebooks.put(nextNotebook.itemId(), nextNotebook);
+                documents.put(detachedPage.id(), detachedPage);
+                physicalDocuments.put(itemId, detachedPage.id());
+            }
+        };
     }
 
     public void attachPhysicalItem(UUID itemId, UUID documentId) {
@@ -99,10 +112,18 @@ public final class DocumentStore {
         return transformed;
     }
 
-    public void commitTransform(long expectedRevision, DocumentRecord proposed) {
+    public PreparedItemCompanion prepareTransform(long expectedRevision, DocumentRecord proposed) {
         DocumentRecord current = require(proposed.id());
         if (current.revision() != expectedRevision) throw new StaleDocumentRevisionException();
-        documents.put(proposed.id(), proposed);
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (documents.get(proposed.id()) != current) throw new StaleDocumentRevisionException();
+            }
+
+            @Override public void applyPrepared() {
+                documents.put(proposed.id(), proposed);
+            }
+        };
     }
 
     public DocumentRecord sign(UUID documentId, UUID signer) {
@@ -111,7 +132,7 @@ public final class DocumentStore {
         return signed;
     }
 
-    public void commitSignatureAndAttach(long expectedRevision, DocumentRecord proposed,
+    public PreparedItemCompanion prepareSignatureAndAttach(long expectedRevision, DocumentRecord proposed,
             UUID physicalItemId, UUID documentId) {
         DocumentRecord current = require(documentId);
         if (!documentId.equals(proposed.id()) || current.revision() != expectedRevision) {
@@ -120,7 +141,18 @@ public final class DocumentStore {
         if (physicalDocuments.containsKey(physicalItemId)) {
             throw new IllegalStateException("Physical document already linked");
         }
-        documents.put(documentId, proposed);
-        physicalDocuments.put(physicalItemId, documentId);
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (documents.get(documentId) != current) throw new StaleDocumentRevisionException();
+                if (physicalDocuments.containsKey(physicalItemId)) {
+                    throw new IllegalStateException("Physical document already linked");
+                }
+            }
+
+            @Override public void applyPrepared() {
+                documents.put(documentId, proposed);
+                physicalDocuments.put(physicalItemId, documentId);
+            }
+        };
     }
 }

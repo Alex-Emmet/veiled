@@ -3,7 +3,7 @@ package net.methanium.veiled.game.session;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.SessionTestAccess;
-import net.methanium.veiled.game.fixtures.FakeMatchHost;
+import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
@@ -61,7 +61,7 @@ class MatchViewPublicationTest {
         var ability = new AbilityInstance(AbilityRegistry.get("assassin_kill"));
         actor.abilities().add(ability);
         SessionTestAccess.beginLaterNight(session, 0);
-        var host = (FakeMatchHost) session.host();
+        var host = (EngineTestHost) session.host();
         host.publications.clear();
         host.allPublications = 0;
         var views = new PlayerViewService();
@@ -85,7 +85,7 @@ class MatchViewPublicationTest {
         var actor = session.players().getFirst();
         actor.abilities().add(new AbilityInstance(AbilityRegistry.get("slayer_shot")));
         SessionTestAccess.beginFreeDay(session, 0);
-        var host = (FakeMatchHost) session.host();
+        var host = (EngineTestHost) session.host();
         host.publications.clear();
         host.allPublications = 0;
         session.selectAbility(actor.id(), actor.abilities().getFirst().instanceId(),

@@ -34,11 +34,14 @@ public final class ClientAudienceState {
         pendingPresence = null;
         if (!Objects.equals(match, payload.matchId()) || localMode != payload.localObserverMode()
                 || !Objects.equals(observerSessionId, payload.observerSessionId())) {
-            net.methanium.veiled.client.history.ClientMatchHistory.observerEnded();
+            if (localMode == null && payload.localObserverMode() != null) {
+                net.methanium.veiled.client.history.ClientMatchHistory.clear();
+            } else {
+                net.methanium.veiled.client.history.ClientMatchHistory.observerEnded();
+            }
             net.methanium.veiled.client.recap.ClientMatchRecapStore.observerAdmissionChanged(observerSessionId, payload.observerSessionId());
             net.methanium.veiled.client.voice.VeiledSpatialVoice.reset();
             net.methanium.veiled.client.screen.diagram.ClientDiagramModels.clear();
-            net.methanium.veiled.client.observer.ClientObserverGrimoireState.invalidate();
             net.methanium.veiled.client.observer.ClientObserverMeetingState.clear();
             view = null;
             countdown = null;
@@ -51,8 +54,6 @@ public final class ClientAudienceState {
         observerSessionId = payload.observerSessionId();
         if (localMode != null) net.methanium.veiled.client.recap.ClientMatchRecapStore.awaiting(match);
         if (localMode != null) net.methanium.veiled.client.hud.ClientUiState.acceptMatch(match);
-        if (localMode == null && Minecraft.getInstance().gui.screen() instanceof net.methanium.veiled.client.screen.ObserverScreen)
-            Minecraft.getInstance().gui.setScreen(null);
     }
 
     public static void roomUpdated() {
@@ -128,7 +129,6 @@ public final class ClientAudienceState {
         localMode = null;
         view = null;
         countdown = null;
-        net.methanium.veiled.client.observer.ClientObserverGrimoireState.invalidate();
         net.methanium.veiled.client.observer.ClientObserverMeetingState.clear();
         if (Minecraft.getInstance().player != null) ObserverPortalCollisionPolicy.clear(Minecraft.getInstance().player);
     }

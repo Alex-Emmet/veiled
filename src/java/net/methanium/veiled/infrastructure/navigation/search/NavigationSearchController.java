@@ -1,51 +1,92 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
-import java.util.concurrent.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
-/** Owner-thread request state. Workers receive only the submitted detached calculation. */
 public final class NavigationSearchController {
     private final Executor worker;
     private final Executor owner;
-    private FutureTask<Void> task;
+    private Work task;
     private long generation;
-    public NavigationSearchController(Executor worker, Executor owner) { this.worker = worker; this.owner = owner; }
+
+    public NavigationSearchController(Executor worker, Executor owner) {
+        this.worker = worker;
+        this.owner = owner;
+    }
+
     public boolean searching() { return task != null; }
+
     public void cancel() {
         generation++;
-        if (task != null) {
-            task.cancel(true);
-            if (worker instanceof ThreadPoolExecutor pool) pool.remove(task);
-            task = null;
-        }
+        if (task == null) return;
+        var cancelled = task;
+        task = null;
+        cancelled.cancel(true);
+        if (worker instanceof ThreadPoolExecutor pool) pool.remove(cancelled);
+        cancelled.finishIfQueued();
     }
+
     public <T> void request(Callable<T> calculate, Consumer<T> completed, Consumer<Exception> failed) {
+        request(calculate, completed, failed, () -> {});
+    }
+
+    public <T> void request(Callable<T> calculate, Consumer<T> completed, Consumer<Exception> failed, Runnable workerFinished) {
         cancel();
         long request = generation;
-        task = new FutureTask<>(() -> {
+        var next = new Work(() -> {
+            Runnable outcome;
             try {
                 var result = calculate.call();
-                owner.execute(() -> {
-                    if (request != generation) return;
-                    task = null; completed.accept(result);
-                });
+                outcome = () -> completed.accept(result);
             } catch (Exception failure) {
-                owner.execute(() -> {
-                    if (request != generation) return;
-                    task = null; failed.accept(failure);
-                });
+                outcome = () -> failed.accept(failure);
             }
+
+            var publish = outcome;
+            owner.execute(() -> {
+                if (request != generation) return;
+                task = null;
+                publish.run();
+            });
             return null;
-        });
-        try { worker.execute(task); }
-        catch (RejectedExecutionException failure) { task = null; failed.accept(failure); }
+        }, workerFinished);
+        task = next;
+        try {
+            worker.execute(next);
+        } catch (RejectedExecutionException failure) {
+            next.cancel(false);
+            next.finishIfQueued();
+            task = null;
+            failed.accept(failure);
+        }
+    }
+
+    private static final class Work extends FutureTask<Void> {
+        private final AtomicBoolean startedOrFinished = new AtomicBoolean();
+        private final Runnable workerFinished;
+
+        Work(Callable<Void> calculate, Runnable workerFinished) {
+            super(calculate);
+            this.workerFinished = workerFinished;
+        }
+
+        void finishIfQueued() {
+            if (startedOrFinished.compareAndSet(false, true)) workerFinished.run();
+        }
+
+        @Override
+        public void run() {
+            if (!startedOrFinished.compareAndSet(false, true)) return;
+            try {
+                super.run();
+            } finally {
+                workerFinished.run();
+            }
+        }
     }
 }

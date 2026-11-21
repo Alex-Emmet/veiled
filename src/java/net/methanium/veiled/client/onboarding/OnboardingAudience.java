@@ -16,7 +16,7 @@ final class OnboardingAudience {
     ClientRoomSession.Token observerConnection;
     ObserverMode observerMode;
     boolean observerEnded;
-    long observerPortalTick;
+    boolean observerPortalEncountered;
     Screen recapScreen;
     OnboardingScope.Recap recapScope;
     ClientMatchRecapStore.Entry recapEntry;
@@ -35,7 +35,7 @@ final class OnboardingAudience {
             && observerMode == ClientAudienceState.mode()
             && ClientRoomSession.token().equals(observerConnection)
             && ClientAudienceState.isLocalOrdinaryObserver() && ClientAudienceState.inObservedMatch()
-            && (client.gui.screen() == null || client.gui.screen() instanceof net.methanium.veiled.client.screen.ObserverScreen)
+            && client.gui.screen() == null
             && observer.match().phase() != net.methanium.veiled.game.session.state.MatchPhase.GAME_END;
     }
 
@@ -61,7 +61,7 @@ final class OnboardingAudience {
         observerConnection = null;
         observerMode = null;
         observerEnded = false;
-        observerPortalTick = 0;
+        observerPortalEncountered = false;
     }
 
 }

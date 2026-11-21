@@ -14,29 +14,35 @@ public final class MapFamilyJson {
         var document = new JsonObject(); document.addProperty("schema", 3);
         var rows = new JsonArray();
         for (var family : families) {
-            var row = new JsonObject();
-            row.add("key", StrictJson.GSON.toJsonTree(family.key()));
-            row.addProperty("displayName", family.displayName());
-            var releases = new JsonArray();
-            for (var indexed : family.releases()) {
-                var release = new JsonObject();
-                release.add("release", VersionedCatalogueJson.releaseJson(indexed.release()));
-                release.addProperty("versionLabel", indexed.versionLabel());
-                release.addProperty("publicationSequence", indexed.publicationSequence());
-                release.addProperty("preferred", indexed.preferred());
-                release.addProperty("expandedBytes", indexed.expandedBytes());
-                releases.add(release);
-            }
-            row.add("releases", releases); rows.add(row);
+            rows.add(encodeFamily(family));
         }
         document.add("families", rows); return document;
     }
+
+    public static JsonObject encodeFamily(MapFamily family) {
+        var row = new JsonObject();
+        row.add("key", StrictJson.GSON.toJsonTree(family.key()));
+        row.addProperty("displayName", family.displayName());
+        var releases = new JsonArray();
+        for (var indexed : family.releases()) {
+            var release = new JsonObject();
+            release.add("release", VersionedCatalogueJson.releaseJson(indexed.release()));
+            release.addProperty("versionLabel", indexed.versionLabel());
+            release.addProperty("publicationSequence", indexed.publicationSequence());
+            release.addProperty("preferred", indexed.preferred());
+            release.addProperty("expandedBytes", indexed.expandedBytes());
+            releases.add(release);
+        }
+        row.add("releases", releases);
+        return row;
+    }
+
     public static List<MapFamily> decode(JsonObject document) throws IOException {
         try {
             if (!document.keySet().equals(Set.of("schema", "families")) || StrictJson.integer(document,"schema") != 3)
                 throw new IOException("Unsupported family catalogue schema");
             var rows = document.getAsJsonArray("families");
-            if (rows == null || rows.size() > 10_000) throw new IOException("Family count limit");
+            if (rows == null || rows.size() > CatalogueIndexLimits.FAMILY_COUNT) throw new IOException("Family count limit");
             var result = new ArrayList<MapFamily>(); var keys = new HashSet<MapFamilyKey>();
             for (var element : rows) {
                 var row = element.getAsJsonObject();

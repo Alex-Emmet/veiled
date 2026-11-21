@@ -8,6 +8,8 @@ import net.methanium.veiled.game.mechanics.death.rules.*;
 
 import net.methanium.veiled.game.session.state.*;
 
+import net.methanium.veiled.game.history.life.ExecutionOrigin;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -126,7 +128,10 @@ public final class DeathService {
     }
 
     public DeathRecord resolve(UUID victim, DeathCause cause) {
-        return resolve(List.of(new DeathRequest(victim, cause, List.of(), false))).stream()
+        var request = cause == DeathCause.EXECUTION
+            ? DeathRequest.execution(victim, new ExecutionOrigin(session.round(), session.currentTick(), null), false)
+            : new DeathRequest(victim, cause, List.of(), false);
+        return resolve(List.of(request)).stream()
             .findFirst().orElse(null);
     }
 

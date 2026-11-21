@@ -1,6 +1,29 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedAcousticGeometry;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ArtifactResidencyTest {
@@ -28,5 +51,92 @@ class ArtifactResidencyTest {
         assertEquals(10, cache.status().optionalBytes());
         assertNull(cache.acquire("editable/a"));
         assertNull(cache.acquire("package/a"));
+    }
+    @Test void duplicateAndEvictionDisposeExactlyOnceAfterTheLastSend() throws Exception {
+        var cache = new ArtifactResidency<String, String>(10);
+        var originalDisposals = new AtomicInteger();
+        var duplicateDisposals = new AtomicInteger();
+        var weight = new ArtifactResidency.Weight(2, 6);
+        var original = cache.admit("map@1", "original", weight, (data, retain) -> data, originalDisposals::incrementAndGet);
+        try (var duplicate = cache.admit("map@1", "duplicate", weight, (data, retain) -> data, duplicateDisposals::incrementAndGet)) {
+            assertEquals("original", duplicate.value());
+            assertEquals(1, duplicateDisposals.get());
+        }
+
+        try (var send = original.retain()) {
+            original.close();
+            cache.evictOptional();
+            cache.invalidate("map@1");
+            assertEquals(0, originalDisposals.get());
+            assertEquals("original", send.value());
+        }
+        cache.clear();
+        assertEquals(1, originalDisposals.get());
+        assertEquals(1, duplicateDisposals.get());
+    }
+
+    @Test void sharedReadDiscardsCancelledSubscribersAndSendsOutliveRuntime(@TempDir Path root) throws Exception {
+        var before = NavigationAdmission.SERVER.usage();
+        var store = new AcousticArtifactStore(root.resolve("acoustics"));
+        var grid = new AcousticGrid(0, 0, 0, 0, 0, 0);
+        var topology = new AcousticTopology(grid,
+            NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, List.of())), List.of(), List.of());
+        store.save("map", 1, topology);
+        store.navigationArtifacts().save("map", 1, new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
+            List.of(new NavigationNode(0, Vec3.ZERO)), List.of(List.of()), List.of()));
+
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "map", "Map", "map",
+            new CircularPlayArea(0, 0, 1), new PositionRegion(0, 0, 0, 0, 0, 1), List.of(), List.of(),
+            GameConfigs.standard(), 1);
+        var firstRuntime = new RuntimeMap(map, "first", null, WorldPurpose.MATCH);
+        var secondRuntime = new RuntimeMap(map, "second", null, WorldPurpose.MATCH);
+        var tasks = new ArrayDeque<Runnable>();
+        var submitter = new RuntimeArtifactResidency.Submitter() {
+            @Override public <T> CompletableFuture<T> submit(PerformanceStage stage, Callable<T> operation) {
+                var future = new CompletableFuture<T>();
+                tasks.add(() -> {
+                    try { future.complete(operation.call()); }
+                    catch (Exception failure) { future.completeExceptionally(failure); }
+                });
+                return future;
+            }
+        };
+        var residency = new RuntimeArtifactResidency(0, (template, revision) -> false, store, submitter, Runnable::run, ignored -> null);
+        try {
+            var first = new MatchChunkPreparation(null, null);
+            var second = new MatchChunkPreparation(null, null);
+            var cancelled = residency.load(firstRuntime, first);
+            var surviving = residency.load(secondRuntime, second);
+            assertEquals(1, tasks.size());
+            residency.releasePreparation(first);
+            assertTrue(cancelled.isCancelled());
+
+            tasks.remove().run();
+            assertNotNull(surviving.join().navigation());
+            var attached = residency.retainRuntime(secondRuntime, second);
+            try (var send = attached.navigation().retain()) {
+                residency.releasePreparation(second);
+                residency.releaseRuntime(secondRuntime.runtimeId());
+                residency.invalidate("map", 1);
+                assertTrue(NavigationAdmission.SERVER.usage().encodedBytes() > before.encodedBytes());
+            }
+            assertEquals(before, NavigationAdmission.SERVER.usage());
+
+            var abandoned = new MatchChunkPreparation(null, null);
+            var result = residency.load(firstRuntime, abandoned);
+            residency.releasePreparation(abandoned);
+            tasks.remove().run();
+            assertTrue(result.isCancelled());
+            assertEquals(before, NavigationAdmission.SERVER.usage());
+
+            var failedBeforeAttach = new MatchChunkPreparation(null, null);
+            var decoded = residency.load(firstRuntime, failedBeforeAttach);
+            tasks.remove().run();
+            assertNotNull(decoded.join().artifact());
+            residency.releasePreparation(failedBeforeAttach);
+            assertEquals(before, NavigationAdmission.SERVER.usage());
+        } finally {
+            residency.clear();
+        }
     }
 }

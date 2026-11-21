@@ -93,6 +93,7 @@ final class OnboardingCaptionRenderer {
         }
         if (runtime.narratedGeneration != runtime.presentationGeneration) {
             runtime.narratedGeneration = runtime.presentationGeneration;
+            if (runtime.active.equals("observer.portal")) OnboardingTriggers.PROGRESS.presented(runtime.active);
             if (runtime.playback == null && OnboardingTriggers.PROGRESS.preference("narrationEnabled"))
                 client.getNarrator().saySystemNow(text);
         }

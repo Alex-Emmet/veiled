@@ -76,6 +76,39 @@ final class LocalizationParityTest {
     }
 
     @Test
+    void componentArgumentSlotsMatchAcrossLocales() throws IOException {
+        var english = load("en_us");
+        var german = load("de_de");
+        assertEquals(english.keySet(), german.keySet());
+        for (String key : english.keySet()) {
+            assertEquals(TranslationSourceAudit.argumentSlots(english.get(key)),
+                TranslationSourceAudit.argumentSlots(german.get(key)), key);
+        }
+    }
+
+    @Test
+    void literalComponentUsesMatchTheCatalogue() throws IOException {
+        var root = java.nio.file.Path.of(System.getProperty("veiled.sourceRoot"));
+        var audit = TranslationSourceAudit.production(root);
+        var failures = TranslationSourceAudit.violations(audit, load("en_us"));
+        assertTrue(failures.isEmpty(), () -> String.join("\n", failures));
+        assertTrue(audit.dynamic().stream().anyMatch(use -> use.contains("GameTerm.GRIMOIRE")));
+    }
+
+    @Test
+    void roomReadinessFeedbackAndGrimoireUseCanonicalKeys() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var catalogue = load(locale);
+            assertTrue(catalogue.containsKey(GameTerm.GRIMOIRE.nameTranslationKey()), locale);
+            for (var status : net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.values()) {
+                if (status == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED) continue;
+                String key = "screen.veiled.room.ready_result." + status.name().toLowerCase(Locale.ROOT);
+                assertTrue(catalogue.containsKey(key), () -> locale + " missing " + key);
+            }
+        }
+    }
+
+    @Test
     void actionWindowRejectionsHaveTranslations() throws IOException {
         for (String locale : java.util.List.of("en_us", "de_de")) {
             var translations = load(locale);

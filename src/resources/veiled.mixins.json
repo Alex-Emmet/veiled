@@ -3,7 +3,6 @@
   "package": "net.methanium.veiled.mixin",
   "mixins": [
     "inventory.PrivateWaitingPacketMixin",
-    "observer.ObserverReferenceInventoryMixin",
     "inventory.PausedParticipantPacketMixin",
     "inventory.RestrictedMenuMixin",
     "hosting.HostingLoginAccess",

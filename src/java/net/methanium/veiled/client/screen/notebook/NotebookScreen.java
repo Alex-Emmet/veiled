@@ -1,9 +1,10 @@
 package net.methanium.veiled.client.screen.notebook;
 
+import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import net.methanium.veiled.client.network.ClientItemRequestIds;
 
 import java.util.UUID;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.notebook.ClientNotebookSession;
 import net.methanium.veiled.client.notebook.ClientNotebookSession.Draft;
 import net.methanium.veiled.client.session.ClientGameState;
@@ -120,7 +121,7 @@ public final class NotebookScreen extends Screen {
         if (ClientGameState.view() == null || !draft.page.attached()) return;
         UUID request = ClientItemRequestIds.create();
         ClientNotebookSession.mutation(request, draft.page, draft.text, -1);
-        ClientPlayNetworking.send(new EditDocumentPayload(draft.page.matchId(), request,
+        ClientParticipantRequests.send(Family.DOCUMENT_EDIT, draft.page.matchId(), request, new EditDocumentPayload(draft.page.matchId(), request,
             draft.page.notebookId(), draft.page.page(), draft.page.revision(), draft.text));
     }
     private void resolveConflict(boolean useServer) {

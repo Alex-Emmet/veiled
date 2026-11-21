@@ -3,7 +3,7 @@ package net.methanium.veiled.network.recap;
 import net.methanium.veiled.presentation.recap.model.RecapLimits;
 
 public final class RecapProtocol {
-    public static final int SCHEMA_VERSION = 3;
+    public static final int SCHEMA_VERSION = 4;
     public static final RecapLimits LIMITS = new RecapLimits(512, 24 * 1024, 12 * 1024 * 1024,
         50_000, 50_000, 12);
     public static final int MAX_STRING_BYTES = 16 * 1024;

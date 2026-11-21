@@ -9,11 +9,14 @@ import net.methanium.veiled.game.session.state.MatchPhase;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.transaction.ItemCustodyService;
 import net.methanium.veiled.game.items.item.model.ItemKind;
@@ -27,6 +30,7 @@ import net.methanium.veiled.game.items.photography.FilmState;
 import net.methanium.veiled.game.items.photography.LensState;
 import net.methanium.veiled.game.items.photography.PhotographRepository;
 import net.methanium.veiled.game.items.photography.PhotographyService;
+import net.methanium.veiled.game.items.photography.UploadPreparation;
 import org.junit.jupiter.api.Test;
 
 class PhotographyTransactionTest {
@@ -69,6 +73,21 @@ class PhotographyTransactionTest {
             assertEquals(reason, assertThrows(CameraRejectedException.class,
                 () -> photography.lensForCamera(camera.id())).reason());
         }
+    }
+
+    @Test
+    void retryingUploadKeepsTheOriginalReservationAndExposure() {
+        var fixture = equipped(ItemKind.FILM_COLOR, FilmState.Type.COLOR);
+        var photography = fixture.photography();
+        var exposure = photography.beginExposure(fixture.player(), fixture.camera().id(), 35, false, MatchPhase.FREE_DAY, 3);
+        var first = (net.methanium.veiled.game.items.photography.UploadPreparation.Start)
+            photography.prepareUpload(fixture.player(), exposure.exposureId(), 4);
+
+        var retry = (net.methanium.veiled.game.items.photography.UploadPreparation.Processing)
+            photography.prepareUpload(fixture.player(), exposure.exposureId(), 5);
+        assertEquals(first.reservation().token(), retry.token());
+        assertEquals(ExposureStatus.RESERVED, photography.exposure(exposure.exposureId()).status());
+        assertEquals(20, photography.filmState(fixture.film().id()).remainingExposures());
     }
 
     @Test
@@ -126,6 +145,78 @@ class PhotographyTransactionTest {
             () -> fixture.photography().finishExposure(fixture.player(), exposure.exposureId(), new byte[0], 4));
         assertEquals(20, fixture.photography().filmState(fixture.film().id()).remainingExposures());
         assertEquals(ExposureStatus.RESERVED, fixture.photography().exposure(exposure.exposureId()).status());
+    }
+
+    @Test
+    void rejectedLensSwapLeavesFocalLengthAndAttachmentsUnchanged() {
+        var fixture = equipped(ItemKind.FILM_COLOR, FilmState.Type.COLOR);
+        var camera = fixture.camera();
+        var items = fixture.items();
+        var photography = fixture.photography();
+        var lensSlot = new ItemLocation.Contained(camera.id(), 0);
+        var oldLens = items.require(items.occupant(lensSlot));
+        var replacement = items.create(ItemKind.LENS, new ItemLocation.Held(fixture.player(), 3), 0, 3);
+        photography.registerLens(replacement.id(), 50, 100);
+        var insert = new ItemMutation.Move(replacement.id(), lensSlot, replacement.revision());
+
+        assertThrows(IllegalStateException.class,
+            () -> photography.applyAttachmentTransaction(camera.id(), 0, replacement.id(), List.of(insert), 4));
+        assertEquals(28, photography.focalLengthMm(camera.id()));
+        assertEquals(oldLens.id(), items.occupant(lensSlot));
+        assertEquals(replacement, items.require(replacement.id()));
+
+        photography.applyAttachmentTransaction(camera.id(), 0, replacement.id(), List.of(insert,
+            new ItemMutation.Move(oldLens.id(), replacement.location(), oldLens.revision())), 5);
+        assertEquals(50, photography.focalLengthMm(camera.id()));
+        assertEquals(replacement.id(), items.occupant(lensSlot));
+        assertEquals(oldLens.id(), items.occupant(replacement.location()));
+    }
+
+    @Test
+    void cassetteIdentityConflictLeavesStoredImageAndFilmUnchanged() {
+        var fixture = equipped(ItemKind.FILM_BW, FilmState.Type.BLACK_AND_WHITE);
+        var photography = fixture.photography();
+        var exposure = photography.beginExposure(fixture.player(), fixture.camera().id(), 28, false, MatchPhase.FREE_DAY, 3);
+        var reserved = photography.exposure(exposure.exposureId());
+        var incumbent = fixture.items().create(reserved.cassetteId(), ItemKind.CASSETTE, new ItemLocation.Consumed(), 0, 3);
+
+        assertThrows(IllegalStateException.class,
+            () -> photography.finishExposure(fixture.player(), exposure.exposureId(), new byte[] {1}, 4));
+
+        var stored = photography.exposure(exposure.exposureId());
+        assertEquals(ExposureStatus.IMAGE_STORED, stored.status());
+        assertEquals(reserved.photoId(), stored.photoId());
+        assertEquals(20, photography.filmState(fixture.film().id()).remainingExposures());
+        assertEquals(fixture.film().id(), fixture.items().occupant(new ItemLocation.Contained(fixture.camera().id(), 1)));
+        assertEquals(incumbent, fixture.items().require(stored.cassetteId()));
+        assertEquals(Set.of(), fixture.items().pendingDeliveries());
+    }
+
+    @Test
+    void faultedItemStoreStopsExposureRecoveryAndDevelopment() throws IOException {
+        var fixture = equipped(ItemKind.FILM_BW, FilmState.Type.BLACK_AND_WHITE);
+        var photography = fixture.photography();
+        var first = photography.beginExposure(fixture.player(), fixture.camera().id(), 28, false, MatchPhase.FREE_DAY, 3);
+        UUID cassette = photography.finishExposure(fixture.player(), first.exposureId(), new byte[] {1}, 4);
+        var second = photography.beginExposure(fixture.player(), fixture.camera().id(), 28, false, MatchPhase.FREE_DAY, 5);
+        var upload = (UploadPreparation.Start) photography.prepareUpload(fixture.player(), second.exposureId(), 6);
+        var stored = new PhotographRepository.StoredPhoto("image", 1);
+        var attachment = fixture.items().require(fixture.film().id());
+        photography.acceptStoredImage(upload.reservation(), stored, 7);
+        var failure = new IllegalStateException("unexpected apply failure");
+        assertThrows(ItemCommitFailureException.class, () -> fixture.items().commit(fixture.items().beginTransaction(),
+            8, new PreparedItemCompanion() {
+                @Override public void validateCurrent() {}
+                @Override public void applyPrepared() { throw failure; }
+            }));
+
+        assertSame(failure, assertThrows(ItemCommitFailureException.class, () -> photography.commitStoredExposures(9)).getCause());
+        assertSame(failure, assertThrows(ItemCommitFailureException.class, () -> photography.commitStoredExposures(10)).getCause());
+        assertSame(failure, assertThrows(ItemCommitFailureException.class, () -> photography.onNightStarted(11)).getCause());
+        assertEquals(ExposureStatus.IMAGE_STORED, photography.exposure(second.exposureId()).status());
+        assertEquals(attachment, fixture.items().snapshot().get(attachment.id()));
+        assertEquals(ItemKind.CASSETTE, fixture.items().snapshot().get(cassette).kind());
+        assertEquals(Set.of(), photography.changedPhotographItems());
     }
 
     private record Equipped(UUID player, ItemService items, net.methanium.veiled.game.items.item.model.MatchItem camera,

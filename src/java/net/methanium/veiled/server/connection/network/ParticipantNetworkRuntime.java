@@ -6,8 +6,11 @@ import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
+import net.methanium.veiled.network.payload.inventory.InventoryOutcomePayload;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestHeader;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol.Status;
@@ -15,6 +18,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.methanium.veiled.network.payload.observer.RequestObserverResynchronizationPayload;
+import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.network.Connection;
 import net.minecraft.server.MinecraftServer;
@@ -52,6 +56,7 @@ public final class ParticipantNetworkRuntime {
     private static final class Scope {
         final UUID playerId;
         final GameplayReceiptLedger receipts = new GameplayReceiptLedger();
+        final InventoryReceiptLedger inventory = new InventoryReceiptLedger();
         final Connection connection;
         final java.util.EnumMap<Traffic, ParticipantIngressBudget> credits = new java.util.EnumMap<>(Traffic.class);
         long feedbackAt;
@@ -105,17 +110,31 @@ public final class ParticipantNetworkRuntime {
         }
     }
 
-    public boolean admit(MinecraftServer server, ServerPlayer player, Traffic traffic) {
+    public AdmissionDecision tryAdmit(MinecraftServer server, ServerPlayer player, Traffic traffic) {
         if (!server.isSameThread()) throw new IllegalStateException("Participant admission requires the server thread");
         Scope scope = scopes.get(player.getUUID());
-        if (!current(server, player, scope)) return false;
-        if (scope.spend(traffic, tick)) return true;
-        if (tick >= scope.feedbackAt) {
-            scope.feedbackAt = tick + FEEDBACK_INTERVAL;
+        if (!current(server, player, scope)) return new AdmissionDecision.ObsoleteConnection();
+        var budget = scope.credits.get(traffic);
+        if (budget.spend(tick)) return new AdmissionDecision.Admitted();
+        return new AdmissionDecision.Deferred(budget.retryAfterTicks(tick));
+    }
+
+    public boolean admit(MinecraftServer server, ServerPlayer player, Traffic traffic) {
+        var decision = tryAdmit(server, player, traffic);
+        if (decision instanceof AdmissionDecision.Admitted) return true;
+        if (decision instanceof AdmissionDecision.Deferred && admitFeedback(server, player)) {
             ServerPlayNetworking.send(player, new ActionResultPayload("gameplay", false, "",
                 java.util.List.of(), "error.veiled.gameplay.busy", java.util.List.of(), java.util.List.of()));
         }
         return false;
+    }
+
+    public boolean admitFeedback(MinecraftServer server, ServerPlayer player) {
+        if (!server.isSameThread()) throw new IllegalStateException("Participant feedback requires the server thread");
+        Scope scope = scopes.get(player.getUUID());
+        if (!current(server, player, scope) || tick < scope.feedbackAt) return false;
+        scope.feedbackAt = tick + FEEDBACK_INTERVAL;
+        return true;
     }
 
     public <P extends CustomPacketPayload> void submit(MinecraftServer server, ServerPlayer player, GameSession session,
@@ -144,6 +163,12 @@ public final class ParticipantNetworkRuntime {
         receipts.beginInvocation(fingerprint);
         try {
             operation.run();
+        } catch (ItemCommitFailureException fault) {
+            var receipt = receipts.complete(header.sequence(), fingerprint, Status.FAULTED);
+            ServerRuntime.get(server).recordItemCommitFault(session, fault);
+            ServerPlayNetworking.send(player, receipt);
+            net.methanium.veiled.network.VeiledNetworking.sendFailure(player, action, fault);
+            return;
         } catch (RuntimeException rejected) {
             failure = rejected;
             status = rejected instanceof net.methanium.veiled.game.session.error.GameRuleException
@@ -156,6 +181,51 @@ public final class ParticipantNetworkRuntime {
         if (failure != null) recover(server, player, session);
         ServerPlayNetworking.send(player, receipt);
         if (failure != null) net.methanium.veiled.network.VeiledNetworking.sendFailure(player, action, failure);
+    }
+
+    public <P extends CustomPacketPayload> void submitInventory(
+            net.methanium.veiled.network.receiver.common.ParticipantRequestRoute<P> route, P payload,
+            ServerPlayNetworking.Context context, InventoryReplayableHandler<P> handler) {
+        MinecraftServer server = context.server();
+        ServerPlayer player = context.player();
+        if (!server.isSameThread()) throw new IllegalStateException("Inventory admission requires the server thread");
+        Scope scope = scopes.get(player.getUUID());
+        if (!current(server, player, scope) || !scope.receipts.nonce.equals(handler.nonce().apply(payload))) return;
+        boolean cleanup = route.traffic() == Traffic.CONTROL;
+        var family = route.family();
+        var key = route.contextKey().apply(payload);
+        UUID operation = route.operationId().apply(payload);
+        InventoryRequestAdmission.submit(scope.inventory, scope.credits.get(cleanup ? Traffic.CONTROL : Traffic.MUTATION_WIRE),
+            cleanup ? null : scope.credits.get(route.traffic()), tick, family, key, operation,
+            () -> GameplayRequestProtocol.fingerprint(player.registryAccess(), handler.codec(), payload),
+            new InventoryRequestAdmission.Steps(ticks -> deferInventory(server, player, family, key, operation, ticks),
+                result -> ServerPlayNetworking.send(player, result),
+                (result, replay) -> handler.publish().publish(player, payload, result, replay),
+                () -> handler.captureFirstArrival().test(player, payload), () -> {
+                    try {
+                        return handler.executeFresh().apply(player, payload);
+                    } catch (ItemCommitFailureException fault) {
+                        var manager = ServerRuntime.get(server);
+                        manager.recordItemCommitFault(manager.session(), fault);
+                        throw fault;
+                    }
+                }));
+    }
+
+    public void queryInventory(MinecraftServer server, ServerPlayer player, InventoryOutcomePayload query) {
+        if (!server.isSameThread()) throw new IllegalStateException("Inventory queries require the server thread");
+        Scope scope = scopes.get(player.getUUID());
+        if (!current(server, player, scope) || !scope.receipts.nonce.equals(query.nonce())) return;
+        InventoryRequestAdmission.query(scope.inventory, scope.credits.get(Traffic.CONTROL), tick, query,
+            ticks -> deferInventory(server, player, RequestDeferredPayload.Family.INVENTORY_OUTCOME, query.context(),
+                query.operationId(), ticks),
+            result -> ServerPlayNetworking.send(player, result));
+    }
+
+    private void deferInventory(MinecraftServer server, ServerPlayer player, RequestDeferredPayload.Family family,
+            RequestDeferredPayload.Context key, UUID operation, int retryAfterTicks) {
+        if (admitFeedback(server, player)) ServerPlayNetworking.send(player, new RequestDeferredPayload(family, key, operation,
+            Math.clamp(retryAfterTicks, 1, RequestDeferredPayload.MAX_RETRY_TICKS)));
     }
 
     public void control(MinecraftServer server, ServerPlayer player, GameplayRequestProtocol.Control request) {
@@ -283,7 +353,7 @@ public final class ParticipantNetworkRuntime {
 
     private boolean current(MinecraftServer server, ServerPlayer player, Scope scope) {
         return player != null && scope != null && scopes.get(scope.playerId) == scope
-            && ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) player.connection).veiled$connection() == scope.connection
-            && server.getPlayerList().getPlayer(scope.playerId) == player;
+            && server.getPlayerList().getPlayer(scope.playerId) == player
+            && ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) player.connection).veiled$connection() == scope.connection;
     }
 }

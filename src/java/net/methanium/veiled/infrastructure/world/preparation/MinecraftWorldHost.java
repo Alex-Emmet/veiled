@@ -185,7 +185,7 @@ public final class MinecraftWorldHost implements WorldHost {
         this.matches = new net.methanium.veiled.infrastructure.world.hosting.MatchWorldOwner(server, backend, leases,
             matchSources, (id, definition, source) -> acquireAsync(id, WorldPurpose.MATCH, null, definition, source));
         this.config = config;
-        this.artifactResidency = new RuntimeArtifactResidency(config.artifactRetentionBytes(), backend, artifacts,
+        this.artifactResidency = new RuntimeArtifactResidency(config.artifactRetentionBytes(), backend::hasMatchTemplate, artifacts,
             this::submitArtifact, server, matchSources::get);
         this.preparation = preparation;
         acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,

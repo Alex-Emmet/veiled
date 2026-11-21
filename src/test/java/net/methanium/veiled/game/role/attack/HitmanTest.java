@@ -139,7 +139,7 @@ class HitmanTest {
 
         var deaths = session.deaths().resolve(List.of(
             new DeathRequest(monk.id(), DeathCause.ABILITY, List.of(), false),
-            new DeathRequest(soldier.id(), DeathCause.EXECUTION, List.of(), false)
+            DeathRequest.execution(soldier.id(), new net.methanium.veiled.game.history.life.ExecutionOrigin(0, 0, null), false)
         ));
         dispatchDeaths(session, deaths.toArray(DeathRecord[]::new));
 
@@ -223,8 +223,7 @@ class HitmanTest {
     }
 
     private static DeathRecord death(GameSession session, GamePlayer victim, DeathCause cause) {
-        return session.deaths().resolve(List.of(new DeathRequest(victim.id(), cause, List.of(), false)))
-            .getFirst();
+        return session.deaths().resolve(victim.id(), cause);
     }
 
     private static void dispatchDeaths(GameSession session, DeathRecord... deaths) {

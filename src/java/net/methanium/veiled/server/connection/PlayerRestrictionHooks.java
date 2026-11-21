@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.connection;
 
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
+
 import net.methanium.veiled.server.observer.*;
 
 import net.methanium.veiled.server.*;
@@ -43,10 +45,16 @@ public final class PlayerRestrictionHooks {
             if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
-            InteractionResult lanternResult = net.methanium.veiled.network.receiver.inventory.LanternNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
-            if (lanternResult != InteractionResult.PASS) return lanternResult;
-            InteractionResult toolResult = manager.matchPortals().useMatchDoorTool(serverPlayer, serverLevel, hand, hit);
-            if (toolResult != InteractionResult.PASS) return toolResult;
+            var expected = manager.session();
+            try {
+                InteractionResult lanternResult = net.methanium.veiled.network.receiver.inventory.LanternNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
+                if (lanternResult != InteractionResult.PASS) return lanternResult;
+                InteractionResult toolResult = manager.matchPortals().useMatchDoorTool(serverPlayer, serverLevel, hand, hit);
+                if (toolResult != InteractionResult.PASS) return toolResult;
+            } catch (ItemCommitFailureException failure) {
+                manager.recordItemCommitFault(expected, failure);
+                return InteractionResult.FAIL;
+            }
             if (!requiresPortalAuthorization(state)) return InteractionResult.PASS;
             var decision = manager.matchPortals().portalInteractionDecision(serverPlayer, serverLevel, pos);
             if (decision == net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.ALLOW
@@ -62,7 +70,6 @@ public final class PlayerRestrictionHooks {
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.find(serverPlayer.level().getServer());
             if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ITEM)) return InteractionResult.FAIL;
-            if (manager != null && manager.observerReferences().mayUse(serverPlayer, hand)) return InteractionResult.SUCCESS;
             if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
             return InteractionResult.PASS;
         });
@@ -71,8 +78,14 @@ public final class PlayerRestrictionHooks {
             var manager = ServerRuntime.get(serverPlayer.level().getServer());
             if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ENTITY) || interactionBlocked(serverPlayer))
                 return InteractionResult.FAIL;
-            return net.methanium.veiled.network.receiver.photography.FingerprintNetworking.investigate(serverPlayer, entity, hand)
-                ? InteractionResult.SUCCESS : InteractionResult.PASS;
+            var expected = manager.session();
+            try {
+                return net.methanium.veiled.network.receiver.photography.FingerprintNetworking.investigate(serverPlayer, entity, hand)
+                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
+            } catch (ItemCommitFailureException failure) {
+                manager.recordItemCommitFault(expected, failure);
+                return InteractionResult.FAIL;
+            }
         });
         net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             if (player instanceof ServerPlayer serverPlayer) {

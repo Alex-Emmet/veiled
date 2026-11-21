@@ -31,20 +31,6 @@ public final class GameEventBus {
         this.executor = executor;
     }
 
-    public List<AbilityResolution> dispatchAutomatic(GameEvent event, Predicate<AbilityInstance> filter) {
-        List<AbilityResolution> results = new ArrayList<>();
-        for (GamePlayer player : session.playersBySeat()) {
-            for (AbilityInstance ability : orderedAbilities(player)) {
-                if (!filter.test(ability) || !matches(player, ability, event)
-                        || ability.definition().triggerInteraction() != TriggerInteraction.AUTOMATIC
-                        || !executor.canTrigger(player, ability, event)) continue;
-                results.add(executor.execute(
-                    new AbilityIntent(player.id(), ability.instanceId(), new AbilityTarget.NoTarget()), event));
-            }
-        }
-        return results;
-    }
-
     public List<AbilityResolution> dispatchAutomatic(Collection<GameEvent> events) {
         AutomaticDispatchCursor cursor = automaticCursor(List.copyOf(events));
         while (cursor.hasNext()) cursor.step();
@@ -64,9 +50,11 @@ public final class GameEventBus {
             private List<GamePlayer> players = List.of();
             private List<AbilityInstance> abilities = List.of();
             private String position = "start";
+            private net.methanium.veiled.game.mechanics.resolution.ExactWork<AbilityResolution> evaluation;
 
             @Override
             public boolean hasNext() {
+                if (evaluation != null) return true;
                 while (eventIndex < events.size()) {
                     if (players.isEmpty()) players = session.playersBySeat();
                     while (playerIndex < players.size()) {
@@ -89,7 +77,24 @@ public final class GameEventBus {
             }
 
             @Override
-            public void step() {
+            public boolean evaluating() { return evaluation != null; }
+
+            @Override
+            public boolean advance(net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget) {
+                if (evaluation == null) beginCandidate();
+                if (evaluation == null) return true;
+                if (!evaluation.advance(budget)) return false;
+                results.add(evaluation.completedValue());
+                evaluation = null;
+                return true;
+            }
+
+            @Override
+            public void cancel() {
+                if (evaluation != null) evaluation.cancel();
+            }
+
+            private void beginCandidate() {
                 if (!hasNext()) throw new IllegalStateException("Automatic dispatch is complete");
                 GameEvent event = events.get(eventIndex);
                 GamePlayer player = players.get(playerIndex);
@@ -109,8 +114,8 @@ public final class GameEventBus {
                 if (filter.test(ability) && matches(player, ability, event)
                         && ability.definition().triggerInteraction() == TriggerInteraction.AUTOMATIC
                         && executor.canTrigger(player, ability, event)) {
-                    results.add(executor.execute(new AbilityIntent(player.id(), ability.instanceId(),
-                        new AbilityTarget.NoTarget()), event));
+                    evaluation = executor.begin(new AbilityIntent(player.id(), ability.instanceId(),
+                        new AbilityTarget.NoTarget()), event);
                 }
             }
 

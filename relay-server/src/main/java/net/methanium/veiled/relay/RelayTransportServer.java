@@ -149,6 +149,7 @@ public final class RelayTransportServer implements ManagedService {
         boolean accepting=true;
         boolean ready;
         final Map<UUID,Mutation> mutations=new LinkedHashMap<>();
+        final ControlLedgerEpoch ledger = new ControlLedgerEpoch();
         Control(OwnedSocket socket) {
             transport=socket; controls.add(this);
             workers.execute(() -> {
@@ -258,9 +259,18 @@ public final class RelayTransportServer implements ManagedService {
         if (control.session==null && control.peer==null) rate(control,"pending_frames",256);
     }
     private void exchange(Control control,boolean owner,RelayControlProtocol.Request request) throws IOException {
-        int operation=request.operation();
+        int operation = request.operation();
+        if (operation == REFRESH_CONTROL) {
+            HostingProtocol.end(request.frame().input());
+            sendResponse(control, control.ledger.refresh(request, control.mutations::clear));
+            return;
+        }
         if (owner ? operation!=RESERVE && operation!=CREATE && operation!=REGENERATE && operation!=LOCK && operation!=UPDATE_ROOM_MAP
                 : operation!=LOOKUP && operation!=JOIN) throw new IOException("Unauthorized control operation");
+        if (request.ledgerEpoch() != control.ledger.current()) {
+            sendResponse(control, rejection(request, "stale_ledger_epoch", 0));
+            return;
+        }
         boolean mutation=operation!=LOOKUP;
         var previous=control.mutations.get(request.operationId());
         RelayControlProtocol.Response response;
@@ -274,16 +284,20 @@ public final class RelayTransportServer implements ManagedService {
             try {
                 RelayFrame result=owner ? operation==RESERVE ? reserve(control,request.frame()) : ownerMessage(control,request.frame())
                     : guestMessage(control,request.frame());
-                response=new RelayControlProtocol.Response(request.requestId(),request.operationId(),operation,result.kind(),result.body(),null,0);
+                response=new RelayControlProtocol.Response(request.requestId(),request.operationId(),operation,result.kind(),request.ledgerEpoch(),result.body(),null,0);
             } catch (Rejected rejected) { response=rejection(request,rejected.code,rejected.retryAfterMillis); }
             catch (RoomDirectory.Unavailable unavailable) { response=rejection(request,"unavailable",0); }
             if (mutation) control.mutations.put(request.operationId(),new Mutation(operation,request.body(),response));
         }
+        sendResponse(control, response);
+    }
+
+    private static void sendResponse(Control control, RelayControlProtocol.Response response) throws IOException {
         var frame=RelayControlProtocol.encodeResponse(response);
         control.send(frame.kind(),out -> out.write(frame.body()));
     }
-    private static RelayControlProtocol.Response rejection(RelayControlProtocol.Request request,String code,long retry) {
-        return new RelayControlProtocol.Response(request.requestId(),request.operationId(),request.operation(),REJECT,new byte[0],code,retry);
+    static RelayControlProtocol.Response rejection(RelayControlProtocol.Request request,String code,long retry) {
+        return new RelayControlProtocol.Response(request.requestId(),request.operationId(),request.operation(),REJECT,request.ledgerEpoch(),new byte[0],code,retry);
     }
     private RelayFrame reserve(Control control, RelayFrame frame) throws IOException {
         var in=frame.input(); Compatibility compatibility=HostingProtocol.compatibility(in);

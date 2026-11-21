@@ -137,7 +137,7 @@ final class OnboardingTracks {
             if (arguments.size() > 4) throw new IllegalArgumentException("Too many caption bindings");
             for (var binding : arguments) {
                 String name = binding.getAsString();
-                if (!List.of("BOOK", "INVENTORY", "HAND", "POINT", "ATTACK", "MAP", "SHOP", "OBSERVER", "DROP", "SNEAK").contains(name))
+                if (!List.of("BOOK", "INVENTORY", "HAND", "POINT", "ATTACK", "MAP", "SHOP", "DROP", "SNEAK").contains(name))
                     throw new IllegalArgumentException("Invalid caption binding");
                 bindings.add(name);
             }
@@ -175,7 +175,6 @@ final class OnboardingTracks {
             case "ATTACK" -> client.options.keyAttack.getTranslatedKeyMessage();
             case "MAP" -> VeiledKeyMappings.OPEN_MAP.getTranslatedKeyMessage();
             case "SHOP" -> VeiledKeyMappings.OPEN_SHOP.getTranslatedKeyMessage();
-            case "OBSERVER" -> VeiledKeyMappings.OPEN_OBSERVER_OVERVIEW.getTranslatedKeyMessage();
             case "DROP" -> client.options.keyDrop.getTranslatedKeyMessage();
             case "SNEAK" -> client.options.keyShift.getTranslatedKeyMessage();
             default -> Component.empty();
@@ -193,7 +192,7 @@ final class OnboardingTracks {
             case "map.read" -> Component.translatable("onboarding.veiled." + clip, VeiledKeyMappings.OPEN_MAP.getTranslatedKeyMessage());
             case "shop.open" -> Component.translatable("onboarding.veiled." + clip, VeiledKeyMappings.OPEN_SHOP.getTranslatedKeyMessage());
             case "observer.enter" -> Component.translatable("onboarding.veiled." + clip,
-                VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage(), VeiledKeyMappings.OPEN_OBSERVER_OVERVIEW.getTranslatedKeyMessage());
+                VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage(), client.options.keyInventory.getTranslatedKeyMessage());
             case "item.pickup", "item.throw" -> Component.translatable("onboarding.veiled." + clip, client.options.keyDrop.getTranslatedKeyMessage());
             case "observer.portal" -> Component.translatable("onboarding.veiled." + clip, client.options.keyShift.getTranslatedKeyMessage());
             case "meeting.nominate" -> Component.translatable("onboarding.veiled." + clip,

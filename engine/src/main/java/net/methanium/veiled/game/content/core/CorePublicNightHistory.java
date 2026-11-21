@@ -1,153 +1,109 @@
 package net.methanium.veiled.game.content.core;
 
-import net.methanium.veiled.game.mechanics.death.model.*;
-
-import net.methanium.veiled.game.knowledge.information.domain.*;
-import net.methanium.veiled.game.knowledge.information.publicmodel.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.content.core.roles.state.SelectedRoleState;
+import net.methanium.veiled.game.history.action.PublicActionRecord;
+import net.methanium.veiled.game.history.life.RevivalRecord;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.action.night.NightDeferralService.NightDeferred;
+import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
+import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.knowledge.information.domain.DomainInputs;
 import net.methanium.veiled.game.knowledge.information.domain.InformationDomain;
-import net.methanium.veiled.game.knowledge.information.domain.InformationDomains;
+import net.methanium.veiled.game.knowledge.information.domain.InputInformationDomain;
+import net.methanium.veiled.game.knowledge.information.domain.PublicNightDomainInputs;
+import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
+import net.methanium.veiled.game.knowledge.information.publicmodel.HistoryPrefix;
+import net.methanium.veiled.game.knowledge.information.publicmodel.PublicNightInputs;
 import net.methanium.veiled.game.knowledge.information.publicmodel.PublicWorldQuery;
-import net.methanium.veiled.game.content.role.definition.RoleDefinition;
-import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 
-/** Public explanations of night deaths. Death sources and registration snapshots are never inputs. */
 final class CorePublicNightHistory {
     private CorePublicNightHistory() {}
 
-    private record Contribution(UUID source, RoleDefinition role, Set<UUID> victims, UUID linkedGood, boolean instigatorLink) {}
-
-    static InformationDomain coroner(UUID observer) {
-        return (session, request) -> {
-            var deaths = session.ledger().deathsTonight(session.round()).stream()
-                .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim).collect(java.util.stream.Collectors.toSet());
-            if (deaths.isEmpty()) return InformationDomains.booleans(true, false).candidates(session, request);
-            var contributions = contributions(session, deaths);
-            boolean no = explain(session, observer, deaths, contributions, new ArrayList<>(), false);
-            boolean yes = explain(session, observer, deaths, contributions, new ArrayList<>(), true);
-            return InformationDomains.booleans(no, yes).candidates(session, request);
-        };
+    // The cutoff and participant fields freeze when the ability creates the domain; later slices read only that prefix.
+    static InformationDomain coroner(GameSession session, UUID observer) {
+        var grants = CorePublicLethalPolicies.grants(session.content(), session.possibleRoleIds());
+        var night = beginInputs(session);
+        // Public lethal policies query roles before the current or an earlier resolved night.
+        var rounds = java.util.stream.IntStream.rangeClosed(0, session.round()).boxed().collect(java.util.stream.Collectors.toSet());
+        ExactWork<DomainInputs> frozen = PublicWorldQuery.beginCapture(session, observer, java.util.Set.of(), rounds)
+            .then(world -> night.map(captured -> new PublicNightDomainInputs(captured, world, grants)));
+        return InputInformationDomain.resumable((current, request) -> frozen);
     }
 
-    private static boolean explain(GameSession session, UUID observer, Set<UUID> remaining,
-            List<Contribution> contributions, List<Contribution> chosen, boolean requireGood) {
-        if (remaining.isEmpty()) {
-            if (requireGood && chosen.stream().noneMatch(contribution -> contribution.role().team() == Team.GOOD)) return false;
-            var world = new PublicWorldQuery(session, observer);
-            for (var contribution : chosen) {
-                world.role(contribution.source(), role -> role.id().equals(contribution.role().id()));
-                if (contribution.role().abilityIds().contains("godfather_kill")) world.somePlayer(
-                    session.ledger().deathsToday(session.round()).stream()
-                        .filter(death -> death.phase() != net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION)
-                        .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim).toList(),
-                    role -> role.archetype() == net.methanium.veiled.game.content.role.definition.RoleArchetype.BURDENER);
-                if (contribution.linkedGood() != null) world.role(contribution.linkedGood(), role -> role.team() == Team.GOOD);
-                if (contribution.instigatorLink() && chosen.stream().noneMatch(kill ->
-                        kill.role().archetype() == net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR
-                        && kill.victims().contains(contribution.linkedGood()))) return false;
+    private static ExactWork<PublicNightInputs> beginInputs(GameSession session) {
+        int round = session.round();
+        var deferrals = new HistoryPrefix(session.ledger());
+        var history = new HistoryPrefix(session.ledger());
+        var seats = session.playersBySeat().stream().map(GamePlayer::id).toList();
+        var executions = session.ledger().successfulExecutionsInRound(round).stream()
+            .map(execution -> new PublicNightInputs.Execution(execution.player(), SelectedRoleState.yesVoters(session, execution))).toList();
+        var flohCompliant = new LinkedHashSet<UUID>();
+        if (!executions.isEmpty()) {
+            var nominators = session.ledger().nominationsInRound(round).stream().map(record -> record.nominator())
+                .collect(java.util.stream.Collectors.toSet());
+            session.ledger().votesInRound(round).stream().filter(vote -> vote.baseYes() && nominators.contains(vote.voter()))
+                .map(vote -> vote.voter()).forEach(flohCompliant::add);
+        }
+
+        return new ExactWork<>() {
+            private final LinkedHashSet<Integer> deferredRounds = new LinkedHashSet<>();
+            private final LinkedHashSet<UUID> aliveBefore = new LinkedHashSet<>(seats);
+            private final LinkedHashSet<UUID> aliveBeforePrevious = new LinkedHashSet<>(seats);
+            private final LinkedHashSet<UUID> victims = new LinkedHashSet<>();
+            private final LinkedHashSet<UUID> daytimeVictims = new LinkedHashSet<>();
+            private final LinkedHashMap<UUID, UUID> choices = new LinkedHashMap<>();
+            private int previousResolvedRound = Integer.MIN_VALUE;
+            private PublicNightInputs result;
+
+            @Override
+            public boolean advance(ResolutionWorkBudget budget) {
+                if (result != null) return true;
+                if (!deferrals.visit(budget, fact -> {
+                    if (fact.value() instanceof NightDeferred deferred) deferredRounds.add(deferred.round());
+                })) return false;
+                if (previousResolvedRound == Integer.MIN_VALUE) {
+                    previousResolvedRound = round - 1;
+                    while (deferredRounds.contains(previousResolvedRound)) previousResolvedRound--;
+                }
+                if (!history.visit(budget, this::visit)) return false;
+                result = new PublicNightInputs(round, previousResolvedRound, seats, victims, aliveBefore, aliveBeforePrevious,
+                    List.copyOf(daytimeVictims), executions, choices, flohCompliant);
+                return true;
             }
-            if (!requireGood) {
-                for (var fact : session.ledger().timeline()) {
-                    if (fact.context().round() != session.round() || fact.context().phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION
-                            || !(fact.value() instanceof net.methanium.veiled.game.history.action.PublicActionRecord action)
-                            || !action.abilityId().equals("moonchild_choice")
-                            || !(action.target() instanceof AbilityTarget.PlayerTarget target)
-                            || !session.ledger().deathsTonight(session.round()).stream().anyMatch(death -> death.victim().equals(target.playerId()))) continue;
-                    world.role(action.actor(), role -> role.abilityIds().contains("moonchild_choice"));
-                    world.role(target.playerId(), role -> role.team() != Team.GOOD);
+
+            private void visit(net.methanium.veiled.game.history.RecordedFact<?> fact) {
+                int factRound = fact.context().round();
+                boolean night = fact.context().phase() == MatchPhase.NIGHT_RESOLUTION;
+                switch (fact.value()) {
+                    case DeathRecord death -> {
+                        if (factRound == round && night) victims.add(death.victim());
+                        if (factRound == round && !night) daytimeVictims.add(death.victim());
+                        if (factRound < round || factRound == round && !night) aliveBefore.remove(death.victim());
+                        if (factRound < previousResolvedRound || factRound == previousResolvedRound && !night) aliveBeforePrevious.remove(death.victim());
+                    }
+                    case RevivalRecord revival -> {
+                        if (factRound < round || factRound == round && !night) aliveBefore.add(revival.target());
+                        if (factRound < previousResolvedRound || factRound == previousResolvedRound && !night) aliveBeforePrevious.add(revival.target());
+                    }
+                    case PublicActionRecord action when factRound == round && !night && action.abilityId().equals("moonchild_choice")
+                            && action.target() instanceof AbilityTarget.PlayerTarget target -> choices.put(action.actor(), target.playerId());
+                    default -> {}
                 }
             }
-            return world.possible();
-        }
-        UUID victim = remaining.iterator().next();
-        for (var contribution : contributions) {
-            if (!contribution.victims().contains(victim) || !requireGood && contribution.role().team() == Team.GOOD
-                    || chosen.stream().anyMatch(previous -> previous.source().equals(contribution.source()))) continue;
-            chosen.add(contribution);
-            var next = new LinkedHashSet<>(remaining);
-            next.removeAll(contribution.victims());
-            if (explain(session, observer, next, contributions, chosen, requireGood)) return true;
-            chosen.removeLast();
-        }
-        return false;
-    }
 
-    private static List<Contribution> contributions(GameSession session, Set<UUID> deaths) {
-        List<Contribution> result = new ArrayList<>();
-        for (var source : session.playersBySeat()) for (String roleId : session.possibleRoleIds()) {
-            var role = session.content().role(roleId);
-            var abilities = role.abilityIds();
-            int attacks = 0;
-            boolean aliveBeforeNight = aliveBeforeNight(session, source.id());
-            if (aliveBeforeNight && abilities.contains("assassin_kill")) attacks = 1;
-            if (aliveBeforeNight && session.round() > 0) {
-                if (abilities.contains("imp_kill") || abilities.contains("fang_gu_kill")) attacks = 1;
-                if (abilities.contains("tribunal_kill") || abilities.contains("marionettist_kill")) attacks = 1;
-                if (abilities.contains("tyrant_kill")) attacks = session.ledger().hadSuccessfulExecution(session.round()) ? 1 : 2;
-                if (abilities.contains("shabaloth_kill")) attacks = 2;
-                if (abilities.contains("greater_imp_kill")) attacks = 2;
-                if (abilities.contains("hydra_resolve")) attacks = 2;
-                if (abilities.contains("po_kill")) attacks = session.round() > 1 ? 3 : 1;
-                if (abilities.contains("godfather_kill") && !session.ledger().deathsToday(session.round()).isEmpty()) attacks = 1;
+            @Override
+            public PublicNightInputs completedValue() {
+                if (result == null) throw new IllegalStateException("Night capture is incomplete");
+                return result;
             }
-            if (attacks > 0) {
-                for (int amount = 1; amount <= Math.min(attacks, deaths.size()); amount++)
-                    groups(source.id(), role, List.copyOf(deaths), amount, 0, new LinkedHashSet<>(), result);
-            }
-            if (abilities.contains("vendetta_retaliation")) {
-                int retaliations = (int) session.ledger().executions().stream().filter(execution -> execution.died()
-                    && execution.round() == session.round()).count();
-                for (int amount = 1; amount <= Math.min(retaliations, deaths.size()); amount++)
-                    groups(source.id(), role, List.copyOf(deaths), amount, 0, new LinkedHashSet<>(), result);
-            }
-            if (aliveBeforeNight && deaths.contains(source.id()) && session.round() > 0 && abilities.contains("gambler_guess"))
-                result.add(new Contribution(source.id(), role, Set.of(source.id()), null, false));
-            if (aliveBeforeNight && deaths.contains(source.id()) && abilities.contains("grandmother_death")) {
-                for (UUID linked : deaths) if (!linked.equals(source.id()))
-                    result.add(new Contribution(source.id(), role, Set.of(source.id()), linked, true));
-            }
-            if (abilities.contains("moonchild_choice")) {
-                session.ledger().publicActions().stream().filter(action -> action.round() == session.round()
-                    && action.actor().equals(source.id()) && action.abilityId().equals("moonchild_choice"))
-                    .filter(action -> action.target() instanceof AbilityTarget.PlayerTarget)
-                    .map(action -> ((AbilityTarget.PlayerTarget) action.target()).playerId()).filter(deaths::contains)
-                    .forEach(target -> result.add(new Contribution(source.id(), role, Set.of(target), target, false)));
-            }
-        }
-        return result;
-    }
-
-    private static boolean aliveBeforeNight(GameSession session, UUID player) {
-        boolean alive = true;
-        for (var fact : session.ledger().timeline()) {
-            if (fact.context().round() == session.round() && fact.context().phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION) continue;
-            if (fact.value() instanceof net.methanium.veiled.game.mechanics.death.model.DeathRecord death && death.victim().equals(player)) alive = false;
-            if (fact.value() instanceof net.methanium.veiled.game.history.life.RevivalRecord revival && revival.target().equals(player)) alive = true;
-        }
-        return alive;
-    }
-
-    private static void groups(UUID source, RoleDefinition role, List<UUID> victims, int amount, int next,
-            LinkedHashSet<UUID> group, List<Contribution> result) {
-        if (group.size() == amount) {
-            if (group.contains(source) && (role.abilityIds().contains("assassin_kill") || role.abilityIds().contains("godfather_kill")
-                    || role.abilityIds().contains("greater_imp_kill") && group.size() > 1)) return;
-            result.add(new Contribution(source, role, Set.copyOf(group), null, false));
-            return;
-        }
-        for (int index = next; index <= victims.size() - (amount - group.size()); index++) {
-            group.add(victims.get(index));
-            groups(source, role, victims, amount, index + 1, group, result);
-            group.remove(victims.get(index));
-        }
+        };
     }
 }

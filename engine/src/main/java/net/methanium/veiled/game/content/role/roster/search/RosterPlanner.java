@@ -131,6 +131,42 @@ public final class RosterPlanner {
             playerConstraints));
     }
 
+    public MatchingCursor beginMatching(RosterConfiguration configuration,
+            List<java.util.function.Predicate<RoleDefinition>> constraints) {
+        return new MatchingCursor(configuration, List.copyOf(constraints));
+    }
+
+    public final class MatchingCursor {
+        private final RosterConfiguration configuration;
+        private final int playerCount;
+        private final java.util.Deque<java.util.function.Supplier<RosterPlan>> work = new java.util.ArrayDeque<>();
+        private RosterPlan match;
+
+        private MatchingCursor(RosterConfiguration configuration, List<java.util.function.Predicate<RoleDefinition>> constraints) {
+            this.configuration = configuration;
+            this.playerCount = constraints.size();
+            var counts = configuration.publicCounts();
+            if (counts.total() != playerCount || !content.roles().keySet().containsAll(configuration.possibleRoleIds())) return;
+            scope(configuration, playerCount);
+            var modifiers = problem.modifiers();
+            work.add(() -> chooseModifiers(configuration, playerCount, counts, modifiers, 0, List.of(),
+                null, Set.of(), null, constraints, work));
+        }
+
+        public boolean step() {
+            if (work.isEmpty()) return true;
+            scope(configuration, playerCount);
+            match = work.removeFirst().get();
+            if (match != null) work.clear();
+            return work.isEmpty();
+        }
+
+        public boolean possible() {
+            if (!work.isEmpty()) throw new IllegalStateException("Roster search has work remaining");
+            return match != null;
+        }
+    }
+
     public Optional<RosterPlan> findIncluding(RosterConfiguration configuration, int playerCount, String roleId) {
         Set<String> rolePool = configuration.possibleRoleIds();
         if (!rolePool.contains(roleId) || !content.roles().containsKey(roleId)) return Optional.empty();
@@ -272,9 +308,30 @@ public final class RosterPlanner {
             RosterCounts base, List<RoleDefinition> modifiers, int index,
             List<RoleDefinition> selected, String requiredRoleId, Set<String> excludedRoleIds, Random random,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        return chooseModifiers(configuration, playerCount, base, modifiers, index, selected, requiredRoleId,
+            excludedRoleIds, random, playerConstraints, null);
+    }
+
+    private RosterPlan chooseModifiers(RosterConfiguration configuration, int playerCount,
+            RosterCounts base, List<RoleDefinition> modifiers, int index, List<RoleDefinition> selected,
+            String requiredRoleId, Set<String> excludedRoleIds, Random random,
+            List<java.util.function.Predicate<RoleDefinition>> playerConstraints,
+            java.util.Deque<java.util.function.Supplier<RosterPlan>> work) {
         if (!canReachCounts(base, modifiers, index, selected)) return null;
-        if (index == modifiers.size()) return fill(configuration, playerCount, base, selected,
-            requiredRoleId, excludedRoleIds, random, playerConstraints);
+        if (index == modifiers.size()) {
+            return work == null
+                ? fill(configuration, playerCount, base, selected, requiredRoleId, excludedRoleIds, random, playerConstraints)
+                : fillUncached(configuration, playerCount, base, selected, requiredRoleId, excludedRoleIds, random, playerConstraints, work);
+        }
+        if (work != null) {
+            work.addFirst(() -> chooseModifiers(configuration, playerCount, base, modifiers, index + 1,
+                selected, requiredRoleId, excludedRoleIds, random, playerConstraints, work));
+            var including = new ArrayList<>(selected);
+            including.add(modifiers.get(index));
+            work.addFirst(() -> chooseModifiers(configuration, playerCount, base, modifiers, index + 1,
+                including, requiredRoleId, excludedRoleIds, random, playerConstraints, work));
+            return null;
+        }
         RoleDefinition role = modifiers.get(index);
         for (int attempt = 0; attempt < 2; attempt++) {
             boolean include = attempt == 0;
@@ -355,6 +412,15 @@ public final class RosterPlanner {
             RosterCounts base, List<RoleDefinition> modifiersSelected,
             String requiredRoleId, Set<String> excludedRoleIds, Random random,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+        return fillUncached(configuration, playerCount, base, modifiersSelected, requiredRoleId, excludedRoleIds,
+            random, playerConstraints, null);
+    }
+
+    private RosterPlan fillUncached(RosterConfiguration configuration, int playerCount,
+            RosterCounts base, List<RoleDefinition> modifiersSelected,
+            String requiredRoleId, Set<String> excludedRoleIds, Random random,
+            List<java.util.function.Predicate<RoleDefinition>> playerConstraints,
+            java.util.Deque<java.util.function.Supplier<RosterPlan>> work) {
         fillCalls++;
         PerformanceRegistry.shared.add(PerformanceCounter.ROSTER_FILL_CALLS, 1);
         RosterCounts actual = base;
@@ -398,13 +464,14 @@ public final class RosterPlanner {
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER && role.team() == Team.GOOD).count();
         boolean drunkSelected = selected.stream().anyMatch(role -> role.id().equals("drunk"));
         return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers, drunkSelected,
-            candidatesByArchetype, 0, 0, playerConstraints);
+            candidatesByArchetype, 0, 0, playerConstraints, work);
     }
 
     private RosterPlan chooseRoles(RosterConfiguration configuration, RosterCounts actual,
             List<RoleDefinition> selected, int[] selectedCounts, int selectedGoodVillagers, boolean drunkSelected,
             int[][] candidatesByArchetype, int archetypeIndex, int candidateIndex,
-            List<java.util.function.Predicate<RoleDefinition>> playerConstraints) {
+            List<java.util.function.Predicate<RoleDefinition>> playerConstraints,
+            java.util.Deque<java.util.function.Supplier<RosterPlan>> work) {
         searchNodes++;
         if (!RoleFamilies.partialValid(selected)) return null;
         for (String required : RoleFamilies.requiredCompanions(selected)) {
@@ -474,16 +541,35 @@ public final class RosterPlanner {
         }
         RoleArchetype archetype = ARCHETYPES[archetypeIndex];
         int missing = actual.get(archetype) - selectedCounts[archetypeIndex];
-        if (missing == 0) return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
-            drunkSelected, candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints);
+        if (missing == 0) {
+            if (work == null) return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
+                drunkSelected, candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, null);
+            work.addFirst(() -> chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
+                drunkSelected, candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, work));
+            return null;
+        }
         int[] candidates = candidatesByArchetype[archetypeIndex];
+        if (work != null) {
+            for (int index = candidates.length - missing; index >= candidateIndex; index--) {
+                var role = problem.roles().get(candidates[index]);
+                var nextRoles = new ArrayList<>(selected);
+                nextRoles.add(role);
+                var nextCounts = selectedCounts.clone();
+                nextCounts[archetypeIndex]++;
+                int nextIndex = index + 1;
+                work.addFirst(() -> chooseRoles(configuration, actual, nextRoles, nextCounts,
+                    selectedGoodVillagers + (archetype == RoleArchetype.VILLAGER && role.team() == Team.GOOD ? 1 : 0),
+                    drunkSelected || role.id().equals("drunk"), candidatesByArchetype, archetypeIndex, nextIndex, playerConstraints, work));
+            }
+            return null;
+        }
         for (int index = candidateIndex; index <= candidates.length - missing; index++) {
             var role = problem.roles().get(candidates[index]);
             selected.add(role);
             selectedCounts[archetypeIndex]++;
             RosterPlan plan = chooseRoles(configuration, actual, selected, selectedCounts,
                 selectedGoodVillagers + (archetype == RoleArchetype.VILLAGER && role.team() == Team.GOOD ? 1 : 0),
-                drunkSelected || role.id().equals("drunk"), candidatesByArchetype, archetypeIndex, index + 1, playerConstraints);
+                drunkSelected || role.id().equals("drunk"), candidatesByArchetype, archetypeIndex, index + 1, playerConstraints, null);
             selectedCounts[archetypeIndex]--;
             selected.removeLast();
             if (plan != null) return plan;

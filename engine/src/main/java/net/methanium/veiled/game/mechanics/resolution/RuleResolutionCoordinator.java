@@ -23,32 +23,89 @@ public final class RuleResolutionCoordinator {
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
     private record PendingEffects(List<AbilityResolution> results, DeathCause cause, Runnable committed) {}
     private final Deque<PendingEffects> pendingEffects = new ArrayDeque<>();
+    private record Application(List<AbilityResolution> results,
+            ExactWork<net.methanium.veiled.game.mechanics.action.resolution.EffectApplicationResult> work,
+            Runnable committed) {}
+    private Application application;
+    private record PendingEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {}
+    private final Deque<PendingEvaluation> pendingEvaluations = new ArrayDeque<>();
 
     public void enqueueResolutions(List<AbilityResolution> results, DeathCause cause) {
         if (abandoned || results.isEmpty() || status == ResolutionStatus.FAILED) return;
         pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
         unsettled();
     }
-    public void cancelPendingResolutions() { pendingEffects.clear(); }
+    public void cancelPendingResolutions() {
+        abandoned = true;
+        eventBatches.clear();
+        pendingEffects.clear();
+        promptCandidates.clear();
+        cancelApplication();
+        cancelEvaluations();
+        if (cursor != null) cursor.cancel();
+        cursor = null;
+        promptCursor = null;
+        external = null;
+    }
     public void requestSettlement() { if (!abandoned && status != ResolutionStatus.FAILED) unsettled(); }
-    public void enqueueChoiceResolutions(List<AbilityResolution> results, Runnable committed) {
-        pendingEffects.addLast(new PendingEffects(List.copyOf(results), DeathCause.ABILITY, committed));
+    public void enqueueChoiceEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {
+        if (abandoned || status == ResolutionStatus.FAILED) {
+            work.cancel();
+            return;
+        }
+        pendingEvaluations.addLast(new PendingEvaluation(work, committed));
         unsettled();
+    }
+
+    // Dispatches only the filtered automatic abilities through the evaluation queue and this tick's candidate allowance.
+    public void enqueueAutomaticEvaluation(List<GameEvent> events,
+            java.util.function.Predicate<net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance> filter) {
+        if (abandoned || events.isEmpty() || status == ResolutionStatus.FAILED) return;
+        var capturedEvents = List.copyOf(events);
+        unsettled();
+        if (capturedEvents.size() > limits.maxEventsPerCascade() - cascadeEvents) {
+            fail(ResolutionObserver.FailureKind.EVENT_LIMIT_EXCEEDED, "EVENT_LIMIT_EXCEEDED:" + capturedEvents.getFirst(), null);
+            return;
+        }
+        cascadeEvents += capturedEvents.size();
+        var dispatch = session.events().automaticCursor(capturedEvents, filter, false);
+        ExactWork<List<AbilityResolution>> work = new ExactWork<>() {
+            private boolean complete;
+
+            @Override
+            public boolean advance(ResolutionWorkBudget budget) {
+                while (dispatch.hasNext()) {
+                    if (!dispatch.evaluating() && !claimCandidate(budgetTick, dispatch.position())) return false;
+                    if (!dispatch.advance(budget)) return false;
+                }
+                complete = true;
+                return true;
+            }
+
+            @Override
+            public List<AbilityResolution> completedValue() {
+                if (!complete) throw new IllegalStateException("Automatic evaluation is incomplete");
+                return dispatch.completedResults();
+            }
+
+            @Override
+            public void cancel() {
+                dispatch.cancel();
+            }
+        };
+        enqueueChoiceEvaluation(work, () -> {});
     }
     public void abandonForGameEnd() {
         session.nightContinuations().clear();
         session.nightResponses().clear();
-        abandoned = true;
-        eventBatches.clear();
         for (var pending : pendingEffects) for (var result : pending.results()) {
             session.ledger().actionResolution(session.factContext(), result.history(session,
                 net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
         }
-        pendingEffects.clear();
-        promptCandidates.clear();
-        cursor = null; promptCursor = null; external = null;
+        cancelPendingResolutions();
         status = ResolutionStatus.STABLE;
         failure = null;
+        incidentId = null;
         settled = true;
     }
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
@@ -56,7 +113,10 @@ public final class RuleResolutionCoordinator {
     private net.methanium.veiled.game.mechanics.event.PromptDiscoveryCursor promptCursor;
     public static final class ExternalEvaluation { private ExternalEvaluation() {} }
     private ExternalEvaluation external;
-    public boolean evaluating() { return external != null || promptCursor != null; }
+    public boolean evaluating() {
+        return external != null || promptCursor != null || application != null || !pendingEvaluations.isEmpty()
+            || cursor != null && cursor.evaluating();
+    }
     public ExternalEvaluation beginExternalEvaluation() {
         if (!stable() || abandoned) throw new IllegalStateException("Resolution is unsettled");
         external = new ExternalEvaluation(); unsettled(); return external;
@@ -98,9 +158,14 @@ public final class RuleResolutionCoordinator {
     private long budgetTick = Long.MIN_VALUE;
     private long candidatesThisTick;
     private long cascadeCandidates;
+    private long workTick = Long.MIN_VALUE;
+    private ResolutionWorkBudget workBudget;
+    private long cascadeWork;
     private long cascadeEvents;
     private ResolutionStatus status = ResolutionStatus.STABLE;
     private String failure;
+    private java.util.UUID incidentId;
+    private PublicResolutionProgress publishedProgress = PublicResolutionProgress.READY;
     private String lastCandidate = "none";
     private net.methanium.veiled.game.session.state.MatchPhase logicalPhase;
     public net.methanium.veiled.game.session.state.MatchPhase logicalPhase() { return logicalPhase == null ? session.phase() : logicalPhase; }
@@ -140,6 +205,7 @@ public final class RuleResolutionCoordinator {
             if (!driving) {
                 cascadeCandidates = 0;
                 cascadeEvents = 0;
+                cascadeWork = 0;
             }
             settled = false;
         }
@@ -150,7 +216,38 @@ public final class RuleResolutionCoordinator {
 
     public boolean stable() {
         return status != ResolutionStatus.FAILED && !pumping && cursor == null && eventBatches.isEmpty()
-            && promptCursor == null && external == null && promptCandidates.isEmpty() && pendingEffects.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
+            && promptCursor == null && external == null && promptCandidates.isEmpty() && pendingEffects.isEmpty()
+            && application == null && pendingEvaluations.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
+    }
+
+    public PublicResolutionProgress publicProgress() {
+        if (incidentId != null) return new PublicResolutionProgress(PublicResolutionProgress.State.FAILED, incidentId);
+        return stable() && settled && !notifying ? PublicResolutionProgress.READY : PublicResolutionProgress.PROCESSING;
+    }
+
+    public void publishProgress() {
+        var current = publicProgress();
+        if (current.equals(publishedProgress)) return;
+        publishedProgress = current;
+        session.views().publishAll();
+    }
+
+    public ResolutionWorkBudget workBudgetForTick(long tick) {
+        if (workBudget == null || workTick != tick) {
+            workTick = tick;
+            workBudget = new ResolutionWorkBudget(limits.maxOperationsPerTick(), this::chargeWork);
+        }
+        return workBudget;
+    }
+
+    private boolean chargeWork() {
+        if (status == ResolutionStatus.FAILED) return false;
+        if (cascadeWork >= limits.maxOperationsPerCascade()) {
+            fail(ResolutionObserver.FailureKind.WORK_LIMIT_EXCEEDED, "WORK_LIMIT_EXCEEDED", null);
+            return false;
+        }
+        cascadeWork++;
+        return true;
     }
 
     public void pump() { pumpForTick(session.currentTick()); }
@@ -163,6 +260,7 @@ public final class RuleResolutionCoordinator {
                 do {
                     pumpSlice(tick);
                 } while (!blocked() && status == ResolutionStatus.RUNNING);
+                publishProgress();
             });
         } finally {
             driving = false;
@@ -178,6 +276,20 @@ public final class RuleResolutionCoordinator {
         pumping = true;
         try {
             while (!abandoned && status != ResolutionStatus.FAILED) {
+                if (application != null) {
+                    if (!advanceApplication(tick)) return;
+                    continue;
+                }
+                if (!pendingEvaluations.isEmpty()) {
+                    var pending = pendingEvaluations.getFirst();
+                    if (!pending.work().advance(workBudgetForTick(tick))) {
+                        if (status != ResolutionStatus.FAILED) status = ResolutionStatus.DEFERRED;
+                        return;
+                    }
+                    pendingEvaluations.removeFirst();
+                    beginApplication(pending.work().completedValue(), DeathCause.ABILITY, pending.committed());
+                    continue;
+                }
                 if (cursor == null && !eventBatches.isEmpty()) {
                     List<GameEvent> events = eventBatches.removeFirst();
                     promptCandidates.addAll(events);
@@ -185,15 +297,18 @@ public final class RuleResolutionCoordinator {
                 }
                 if (cursor != null) {
                     while (status != ResolutionStatus.FAILED && cursor.hasNext()) {
-                        if (!claimCandidate(tick, lastCandidate)) return;
-                        cursor.step();
+                        if (!cursor.evaluating() && !claimCandidate(tick, lastCandidate)) return;
+                        if (!cursor.advance(workBudgetForTick(tick))) {
+                            if (status != ResolutionStatus.FAILED) status = ResolutionStatus.DEFERRED;
+                            return;
+                        }
                         if (abandoned) return;
                         lastCandidate = cursor.position();
                     }
                     if (status == ResolutionStatus.FAILED) return;
                     var results = cursor.completedResults();
                     cursor = null;
-                    apply(results);
+                    beginApplication(results, DeathCause.ABILITY, () -> {});
                     continue;
                 }
                 if (promptCursor == null && !promptCandidates.isEmpty()) {
@@ -218,10 +333,8 @@ public final class RuleResolutionCoordinator {
                     continue;
                 }
                 if (!pendingEffects.isEmpty()) {
-                    var pending = pendingEffects.getFirst();
-                    applyCommitted(pending.results(), pending.cause());
-                    pending.committed().run();
-                    pendingEffects.removeFirst();
+                    var pending = pendingEffects.removeFirst();
+                    beginApplication(pending.results(), pending.cause(), pending.committed());
                     continue;
                 }
                 if (session.choices().drain(new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session))) continue;
@@ -257,38 +370,71 @@ public final class RuleResolutionCoordinator {
 
     public void failAdministrativeMutation(RuntimeException failure) { fail(ResolutionObserver.FailureKind.ADMIN_MUTATION_FAILED, "ADMIN_MUTATION_FAILED", failure); }
 
+    public void failEvaluation(RuntimeException failure) {
+        fail(ResolutionObserver.FailureKind.EVALUATION_FAILED, "EVALUATION_FAILED", failure);
+    }
+
     private void fail(ResolutionObserver.FailureKind kind, String reason, Throwable cause) {
+        if (status == ResolutionStatus.FAILED) return;
+        status = ResolutionStatus.FAILED;
+        failure = reason;
+        incidentId = java.util.UUID.randomUUID();
+        if (cursor != null) cursor.cancel();
+        external = null;
+        cancelApplication();
+        cancelEvaluations();
         try {
             observer.failed(new ResolutionObserver.Failure(kind, cascadeCandidates, cascadeEvents,
                 eventBatches.size(), pendingEffects.size(), promptCandidates.size(), cause));
         }
         catch (RuntimeException | LinkageError ignored) { }
         session.choices().failed(reason);
-        status = ResolutionStatus.FAILED;
-        failure = reason;
-        session.audit("resolution_failed", reason + ":events=" + cascadeEvents + ":candidates=" + cascadeCandidates);
+        session.audit("resolution_failed", incidentId + ":" + reason + ":events=" + cascadeEvents + ":candidates=" + cascadeCandidates);
         System.getLogger(RuleResolutionCoordinator.class.getName()).log(System.Logger.Level.ERROR,
-            "Match " + session.matchId() + " rule resolution failed: " + failure);
+            "Match " + session.matchId() + " rule resolution failed, incident " + incidentId + ": " + failure);
+        publishProgress();
     }
 
     public void completePromptLayer(List<AbilityResolution> prompted) {
+        completePromptEvaluation(ExactWork.completed(prompted));
+    }
+
+    public void completePromptEvaluation(ExactWork<List<AbilityResolution>> prompted) {
         if (abandoned || status == ResolutionStatus.FAILED) return;
         session.views().mutate(() -> {
-            unsettled();
-            apply(prompted);
+            enqueueChoiceEvaluation(prompted, () -> {});
             pump();
         });
     }
 
-    public void apply(List<AbilityResolution> results) {
-        if (abandoned || status == ResolutionStatus.FAILED) return;
-        applyCommitted(results, DeathCause.ABILITY);
+    private void cancelEvaluations() {
+        for (var pending : pendingEvaluations) pending.work().cancel();
+        pendingEvaluations.clear();
     }
-    private void applyCommitted(List<AbilityResolution> results, DeathCause cause) {
+
+    private void cancelApplication() {
+        if (application != null) application.work().cancel();
+        application = null;
+    }
+
+    private void beginApplication(List<AbilityResolution> results, DeathCause cause, Runnable committed) {
+        application = new Application(results, session.effects().beginApplication(results, cause), committed);
+    }
+
+    private boolean advanceApplication(long tick) {
+        var pending = application;
         try {
-            enqueueBatch(session.effects().apply(results, cause).producedEvents());
+            if (!pending.work().advance(workBudgetForTick(tick))) {
+                if (status != ResolutionStatus.FAILED) status = ResolutionStatus.DEFERRED;
+                return false;
+            }
+            application = null;
+            enqueueBatch(pending.work().completedValue().producedEvents());
+            pending.committed().run();
+            return true;
         } catch (RuntimeException exception) {
-            fail(ResolutionObserver.FailureKind.EFFECT_APPLICATION_FAILED, "EFFECT_APPLICATION_FAILED:" + results.stream().map(result -> result.executionId().toString()).toList(), exception);
+            fail(ResolutionObserver.FailureKind.EFFECT_APPLICATION_FAILED, "EFFECT_APPLICATION_FAILED:"
+                + pending.results().stream().map(result -> result.executionId().toString()).toList(), exception);
             throw exception;
         }
     }

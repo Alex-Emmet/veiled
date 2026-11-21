@@ -1,7 +1,7 @@
 package net.methanium.veiled.relay;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
-import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
+import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 
@@ -34,6 +34,14 @@ public final class CatalogueServer implements ManagedService {
     private final CatalogueObservations observations;
     private final Semaphore connections;
     private final Channel listener;
+    private final EventLoopGroup managementIo = new NioEventLoopGroup(1);
+    private final Semaphore managementConnections = new Semaphore(16);
+    private final ScheduledExecutorService reloadWorker = Executors.newSingleThreadScheduledExecutor(
+        Thread.ofPlatform().name("relay-catalogue-reload").factory());
+    private final CatalogueStore store;
+    private record Active(String identity, CatalogueSnapshot snapshot) {}
+    private volatile Active active;
+    private volatile boolean reloadFailed;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final CompletableFuture<Void> termination=new CompletableFuture<>();
     private volatile java.util.function.BooleanSupplier serviceReady=this::ready;
@@ -48,9 +56,25 @@ public final class CatalogueServer implements ManagedService {
         content = new ThreadPoolExecutor(config.contentWorkers(), config.contentWorkers(), 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
+        store = new CatalogueStore(config.catalogueRoot());
         try {
-            var store = new CatalogueStore(config.catalogueRoot());
-            store.releases(); store.families();
+            reload();
+            if (config.managementAddress() != null) {
+                var management = new ServerBootstrap().group(managementIo).channel(NioServerSocketChannel.class)
+                    .childHandler(new ChannelInitializer<SocketChannel>() {
+                        @Override protected void initChannel(SocketChannel channel) {
+                            if (!managementConnections.tryAcquire()) { channel.close(); return; }
+                            channels.add(channel);
+                            channel.closeFuture().addListener(ignored -> managementConnections.release());
+                            channel.pipeline().addLast(new ReadTimeoutHandler(5), new WriteTimeoutHandler(5),
+                                new HttpServerCodec(1024, 4096, 1024), new HttpObjectAggregator(0), new Handler(true));
+                        }
+                    }).bind(config.managementAddress(), config.managementPort()).sync().channel();
+                channels.add(management);
+                management.closeFuture().addListener(ignored -> {
+                    if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue management listener stopped"));
+                });
+            }
             listener = new ServerBootstrap().group(accept, io).channel(NioServerSocketChannel.class)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 128 * 1024))
                 .childHandler(new ChannelInitializer<SocketChannel>() {
@@ -59,11 +83,12 @@ public final class CatalogueServer implements ManagedService {
                         channels.add(channel);
                         channel.closeFuture().addListener(ignored -> connections.release());
                         channel.pipeline().addLast(new ReadTimeoutHandler(30), new WriteTimeoutHandler(30),
-                            new HttpServerCodec(4096, 8192, 8192), new HttpObjectAggregator(1024), new Handler(store));
+                            new HttpServerCodec(4096, 8192, 8192), new HttpObjectAggregator(1024), new Handler(false));
                     }
                 }).bind(config.bindAddress(), config.port()).sync().channel();
             channels.add(listener);
             listener.closeFuture().addListener(ignored -> { if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue listener stopped")); });
+            reloadWorker.scheduleWithFixedDelay(this::reload, 1, 1, TimeUnit.SECONDS);
         } catch (Exception failure) {
             close();
             throw failure;
@@ -73,9 +98,9 @@ public final class CatalogueServer implements ManagedService {
     public void await() throws InterruptedException { listener.closeFuture().sync(); }
 
     private final class Handler extends SimpleChannelInboundHandler<FullHttpRequest> {
-        private final CatalogueStore store;
+        private final boolean managementOnly;
         private boolean requested;
-        Handler(CatalogueStore store) { this.store = store; }
+        Handler(boolean managementOnly) { this.managementOnly = managementOnly; }
 
         @Override protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
             var route = CatalogueObservations.classify(request.uri());
@@ -86,9 +111,14 @@ public final class CatalogueServer implements ManagedService {
             }
             requested = true;
             ctx.channel().attr(TIMING).set(new Timing(observations, route, System.nanoTime()));
-            boolean management=request.uri().equals("/ready");
-            if (management) {
-                if (!(ctx.channel().remoteAddress() instanceof java.net.InetSocketAddress address) || !address.getAddress().isLoopbackAddress()) { reply(ctx,HttpResponseStatus.NOT_FOUND,new byte[0],"text/plain"); return; }
+            if (request.uri().equals("/ready") || managementOnly) {
+                if (request.uri().equals("/ready") && ctx.channel().remoteAddress() instanceof java.net.InetSocketAddress address
+                        && address.getAddress().isLoopbackAddress()) {
+                    serveReadiness(ctx);
+                } else {
+                    reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+                }
+                return;
             }
             ctx.pipeline().remove(ReadTimeoutHandler.class);
             String uri = request.uri();
@@ -96,7 +126,7 @@ public final class CatalogueServer implements ManagedService {
             ctx.channel().config().setAutoRead(false);
             try {
                 content.execute(() -> {
-                    try { if (management) serveReadiness(ctx,store); else serve(ctx, store, uri, etag); }
+                    try { serve(ctx, uri, etag); }
                     catch (IllegalArgumentException failure) { if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.BAD_REQUEST,"invalid_request".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close(); }
                     catch (Exception failure) {
                         if (!(failure instanceof java.nio.channels.ClosedChannelException || failure instanceof java.net.SocketException
@@ -124,11 +154,34 @@ public final class CatalogueServer implements ManagedService {
         }
     }
 
-    private void serveReadiness(ChannelHandlerContext ctx,CatalogueStore store) {
-        try { store.releases(); store.families(); }
-        catch (Exception failure) { termination.completeExceptionally(new IllegalStateException("Active catalogue snapshot is unreadable",failure)); }
+    private void reload() {
+        try {
+            String identity = store.activationId();
+            Active previous = active;
+            if (identity == null && previous != null && previous.identity() != null) {
+                throw new java.io.IOException("Active catalogue pointer disappeared");
+            }
+            if (previous != null && java.util.Objects.equals(previous.identity(), identity)) {
+                reloadFailed = false;
+                return;
+            }
+            var candidate = store.snapshot(identity);
+            if (java.util.Objects.equals(identity, store.activationId())) {
+                active = new Active(identity, candidate);
+                reloadFailed = false;
+            }
+        } catch (Exception failure) {
+            if (!reloadFailed) observations.failed(CatalogueObservations.Route.READINESS, failure);
+            reloadFailed = true;
+        }
+    }
+
+    private void serveReadiness(ChannelHandlerContext ctx) {
         boolean ready=serviceReady.getAsBoolean();
         var details=new java.util.LinkedHashMap<String,Object>(serviceDetails.get()); details.put("ready",ready);
+        details.put("catalogueReloadFailed", reloadFailed);
+        Active current = active;
+        if (current != null && current.identity() != null) details.put("catalogueGeneration", current.identity());
         byte[] body=StrictJson.GSON.toJson(details).getBytes(StandardCharsets.UTF_8);
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         var response=new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,ready?HttpResponseStatus.OK:HttpResponseStatus.SERVICE_UNAVAILABLE,Unpooled.wrappedBuffer(body));
@@ -136,29 +189,34 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, response, ready ? 200 : 503, body.length);
     }
 
-    private static void serve(ChannelHandlerContext ctx, CatalogueStore store, String uri, String suppliedEtag) throws Exception {
+    private void serve(ChannelHandlerContext ctx, String uri, String suppliedEtag) throws Exception {
         var query = new QueryStringDecoder(uri);
-        if(query.path().equals("/v3/map-families") && query.parameters().isEmpty()) {
-            reply(ctx,HttpResponseStatus.OK,StrictJson.GSON.toJson(MapFamilyJson.encode(store.families())).getBytes(StandardCharsets.UTF_8),"application/json");return;
-        }
-        if (query.path().equals("/v1/maps") || query.path().equals("/v2/maps")) {
-            if (!query.parameters().isEmpty()) {
-                // Profiles are explicit full compatibility records, not display mod versions.
-                if (!query.parameters().keySet().equals(java.util.Set.of("compatibility"))
+        String path = query.path();
+        if (path.equals("/v3/map-families") || path.equals("/v1/maps") || path.equals("/v2/maps")) {
+            boolean families = path.equals("/v3/map-families");
+            String compatibility = null;
+            if (uri.indexOf('?') >= 0) {
+                if (families || !query.parameters().keySet().equals(java.util.Set.of("compatibility"))
                         || query.parameters().get("compatibility").size() != 1) {
-                    reply(ctx, HttpResponseStatus.BAD_REQUEST, new byte[0], "text/plain");
-                    return;
+                    throw new IllegalArgumentException("Invalid catalogue query");
+                }
+                compatibility = query.parameters().get("compatibility").getFirst();
+                try {
+                    StrictJson.decode(StrictJson.parse(compatibility.getBytes(StandardCharsets.UTF_8)),
+                        net.methanium.veiled.hosting.catalogue.release.MapCompatibility.class);
+                } catch (java.io.IOException invalid) {
+                    throw new IllegalArgumentException("Invalid compatibility query", invalid);
                 }
             }
-            var releases = store.releases();
-            if (query.path().equals("/v1/maps")) releases = releases.stream().filter(release -> release.wireVersion() == 1).toList();
-            if (query.parameters().containsKey("compatibility")) {
-                String expected = query.parameters().get("compatibility").getFirst();
-                releases = releases.stream().filter(release -> StrictJson.GSON.toJson(release.compatibility()).equals(expected)).toList();
+
+            Active current = active;
+            if (current == null) {
+                reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
+                return;
             }
-            var response = new com.google.gson.JsonArray();
-            for (var release : releases) response.add(VersionedCatalogueJson.releaseJson(release));
-            reply(ctx, HttpResponseStatus.OK, StrictJson.GSON.toJson(response).getBytes(StandardCharsets.UTF_8), "application/json");
+            var snapshot = current.snapshot();
+            var index = families ? snapshot.families() : snapshot.releases(path.equals("/v1/maps"), compatibility);
+            replyIndex(ctx, index, suppliedEtag);
             return;
         }
         String[] parts = query.path().split("/", -1);
@@ -175,7 +233,7 @@ public final class CatalogueServer implements ManagedService {
             return;
         }
         if (parts[1].equals("v1") && parts[2].equals("map-releases")
-                && VersionedCatalogueJson.decodeRelease(StrictJson.read(file, 128 * 1024)).wireVersion() != 1) {
+                && VersionedCatalogueJson.decodeRelease(StrictJson.read(file, CatalogueIndexLimits.RELEASE_BYTES)).wireVersion() != 1) {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain"); return;
         }
         String digest = parts[2].equals("map-releases") ? PackageHashes.sha256(file) : parts[3];
@@ -212,6 +270,18 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, LastHttpContent.EMPTY_LAST_CONTENT, 200, written);
     }
 
+    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag) {
+        ctx.channel().attr(RESPONSE_STARTED).set(true);
+        boolean unchanged = index.etag().equals(suppliedEtag);
+        var status = unchanged ? HttpResponseStatus.NOT_MODIFIED : HttpResponseStatus.OK;
+        var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status,
+            unchanged ? Unpooled.EMPTY_BUFFER : index.body());
+        int length = response.content().readableBytes();
+        response.headers().set(HttpHeaderNames.CONTENT_LENGTH, length).set(HttpHeaderNames.CONTENT_TYPE, "application/json")
+            .set(HttpHeaderNames.ETAG, index.etag()).set(HttpHeaderNames.CONNECTION, "close");
+        sendFinal(ctx, response, status.code(), length);
+    }
+
     private static void reply(ChannelHandlerContext ctx, HttpResponseStatus status, byte[] bytes, String type) {
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         var response = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status, Unpooled.wrappedBuffer(bytes));
@@ -233,14 +303,19 @@ public final class CatalogueServer implements ManagedService {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        reloadWorker.shutdownNow();
         channels.close().awaitUninterruptibly();
         accept.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         io.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+        managementIo.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
         content.shutdownNow();
         termination.complete(null);
     }
-    @Override public void awaitLocalStop() throws InterruptedException { ManagedService.awaitTermination(content); }
+    @Override public void awaitLocalStop() throws InterruptedException {
+        ManagedService.awaitTermination(content);
+        ManagedService.awaitTermination(reloadWorker);
+    }
 
     @Override public CompletionStage<Void> termination() { return termination; }
-    @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive(); }
+    @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive() && active != null; }
 }

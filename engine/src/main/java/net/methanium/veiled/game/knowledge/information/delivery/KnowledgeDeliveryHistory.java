@@ -21,6 +21,7 @@ public final class KnowledgeDeliveryHistory {
     private final LinkedHashMap<Long, KnowledgeEntry> current = new LinkedHashMap<>();
     private final NavigableMap<Long, Change> changes = new TreeMap<>();
     private final NavigableMap<Long, Long> retirements = new TreeMap<>();
+    private final NavigableMap<Long, Integer> retainedBaselines = new TreeMap<>();
     private Long currentSpy;
     private long revision;
     private long oldestBaselineRevision;
@@ -46,6 +47,37 @@ public final class KnowledgeDeliveryHistory {
 
     public long revision() {
         return revision;
+    }
+
+    public final class ReadLease implements AutoCloseable {
+        private final long capturedRevision;
+        private boolean closed;
+
+        private ReadLease(long capturedRevision) {
+            this.capturedRevision = capturedRevision;
+        }
+
+        public long revision() {
+            return capturedRevision;
+        }
+
+        public Row nextRowAfter(long entryId) {
+            if (closed) throw new IllegalStateException("Closed knowledge read lease");
+            return KnowledgeDeliveryHistory.this.nextRowAfter(entryId, capturedRevision);
+        }
+
+        @Override
+        public void close() {
+            if (closed) return;
+            closed = true;
+            retainedBaselines.compute(capturedRevision, (ignored, count) -> count == 1 ? null : count - 1);
+        }
+    }
+
+    // Keeps the current baseline readable until the lease closes; rows are not copied.
+    public ReadLease retainBaseline() {
+        retainedBaselines.merge(revision, 1, Math::addExact);
+        return new ReadLease(revision);
     }
 
     public long oldestBaselineRevision() {
@@ -88,10 +120,13 @@ public final class KnowledgeDeliveryHistory {
     // The caller supplies the oldest revision still needed by a baseline or transition.
     public void pruneRetiredThrough(long oldestRequiredRevision) {
         requireRetained(oldestRequiredRevision, oldestBaselineRevision);
-        var expired = retirements.headMap(oldestRequiredRevision, true);
+        long retainedThrough = retainedBaselines.isEmpty()
+            ? oldestRequiredRevision
+            : Math.min(oldestRequiredRevision, retainedBaselines.firstKey());
+        var expired = retirements.headMap(retainedThrough, true);
         expired.values().forEach(rows::remove);
         expired.clear();
-        oldestBaselineRevision = oldestRequiredRevision;
+        oldestBaselineRevision = retainedThrough;
     }
 
     public void pruneChangesThrough(long oldestRequiredRevision) {

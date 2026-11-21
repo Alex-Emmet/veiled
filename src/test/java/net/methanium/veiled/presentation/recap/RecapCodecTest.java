@@ -44,7 +44,7 @@ class RecapCodecTest {
         var action = new net.methanium.veiled.network.view.gameplay.publicview.PublicActionView(1, 15L, PLAYER, "generic",
             net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind.PLAYER_ACTION, target);
         var declaration = new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 1, "title", "subtitle", "argument");
-        var death = new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement("death", "Player");
+        var death = new net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement(6, 1, List.of(PLAYER, UUID.randomUUID()), "death", "Player");
         var history = new FinalPublicHistory(List.of(action), List.of(declaration), List.of(death));
         var recap = sample().withPublicHistory(history);
         assertEquals(history, RecapCodec.decode(RecapCodec.encode(recap)).publicHistory());
@@ -54,6 +54,9 @@ class RecapCodecTest {
         byte[] encoded = RecapCodec.encode(sample());
         assertThrows(IllegalArgumentException.class, () -> RecapCodec.decode(Arrays.copyOf(encoded, encoded.length - 1)));
         assertThrows(IllegalArgumentException.class, () -> RecapCodec.decode(Arrays.copyOf(encoded, encoded.length + 1)));
+        byte[] legacy = encoded.clone();
+        ByteBuffer.wrap(legacy).putInt(4, 3);
+        assertEquals("Unsupported recap schema", assertThrows(IllegalArgumentException.class, () -> RecapCodec.decode(legacy)).getMessage());
         ByteBuffer.wrap(encoded).putInt(4, 99);
         assertThrows(IllegalArgumentException.class, () -> RecapCodec.decode(encoded));
     }

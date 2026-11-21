@@ -10,8 +10,13 @@ import net.methanium.veiled.game.session.random.GameRandom;
 import net.methanium.veiled.game.session.random.RandomDomain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.transaction.ItemCustodyService;
 import net.methanium.veiled.game.items.item.model.ItemKind;
@@ -57,14 +62,15 @@ class MatchItemServiceTest {
         assertThrows(IllegalArgumentException.class, () -> items.create(UUID.randomUUID(), "veiled:grimoire",
             new ItemLocation.Cursor(player, 1), 0, 0));
         var item = items.create(UUID.randomUUID(), "veiled:grimoire", new ItemLocation.Held(player, 0), 0, 1);
-        var transaction = new net.methanium.veiled.game.items.item.transaction.ItemTransaction(
-            java.util.Map.of(item.id(), item));
+        var transaction = items.beginTransaction();
         transaction.move(item.id(), new ItemLocation.Held(player, 1));
-        var companionRan = new java.util.concurrent.atomic.AtomicBoolean();
-        assertThrows(IllegalArgumentException.class, () -> items.commit(transaction, 2, () -> companionRan.set(true)));
-        assertEquals(false, companionRan.get());
+        assertThrows(IllegalArgumentException.class, () -> items.commit(transaction, 2,
+            companion(() -> fail("Invalid reference reached companion validation"), () -> fail("Companion applied"))));
         assertThrows(IllegalArgumentException.class, () -> items.changeKind(player, item.id(), ItemKind.NOTEBOOK));
         items.moveFromSystem(item.id(), new ItemLocation.Consumed(), 3);
+        assertEquals(ItemKind.GRIMOIRE, items.require(item.id()).kind());
+        assertNull(items.occupant(item.location()));
+        assertEquals(Set.of(), items.itemsHeldBy(player));
         assertThrows(IllegalArgumentException.class,
             () -> items.moveFromSystem(item.id(), new ItemLocation.Held(player, 0), 4));
     }
@@ -132,6 +138,8 @@ class MatchItemServiceTest {
         assertEquals(new ItemLocation.Held(fixture.actor(), 0), fixture.items().require(notebook.id()).location());
         assertEquals(0, fixture.custody().history(camera.id()).size());
         assertEquals(0, fixture.custody().history(notebook.id()).size());
+        assertEquals(List.of(new ItemCustodyService.CustodyEntry(fixture.actor(), 1, 2)),
+            fixture.custody().historyIncludingCurrentHolder(camera.id(), 2));
     }
 
     @Test
@@ -193,13 +201,95 @@ class MatchItemServiceTest {
     @Test
     void failedCompanionCommitDoesNotCommitItemChanges() {
         var fixture = ItemFixture.create();
-        var notebook = fixture.items().create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 1);
+        var items = fixture.items();
+        var notebook = items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 1);
+        var transaction = items.beginTransaction();
+        var destination = new ItemLocation.Held(UUID.randomUUID(), 0);
+        transaction.move(notebook.id(), destination);
 
-        assertThrows(IllegalStateException.class, () -> fixture.items().applyAndCreate(java.util.List.of(
-                new ItemMutation.Move(notebook.id(), new ItemLocation.Held(fixture.actor(), 1))),
-            java.util.List.of(), 2, () -> { throw new IllegalStateException("stale document"); }));
+        assertThrows(IllegalStateException.class, () -> items.commit(transaction, 2, companion(
+            () -> { throw new IllegalStateException("stale document"); }, () -> fail("Rejected companion applied"))));
 
-        assertEquals(new ItemLocation.Held(fixture.actor(), 0), fixture.items().require(notebook.id()).location());
+        assertEquals(notebook, items.require(notebook.id()));
+        assertEquals(notebook.id(), items.occupant(notebook.location()));
+        assertNull(items.occupant(destination));
+        assertEquals(Set.of(notebook.id()), items.itemsHeldBy(fixture.actor()));
+        assertEquals(List.of(), fixture.custody().history(notebook.id()));
+        assertThrows(IllegalStateException.class, () -> items.commit(transaction, 3));
+        items.moveFromSystem(notebook.id(), destination, 4);
+    }
+
+    @Test
+    void rejectsTransactionsOwnedByAnotherStore() {
+        var fixture = ItemFixture.create();
+        var other = new ItemService(fixture.match(), new ItemCustodyService());
+        var transaction = fixture.items().beginTransaction();
+
+        assertThrows(IllegalArgumentException.class, () -> other.commit(transaction, 1));
+        fixture.items().commit(transaction, 1);
+    }
+
+    @Test
+    void unrelatedMutationRejectsTheOlderTransaction() {
+        var fixture = ItemFixture.create();
+        var items = fixture.items();
+        var first = items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 1);
+        var other = items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 1), 0, 1);
+        var transaction = items.beginTransaction();
+        transaction.move(first.id(), new ItemLocation.Held(fixture.actor(), 2));
+        items.moveFromSystem(other.id(), new ItemLocation.Held(fixture.actor(), 3), 2);
+
+        assertThrows(IllegalStateException.class, () -> transaction.require(first.id()));
+        assertThrows(IllegalStateException.class, () -> items.commit(transaction, 3));
+        assertEquals(first, items.require(first.id()));
+    }
+
+    @Test
+    void companionCannotReenterWithAnAlreadyOpenTransaction() {
+        var fixture = ItemFixture.create();
+        var items = fixture.items();
+        var notebook = items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 1);
+        var outer = items.beginTransaction();
+        var inner = items.beginTransaction();
+        outer.move(notebook.id(), new ItemLocation.Held(fixture.actor(), 1));
+        inner.move(notebook.id(), new ItemLocation.Held(fixture.actor(), 2));
+
+        var failure = assertThrows(IllegalStateException.class, () -> items.commit(outer, 2, companion(
+            () -> items.commit(inner, 2), () -> fail("Reentrant commit reached publication"))));
+        assertEquals("Reentrant item commit", failure.getMessage());
+        assertEquals(notebook, items.require(notebook.id()));
+
+        items.commit(inner, 3);
+        assertEquals(2, ((ItemLocation.Held) items.require(notebook.id()).location()).slot());
+    }
+
+    @Test
+    void unexpectedCompanionPublicationFailureLatchesTheStore() {
+        var fixture = ItemFixture.create();
+        var items = fixture.items();
+        var notebook = items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 1);
+        var transaction = items.beginTransaction();
+        var consumed = new ItemLocation.Consumed();
+        transaction.move(notebook.id(), consumed);
+        var alreadyOpen = items.beginTransaction();
+        var failure = new IllegalStateException("unexpected apply failure");
+
+        var fault = assertThrows(ItemCommitFailureException.class, () -> items.commit(transaction, 2,
+            companion(() -> {}, () -> { throw failure; })));
+        assertSame(failure, fault.getCause());
+        assertEquals(consumed, items.snapshot().get(notebook.id()).location());
+        assertSame(failure, assertThrows(ItemCommitFailureException.class, items::beginTransaction).getCause());
+        assertThrows(ItemCommitFailureException.class, () -> alreadyOpen.require(UUID.randomUUID()));
+        assertThrows(ItemCommitFailureException.class, () -> items.commit(alreadyOpen, 3));
+        assertThrows(ItemCommitFailureException.class,
+            () -> items.create(ItemKind.NOTEBOOK, new ItemLocation.Held(fixture.actor(), 0), 0, 4));
+    }
+
+    private static PreparedItemCompanion companion(Runnable validate, Runnable apply) {
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() { validate.run(); }
+            @Override public void applyPrepared() { apply.run(); }
+        };
     }
 
     @Test

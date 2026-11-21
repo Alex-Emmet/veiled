@@ -3,7 +3,7 @@ package net.methanium.veiled.game.participant.admin;
 import java.util.Objects;
 
 public record AdminResult(Code code, boolean changed, String detail) {
-    public enum Code { APPLIED, UNCHANGED, STALE, LOCKED, INVALID, UNAVAILABLE, FAILED, AMBIGUOUS }
+    public enum Code { APPLIED, UNCHANGED, STALE, LOCKED, INVALID, UNAVAILABLE, FAILED, AMBIGUOUS, PENDING }
 
     public AdminResult {
         Objects.requireNonNull(code, "code");

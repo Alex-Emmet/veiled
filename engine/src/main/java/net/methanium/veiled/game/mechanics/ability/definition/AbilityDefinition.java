@@ -73,7 +73,7 @@ public record AbilityDefinition(String id, String nameTranslationKey, String des
         this(id, name, description, trigger, window, timing, step, delivery, consumption, reset, life, pendingDeath,
             validation, maximumUses, targetRule, effect, availability, targetSpec, targets, interaction, promptVisibility,
             visibility, eventRule, choice, timeout, dysfunction, DeferredCheckpointPolicy.CASCADE,
-            choice == ChoiceRequirement.OPTIONAL && !id.equals("po_kill")
+            choice == ChoiceRequirement.OPTIONAL
                 ? AutomaticPassPolicy.AFTER_400_TICKS : AutomaticPassPolicy.DISABLED);
     }
 

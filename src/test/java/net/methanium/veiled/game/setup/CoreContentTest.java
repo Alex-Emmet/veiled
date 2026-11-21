@@ -203,9 +203,9 @@ class CoreContentTest {
         var roster = new net.methanium.veiled.game.content.role.roster.model.RoleRoster(Map.of(), List.of(),
             new net.methanium.veiled.game.content.role.roster.model.RosterCounts(1, 0, 0, 0));
         var first = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000001")),
-            config, configuration, List.of(playerId), map, roster);
+            config, configuration, List.of(playerId), map.matchMap(), roster);
         var second = TestSessionFactory.create(MatchId.of(UUID.fromString("00000000-0000-0000-0000-000000000002")),
-            config, configuration, List.of(playerId), map, roster);
+            config, configuration, List.of(playerId), map.matchMap(), roster);
 
         assertNotEquals(first.newAbilityInstance(first.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId(),
             second.newAbilityInstance(second.players().getFirst(), AbilityRegistry.get("chef_info")).instanceId());

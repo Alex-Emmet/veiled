@@ -11,7 +11,6 @@ import net.methanium.veiled.client.*;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.item.CameraController;
@@ -32,6 +31,7 @@ public final class CameraViewfinderState {
     private static UUID pendingRequestId;
     private static boolean pendingFlash;
     private static int pendingTicks;
+    private static boolean cancellationUnresolved;
     private static int flashOverlayTicks;
     private static final java.util.LinkedHashMap<UUID, Double> focalPreferences = new java.util.LinkedHashMap<>();
     private static final java.util.LinkedHashMap<UUID, Boolean> flashPreferences = new java.util.LinkedHashMap<>();
@@ -80,7 +80,17 @@ public final class CameraViewfinderState {
     }
 
     public static boolean shutter(Minecraft client) {
-        if (controller == null || !isAiming(client) || controller.exposurePending()) return false;
+        if (controller == null || !isAiming(client)) return false;
+        if (controller.exposurePending()) {
+            if (controller.pendingExposureId() != null) {
+                return ClientCaptureOperations.retry(controller.matchId(), controller.pendingExposureId());
+            }
+            if (cancellationUnresolved) {
+                cancelPendingRequest();
+                return true;
+            }
+            return false;
+        }
         var view = ClientGameState.view();
         if (view == null) {
             ClientPhotographCapture.viewClientMessage("screen.veiled.camera.unavailable");
@@ -93,6 +103,7 @@ public final class CameraViewfinderState {
         }
         UUID requestId = ClientItemRequestIds.create();
         pendingRequestId = requestId;
+        cancellationUnresolved = false;
         pendingFlash = flashEnabled;
         pendingTicks = 0;
         controller.reserveExposure();
@@ -191,17 +202,30 @@ public final class CameraViewfinderState {
             clear();
             return;
         }
-        if (controller.awaitingExposureId() && ++pendingTicks > 100) {
-            UUID timedOutRequest = pendingRequestId;
-            if (timedOutRequest != null && client.getConnection() != null
-                    && ClientPlayNetworking.canSend(
-                        net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload.TYPE)) {
-                ClientPlayNetworking.send(new net.methanium.veiled.network.payload.photography
-                    .CancelCameraCaptureRequestPayload(controller.matchId(), timedOutRequest, controller.cameraId()));
-            }
-            pendingTicks = 0;
-        }
+        if (controller.awaitingExposureId() && pendingTicks >= 0 && ++pendingTicks > 100) cancelPendingRequest();
         aiming = isAiming(client);
+    }
+
+    private static void cancelPendingRequest() {
+        UUID request = pendingRequestId;
+        if (request == null) return;
+        pendingTicks = -1;
+        cancellationUnresolved = false;
+        var match = controller.matchId();
+        net.methanium.veiled.client.network.ClientParticipantRequests.complete(match, request,
+            net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAMERA_CAPTURE);
+        var cancel = new net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload(
+            match, request, controller.cameraId());
+        boolean sent = net.methanium.veiled.client.network.ClientParticipantRequests.send(
+            net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAPTURE_CANCEL,
+            match, request, cancel, () -> cancellationUnresolved(request));
+        if (!sent) cancellationUnresolved(request);
+    }
+
+    private static void cancellationUnresolved(UUID request) {
+        if (!isPending(request) || !controller.awaitingExposureId()) return;
+        cancellationUnresolved = true;
+        ClientPhotographCapture.viewClientMessage("screen.veiled.camera.outcome_unknown");
     }
 
     private static boolean isAiming(Minecraft client) {

@@ -8,6 +8,7 @@ import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityRule;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityInputSpec;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
@@ -89,6 +90,12 @@ public final class AbilityBuilders {
             UseResetPolicy.EACH_NIGHT, 1, ChoiceRequirement.OPTIONAL, defaultPromptTimeout(TriggerInteraction.AUTOMATIC, ChoiceRequirement.OPTIONAL), DysfunctionPolicy.NO_EFFECT,
             TargetRules.NONE, availability, TargetSpec.none(), null,
             TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, effect, eventRule);
+    }
+
+    public static void requiredNightAction(String id, AbilityInputSpec input, AbilityAvailabilityRule availability, int uses,
+            UseResetPolicy reset, ActionPolicy action, AbilityEffect effect) {
+        registerPolicy(id, AbilityTrigger.ACTIVE_NIGHT, action, reset, uses, DysfunctionPolicy.NO_EFFECT, input, availability,
+            TriggerInteraction.AUTOMATIC, PromptVisibility.PRIVATE, ActionVisibility.PRIVATE, effect, null);
     }
 
     public static void nightAction(String id, TargetRule targetRule, TargetSpec targetSpec,
@@ -278,7 +285,7 @@ public final class AbilityBuilders {
             UseResetPolicy.NEVER, life, PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, validationPolicy,
             1, targetRule, effect, AbilityAvailability.ALWAYS, targetSpec, null, interaction,
             promptVisibility, actionVisibility, eventRule, choiceRequirement, timeoutPolicy, policy, checkpoint,
-            choiceRequirement == ChoiceRequirement.OPTIONAL && !id.equals("po_kill")
+            choiceRequirement == ChoiceRequirement.OPTIONAL
                 ? net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy.AFTER_400_TICKS
                 : net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy.DISABLED));
     }
@@ -307,11 +314,19 @@ public final class AbilityBuilders {
             DysfunctionPolicy dysfunctionPolicy, TargetRule rule, AbilityAvailabilityRule availability,
             TargetSpec spec, TargetSpecResolver targetSpecResolver, TriggerInteraction interaction,
             PromptVisibility promptVisibility, ActionVisibility visibility, AbilityEffect effect, EventRule eventRule, RuleConcept... concepts) {
-        var input = new net.methanium.veiled.game.mechanics.ability.definition.AbilityInputSpec(window, rule, spec,
+        var input = new AbilityInputSpec(window, rule, spec,
             targetSpecResolver, choiceRequirement, timeoutPolicy,
-            choiceRequirement == ChoiceRequirement.OPTIONAL && !id.equals("po_kill")
+            choiceRequirement == ChoiceRequirement.OPTIONAL
                 ? net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy.AFTER_400_TICKS
                 : net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy.DISABLED);
+        registerPolicy(id, trigger, action, reset, uses, dysfunctionPolicy, input, availability,
+            interaction, promptVisibility, visibility, effect, eventRule, concepts);
+    }
+
+    private static void registerPolicy(String id, AbilityTrigger trigger, ActionPolicy action,
+            UseResetPolicy reset, int uses, DysfunctionPolicy dysfunctionPolicy, AbilityInputSpec input,
+            AbilityAvailabilityRule availability, TriggerInteraction interaction, PromptVisibility promptVisibility,
+            ActionVisibility visibility, AbilityEffect effect, EventRule eventRule, RuleConcept... concepts) {
         var lifecycle = new net.methanium.veiled.game.mechanics.ability.definition.AbilityLifecycleSpec(
             action.resolutionTiming(), action.resolutionStep(), action.deliveryTiming(), action.consumptionTiming(),
             reset, uses, action.ownerLifePolicy(), action.pendingDeathPolicy(), action.targetValidationPolicy(),

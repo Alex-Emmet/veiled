@@ -27,6 +27,16 @@ public final class ItemRequestIds {
         return id != null && id.version() == 7 && id.variant() == 2;
     }
 
+    public static boolean retained(UUID id, long watermarkMillis) {
+        if (!timed(id)) return false;
+        long issuedAt = issuedAt(id);
+        return issuedAt > watermarkMillis - RETENTION_MILLIS && issuedAt <= watermarkMillis + FUTURE_SKEW_MILLIS;
+    }
+
+    public static boolean expired(UUID id, long watermarkMillis) {
+        return issuedAt(id) <= watermarkMillis - RETENTION_MILLIS;
+    }
+
     static long issuedAt(UUID id) {
         return id.getMostSignificantBits() >>> 16;
     }

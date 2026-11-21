@@ -44,7 +44,14 @@ public final class WaitingRoomCoordinator {
             String joinCode, String lobbyStatusKey) {}
     private SharedRoom shared;
     private int sharedTick;
-    net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload setReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload request) {
+    private record ReadyChange(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload reply, boolean changed) {}
+
+    net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload setReady(ServerPlayer actor,
+            net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload request) {
+        return changeReady(actor, request).reply();
+    }
+
+    private ReadyChange changeReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload request) {
         refreshContext();
         var current = currentReadyToken();
         var status=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED;
@@ -54,16 +61,26 @@ public final class WaitingRoomCoordinator {
                 || !((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess)actor.connection).veiled$connection().isConnected()
                 || !safelyWaiting(actor.getUUID()) || roster.stream().noneMatch(player -> player.playerId().equals(actor.getUUID()) && player.included() && player.online()))
             status=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.NOT_WAITING_PARTICIPANT;
-        if (status!=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED)
-            return new net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload(request.operationId(),current,status,readiness.containsKey(actor.getUUID()));
-        if (request.ready()) readiness.put(actor.getUUID(), current); else readiness.remove(actor.getUUID());
-        shared = null;
-        return new net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload(request.operationId(),current,status,request.ready());
+        boolean wasReady = current.equals(readiness.get(actor.getUUID()));
+        boolean accepted = status == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED;
+        boolean changed = accepted && wasReady != request.ready();
+        if (changed) {
+            if (request.ready()) readiness.put(actor.getUUID(), current);
+            else readiness.remove(actor.getUUID());
+            shared = null;
+        }
+
+        var reply = new net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload(
+            request.operationId(), current, status, accepted ? request.ready() : wasReady);
+        return new ReadyChange(reply, changed);
     }
+
     public void publishReady(ServerPlayer actor, net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload request) {
-        var result = setReady(actor, request);
-        publish(actor);
-        ports.delivery().packets().send(actor, result);
+        var result = changeReady(actor, request);
+        if (result.changed() || result.reply().status() != net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED) {
+            publish(actor);
+        }
+        ports.delivery().packets().send(actor, result.reply());
     }
     void consumeReadiness() { readiness.clear(); consumedReadiness=true; shared = null; }
     private ReadyToken currentReadyToken() { return new ReadyToken(epoch,waitingCycle,selectionRevision,publicRulesRevision,rosterRevision); }

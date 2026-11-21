@@ -24,6 +24,11 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.methanium.veiled.client.screen.inventory.HotbarInventoryScreen;
 
 import java.util.UUID;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
+import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
+import net.methanium.veiled.network.payload.inventory.InventoryMenuKey;
+import net.methanium.veiled.network.payload.inventory.InventoryOperationResultPayload;
+import net.methanium.veiled.network.payload.inventory.PopupActionPayload;
 import net.methanium.veiled.client.document.ClientPhysicalDocumentSession;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -301,9 +306,10 @@ public final class VeiledScreen
                     .findFirst().orElse(null);
                 if (target != null) {
                     String instanceId = target.getItem().get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
-                    if (instanceId != null) {
+                    Long revision = target.getItem().get(net.methanium.veiled.item.VeiledItems.ITEM_REVISION);
+                    if (instanceId != null && revision != null) {
                         try {
-                            sendPopupAction("inspect_item", null, UUID.fromString(instanceId));
+                            sendPopupAction("inspect_item", null, UUID.fromString(instanceId), revision);
                             return true;
                         } catch (IllegalArgumentException malformed) {
                             // Cancel inspection and allow ordinary inventory input.
@@ -319,9 +325,11 @@ public final class VeiledScreen
                         && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                     int next = menu.popupPage() + pageDirection;
                     if (next >= 0 && next < menu.popupPageCount()) {
-                        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                            new net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload(menu.containerId,
-                                menu.popupSessionId(), menu.popupGeneration(), next));
+                        UUID operation = ClientItemRequestIds.create();
+                        UUID popupSession = menu.popupSessionId();
+                        long generation = menu.popupGeneration();
+                        sendMenuRequest(Family.POPUP_PAGE, operation, (nonce, key) -> new net.methanium.veiled.network.payload
+                            .inventory.ChangeItemPopupPagePayload(nonce, operation, key, popupSession, generation, next), result -> {});
                     }
                     return true;
                 }
@@ -363,12 +371,22 @@ public final class VeiledScreen
         }
         String rawId = stack.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
         if (rawId == null) return true;
+        UUID itemId;
         try {
-            net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                new net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload(menu.containerId,
-                    UUID.fromString(rawId), menuSlot));
+            itemId = UUID.fromString(rawId);
         } catch (IllegalArgumentException malformedIdentity) {
             return true;
+        }
+        UUID operation = ClientItemRequestIds.create();
+        long generation = menu.popupGeneration();
+        // Clicking the open source closes it explicitly; opening is never a toggle.
+        if (menu.isPopupOpen() && itemId.equals(menu.popupSourceItemId())) {
+            UUID popupSession = menu.popupSessionId();
+            sendMenuRequest(Family.POPUP_CLOSE, operation, (nonce, key) -> new net.methanium.veiled.network.payload.inventory
+                .CloseItemPopupPayload(nonce, operation, key, popupSession, generation), result -> {});
+        } else {
+            sendMenuRequest(Family.POPUP_OPEN, operation, (nonce, key) -> new net.methanium.veiled.network.payload.inventory
+                .SetActiveItemPopupPayload(nonce, operation, key, generation, itemId, menuSlot), result -> {});
         }
         return true;
     }
@@ -409,11 +427,12 @@ public final class VeiledScreen
     }
 
     private void sendPopupAction(String actionId, UUID recipient) {
-        sendPopupAction(actionId, recipient, null);
+        sendPopupAction(actionId, recipient, null, -1);
     }
 
-    private void sendPopupAction(String actionId, UUID recipient, UUID targetItemId) {
-        if (menu.popupSessionId() == null) return;
+    private void sendPopupAction(String actionId, UUID recipient, UUID targetItemId, long targetRevision) {
+        var action = PopupActionPayload.Action.fromId(actionId);
+        if (menu.popupSessionId() == null || action == null) return;
         UUID requestId = ClientItemRequestIds.create();
         ClientPhysicalDocumentSession.cancelOpening(this);
         if (actionId.equals("read_document")
@@ -421,10 +440,28 @@ public final class VeiledScreen
         if (actionId.equals("open_notebook") && menu.popupSourceItemId() != null) {
             net.methanium.veiled.client.notebook.ClientNotebookSession.opening(requestId, menu.popupSourceItemId(), this);
         }
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.inventory.PopupActionPayload(menu.containerId, menu.popupSessionId(),
-                menu.popupGeneration(), requestId, actionId, recipient, targetItemId));
+        UUID popupSession = menu.popupSessionId();
+        long generation = menu.popupGeneration();
+        sendMenuRequest(Family.POPUP_ACTION, requestId, (nonce, key) -> new PopupActionPayload(nonce, key, popupSession,
+            generation, requestId, action, recipient, targetItemId, targetRevision), result -> {
+                // The result completes transport state; it is shown only while this screen still owns the menu.
+                if (result.messageKey() == null || result.status() == InventoryOperationResultPayload.Status.COMPLETED
+                        || net.minecraft.client.Minecraft.getInstance().gui.screen() != this) return;
+                if (menu.matchesPopup(popupSession, generation)) popup.reject(result.messageKey());
+                else net.methanium.veiled.client.hud.ClientUiState.showPopup(Component.translatable(result.messageKey()), 60);
+            });
         selectedPopupAction = null;
+    }
+
+    private void sendMenuRequest(Family family, UUID operation,
+            java.util.function.BiFunction<UUID, InventoryMenuKey, net.minecraft.network.protocol.common.custom.CustomPacketPayload> payload,
+            java.util.function.Consumer<InventoryOperationResultPayload> completed) {
+        var view = ClientGameState.view();
+        UUID nonce = net.methanium.veiled.client.network.ClientGameplayOutbox.nonce();
+        var key = view == null ? null : menu.menuKey(view.matchId());
+        if (nonce == null || key == null) return;
+        net.methanium.veiled.client.network.ClientParticipantRequests.send(family, new RequestDeferredPayload.Context.Menu(key),
+            operation, payload.apply(nonce, key), completed, () -> {});
     }
 
     @Override

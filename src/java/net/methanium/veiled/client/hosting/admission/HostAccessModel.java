@@ -20,6 +20,15 @@ public final class HostAccessModel {
     }
     public HostController host() { return host; }
     public HostAdmissionPresenter.Summary summary() { return disposed || !HostInvitePanel.isLocalOwner(host) ? null : HostAdmissionPresenter.current(host); }
+    public boolean relayControlsAvailable() { return host.relayControlsAvailable(); }
+    public String relayStatus() {
+        if (!host.relayReady()) return null;
+        return switch (host.relayOperationHealth()) {
+            case HEALTHY -> null;
+            case REFRESH_REQUIRED, REFRESHING -> "hosting.veiled.relay.refreshing";
+            case FAILED -> "hosting.veiled.relay.refresh_failed";
+        };
+    }
     public String result() { return result; }
     public boolean deciding() { return deciding; }
     public boolean rememberingFailed() { return summary() != null && HostedAdmissions.rememberingFailed(host.server()); }

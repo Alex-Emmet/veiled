@@ -50,6 +50,12 @@ public final class MailService {
             .add(new Delivery(itemId, recipient, sender, deliveryDay));
     }
 
+    public UUID willRecipient(UUID itemId) {
+        UUID recipient = documents.require(documents.documentForItem(itemId)).recipient();
+        if (recipient == null) throw new IllegalArgumentException("Will has no recipient");
+        return recipient;
+    }
+
     public void registerWill(UUID author, UUID itemId, UUID recipient, long tick) {
         requireHeld(author, itemId, ItemKind.LAST_WILL);
         UUID documentId = documents.documentForItem(itemId);

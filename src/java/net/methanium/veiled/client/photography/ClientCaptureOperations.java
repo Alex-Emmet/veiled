@@ -60,19 +60,51 @@ public final class ClientCaptureOperations {
         sendCancellation(operation);
     }
 
+    public static void deferred(net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload reply) {
+        var operation = OPERATIONS.get(reply.operationId());
+        if (operation == null
+                || !(reply.context() instanceof net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Context.Match match)
+                || !operation.matchId.equals(match.id())) return;
+        long deadline = tick + reply.retryAfterTicks();
+        switch (reply.family()) {
+            case PHOTO_UPLOAD -> operation.uploadRetryAt = deadline;
+            case PHOTO_STATUS, EXPOSURE_CANCEL -> operation.statusRetryAt = deadline;
+            default -> { }
+        }
+    }
+
+    public static boolean retry(UUID matchId, UUID exposureId) {
+        var operation = OPERATIONS.get(exposureId);
+        if (operation == null || !operation.matchId.equals(matchId) || !operation.unresolved) return false;
+        operation.unresolved = false;
+        operation.statusRetries = 0;
+        operation.statusRetryAt = tick;
+        if (!operation.imageStoredOnServer) {
+            operation.uploadRetries = 0;
+            operation.uploadRetryAt = tick;
+        }
+        return true;
+    }
+
+    private static void unresolved(Operation operation) {
+        if (operation.unresolved) return;
+        operation.unresolved = true;
+        ClientPhotographCapture.viewClientMessage("screen.veiled.camera.outcome_unknown");
+    }
+
     public static Receipt receive(PhotographResultPayload payload) {
         Operation operation = OPERATIONS.get(payload.exposureId());
         if (operation == null || !operation.matchId.equals(payload.matchId())) return Receipt.IGNORED;
-        operation.lastStatusTick = tick;
+        operation.statusRetryAt = tick + STATUS_RETRY_TICKS;
+        operation.statusRetries = 0;
         if (payload.outcome() == PhotographOutcome.UPLOAD_REQUIRED) {
-            if (!operation.imageStoredOnServer && operation.uploadRetries >= MAX_RETRIES) {
-                operation.cancelRequested = true;
-                sendCancellation(operation);
-            }
+            operation.imageStoredOnServer = false;
+            if (!operation.cancelRequested && operation.uploadRetries >= MAX_RETRIES) unresolved(operation);
             return Receipt.IGNORED;
         }
         if (payload.outcome() == PhotographOutcome.PROCESSING) {
             operation.imageStoredOnServer = true;
+            operation.unresolved = false;
             if (operation.processingNotified) return Receipt.IGNORED;
             operation.processingNotified = true;
             return Receipt.PROCESSING_FIRST;
@@ -97,22 +129,27 @@ public final class ClientCaptureOperations {
         tick++;
         if (client.getConnection() == null) return;
         for (Operation operation : OPERATIONS.values()) {
+            if (operation.unresolved) continue;
+            if (operation.statusRetries >= MAX_RETRIES && tick >= operation.statusRetryAt) {
+                unresolved(operation);
+                continue;
+            }
             if (!operation.cancelRequested && !operation.imageStoredOnServer
                     && operation.uploadRetries < MAX_RETRIES
-                    && tick - operation.lastUploadTick >= UPLOAD_RETRY_TICKS) {
+                    && tick >= operation.uploadRetryAt) {
                 sendUpload(operation);
             }
             long statusInterval = Math.min(MAX_STATUS_RETRY_TICKS,
                 STATUS_RETRY_TICKS << Math.min(operation.statusRetries, 4));
-            if (tick - operation.lastStatusTick >= statusInterval
+            if (operation.statusRetries < MAX_RETRIES && tick >= operation.statusRetryAt
                     && ClientPlayNetworking.canSend(PhotographStatusRequestPayload.TYPE)) {
                 if (operation.cancelRequested && !operation.imageStoredOnServer) {
                     sendCancellation(operation);
                 } else {
                     ClientPlayNetworking.send(new PhotographStatusRequestPayload(operation.matchId, operation.exposureId));
                 }
-                operation.statusRetries = Math.min(operation.statusRetries + 1, 4);
-                operation.lastStatusTick = tick;
+                operation.statusRetries++;
+                operation.statusRetryAt = tick + statusInterval;
             }
         }
     }
@@ -122,34 +159,35 @@ public final class ClientCaptureOperations {
                 || operation.uploadRetries >= MAX_RETRIES || !ClientPlayNetworking.canSend(UploadPhotographPayload.TYPE)) return;
         ClientPlayNetworking.send(operation.payload);
         operation.uploadRetries++;
-        operation.lastUploadTick = tick;
+        operation.uploadRetryAt = tick + UPLOAD_RETRY_TICKS;
     }
 
     private static void sendCancellation(Operation operation) {
         if (!ClientPlayNetworking.canSend(CancelCameraExposurePayload.TYPE)) return;
         ClientPlayNetworking.send(new CancelCameraExposurePayload(operation.matchId, operation.exposureId));
-        operation.lastStatusTick = tick;
+        operation.statusRetryAt = tick + STATUS_RETRY_TICKS;
     }
 
     private static final class Operation {
         private final UUID matchId;
         private final UUID exposureId;
         private final UploadPhotographPayload payload;
-        private long lastUploadTick;
-        private long lastStatusTick;
+        private long uploadRetryAt;
+        private long statusRetryAt;
         private boolean processingNotified;
         private boolean imageStoredOnServer;
         private int uploadRetries;
         private int statusRetries;
         private boolean cancelRequested;
+        private boolean unresolved;
         private ClientDiagnostics.WorkToken work;
 
         private Operation(UUID matchId, UUID exposureId, UploadPhotographPayload payload) {
             this.matchId = matchId;
             this.exposureId = exposureId;
             this.payload = payload;
-            this.lastUploadTick = tick;
-            this.lastStatusTick = tick;
+            this.uploadRetryAt = tick + UPLOAD_RETRY_TICKS;
+            this.statusRetryAt = tick + STATUS_RETRY_TICKS;
         }
     }
 

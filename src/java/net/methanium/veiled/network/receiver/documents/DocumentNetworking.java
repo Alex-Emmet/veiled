@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.receiver.documents;
 
+import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
 import net.methanium.veiled.network.receiver.common.ParticipantSessionAccess;
 
 import net.methanium.veiled.game.items.item.model.*;
@@ -69,7 +70,7 @@ public final class DocumentNetworking {
     public static void registerServer() {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).configuration().requestReferences(context.player(), payload.roomEpoch()));
-        ServerPlayNetworking.registerGlobalReceiver(RequestDocumentPayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.DOCUMENT_READ.register((payload, context) -> {
             var player = context.player();
             try {
                 GameSession session = ParticipantSessionAccess.requirePhysical(player, payload.matchId());
@@ -79,7 +80,7 @@ public final class DocumentNetworking {
                 VeiledNetworking.sendFailure(player, "request_document", failure);
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(EditDocumentPayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.DOCUMENT_EDIT.register((payload, context) -> {
             var player = context.player();
             NotebookOperationOutcome outcome;
             try {
@@ -105,9 +106,9 @@ public final class DocumentNetworking {
                 net.methanium.veiled.Veiled.LOGGER.warn("Notebook save result delivery failed", failure);
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(TearOutPagePayload.TYPE, (payload, context) -> {
+        ParticipantRequestRoute.DOCUMENT_TEAR.register((payload, context) -> {
             var player = context.player();
-            GameSession session;
+            GameSession session = null;
             NotebookOperationOutcome outcome;
             try {
                 session = ParticipantSessionAccess.requirePhysical(player, payload.matchId());
@@ -118,6 +119,10 @@ public final class DocumentNetworking {
                 outcome = session.itemOperations().tearOutPage(player.getUUID(), payload.requestId(),
                     payload.notebookId(), payload.page(), payload.destinationSlot(), payload.revision(),
                     session.currentTick(), available);
+            } catch (net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException failure) {
+                net.methanium.veiled.server.ServerRuntime.get(context.server()).recordItemCommitFault(session, failure);
+                VeiledNetworking.sendFailure(player, "tear_out_page", failure);
+                return;
             } catch (RuntimeException failure) {
                 sendRejected(player, payload.matchId(), payload.requestId(), payload.notebookId(), payload.page(), failure);
                 VeiledNetworking.sendFailure(player, "tear_out_page", failure);

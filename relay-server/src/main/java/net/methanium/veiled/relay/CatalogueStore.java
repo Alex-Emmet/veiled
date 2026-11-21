@@ -2,7 +2,9 @@ package net.methanium.veiled.relay;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
 import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
 import net.methanium.veiled.hosting.catalogue.json.MapFamilyJson;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
@@ -14,9 +16,9 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import net.methanium.veiled.hosting.catalogue.*;
 
 public final class CatalogueStore {
     private final Path root;
@@ -24,8 +26,8 @@ public final class CatalogueStore {
     public CatalogueStore(Path root) { this.root = root.toAbsolutePath().normalize(); }
 
     public List<MapFamily> families() throws IOException {
-        Path index=root.resolve("families.json");
-        return Files.exists(index)?MapFamilyJson.decode(StrictJson.read(index,8*1024*1024)):List.of();
+        Path index = root.resolve("families.json");
+        return Files.exists(index) ? MapFamilyJson.decode(StrictJson.read(index, CatalogueIndexLimits.INDEX_BYTES)) : List.of();
     }
 
     public List<MapRelease> releases() throws IOException {
@@ -34,10 +36,10 @@ public final class CatalogueStore {
         var result = new ArrayList<MapRelease>();
         try (var paths = Files.list(directory)) {
             for (Path path : paths.filter(file -> file.getFileName().toString().matches("[a-z0-9_-]+\\.json")).sorted().toList()) {
-                var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(path, 128 * 1024));
+                var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(path, CatalogueIndexLimits.RELEASE_BYTES));
                 if (!path.getFileName().toString().equals(release.releaseId() + ".json")) throw new IOException("Release identity mismatch");
                 result.add(release);
-                if (result.size() > 10_000) throw new IOException("Catalogue count limit");
+                if (result.size() > CatalogueIndexLimits.RELEASE_COUNT) throw new IOException("Catalogue count limit");
             }
         }
         return List.copyOf(result);
@@ -55,18 +57,20 @@ public final class CatalogueStore {
 
     /** Offline operator operation. Publisher access is the service account's filesystem permission. */
     public void importRelease(Path directory) throws IOException {
-        importRelease(directory,"operator",null,null);
+        importRelease(directory, "operator", null, null);
     }
-    public void importRelease(Path directory,String publisherId,String versionLabel,Boolean preferred) throws IOException {
+    public void importRelease(Path directory, String publisherId, String versionLabel, Boolean preferred) throws IOException {
         Files.createDirectories(root);
         try (var channel = FileChannel.open(root.resolve(".publisher.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 var lock = channel.lock()) {
-            importLocked(directory,publisherId,versionLabel,preferred);
+            importLocked(directory, publisherId, versionLabel, preferred);
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid catalogue publication", invalid);
         }
     }
 
-    private void importLocked(Path directory,String publisherId,String versionLabel,Boolean preferred) throws IOException {
-        var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(directory.resolve("release.json"), 128 * 1024));
+    private void importLocked(Path directory, String publisherId, String versionLabel, Boolean preferred) throws IOException {
+        var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(directory.resolve("release.json"), CatalogueIndexLimits.RELEASE_BYTES));
         Path staging = Files.createTempDirectory(root, ".import-");
         try {
             Path archive = staging.resolve("package.zip");
@@ -84,11 +88,19 @@ public final class CatalogueStore {
                 putImmutable(payload.resolve(release.preview().path()), object("map-previews", release.preview().sha256()));
             }
             putImmutable(archive, object("map-packages", release.selection().archiveSha256()));
-            Path descriptor = staging.resolve("release.json");
-            Files.writeString(descriptor, StrictJson.GSON.toJson(VersionedCatalogueJson.releaseJson(release)));
-            // Publishing the descriptor last makes only complete releases visible to readers.
-            putImmutable(descriptor, object("map-releases", release.releaseId()));
-            var families=new ArrayList<>(families());
+            String active = activationId();
+            List<MapFamily> publishedFamilies;
+            List<MapRelease> publishedReleases;
+            if (active == null) {
+                publishedFamilies = families();
+                publishedReleases = releases();
+            } else {
+                var generation = generation(active);
+                publishedFamilies = generation.families(root);
+                publishedReleases = generation.releases(root);
+            }
+
+            var families = new ArrayList<>(publishedFamilies);
             Path identity=root.resolve("catalogue-id");
             UUID catalogueId;
             if(Files.exists(identity))catalogueId=UUID.fromString(Files.readString(identity).strip());
@@ -114,11 +126,78 @@ public final class CatalogueStore {
                     ? new IndexedMapRelease(v.release(),v.versionLabel(),v.publicationSequence(),false,v.expandedBytes()):v);
             if(previous!=null)families.remove(previous);
             families.add(new MapFamily(key,release.displayName(),versions));
-            Path index=staging.resolve("families.json");Files.writeString(index,StrictJson.GSON.toJson(MapFamilyJson.encode(families)));
-            try(var file=FileChannel.open(index,StandardOpenOption.WRITE)){file.force(true);}
-            Files.move(index,root.resolve("families.json"),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-            try(var file=FileChannel.open(root,StandardOpenOption.READ)){file.force(true);}
+            var candidate = new TreeMap<String, MapRelease>();
+            for (var existingRelease : publishedReleases) candidate.put(existingRelease.releaseId(), existingRelease);
+            var existingDescriptor = candidate.putIfAbsent(release.releaseId(), release);
+            if (existingDescriptor != null && !existingDescriptor.equals(release)) {
+                throw new IOException("Immutable catalogue object conflict");
+            }
+
+            CatalogueGeneration.validateDescriptors(root, publishedReleases);
+            var releases = List.copyOf(candidate.values());
+            var snapshot = new CatalogueSnapshot(families, releases);
+            Path descriptor = staging.resolve("release.json");
+            Files.write(descriptor, CatalogueIndexEncoding.release(release));
+            if (active == null) {
+                var baseline = new CatalogueSnapshot(publishedFamilies, publishedReleases);
+                activate(staging, writeGeneration(staging, baseline));
+            }
+
+            putImmutable(descriptor, object("map-releases", release.releaseId()));
+            String activation = writeGeneration(staging, snapshot);
+            publish(staging.resolve("families.json"), root.resolve("families.json"));
+            activate(staging, activation);
         } finally { deleteTree(staging); }
+    }
+
+    String activationId() throws IOException {
+        Path pointer = root.resolve("active-generation");
+        if (!Files.exists(pointer)) return null;
+        return PackagePaths.requireHash(new String(CatalogueGeneration.readBounded(pointer, 65), StandardCharsets.US_ASCII).strip());
+    }
+
+    CatalogueSnapshot snapshot(String activation) throws IOException {
+        return activation == null ? new CatalogueSnapshot(families(), releases()) : generation(activation).load(root);
+    }
+
+    private CatalogueGeneration generation(String identity) throws IOException {
+        return CatalogueGeneration.read(generationManifest(identity), identity);
+    }
+
+    private Path generationManifest(String identity) {
+        return root.resolve("generations").resolve(identity + ".manifest");
+    }
+
+    private String writeGeneration(Path staging, CatalogueSnapshot snapshot) throws IOException {
+        var generation = new CatalogueGeneration(
+            writeGenerationIndex(staging, "families.json", snapshot.familyBytes()),
+            writeGenerationIndex(staging, "releases.json", snapshot.releaseBytes()));
+        Path manifest = staging.resolve("generation.manifest");
+        byte[] bytes = generation.encode().getBytes(StandardCharsets.US_ASCII);
+        Files.write(manifest, bytes);
+        String identity = PackageHashes.sha256(bytes);
+        putImmutable(manifest, generationManifest(identity));
+        return identity;
+    }
+
+    private void activate(Path staging, String identity) throws IOException {
+        Path pointer = staging.resolve("active-generation");
+        Files.writeString(pointer, identity + "\n");
+        publish(pointer, root.resolve("active-generation"));
+    }
+
+    private String writeGenerationIndex(Path staging, String name, byte[] bytes) throws IOException {
+        String digest = PackageHashes.sha256(bytes);
+        Path path = staging.resolve(name);
+        Files.write(path, bytes);
+        putImmutable(path, root.resolve("generations").resolve(digest + ".index"));
+        return digest;
+    }
+
+    private static void publish(Path source, Path target) throws IOException {
+        try (var file = FileChannel.open(source, StandardOpenOption.WRITE)) { file.force(true); }
+        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        try (var file = FileChannel.open(target.getParent(), StandardOpenOption.READ)) { file.force(true); }
     }
 
     private static void putImmutable(Path source, Path target) throws IOException {

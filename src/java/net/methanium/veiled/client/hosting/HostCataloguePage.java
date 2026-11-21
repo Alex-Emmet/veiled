@@ -3,7 +3,6 @@ package net.methanium.veiled.client.hosting;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 import net.methanium.veiled.client.screen.setup.room.RoomPage;
@@ -14,7 +13,6 @@ import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
-import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
 import net.methanium.veiled.network.view.setup.room.RoomStage;
 import net.methanium.veiled.network.view.setup.room.WaitingMode;
@@ -160,7 +158,7 @@ public final class HostCataloguePage implements RoomPage {
 
     private void catalogueChanged() {
         if (launchChoice == null && fetch.selectedId() == null) {
-            var submitted = ClientHostedMapSelection.submitted();
+            var submitted = ClientHostedMapSelection.get().intent();
             var currentHost = PrivateHosting.host();
             var committed = currentHost == null ? null : currentHost.committedAdvertisement();
             String id = submitted != null ? submitted.releaseId() : committed == null ? null : committed.releaseId();
@@ -201,14 +199,14 @@ public final class HostCataloguePage implements RoomPage {
             : launchChoice != null ? null
             : room == null || room.mode() != WaitingMode.PRIVATE_ROOM || room.stage() != RoomStage.WAITING || !room.capabilities().editSetup() ? Component.translatable("screen.veiled.setup.operation_pending")
             : draft.dirty() ? Component.translatable("screen.veiled.room.map_draft_blocked")
-            : draft.busy() || ClientHostedMapSelection.busy() ? Component.translatable("screen.veiled.setup.operation_pending")
+            : draft.busy() || ClientHostedMapSelection.get().busy() ? Component.translatable("screen.veiled.setup.operation_pending")
             : !ClientSetupSnapshotState.revisionsCurrent() ? Component.translatable("screen.veiled.setup.loading") : null;
         boolean cached = installation(release) == MapCatalogueFetchController.Installation.INSTALLED_VALID;
-        select.setMessage(Component.translatable(ClientHostedMapSelection.awaitingResult() ? "hosting.veiled.retry_selection"
+        select.setMessage(Component.translatable(ClientHostedMapSelection.get().awaitingResult() ? "hosting.veiled.retry_selection"
             : trial ? cached ? "hosting.veiled.try_version" : "hosting.veiled.download_and_try"
             : cached ? "hosting.veiled.select_installed" : "hosting.veiled.download_and_select"));
         if (launchChoice != null) select.setMessage(Component.translatable("hosting.veiled.select_installed"));
-        select.active = blocker == null || launchChoice == null && ClientHostedMapSelection.awaitingResult();
+        select.active = blocker == null || launchChoice == null && ClientHostedMapSelection.get().awaitingResult();
         var explanation = blocker == null ? Component.translatable("hosting.veiled.choose_map") : blocker.copy();
         if (trial) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_trial"));
         for (var mismatch : mismatches) explanation.append("\n").append(Component.translatable("hosting.veiled.compatibility_detail",
@@ -227,12 +225,11 @@ public final class HostCataloguePage implements RoomPage {
             if (blocker == null && release != null) launchChoice.accept(release);
             return;
         }
-        if (ClientHostedMapSelection.awaitingResult()) { ClientHostedMapSelection.retry(); return; }
+        if (ClientHostedMapSelection.get().awaitingResult()) { ClientHostedMapSelection.get().retry(); return; }
         update();
-        var release = selected(); var room = ClientRoomState.view();
-        if (blocker != null || release == null || room == null) return;
-        var request = new SelectHostedMapPayload(room.roomEpoch(), UUID.randomUUID(), room.selectionRevision(), room.configRevision(), release.releaseId(), release.selection(), clearOverrides);
-        if (ClientHostedMapSelection.submit(request, release)) status = "hosting.veiled.selecting";
+        var release = selected();
+        if (blocker != null || release == null) return;
+        if (ClientHostedMapSelection.get().submit(release, clearOverrides)) status = "hosting.veiled.selecting";
         update();
     }
     private void versions() {
@@ -327,10 +324,15 @@ public final class HostCataloguePage implements RoomPage {
     }
     @Override public void refresh() { rebuild(); }
     @Override public void tick() {
-        if (ClientHostedMapSelection.result() != null) {
-            var result = ClientHostedMapSelection.result();
-            status = result.status() == SetupApplyResultPayload.Status.APPLIED ? (ClientHostedMapSelection.busy() ? "hosting.veiled.selecting" : "hosting.veiled.selection_committed")
+        var selection = ClientHostedMapSelection.get();
+        var result = selection.result();
+        if (result != null) {
+            status = result.status() == SetupApplyResultPayload.Status.APPLIED ? (selection.busy() ? "hosting.veiled.selecting" : "hosting.veiled.selection_committed")
                 : result.errorKey().isEmpty() ? "hosting.veiled.selection_failed" : result.errorKey();
+        } else if (!selection.diagnostic().isEmpty()) {
+            status = selection.diagnostic();
+        } else if (selection.awaitingResult()) {
+            status = "hosting.veiled.selecting";
         }
         update();
     }

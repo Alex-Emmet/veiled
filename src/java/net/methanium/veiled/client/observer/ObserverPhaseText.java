@@ -10,6 +10,12 @@ public final class ObserverPhaseText {
     private ObserverPhaseText() {}
 
     public static Component label(PublicMatchView view) {
+        if (view.progress().state() == net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress.State.FAILED) {
+            return Component.translatable("hud.veiled.resolution.failed", view.progress().incidentId().toString());
+        }
+        if (view.progress().state() == net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress.State.PROCESSING) {
+            return Component.translatable("hud.veiled.resolution.processing");
+        }
         return switch (view.phase()) {
             case STARTING -> Component.translatable("hud.veiled.observe.phase.starting");
             case NIGHT_SELECTION -> Component.translatable("hud.veiled.observe.phase.night_selection");

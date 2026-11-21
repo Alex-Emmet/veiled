@@ -1,63 +1,78 @@
 package net.methanium.veiled.network.payload.setup.map;
 
-import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
-import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
+import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record SelectHostedMapPayload(UUID roomEpoch, UUID operationId, long expectedSelectionRevision,
+public record SelectHostedMapPayload(UUID roomEpoch, SelectionStamp stamp, long expectedSelectionRevision,
         long expectedConfigRevision, String releaseId, InstalledMapSelection selection, boolean clearOverrides) implements CustomPacketPayload {
     public SelectHostedMapPayload {
-        java.util.Objects.requireNonNull(roomEpoch); java.util.Objects.requireNonNull(operationId);
-        java.util.Objects.requireNonNull(selection); PackagePaths.requireId(releaseId);
+        Objects.requireNonNull(roomEpoch);
+        Objects.requireNonNull(stamp);
+        Objects.requireNonNull(selection);
+        PackagePaths.requireId(releaseId);
         if (expectedSelectionRevision < 0 || expectedConfigRevision < 0) throw new IllegalArgumentException("Negative selection revision");
     }
-    public static final Type<SelectHostedMapPayload> TYPE = new Type<>(Veiled.id("select_hosted_map"));
-    public static final StreamCodec<RegistryFriendlyByteBuf, SelectHostedMapPayload> CODEC = StreamCodec.of((b, p) -> {
-        b.writeUUID(p.roomEpoch()); b.writeUUID(p.operationId()); b.writeVarLong(p.expectedSelectionRevision()); b.writeVarLong(p.expectedConfigRevision());
-        b.writeUtf(p.releaseId(), 128); b.writeUtf(p.selection().archiveSha256(), 64); b.writeUtf(p.selection().mapId(), 128);
-        b.writeVarLong(p.selection().metadataRevision()); b.writeUtf(p.selection().worldTemplateId(), 128);
-        b.writeVarLong(p.selection().artifactRevision()); b.writeBoolean(p.clearOverrides());
-    }, b -> new SelectHostedMapPayload(b.readUUID(), b.readUUID(), b.readVarLong(), b.readVarLong(), b.readUtf(128),
-        new InstalledMapSelection(b.readUtf(64), b.readUtf(128), b.readVarLong(), b.readUtf(128), b.readVarLong()), b.readBoolean()));
-    @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 
-    public record Result(SetupApplyResultPayload result) implements CustomPacketPayload {
+    public static final Type<SelectHostedMapPayload> TYPE = new Type<>(Veiled.id("select_hosted_map"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, SelectHostedMapPayload> CODEC = StreamCodec.of((buf, command) -> {
+        buf.writeUUID(command.roomEpoch());
+        SelectionStamp.CODEC.encode(buf, command.stamp());
+        buf.writeVarLong(command.expectedSelectionRevision());
+        buf.writeVarLong(command.expectedConfigRevision());
+        buf.writeUtf(command.releaseId(), 128);
+        buf.writeUtf(command.selection().archiveSha256(), 64);
+        buf.writeUtf(command.selection().mapId(), 128);
+        buf.writeVarLong(command.selection().metadataRevision());
+        buf.writeUtf(command.selection().worldTemplateId(), 128);
+        buf.writeVarLong(command.selection().artifactRevision());
+        buf.writeBoolean(command.clearOverrides());
+    }, buf -> new SelectHostedMapPayload(buf.readUUID(), SelectionStamp.CODEC.decode(buf), buf.readVarLong(), buf.readVarLong(), buf.readUtf(128),
+        new InstalledMapSelection(buf.readUtf(64), buf.readUtf(128), buf.readVarLong(), buf.readUtf(128), buf.readVarLong()), buf.readBoolean()));
+
+    @Override public Type<SelectHostedMapPayload> type() { return TYPE; }
+
+    public record Result(UUID roomEpoch, SelectionStamp stamp, Kind kind, SetupApplyResultPayload terminal,
+            String diagnostic) implements CustomPacketPayload {
+        public enum Kind { TERMINAL, IN_PROGRESS, RETRY_LATER, REFRESH_REQUIRED, STALE_SCOPE, OPERATION_REUSED }
+
+        public Result {
+            Objects.requireNonNull(roomEpoch);
+            Objects.requireNonNull(stamp);
+            Objects.requireNonNull(kind);
+            Objects.requireNonNull(diagnostic);
+            if (diagnostic.length() > 256 || (kind == Kind.TERMINAL) != (terminal != null))
+                throw new IllegalArgumentException("Invalid selection result");
+            if (terminal != null && (!roomEpoch.equals(terminal.roomEpoch()) || !stamp.operation().equals(terminal.operationId())
+                    || terminal.configRevision() < 0 || terminal.errorKey().length() > 256 || !diagnostic.isEmpty()
+                    || switch (terminal.status()) {
+                        case APPLIED, CONFLICT, INVALID -> false;
+                        default -> true;
+                    })) throw new IllegalArgumentException("Mismatched selection terminal result");
+        }
+
         public static final Type<Result> TYPE = new Type<>(Veiled.id("select_hosted_map_result"));
-        public static final StreamCodec<RegistryFriendlyByteBuf, Result> CODEC = StreamCodec.of(
-            (b, p) -> SetupApplyResultPayload.CODEC.encode(b, p.result()), b -> new Result(SetupApplyResultPayload.CODEC.decode(b)));
-        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        public static final StreamCodec<RegistryFriendlyByteBuf, Result> CODEC = StreamCodec.of((buf, reply) -> {
+            buf.writeUUID(reply.roomEpoch());
+            SelectionStamp.CODEC.encode(buf, reply.stamp());
+            buf.writeEnum(reply.kind());
+            if (reply.kind() == Kind.TERMINAL) SetupApplyResultPayload.CODEC.encode(buf, reply.terminal());
+            else buf.writeUtf(reply.diagnostic(), 256);
+        }, buf -> {
+            var roomEpoch = buf.readUUID();
+            var stamp = SelectionStamp.CODEC.decode(buf);
+            var kind = buf.readEnum(Kind.class);
+            return kind == Kind.TERMINAL
+                ? new Result(roomEpoch, stamp, kind, SetupApplyResultPayload.CODEC.decode(buf), "")
+                : new Result(roomEpoch, stamp, kind, null, buf.readUtf(256));
+        });
+
+        @Override public Type<Result> type() { return TYPE; }
     }
 }

@@ -87,7 +87,6 @@ public final class GameManagerComposition {
             PlayerVisibilityService visibility,
             ObserverCoordinator observerCoordinator,
             net.methanium.veiled.server.observer.ObserverInteractionServices observerInteractions,
-            net.methanium.veiled.server.observer.ObserverReferenceService observerReferences,
             PlayerTabPresentationService tabs,
             HandStateService hands,
             net.methanium.veiled.server.item.physical.MatchThrowService itemThrows,
@@ -107,7 +106,6 @@ public final class GameManagerComposition {
             java.util.Objects.requireNonNull(visibility);
             java.util.Objects.requireNonNull(observerCoordinator);
             java.util.Objects.requireNonNull(observerInteractions);
-            java.util.Objects.requireNonNull(observerReferences);
             java.util.Objects.requireNonNull(tabs);
             java.util.Objects.requireNonNull(hands);
             java.util.Objects.requireNonNull(itemThrows);
@@ -401,8 +399,6 @@ public final class GameManagerComposition {
             configuration::markBookReferenceDirty, nextMatchRoles::consume, automaticObservers::activated));
         var observerInteractions = new net.methanium.veiled.server.observer.ObserverInteractionServices(server, roomPresence::epoch, matchAccess::session,
             observers, matchAccess::activeLevel, observerCoordinator::pendingEvacuation, shutdown::terminationRequested);
-        var observerReferences = new net.methanium.veiled.server.observer.ObserverReferenceService(observerInteractions,
-            observerCoordinator.toolkit()::binding);
         var portalsOwner = matchPortals;
         var editorAcoustics = new EditorAcousticOperations(editorRuntimes, mapAdmin, worldHost,
             worldAccess::canModifyEditorWorld, ownedRuntime::active, connections::knownPlayerName,
@@ -525,7 +521,7 @@ public final class GameManagerComposition {
             new ServerOwners(
                 server, hostedContext, stopping, packetSender, routedPacketSender, nextTick, participantNetwork, diagnostics, runtimeDiagnostics, supervisor, commandVisibility, spatialContexts, spatialAssets, assetSendScheduler),
             new MatchOwners(
-                matchRuntime, matchAccess, startup, matchPortals, shutdown, matchActions, locatorPolicy, observers, visibility, observerCoordinator, observerInteractions, observerReferences, tabs, hands, itemThrows, voice, sessions, recaps, matchAdministration),
+                matchRuntime, matchAccess, startup, matchPortals, shutdown, matchActions, locatorPolicy, observers, visibility, observerCoordinator, observerInteractions, tabs, hands, itemThrows, voice, sessions, recaps, matchAdministration),
             new RoomOwners(
                 configuration, roomPresence, waitingVoice, publishedCartography, setupApplications, setupAccess, connections, previews, mapOperations, automaticObservers, waitingRoster, waitingRosterStore, configStore, hostedMaps, content, rosterAllocator, rosterPlanner, rosterConfigurationValidator, rosterAnalysis, roleSynergyValidator, rosterEditor, matchPresets, lobbySetupAccess, lifecycle, nextMatchRoles, lobbyCartography, waitingAccess),
             new WorldOwners(

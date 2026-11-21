@@ -7,7 +7,11 @@ import net.methanium.veiled.game.knowledge.information.publicmodel.*;
 import net.methanium.veiled.game.session.state.*;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
+import net.methanium.veiled.game.knowledge.information.value.InformationValue;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
@@ -29,13 +33,36 @@ public final class PublicBooleanDomains {
     }
 
     public static InformationDomain anyRegistration(UUID observer, List<HistoricalSubject> subjects, RoleArchetype archetype) {
-        return (session, request) -> {
-            var no = new PublicWorldQuery(session, observer);
-            subjects.forEach(subject -> no.registrationAt(subject.player(), subject.alive(), subject.factId(), identity -> identity.archetype() != archetype));
-            boolean yes = subjects.stream().anyMatch(subject -> new PublicWorldQuery(session, observer)
-                .registrationAt(subject.player(), subject.alive(), subject.factId(), identity -> identity.archetype() == archetype).possible());
-            return InformationDomains.booleans(no.possible(), yes).candidates(session, request);
-        };
+        var captured = List.copyOf(subjects);
+        var facts = captured.stream().map(HistoricalSubject::factId).collect(java.util.stream.Collectors.toSet());
+        return InputInformationDomain.resumable((session, request) -> PublicWorldQuery.beginCapture(session, observer, facts)
+            .map(world -> new AnyRegistrationInputs(world, captured, archetype)));
+    }
+
+    record AnyRegistrationInputs(PublicWorldQuery.Inputs world, List<HistoricalSubject> subjects,
+            RoleArchetype archetype) implements DomainInputs {
+        AnyRegistrationInputs {
+            subjects = List.copyOf(subjects);
+        }
+
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration() {
+            var no = new PublicWorldQuery(world);
+            subjects.forEach(subject -> no.registrationAt(subject.player(), subject.alive(), subject.factId(),
+                identity -> identity.archetype() != archetype));
+            var yes = DomainSearch.any(subjects.iterator(), subject -> new PublicWorldQuery(world)
+                .registrationAt(subject.player(), subject.alive(), subject.factId(), identity -> identity.archetype() == archetype)
+                .beginWork());
+            return no.beginWork().then(falsePossible -> yes.map(truePossible -> booleans(falsePossible, truePossible)));
+        }
+    }
+
+    private static List<InformationValue> booleans(boolean falsePossible, boolean truePossible) {
+        var values = new java.util.ArrayList<InformationValue>();
+        if (falsePossible) values.add(InformationValue.yesNo(false));
+        if (truePossible) values.add(InformationValue.yesNo(true));
+        if (values.isEmpty()) throw new IllegalArgumentException("Information domain cannot be empty");
+        return List.copyOf(values);
     }
 
     public static boolean aliveBeforeEvent(GameSession session, UUID player, long eventId) {
@@ -49,65 +76,95 @@ public final class PublicBooleanDomains {
     }
 
     public static InformationDomain sameTeam(UUID observer, UUID first, UUID second) {
-        return (session, request) -> {
-            boolean same = false;
-            boolean different = false;
-            for (Team firstTeam : Team.values()) for (Team secondTeam : Team.values()) {
-                boolean possible = new PublicWorldQuery(session, observer)
-                    .registration(first, identity -> identity.team() == firstTeam)
-                    .registration(second, identity -> identity.team() == secondTeam).possible();
-                if (firstTeam == secondTeam) same |= possible;
-                else different |= possible;
-            }
-            return InformationDomains.booleans(different, same).candidates(session, request);
-        };
+        return InputInformationDomain.resumable((session, request) -> PublicWorldQuery.beginCapture(session, observer, Set.of())
+            .map(world -> new SameTeamInputs(world, first, second)));
+    }
+
+    record SameTeamInputs(PublicWorldQuery.Inputs world, UUID first, UUID second) implements DomainInputs {
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration() {
+            return teams(false).then(different -> teams(true).map(same -> booleans(different, same)));
+        }
+
+        private ExactWork<Boolean> teams(boolean same) {
+            record Pair(Team first, Team second) {}
+            var pairs = java.util.Arrays.stream(Team.values()).flatMap(left -> java.util.Arrays.stream(Team.values())
+                .map(right -> new Pair(left, right))).filter(pair -> (pair.first() == pair.second()) == same).iterator();
+            return DomainSearch.any(pairs, pair -> new PublicWorldQuery(world)
+                .registration(first, identity -> identity.team() == pair.first())
+                .registration(second, identity -> identity.team() == pair.second()).beginWork());
+        }
     }
 
     public static InformationDomain fortuneTeller(UUID observer, List<UUID> targets) {
-        return (session, request) -> {
-            boolean yes = targets.stream().anyMatch(target -> new PublicWorldQuery(session, observer)
-                .registration(target, identity -> identity.archetype() == RoleArchetype.INSTIGATOR).possible()
-                || new PublicWorldQuery(session, observer).role(target, role -> role.team() == Team.GOOD).possible());
-            boolean no = false;
+        var pair = List.copyOf(targets);
+        return InputInformationDomain.resumable((session, request) -> PublicWorldQuery.beginCapture(session, observer, Set.of())
+            .map(world -> new FortuneTellerInputs(world, observer, pair)));
+    }
+
+    record FortuneTellerInputs(PublicWorldQuery.Inputs world, UUID observer, List<UUID> targets) implements DomainInputs {
+        FortuneTellerInputs {
+            targets = List.copyOf(targets);
+        }
+
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration() {
+            var yes = DomainSearch.any(targets.iterator(), target -> new PublicWorldQuery(world)
+                .registration(target, identity -> identity.archetype() == RoleArchetype.INSTIGATOR).beginWork()
+                .then(instigator -> instigator ? ExactWork.completed(true)
+                    : new PublicWorldQuery(world).role(target, role -> role.team() == Team.GOOD).beginWork()));
             // A red herring, when available, must be an actual other Good player outside this pair.
-            for (var player : session.playersBySeat()) {
-                if (player.id().equals(observer) || targets.contains(player.id())) continue;
-                var world = new PublicWorldQuery(session, observer)
-                    .role(player.id(), role -> role.team() == Team.GOOD);
-                targets.forEach(target -> world.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
-                no |= world.possible();
-            }
-            var noRedHerring = new PublicWorldQuery(session, observer);
-            session.playersBySeat().stream().filter(player -> !player.id().equals(observer))
-                .forEach(player -> noRedHerring.role(player.id(), role -> role.team() != Team.GOOD));
-            targets.forEach(target -> noRedHerring.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
-            return InformationDomains.booleans(no || noRedHerring.possible(), yes).candidates(session, request);
-        };
+            var redHerrings = world.seats().stream().filter(player -> !player.equals(observer) && !targets.contains(player)).iterator();
+            var no = DomainSearch.any(redHerrings, player -> {
+                var query = new PublicWorldQuery(world).role(player, role -> role.team() == Team.GOOD);
+                targets.forEach(target -> query.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
+                return query.beginWork();
+            }).then(found -> {
+                if (found) return ExactWork.completed(true);
+                var noRedHerring = new PublicWorldQuery(world);
+                world.seats().stream().filter(player -> !player.equals(observer))
+                    .forEach(player -> noRedHerring.role(player, role -> role.team() != Team.GOOD));
+                targets.forEach(target -> noRedHerring.registration(target, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
+                return noRedHerring.beginWork();
+            });
+            return yes.then(truePossible -> no.map(falsePossible -> booleans(falsePossible, truePossible)));
+        }
     }
 
     public static InformationDomain nearestEvilDirection(UUID observer) {
-        return (session, request) -> InformationDomains.booleans(directionPossible(session, observer, false),
-            directionPossible(session, observer, true)).candidates(session, request);
+        return InputInformationDomain.resumable((session, request) -> {
+            var clockwise = new java.util.LinkedHashMap<UUID, Integer>();
+            for (var player : session.playersBySeat()) {
+                if (!player.id().equals(observer)) clockwise.put(player.id(), session.seats().clockwiseDistance(observer, player.id()));
+            }
+            int seats = session.players().size();
+            return PublicWorldQuery.beginCapture(session, observer, Set.of())
+                .map(world -> new NearestEvilInputs(world, clockwise, seats));
+        });
     }
 
-    private static boolean directionPossible(GameSession session, UUID observer, boolean clockwise) {
-        int seats = session.players().size();
-        for (var player : session.playersBySeat()) {
-            if (player.id().equals(observer)) continue;
-            int distance = session.seats().clockwiseDistance(observer, player.id());
-            if (!clockwise) distance = seats - distance;
-            var world = new PublicWorldQuery(session, observer)
-                .registration(player.id(), identity -> identity.team() == Team.BAD);
-            for (var other : session.playersBySeat()) {
-                if (other.id().equals(observer)) continue;
-                int otherClockwise = session.seats().clockwiseDistance(observer, other.id());
-                int sameDirection = clockwise ? otherClockwise : seats - otherClockwise;
-                int oppositeDirection = clockwise ? seats - otherClockwise : otherClockwise;
-                if (sameDirection < distance || oppositeDirection < distance)
-                    world.registration(other.id(), identity -> identity.team() != Team.BAD);
-            }
-            if (world.possible()) return true;
+    record NearestEvilInputs(PublicWorldQuery.Inputs world, java.util.Map<UUID, Integer> clockwise, int seats) implements DomainInputs {
+        NearestEvilInputs {
+            clockwise = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(clockwise));
         }
-        return false;
+
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration() {
+            return direction(false).then(counter -> direction(true).map(forward -> booleans(counter, forward)));
+        }
+
+        private ExactWork<Boolean> direction(boolean forward) {
+            return DomainSearch.any(clockwise.keySet().iterator(), player -> {
+                int distance = forward ? clockwise.get(player) : seats - clockwise.get(player);
+                var query = new PublicWorldQuery(world).registration(player, identity -> identity.team() == Team.BAD);
+                clockwise.forEach((other, otherClockwise) -> {
+                    int sameDirection = forward ? otherClockwise : seats - otherClockwise;
+                    int oppositeDirection = forward ? seats - otherClockwise : otherClockwise;
+                    if (sameDirection < distance || oppositeDirection < distance)
+                        query.registration(other, identity -> identity.team() != Team.BAD);
+                });
+                return query.beginWork();
+            });
+        }
     }
 }

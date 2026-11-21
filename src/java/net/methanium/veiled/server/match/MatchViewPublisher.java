@@ -38,12 +38,11 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     private final java.util.Map<UUID, net.methanium.veiled.network.view.gameplay.publicview.MatchClockView> deliveredClocks = new java.util.HashMap<>();
 
     public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft,
-            net.methanium.veiled.server.observer.ObserverAccessSource observerAccess,
-            java.util.function.Function<UUID, net.methanium.veiled.server.observer.ObserverToolkitService.Binding> bindings) {
+            net.methanium.veiled.server.observer.ObserverAccessSource observerAccess) {
         this.session = session;
         this.minecraft = minecraft;
         history = new MatchHistoryReader(session);
-        observerViews = new net.methanium.veiled.server.observer.ObserverViewPublisher(session, this, observerAccess, bindings);
+        observerViews = new net.methanium.veiled.server.observer.ObserverViewPublisher(session, this, observerAccess);
     }
 
     public void publish(UUID playerId) {

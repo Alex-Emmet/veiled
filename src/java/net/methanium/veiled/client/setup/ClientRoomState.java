@@ -72,8 +72,14 @@ public final class ClientRoomState {
         if (player == null || view.players().stream().noneMatch(row ->
                 row.playerId().equals(player.getUUID()) && row.maySetReady())) return;
         if (pendingReady==null) pendingReady=new net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload(view.readyToken(),ready);
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(pendingReady);
+        net.methanium.veiled.client.network.ClientParticipantRequests.sendReady(pendingReady);
     }
+    public static void readyUnresolved(java.util.UUID operationId) {
+        if (pendingReady == null || !pendingReady.operationId().equals(operationId)) return;
+        net.methanium.veiled.client.hud.ClientUiState.showPopup(
+            net.minecraft.network.chat.Component.translatable("screen.veiled.room.ready_result.unresolved"), 100);
+    }
+
     public static void readyResult(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload result) {
         if (view==null || pendingReady==null || !view.roomEpoch().equals(result.current().roomEpoch()) || !pendingReady.operationId().equals(result.operationId())) return;
         pendingReady=null;

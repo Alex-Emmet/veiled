@@ -1,6 +1,9 @@
 package net.methanium.veiled.game.session.lifecycle;
 
+import java.util.List;
+
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
+import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
 
 import net.methanium.veiled.game.session.random.*;
 import net.methanium.veiled.game.session.state.*;
@@ -42,13 +45,21 @@ final class NightLifecycle {
         preparation = null;
         session.collectiveNightActions().beginNight();
         session.host().freezeAtMidnight();
-        session.grimoire().captureNightOpportunities();
         nightMinimumEndTick = TickMath.deadline(tick, session.config().nightMinimumTicks());
-        if (session.round() == 0) {
-            session.applyAbilityResolutions(session.events().dispatchAutomatic(
-                new GameEvent.NightStep(session.round(), net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.INFORMATION),
-                ability -> ability.definition().id().equals("spy_grimoire")));
-        }
+        int openingRound = session.round();
+        var opportunities = session.grimoire().beginCaptureNightOpportunities();
+        // The empty batch is the preparation barrier; its commit records opportunities before Spy can evaluate.
+        session.resolution().enqueueChoiceEvaluation(opportunities.map(ignored -> List.<AbilityResolution>of()), () -> {
+            for (var opportunity : opportunities.completedValue()) {
+                session.ledger().grimoireOpportunity(session.factContext(), opportunity);
+            }
+            if (openingRound == 0) {
+                session.resolution().enqueueAutomaticEvaluation(List.of(new GameEvent.NightStep(openingRound,
+                        net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.INFORMATION)),
+                    ability -> ability.definition().id().equals("spy_grimoire"));
+            }
+        });
+        session.resolution().pump();
         session.views().publishAll();
     }
 

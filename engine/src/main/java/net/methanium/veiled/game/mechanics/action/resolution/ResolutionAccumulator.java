@@ -278,12 +278,38 @@ public final class ResolutionAccumulator {
     }
 
     public void prepareObservationDomains(GameSession session) {
-        for (int index = 0; index < observations.size(); index++) {
-            ObservationRequest request = observations.get(index);
-            if (request.modificationPolicy() != InformationModificationPolicy.MODIFIABLE) continue;
-            var prepared = request.domain().prepare(session, request, request.preparedDomain());
-            observations.set(index, request.withPreparedDomain(prepared));
-        }
+        beginObservationDomains(session).finish();
+    }
+
+    net.methanium.veiled.game.mechanics.resolution.ExactWork<Void> beginObservationDomains(GameSession session) {
+        return new net.methanium.veiled.game.mechanics.resolution.ExactWork<>() {
+            private int index;
+            private net.methanium.veiled.game.mechanics.resolution.ExactWork<
+                net.methanium.veiled.game.knowledge.information.domain.PreparedInformationDomain> pending;
+
+            public boolean advance(net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget) {
+                while (index < observations.size()) {
+                    var request = observations.get(index);
+                    if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE) {
+                        if (pending == null) pending = request.domain().beginPreparation(session, request, request.preparedDomain());
+                        if (!pending.advance(budget)) return false;
+                        observations.set(index, request.withPreparedDomain(pending.completedValue()));
+                        pending = null;
+                    }
+                    index++;
+                }
+                return true;
+            }
+
+            public Void completedValue() {
+                if (index < observations.size()) throw new IllegalStateException("Observation domains are incomplete");
+                return null;
+            }
+
+            public void cancel() {
+                if (pending != null) pending.cancel();
+            }
+        };
     }
 
     public List<StatusApplication> statusApplications() {

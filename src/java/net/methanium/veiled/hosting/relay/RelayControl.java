@@ -23,7 +23,22 @@ public final class RelayControl implements AutoCloseable {
     private final Socket socket;
     private record Pending(RelayControlProtocol.Request request, CompletableFuture<RelayControlProtocol.Response> result) {}
     private final ConcurrentMap<UUID, Pending> replies = new ConcurrentHashMap<>();
-    private record Retired(UUID operationId,int operation) {}
+    private record Retired(UUID operationId, int operation, long epoch) {}
+    public enum OperationHealth { HEALTHY, REFRESH_REQUIRED, REFRESHING, FAILED }
+    private volatile OperationHealth operationHealth = OperationHealth.HEALTHY;
+    private long ledgerEpoch;
+    private Mutation unresolved;
+
+    private record Mutation(long epoch, UUID operationId, int kind, byte[] body) {
+        private Mutation { body = body.clone(); }
+    }
+
+    @FunctionalInterface
+    interface ApplyResult<T> {
+        T apply(RelayFrame response) throws IOException;
+    }
+
+    public OperationHealth operationHealth() { return operationHealth; }
     private final Map<UUID,Retired> retired=new LinkedHashMap<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final ArrayBlockingQueue<RelayFrame> outgoing=new ArrayBlockingQueue<>(32);
@@ -58,11 +73,11 @@ public final class RelayControl implements AutoCloseable {
                         if (pending == null) {
                             Retired previous;
                             synchronized (retired) { previous=retired.remove(response.requestId()); }
-                            if (previous==null || previous.operation()!=response.operation()
+                            if (previous==null || previous.operation()!=response.operation() || previous.epoch() != response.ledgerEpoch()
                                     || !previous.operationId().equals(response.operationId())) throw new IOException("Unexpected relay response");
                             continue;
                         }
-                        if (pending.request().operation() != response.operation()
+                        if (pending.request().operation() != response.operation() || pending.request().ledgerEpoch() != response.ledgerEpoch()
                                 || !pending.request().operationId().equals(response.operationId())) throw new IOException("Relay response mismatch");
                         pending.result().complete(response);
                     }
@@ -84,23 +99,109 @@ public final class RelayControl implements AutoCloseable {
         return request(UUID.randomUUID(),kind,response,body);
     }
     public synchronized RelayFrame request(UUID operationId, int kind, int response, IOWriter body) throws IOException, InterruptedException {
-        if (response != RelayControlProtocol.responseKind(kind)) throw new IllegalArgumentException("Unexpected response kind");
-        var request = new RelayControlProtocol.Request(UUID.randomUUID(),operationId,kind,HostingProtocol.encode(body));
+        return requestAndApply(operationId, kind, response, body, frame -> frame);
+    }
+
+    synchronized <T> T requestAndApply(UUID operationId, int kind, int response, IOWriter body,
+            ApplyResult<T> apply) throws IOException, InterruptedException {
+        if (response != RelayControlProtocol.responseKind(kind) || kind == RelayMessages.REFRESH_CONTROL) {
+            throw new IllegalArgumentException("Unexpected response kind");
+        }
+        byte[] encoded = HostingProtocol.encode(body);
+        if (kind == RelayMessages.LOOKUP) {
+            return apply.apply(exchange(new Mutation(ledgerEpoch, operationId, kind, encoded)));
+        }
+
+        if (unresolved != null && (!unresolved.operationId().equals(operationId) || unresolved.kind() != kind
+                || !java.util.Arrays.equals(unresolved.body(), encoded))) {
+            throw new IOException("Relay mutation outcome unresolved");
+        }
+        if (operationHealth == OperationHealth.FAILED) throw new IOException("Relay mutation recovery failed");
+
+        var mutation = unresolved == null ? new Mutation(ledgerEpoch, operationId, kind, encoded) : unresolved;
+        try {
+            unresolved = mutation;
+            RelayFrame result;
+            try {
+                result = settle(mutation);
+            } catch (RelayRejectedException rejected) {
+                if (!rejected.code().equals("refresh_required")) throw rejected;
+
+                unresolved = null;
+                operationHealth = OperationHealth.REFRESH_REQUIRED;
+                refresh();
+                unresolved = new Mutation(ledgerEpoch, operationId, kind, encoded);
+                result = settle(unresolved);
+            }
+
+            try {
+                T applied = apply.apply(result);
+                unresolved = null;
+                return applied;
+            } catch (IOException | RuntimeException mismatch) {
+                operationHealth = OperationHealth.FAILED;
+                throw mismatch;
+            }
+        } catch (RelayRejectedException rejected) {
+            unresolved = null;
+            throw rejected;
+        }
+    }
+
+    private RelayFrame settle(Mutation mutation) throws IOException, InterruptedException {
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return exchange(mutation);
+                } catch (java.net.SocketTimeoutException timeout) {
+                    if (closed.get()) throw timeout;
+                } catch (InterruptedException cancelled) {
+                    if (closed.get()) throw cancelled;
+                    interrupted = true;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private void refresh() throws IOException, InterruptedException {
+        operationHealth = OperationHealth.REFRESHING;
+        try {
+            var refresh = new Mutation(ledgerEpoch, UUID.randomUUID(), RelayMessages.REFRESH_CONTROL, new byte[0]);
+            var response = settle(refresh);
+            try (var in = response.input()) {
+                long current = in.readLong();
+                HostingProtocol.end(in);
+                if (ledgerEpoch == Long.MAX_VALUE || current != ledgerEpoch + 1) throw new IOException("Invalid relay ledger epoch");
+                ledgerEpoch = current;
+            }
+            operationHealth = OperationHealth.HEALTHY;
+        } catch (IOException | InterruptedException failure) {
+            operationHealth = OperationHealth.FAILED;
+            throw failure;
+        }
+    }
+
+    private RelayFrame exchange(Mutation mutation) throws IOException, InterruptedException {
+        var request = new RelayControlProtocol.Request(UUID.randomUUID(), mutation.operationId(), mutation.kind(),
+            mutation.epoch(), mutation.body());
         var pending = new Pending(request,new CompletableFuture<>());
         replies.put(request.requestId(),pending);
         try {
             send(RelayMessages.CONTROL_REQUEST,out -> out.write(RelayControlProtocol.encodeRequest(request)));
             var result = pending.result().get(12,TimeUnit.SECONDS);
-            if (result.rejection()!=null) throw new RelayRejectedException(result.rejection(),result.retryAfterMillis(),operationId);
+            if (result.rejection()!=null) throw new RelayRejectedException(result.rejection(),result.retryAfterMillis(),mutation.operationId());
             return new RelayFrame(result.kind(),result.body());
         } catch (TimeoutException failure) {
-            throw new java.net.SocketTimeoutException("Relay outcome unknown for operation " + operationId);
+            throw new java.net.SocketTimeoutException("Relay outcome unknown for operation " + mutation.operationId());
         } catch (ExecutionException failure) {
             throw new IOException("Relay control failed",failure.getCause());
         } finally {
             if (!pending.result().isDone() && !closed.get()) {
                 synchronized (retired) {
-                    retired.put(request.requestId(),new Retired(operationId,kind));
+                    retired.put(request.requestId(),new Retired(mutation.operationId(), mutation.kind(), mutation.epoch()));
                     while (retired.size()>64) retired.remove(retired.keySet().iterator().next());
                 }
             }

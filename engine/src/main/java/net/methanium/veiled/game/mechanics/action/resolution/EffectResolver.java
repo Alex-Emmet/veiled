@@ -20,6 +20,8 @@ import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+
 public final class EffectResolver {
     private final GameSession session;
     private final StatusKnowledgeEffectApplier statusKnowledge;
@@ -41,19 +43,33 @@ public final class EffectResolver {
     }
 
     public EffectApplicationResult apply(List<AbilityResolution> results, DeathCause lethalCause) {
-        for (AbilityResolution result : results) {
-            if (result.successful()) continue;
-            publishPrivateNotices(result);
-            session.views().publish(result.intent().actorId());
-        }
-        var applied = applySuccessful(results.stream().filter(AbilityResolution::successful).toList(), lethalCause);
-        for (var result : results) {
+        return beginApplication(results, lethalCause).finish();
+    }
+
+    public ExactWork<EffectApplicationResult> beginApplication(List<AbilityResolution> results, DeathCause lethalCause) {
+        var successful = results.stream().filter(AbilityResolution::successful).toList();
+        return ExactWork.once(() -> {
+            for (AbilityResolution result : results) {
+                if (result.successful()) continue;
+                publishPrivateNotices(result);
+                session.views().publish(result.intent().actorId());
+            }
+            return applyMechanicalEffects(successful, lethalCause);
+        }).then(events -> statusKnowledge.beginObservations(successful)
+            .map(ignored -> completeApplication(results, successful, events)));
+    }
+
+    private EffectApplicationResult completeApplication(List<AbilityResolution> all, List<AbilityResolution> successful,
+            List<GameEvent> events) {
+        addAbilityResolvedEvents(events, successful);
+        publishEffects(successful);
+        for (var result : all) {
             var status = result.effects().invalidated() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.INVALIDATED
                 : result.effects().wasApplied() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.APPLIED
                 : net.methanium.veiled.game.history.action.ActionResolutionStatus.NO_EFFECT;
             session.ledger().actionResolution(session.factContext(), result.history(session, status, result.effects().committedFactIds()));
         }
-        return applied;
+        return new EffectApplicationResult(events);
     }
 
     private void captureEach(List<AbilityResolution> results, java.util.function.Consumer<List<AbilityResolution>> commit) {
@@ -64,7 +80,7 @@ public final class EffectResolver {
         }
     }
 
-    private EffectApplicationResult applySuccessful(List<AbilityResolution> results, DeathCause lethalCause) {
+    private List<GameEvent> applyMechanicalEffects(List<AbilityResolution> results, DeathCause lethalCause) {
         List<GameEvent> events = new ArrayList<>();
         Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles = results.stream()
             .flatMap(result -> result.effects().lethalAttempts().stream())
@@ -125,8 +141,10 @@ public final class EffectResolver {
         captureEach(results, statusKnowledge::applyKnowledge);
         captureEach(results, one -> lethal.applyExecutions(one, events));
         events.addAll(lethal.resolveLethalBatch(results, lethalCause, sourceRoles));
-        captureEach(results, statusKnowledge::deliverObservations);
-        addAbilityResolvedEvents(events, results);
+        return events;
+    }
+
+    private void publishEffects(List<AbilityResolution> results) {
         if (results.stream().anyMatch(result -> result.effects().hasSharedViewEffects())) {
             session.views().publishAll();
         } else {
@@ -138,7 +156,6 @@ public final class EffectResolver {
             }
             session.views().publishAffected(recipients);
         }
-        return new EffectApplicationResult(events);
     }
 
     private void addAbilityResolvedEvents(List<GameEvent> events, List<AbilityResolution> results) {

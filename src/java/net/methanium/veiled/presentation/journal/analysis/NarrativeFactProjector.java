@@ -76,8 +76,14 @@ final class NarrativeFactProjector {
             return description.toString();
         }
         if (value instanceof ExecutionRecord execution) {
-            return format.player(execution.player())
-                + (execution.died() ? " was executed." : " survived an execution attempt.");
+            String player = format.player(execution.player());
+            if (execution.died() && execution.round() != execution.origin().round()) {
+                var ballot = execution.origin().ballot();
+                String origin = ballot == null ? "an earlier execution attempt"
+                    : "ballot " + ballot.nominationId() + " in round " + ballot.round();
+                return player + " was executed in round " + execution.round() + " after a delay. The execution originated with " + origin + ".";
+            }
+            return player + (execution.died() ? " was executed." : " survived an execution attempt.");
         }
         if (value instanceof DeathRecord death) return format.player(death.victim()) + " died from "
             + NarrativeVocabulary.deathCause(death.cause()) + ".";

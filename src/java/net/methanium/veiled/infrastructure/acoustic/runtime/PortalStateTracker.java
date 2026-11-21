@@ -1,43 +1,68 @@
 package net.methanium.veiled.infrastructure.acoustic.runtime;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.LongPredicate;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor;
-
-import java.util.HashMap;
-import java.util.Map;
-import java.util.List;
-import java.util.function.Function;
 import net.minecraft.core.BlockPos;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 public final class PortalStateTracker {
-    private final List<PortalDescriptor> portals;
     private final Function<PortalDescriptor, PortalRuntimeState> readState;
+    private final LongPredicate available;
     private final Map<Long, PortalRuntimeState> states = new HashMap<>();
     private final Map<Long, PortalDescriptor> descriptors = new HashMap<>();
-    private final java.util.Set<Long> dirty = new java.util.HashSet<>();
+    private final Map<Long, List<Long>> byChunk = new HashMap<>();
+    private final Set<Long> dirty = new HashSet<>();
     private int ticks;
     private long revision;
 
-    public PortalStateTracker(ServerLevel level, AcousticTopology topology) {
-        this(topology.portals(), portal -> level.getChunkSource().getChunkNow(portal.position().getX() >> 4, portal.position().getZ() >> 4) == null
-            ? PortalRuntimeState.invalid() : PortalRuntimeState.read(portal, level.getBlockState(portal.position())));
+    PortalStateTracker(AcousticTopology topology, AcousticChunkMembership<LevelChunk> chunks) {
+        this(topology.portals(), portal -> {
+            var chunk = chunks.observed(chunk(portal.position()));
+            return chunk == null ? PortalRuntimeState.invalid() : PortalRuntimeState.read(portal, chunk.getBlockState(portal.position()));
+        }, key -> chunks.observed(key) != null);
     }
 
     public PortalStateTracker(List<PortalDescriptor> portals, Function<PortalDescriptor, PortalRuntimeState> readState) {
-        this.portals = List.copyOf(portals);
+        this(portals, readState, ignored -> true);
+    }
+
+    private PortalStateTracker(List<PortalDescriptor> portals, Function<PortalDescriptor, PortalRuntimeState> readState,
+            LongPredicate available) {
         this.readState = readState;
+        this.available = available;
         for (var portal : portals) {
-            descriptors.put(portal.position().asLong(), portal);
-            dirty.add(portal.position().asLong());
+            long key = portal.position().asLong();
+            descriptors.put(key, portal);
+            byChunk.computeIfAbsent(chunk(portal.position()), ignored -> new ArrayList<>()).add(key);
+            dirty.add(key);
         }
+    }
+
+    private static long chunk(BlockPos pos) {
+        return ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    void markChunkDirty(long chunk) {
+        var affected = byChunk.get(chunk);
+        if (affected != null) dirty.addAll(affected);
     }
 
     public boolean markDirty(BlockPos position) {
         boolean affected = mark(position.asLong());
-        for (var direction : net.minecraft.core.Direction.values()) affected |= mark(position.relative(direction).asLong());
+        for (var direction : Direction.values()) affected |= mark(position.relative(direction).asLong());
         return affected;
     }
+
     private boolean mark(long position) {
         if (!descriptors.containsKey(position)) return false;
         dirty.add(position);
@@ -53,14 +78,17 @@ public final class PortalStateTracker {
         boolean changed = false;
         for (long packed : dirty) {
             var portal = descriptors.get(packed);
-            var current = readState.apply(portal);
-            var previous = states.put(portal.position().asLong(), current);
+            var current = available.test(chunk(portal.position())) ? readState.apply(portal) : PortalRuntimeState.invalid();
+            var previous = states.put(packed, current);
             if (!current.equals(previous)) changed = true;
         }
         dirty.clear();
         if (changed) revision++;
     }
 
-    public PortalRuntimeState stateAt(BlockPos pos) { return states.getOrDefault(pos.asLong(), PortalRuntimeState.invalid()); }
+    public PortalRuntimeState stateAt(BlockPos pos) {
+        return available.test(chunk(pos)) ? states.getOrDefault(pos.asLong(), PortalRuntimeState.invalid()) : PortalRuntimeState.invalid();
+    }
+
     public long revision() { return revision; }
 }

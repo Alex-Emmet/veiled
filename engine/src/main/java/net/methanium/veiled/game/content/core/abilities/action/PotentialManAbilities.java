@@ -32,6 +32,8 @@ import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulat
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
 
 import java.util.List;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 import net.methanium.veiled.game.mechanics.action.*;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
@@ -53,8 +55,9 @@ public final class PotentialManAbilities {
                 else if (roll < 6) out.lethal(new LethalAttempt(intent.actorId(), target, "potential_man_attempt", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
                 return true;
             });
+        // Draws happen once when evaluation begins; the borrowed effect then resumes without replaying them.
         AbilityBuilders.nightlyInfo("potential_man_info", AbilityAvailability.ALWAYS, DysfunctionPolicy.UNRELIABLE_INFORMATION,
-            (context, intent, out) -> {
+            (AbilityEffect.Resumable) (context, intent, out) -> {
                 var actions = publicActions(context.session());
                 var targeted = context.session().ledger().abilityDecisionsInRound(context.selectedRound()).stream()
                     .filter(record -> record.kind() == AbilityDecisionRecord.DecisionKind.SELECTED && record.trigger() == AbilityTrigger.ACTIVE_NIGHT)
@@ -73,39 +76,62 @@ public final class PotentialManAbilities {
                 var borrowed = ActionMutationCatalogue.candidates(context.session(), actor, context.ability(),
                     context.selectedRound(), true).stream().filter(candidate -> candidate.ability().definition().id().equals(reported))
                     .findFirst().orElse(null);
-                ObservationRequest reading = null;
-                if (borrowed != null) {
-                    var borrowedContext = new ResolutionContext(context.session(), borrowed.ability(), borrowed.event(), actor.id(),
-                        !accurate || context.unreliableInformation(), context.selectedRound(), null, null, context.ownerLife());
-                    var information = new ResolutionAccumulator();
-                    if (borrowed.ability().definition().effect().resolve(borrowedContext,
-                            new AbilityIntent(actor.id(), borrowed.ability().instanceId(), borrowed.target()), information)
-                            && !information.observations().isEmpty()) {
+                var information = new ResolutionAccumulator();
+                var borrowedContext = borrowed == null ? null : new ResolutionContext(context.session(), borrowed.ability(), borrowed.event(),
+                    actor.id(), !accurate || context.unreliableInformation(), context.selectedRound(), null, null, context.ownerLife());
+                var borrowedWork = borrowed == null ? ExactWork.completed(false) : borrowed.ability().definition().effect().begin(borrowedContext,
+                    new AbilityIntent(actor.id(), borrowed.ability().instanceId(), borrowed.target()), information);
+                return borrowedWork.map(resolved -> {
+                    ObservationRequest reading = null;
+                    if (resolved && !information.observations().isEmpty()) {
                         reading = context.session().random().choose(information.observations());
                         out.registrationTrace(borrowedContext.registration().trace());
                     }
-                }
-                var values = new java.util.LinkedHashSet<String>(actions);
-                values.add(actual);
-                values.add("none");
-                InformationValue truth;
-                InformationDomain domain;
-                if (reading == null) {
-                    truth = packet(actor.id(), reported, ObservationType.CUSTOM, InformationSubject.none(), InformationValue.text(reported));
-                    domain = InformationDomains.values(values.stream().map(id -> packet(actor.id(), id, ObservationType.CUSTOM,
-                        InformationSubject.none(), InformationValue.text(id))).toList());
-                } else {
-                    var chosen = reading;
-                    truth = packet(actor.id(), reported, chosen.type(), chosen.subject(), chosen.mechanicalValue());
-                    domain = (session, request) -> chosen.domain().validatedCandidates(session, chosen).stream()
-                        .map(value -> packet(actor.id(), reported, chosen.type(), chosen.subject(), value)).toList();
-                }
-                var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.CUSTOM,
-                    truth, InformationRecipientPolicy.ALIVE_ONLY, domain);
-                if (reading != null) request = request.withValidity(reading.validity());
-                out.causalFact(new PotentialInformation(actual, reported, accurate));
-                out.observe(accurate && (reading == null || !reading.forceUnreliable()) ? request : request.forcedUnreliable());
-                return true;
+                    var values = new java.util.LinkedHashSet<String>(actions);
+                    values.add(actual);
+                    values.add("none");
+                    InformationValue truth;
+                    InformationDomain domain;
+                    if (reading == null) {
+                        truth = packet(actor.id(), reported, ObservationType.CUSTOM, InformationSubject.none(), InformationValue.text(reported));
+                        domain = InformationDomains.values(values.stream().map(id -> packet(actor.id(), id, ObservationType.CUSTOM,
+                            InformationSubject.none(), InformationValue.text(id))).toList());
+                    } else {
+                        var chosen = reading;
+                        truth = packet(actor.id(), reported, chosen.type(), chosen.subject(), chosen.mechanicalValue());
+                        java.util.function.UnaryOperator<InformationValue> present = value ->
+                            packet(actor.id(), reported, chosen.type(), chosen.subject(), value);
+                        // Forward resumable preparation to the borrowed request and transform its values.
+                        domain = new InformationDomain() {
+                            @Override
+                            public List<InformationValue> candidates(GameSession session,
+                                    ObservationRequest request) {
+                                return chosen.domain().validatedCandidates(session, chosen).stream().map(present).toList();
+                            }
+
+                            @Override
+                            public net.methanium.veiled.game.mechanics.resolution.ExactWork<PreparedInformationDomain> beginPreparation(
+                                    GameSession session, ObservationRequest request,
+                                    PreparedInformationDomain previous) {
+                                return chosen.domain().beginPreparation(session, chosen, null).map(inner ->
+                                    PreparedInformationDomain.fromValidatedLegacy(session.matchId().value(), request,
+                                        PreparedInformationDomain.validateValues(request, inner.values().stream().map(present).toList())));
+                            }
+
+                            @Override
+                            public PreparedInformationDomain prepare(GameSession session,
+                                    ObservationRequest request, PreparedInformationDomain previous) {
+                                return beginPreparation(session, request, previous).finish();
+                            }
+                        };
+                    }
+                    var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.CUSTOM,
+                        truth, InformationRecipientPolicy.ALIVE_ONLY, domain);
+                    if (reading != null) request = request.withValidity(reading.validity());
+                    out.causalFact(new PotentialInformation(actual, reported, accurate));
+                    out.observe(accurate && (reading == null || !reading.forceUnreliable()) ? request : request.forcedUnreliable());
+                    return true;
+                });
             });
     }
 

@@ -1,12 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
+import static net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission.Kind.*;
 
 import java.io.*;
 import java.util.*;
@@ -18,13 +13,24 @@ public final class NavigationArtifactCodec {
     public static final int FORMAT_VERSION = 3;
     public static final int MAX_BYTES = 64 * 1024 * 1024;
     private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
+    public record DecodePolicy(long nodes, long edges, long passagePoints, long portalReferences, long work, long inflatedBytes) {
+        public DecodePolicy {
+            if (nodes < 0 || edges < 0 || passagePoints < 0 || portalReferences < 0 || work < 0
+                    || inflatedBytes < 0 || inflatedBytes > MAX_DECODED_BYTES)
+                throw new IllegalArgumentException("Invalid navigation decode policy");
+        }
+    }
+
+    public static final DecodePolicy DEFAULT_POLICY = new DecodePolicy(
+        NavigationGraphValidator.MAX_NODES, NavigationGraphValidator.MAX_EDGES,
+        8_000_000, 8_000_000, 16_000_000, MAX_DECODED_BYTES);
+
     private NavigationArtifactCodec() {}
     public static String hash(byte[] bytes) {
-        try { return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
-        catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+        return HexFormat.of().formatHex(NavigationBytes.digest(bytes, bytes.length));
     }
     public static byte[] encode(NavigationGraph graph) throws IOException {
-        var bytes = new ByteArrayOutputStream();
+        var bytes = new EncodedOutput();
         try (var output = new DataOutputStream(limitedOutput(new GZIPOutputStream(limitedOutput(bytes, MAX_BYTES - 32)), MAX_DECODED_BYTES))) {
             output.writeInt(0x564e4731); output.writeInt(FORMAT_VERSION); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
             output.writeInt(graph.portals().size());
@@ -42,77 +48,182 @@ public final class NavigationArtifactCodec {
                 }
             }
         }
-        byte[] payload = bytes.toByteArray();
-        bytes.write(HexFormat.of().parseHex(hash(payload)));
+        bytes.appendChecksum();
         return bytes.toByteArray();
     }
-    public static NavigationGraph decode(byte[] bytes) throws IOException {
-        if (bytes.length < 33 || bytes.length > MAX_BYTES) throw new IOException("Invalid navigation artifact length");
-        int length = bytes.length - 32;
-        byte[] payload = Arrays.copyOf(bytes, length);
-        if (!java.security.MessageDigest.isEqual(HexFormat.of().parseHex(hash(payload)), Arrays.copyOfRange(bytes, length, bytes.length)))
-            throw new IOException("Navigation checksum mismatch");
-        try (var input = new DataInputStream(new FilterInputStream(new GZIPInputStream(new ByteArrayInputStream(payload))) {
-            long remaining = MAX_DECODED_BYTES;
-            @Override public int read() throws IOException {
-                int value = in.read();
-                if (value != -1 && remaining-- <= 0) throw new IOException("Navigation decode limit");
-                return value;
+    // The returned lease owns the encoded storage on success. The caller owns it on failure.
+    public static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAdmission admission,
+            DecodePolicy policy, Runnable evictOptional) throws IOException {
+        try (var decoder = admission.reserve(DECODER, 1, null)) {
+            var shape = preflight(encoded, policy);
+            var retained = admission.reserve(GRAPH, shape.graphUnits() + (prepared ? shape.indexUnits() : 0), evictOptional);
+            boolean transferred = false;
+            try (var scratch = admission.reserveTemporary(shape.builderUnits(prepared))) {
+                var decoded = parse(encoded, policy, true);
+                if (!shape.equals(decoded.shape())) throw new InvalidNavigationArtifactException("Navigation shape changed during decode");
+                var indexes = prepared ? PreparedNavigationGraph.build(decoded.graph()) : null;
+                if (indexes != null) retained.reduceTo(shape.graphUnits() + indexes.indexShape().units());
+                var lease = new LoadedNavigationArtifact(decoded.graph(), indexes, shape, encoded, admission, retained);
+                transferred = true;
+                return lease;
+            } finally {
+                if (!transferred) retained.close();
             }
-            @Override public int read(byte[] target, int offset, int count) throws IOException {
-                java.util.Objects.checkFromIndexSize(offset, count, target.length);
-                if (count == 0) return 0;
-                if (remaining == 0) {
-                    if (in.read() != -1) throw new IOException("Navigation decode limit");
-                    return -1;
-                }
-                int read = in.read(target, offset, (int) Math.min(count, remaining));
-                if (read > 0) remaining -= read;
-                return read;
-            }
-        })) {
-            if (input.readInt() != 0x564e4731 || input.readInt() != FORMAT_VERSION) throw new IOException("Unsupported navigation format");
-            long revision = input.readLong(); String profile = input.readUTF();
+        }
+    }
+
+    public static LoadedNavigationArtifact decode(byte[] bytes) throws IOException {
+        try (var encoded = NavigationBytes.copyOf(bytes, NavigationAdmission.SERVER, null)) {
+            return decode(encoded, false, NavigationAdmission.SERVER, DEFAULT_POLICY, null);
+        }
+    }
+
+    public static NavigationShape preflight(NavigationBytes encoded, DecodePolicy policy) throws IOException {
+        checkInterrupted();
+        if (!encoded.checksumMatches()) throw new InvalidNavigationArtifactException("Navigation checksum mismatch");
+        return parse(encoded, policy, false).shape();
+    }
+
+    private record Parsed(NavigationShape shape, NavigationGraph graph) {}
+
+    private static Parsed parse(NavigationBytes encoded, DecodePolicy policy, boolean materialize) throws IOException {
+        try (var limited = new InflatedInput(encoded, policy.inflatedBytes());
+             var input = new DataInputStream(new BufferedInputStream(limited))) {
+            if (input.readInt() != 0x564e4731 || input.readInt() != FORMAT_VERSION)
+                throw new InvalidNavigationArtifactException("Unsupported navigation format");
+            long revision = input.readLong();
+            String profile = input.readUTF();
+            if (revision < 0 || !NavigationGraph.STANDARD_PLAYER.equals(profile))
+                throw new InvalidNavigationArtifactException("Invalid navigation graph header");
+
             int portalCount = count(input.readInt(), 65536);
-            var portals = new ArrayList<BlockPos>();
-            for (int i = 0; i < portalCount; i++) portals.add(BlockPos.of(input.readLong()));
-            int nodeCount = count(input.readInt(), NavigationGraphValidator.MAX_NODES);
-            var nodes = new ArrayList<NavigationNode>();
-            for (int i = 0; i < nodeCount; i++) {
-                var kind = NavigationNodeKind.fromId(input.readUnsignedByte());
-                nodes.add(new NavigationNode(i, readPoint(input), kind));
+            long work = addWithin(0, portalCount, policy.work(), "parse work");
+            var portals = materialize ? new ArrayList<BlockPos>(portalCount) : null;
+            for (int i = 0; i < portalCount; i++) {
+                if ((i & 255) == 0) checkInterrupted();
+                long position = input.readLong();
+                if (materialize) portals.add(BlockPos.of(position));
             }
-            var adjacency = new ArrayList<List<NavigationEdge>>();
-            int edgesLeft = NavigationGraphValidator.MAX_EDGES;
+
+            int nodeCount = count(input.readInt(), NavigationGraphValidator.MAX_NODES);
+            addWithin(0, nodeCount, policy.nodes(), "nodes");
+            work = addWithin(work, nodeCount * 2L, policy.work(), "parse work");
+            var nodes = materialize ? new ArrayList<NavigationNode>(nodeCount) : null;
             for (int i = 0; i < nodeCount; i++) {
-                int edgeCount = count(input.readInt(), Math.min(256, edgesLeft)); edgesLeft -= edgeCount;
-                var edges = new ArrayList<NavigationEdge>();
+                if ((i & 255) == 0) checkInterrupted();
+                var kind = NavigationNodeKind.fromId(input.readUnsignedByte());
+                var point = readPoint(input, materialize);
+                if (materialize) nodes.add(new NavigationNode(i, point, kind));
+            }
+
+            var adjacency = materialize ? new ArrayList<List<NavigationEdge>>(nodeCount) : null;
+            long edgeTotal = 0, pointTotal = 0, referenceTotal = 0, rows = 0, portalLists = 0;
+            for (int i = 0; i < nodeCount; i++) {
+                checkInterrupted();
+                int edgeCount = count(input.readInt(), (int) Math.min(256, NavigationGraphValidator.MAX_EDGES - edgeTotal));
+                edgeTotal = addWithin(edgeTotal, edgeCount, policy.edges(), "edges");
+                work = addWithin(work, edgeCount, policy.work(), "parse work");
+                if (edgeCount > 0) rows++;
+                var edges = materialize && edgeCount != 0 ? new ArrayList<NavigationEdge>(edgeCount) : null;
                 for (int j = 0; j < edgeCount; j++) {
                     int to = input.readInt();
                     var traversal = TraversalType.fromId(input.readUnsignedByte());
                     double cost = input.readDouble();
+                    if (to < 0 || to >= nodeCount || !Double.isFinite(cost) || cost <= 0)
+                        throw new InvalidNavigationArtifactException("Invalid navigation edge");
+
                     int points = count(input.readUnsignedByte(), 4);
-                    var passage = new ArrayList<Vec3>();
-                    for (int p = 0; p < points; p++) passage.add(readPoint(input));
+                    if (points == 0) throw new InvalidNavigationArtifactException("Empty navigation passage");
+                    pointTotal = addWithin(pointTotal, points, policy.passagePoints(), "passage points");
+                    work = addWithin(work, points, policy.work(), "parse work");
+                    var passage = materialize ? new ArrayList<Vec3>(points) : null;
+                    for (int p = 0; p < points; p++) {
+                        var point = readPoint(input, materialize);
+                        if (materialize) passage.add(point);
+                    }
+
                     int required = count(input.readUnsignedByte(), 16);
-                    var access = new ArrayList<Integer>();
-                    for (int p = 0; p < required; p++) access.add(input.readInt());
-                    edges.add(new NavigationEdge(i, to, traversal, cost, passage, access));
+                    referenceTotal = addWithin(referenceTotal, required, policy.portalReferences(), "portal references");
+                    work = addWithin(work, required, policy.work(), "parse work");
+                    if (required > 0) portalLists++;
+                    var access = materialize && required > 0 ? new ArrayList<Integer>(required) : null;
+                    for (int p = 0; p < required; p++) {
+                        int portal = input.readInt();
+                        if (portal < 0 || portal >= portalCount)
+                            throw new InvalidNavigationArtifactException("Invalid navigation portal reference");
+                        if (materialize) access.add(portal);
+                    }
+                    if (materialize) edges.add(new NavigationEdge(i, to, traversal, cost, passage, access == null ? List.of() : access));
                 }
-                adjacency.add(List.copyOf(edges));
+                if (materialize) adjacency.add(edges == null ? List.of() : edges);
             }
-            if (input.read() != -1) throw new IOException("Trailing navigation data");
-            return new NavigationGraph(revision, profile, nodes, adjacency, portals);
-        } catch (IllegalArgumentException failure) { throw new IOException("Invalid navigation graph", failure); }
+
+            if (input.read() != -1) throw new InvalidNavigationArtifactException("Trailing navigation data");
+            var shape = new NavigationShape(nodeCount, edgeTotal, pointTotal, referenceTotal, portalCount,
+                nodeCount, rows, portalLists, limited.consumed);
+            return new Parsed(shape, materialize ? new NavigationGraph(revision, profile, nodes, adjacency, portals) : null);
+        } catch (EOFException | UTFDataFormatException | ZipException | IllegalArgumentException failure) {
+            throw new InvalidNavigationArtifactException("Invalid navigation graph", failure);
+        }
     }
-    private static int count(int count, int maximum) throws IOException {
-        if (count < 0 || count > maximum) throw new IOException("Invalid navigation count");
+
+    static long addWithin(long used, long addition, long limit, String field) throws NavigationCapacityException {
+        if (used < 0 || addition < 0 || used > limit || addition > limit - used)
+            throw new NavigationCapacityException("Navigation exceeds " + field + " limit");
+        return used + addition;
+    }
+
+    private static int count(int count, int maximum) throws InvalidNavigationArtifactException {
+        if (count < 0 || count > maximum) throw new InvalidNavigationArtifactException("Invalid navigation count");
         return count;
     }
+
     private static void writePoint(DataOutput output, Vec3 point) throws IOException {
         output.writeDouble(point.x); output.writeDouble(point.y); output.writeDouble(point.z);
     }
-    private static Vec3 readPoint(DataInput input) throws IOException { return new Vec3(input.readDouble(), input.readDouble(), input.readDouble()); }
+
+    private static Vec3 readPoint(DataInput input, boolean materialize) throws IOException {
+        double x = input.readDouble(), y = input.readDouble(), z = input.readDouble();
+        if (!(Math.abs(x) <= 30_000_000 && Math.abs(y) <= 4096 && Math.abs(z) <= 30_000_000))
+            throw new InvalidNavigationArtifactException("Invalid navigation point");
+        return materialize ? new Vec3(x, y, z) : null;
+    }
+
+    private static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Navigation decode interrupted");
+    }
+
+    private static final class InflatedInput extends FilterInputStream {
+        private final long limit;
+        private long consumed;
+
+        InflatedInput(NavigationBytes encoded, long limit) throws IOException {
+            super(new GZIPInputStream(encoded.payload()));
+            this.limit = limit;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = in.read();
+            if (value != -1) consumed = addWithin(consumed, 1, limit, "inflated bytes");
+            return value;
+        }
+
+        @Override
+        public int read(byte[] target, int offset, int count) throws IOException {
+            Objects.checkFromIndexSize(offset, count, target.length);
+            if (count == 0) return 0;
+            if (consumed == limit) return read();
+            int read = in.read(target, offset, (int) Math.min(count, limit - consumed));
+            if (read > 0) consumed += read;
+            return read;
+        }
+    }
+
+    private static final class EncodedOutput extends ByteArrayOutputStream {
+        void appendChecksum() { writeBytes(NavigationBytes.digest(buf, count)); }
+    }
+
     private static OutputStream limitedOutput(OutputStream output, long maximum) {
         return new FilterOutputStream(output) {
             long written;

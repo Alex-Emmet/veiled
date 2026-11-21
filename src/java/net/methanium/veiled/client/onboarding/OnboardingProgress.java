@@ -112,6 +112,7 @@ final class OnboardingProgress {
     }
 
     void presented(String clip) { update(clip, "presentedVersion"); }
+    void dismissed(String clip) { update(clip, "dismissedVersion"); }
     void acknowledge(String clip) { update(clip, "acknowledgedVersion"); }
     void practise(String clip) { update(clip, "practisedVersion"); }
 

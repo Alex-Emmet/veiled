@@ -11,23 +11,19 @@ import net.methanium.veiled.client.setup.ClientRoomState;
 import net.minecraft.client.gui.screens.Screen;
 
 public final class ObserverReferenceNavigation {
-    private record Scope(UUID room, UUID match, UUID association, UUID request) {}
+    private record Scope(UUID room, UUID match, UUID association) {}
     private static final Map<Screen, Scope> owners = new WeakHashMap<>();
     private ObserverReferenceNavigation() {}
 
-    public static void register(Screen screen, UUID request) {
+    public static void register(Screen screen) {
         var room = ClientRoomState.view();
         if (room != null && ClientAudienceState.observing())
             owners.put(screen, new Scope(room.roomEpoch(), ClientAudienceState.matchId(),
-                ClientAudienceState.observerSessionId(), request));
+                ClientAudienceState.observerSessionId()));
     }
     public static void child(Screen back, Screen child) {
         var owner = owners.get(back);
         if (owner != null) owners.put(child, owner);
-    }
-    public static UUID request(Screen screen) {
-        var owner = owners.get(screen);
-        return owner == null ? null : owner.request();
     }
     public static UUID match(Screen screen) {
         var owner = owners.get(screen);

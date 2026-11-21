@@ -61,6 +61,8 @@ final class PhotographDevelopmentService {
     private void tryDevelop(UUID cassetteId, PhotoRecord photo, long tick) {
         try {
             developCassette(cassetteId, photo, tick);
+        } catch (ItemCommitFailureException fatal) {
+            throw fatal;
         } catch (RuntimeException failure) {
             pendingDevelopmentRetries.add(cassetteId);
             developmentRetryAttemptedAt.put(cassetteId, tick);
@@ -88,11 +90,18 @@ final class PhotographDevelopmentService {
             photo.captureTick(), photo.filmType(), photo.cameraId(), photo.lensId(), photo.focalLengthMm(),
             photo.contentHash(), true, photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(),
             photo.phase(), photo.targetEntityId());
-        List<net.methanium.veiled.game.items.item.model.ItemMutation> mutations = changeKind
-            ? List.of(new net.methanium.veiled.game.items.item.model.ItemMutation.ChangeKind(cassetteId, ItemKind.PHOTOGRAPH))
-            : List.of();
-        items.applyAndCreate(mutations, List.of(), tick, () -> {
-            if (updateRecord) photos.put(photo.photoId(), developed);
+        ItemTransaction transaction = items.beginTransaction();
+        if (changeKind) transaction.changeKind(cassetteId, ItemKind.PHOTOGRAPH);
+        items.commit(transaction, tick, new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (photos.get(photo.photoId()) != photo || !photo.photoId().equals(cassettePhotos.get(cassetteId))) {
+                    throw new IllegalStateException("Photograph changed before development");
+                }
+            }
+
+            @Override public void applyPrepared() {
+                if (updateRecord) photos.put(photo.photoId(), developed);
+            }
         });
         changedPhotographItems.add(cassetteId);
         completeDevelopmentRetry(cassetteId);
@@ -115,7 +124,6 @@ final class PhotographDevelopmentService {
     void retryPendingDevelopments(long tick) {
         for (UUID cassetteId : List.copyOf(pendingDevelopmentRetries)) {
             if (tick - developmentRetryAttemptedAt.getOrDefault(cassetteId, tick - 20) < 20) continue;
-            developmentRetryAttemptedAt.put(cassetteId, tick);
             UUID photoId = cassettePhotos.get(cassetteId);
             PhotoRecord photo = photos.get(photoId);
             if (photo == null) {
@@ -149,8 +157,18 @@ final class PhotographDevelopmentService {
         return photo;
     }
 
-    void registerCapturedPhoto(PhotoRecord photo, UUID cassetteId) {
-        photos.put(photo.photoId(), photo);
-        cassettePhotos.put(cassetteId, photo.photoId());
+    PreparedItemCompanion prepareCapturedPhoto(PhotoRecord photo, UUID cassetteId) {
+        return new PreparedItemCompanion() {
+            @Override public void validateCurrent() {
+                if (photos.containsKey(photo.photoId()) || cassettePhotos.containsKey(cassetteId)) {
+                    throw new IllegalStateException("Exposure was already registered");
+                }
+            }
+
+            @Override public void applyPrepared() {
+                photos.put(photo.photoId(), photo);
+                cassettePhotos.put(cassetteId, photo.photoId());
+            }
+        };
     }
 }

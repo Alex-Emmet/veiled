@@ -5,10 +5,12 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
 import net.methanium.veiled.server.diagnostic.ServerDiagnostics;
+import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.lifecycle.MatchRuntimeOwner;
 import net.methanium.veiled.server.observer.ObserverCoordinator;
 import net.methanium.veiled.server.spatial.PlayerSpatialContexts;
@@ -45,6 +47,9 @@ public final class MatchTickCoordinator {
         }
         try (var scope = diagnostics == null ? null : diagnostics.enter(PerformanceStage.SERVER_ACTIVE_MATCH)) {
             active.tick(tick);
+        } catch (ItemCommitFailureException failure) {
+            ServerRuntime.get(server).recordItemCommitFault(active, failure);
+            if (diagnostics != null) diagnostics.matchTickFailure(owned, tick, failure);
         } catch (RuntimeException failure) {
             if (diagnostics != null) diagnostics.matchTickFailure(owned, tick, failure);
             if (runtime.active() == owned) runtime.markFaulted(active.matchId().value(), summarize.apply(failure));
