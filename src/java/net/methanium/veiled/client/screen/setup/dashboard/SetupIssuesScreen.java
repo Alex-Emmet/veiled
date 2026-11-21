@@ -8,7 +8,7 @@ import net.methanium.veiled.client.screen.widgets.VerticalScrollState;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.client.setup.ClientMatchSetupState;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.network.view.setup.room.SetupIssueDestination;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -28,7 +28,7 @@ public final class SetupIssuesScreen extends SetupScreen implements MatchSetupVi
     @Override protected void init() {
         lines.clear();
         int x = SetupLayout.left(width), w = SetupLayout.contentWidth(width), y = 32 - scroll.offset();
-        var view = ClientMatchSetupState.view();
+        var view = ClientSetupSnapshotState.match();
         if (view != null) for (String group : List.of("participants", "map", "roles", "settings", "server")) {
             var issues = view.issues().stream().filter(issue -> group(issue.destination()).equals(group))
                 .sorted(java.util.Comparator.comparing(issue -> issue.severity() != net.methanium.veiled.map.validation.IssueSeverity.ERROR)).toList();

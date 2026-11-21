@@ -7,6 +7,7 @@ import net.methanium.veiled.server.hosting.HostedServerContext;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 import net.methanium.veiled.server.lobby.PublicLobbyConfig;
 import net.methanium.veiled.server.lobby.PublicLobbyCoordinator;
+import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
 import net.methanium.veiled.server.runtime.MapRecoveryCoordinator;
 import net.minecraft.server.MinecraftServer;
 
@@ -25,9 +26,8 @@ public record WorldServices(WorldHost host, LobbyReleaseStore lobbyReleases, Map
         var mapRecovery = new MapRecoveryCoordinator(server, storage.maps(), stores.templates(), stores.acoustics(),
             storage.deletions(), stores.saves(), host, mapStorage, recovery);
         if (context == null) recovery.recover();
-        var lobby = new PublicLobbyCoordinator(server, host, releases, context == null
+        var lobby = new PublicLobbyCoordinator(server, host, PrimaryLobbyBootstrap.find(server), context == null
             ? PublicLobbyConfig.load(paths.worldConfigPath()) : new PublicLobbyConfig(false, ""));
-        ServerStorageServices.validateLobbyDestination(lobby, host);
         if (context == null) mapRecovery.recoverMapDeletions();
         net.methanium.veiled.server.connection.PlayerDataSafety.repairServerDirectory(server, host.waitingAnchor());
         return new WorldServices(host, releases, recovery, mapRecovery, lobby);

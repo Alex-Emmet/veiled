@@ -51,6 +51,7 @@ import net.methanium.veiled.network.receiver.spatial.*;
 import net.methanium.veiled.network.payload.spatial.*;
 import net.methanium.veiled.server.spatial.*;
 import net.methanium.veiled.spatial.*;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.world.phys.Vec3;
 
 @SuppressWarnings("UnstableApiUsage")
@@ -62,6 +63,7 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             var lobby = SpatialContextId.create();
             var oldUpdate = new SpatialContextUpdate[1];
             var graphData = new NavigationTransferData[1];
+            var oldCartography = new LiveCartographyManifestPayload[1];
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 var manager = ServerRuntime.get(server);
@@ -77,16 +79,39 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
                 var data = new NavigationTransferData(new LoadedNavigationArtifact(graph, bytes, NavigationArtifactCodec.hash(bytes)));
                 graphData[0] = data;
-                var delivery = new SpatialNavigationDelivery(server, manager.spatialContexts(), view, data);
-                delivery.tick(List.of(player), ignored -> new NavigationAccessSnapshot(0, true, Set.of()));
+                manager.spatialContexts().attach(player, view);
                 oldUpdate[0] = manager.spatialContexts().current(player);
+                var transport = player.connection;
+                try {
+                    player.connection = null;
+                    manager.spatialContexts().publish(server);
+                } finally {
+                    player.connection = transport;
+                }
+                if (manager.spatialContexts().canPublishDependents(player, lobby, oldUpdate[0].contextSequence()))
+                    throw new AssertionError("The failed context send allowed dependent packets");
+                manager.spatialContexts().publish(server);
+                var delivery = new SpatialNavigationDelivery(server, manager.spatialContexts(), view, data);
                 manager.spatialContexts().guidance(player, "approach", new PositionTarget(new PositionAnchor(b.position().x, b.position().y, b.position().z, 0, 0), .2, 1));
                 var page = new MapPage("lobby", "Lobby", 64, 64, new MapProjection(0, 0, 32, 32, 1, 1),
                     MapDrawing.empty(), List.of(), List.of());
                 var book = new CartographyDefinition("lobby", false, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page));
+                var bookBytes = CartographyCodec.encode(book);
+                var bookHash = CartographyCodec.hash(bookBytes);
+                oldCartography[0] = new LiveCartographyManifestPayload(lobby.value(), oldUpdate[0].contextSequence(),
+                    view.dimension(), view.mapId(), view.metadataRevision(), bookHash, bookBytes.length, 1);
                 var cartography = new LiveCartographyDelivery(server, manager.spatialContexts(), view, book);
+                var access = new NavigationAccessSnapshot(0, true, Set.of());
+                try {
+                    player.connection = null;
+                    delivery.tick(List.of(player), ignored -> access);
+                    cartography.tick(List.of(player));
+                } finally {
+                    player.connection = transport;
+                }
+                delivery.tick(List.of(player), ignored -> access);
                 cartography.tick(List.of(player));
-                cartography.request(player, lobby.value(), oldUpdate[0].contextSequence(), CartographyCodec.hash(CartographyCodec.encode(book)));
+                cartography.request(player, lobby.value(), oldUpdate[0].contextSequence(), bookHash);
                 cartography.tick(List.of(player));
             });
             test.waitFor(client -> navigationField(net.methanium.veiled.client.navigation.NavigationGraphReceiver.class, "transfer") != null
@@ -102,6 +127,17 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             test.runOnClient(client -> {
                 if (ClientGameState.inGame()) throw new AssertionError("Lobby spatial delivery created match presentation");
             });
+            world.runOnServer(server -> {
+                var player = server.getPlayerList().getPlayer(playerId);
+                var volume = new net.methanium.veiled.position.boundary.BoundaryVolume("lobby", net.methanium.veiled.position.boundary.BoundaryReason.MAP,
+                    new net.methanium.veiled.map.model.geometry.CircularPlayArea(player.getX(), player.getZ(), .6),
+                    new net.methanium.veiled.position.boundary.VerticalPolicy.Unbounded());
+                var update = new BoundaryUpdate(lobby, oldUpdate[0].contextSequence(), 2,
+                    new net.methanium.veiled.position.boundary.BoundarySnapshot(List.of(volume)));
+                ServerPlayNetworking.send(player, new BoundaryPayload(update));
+            });
+            test.waitFor(client -> net.methanium.veiled.client.boundary.ClientBoundaryState.readyFor(lobby, oldUpdate[0].contextSequence(), 2)
+                && route().waypoints().isEmpty());
             var replacement = SpatialContextId.create();
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
@@ -123,6 +159,65 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                     throw new AssertionError("Delayed match/graph packets replaced a newer lobby attachment");
                 if (ClientLiveCartographyState.book() != null) throw new AssertionError("The old context retained its live map");
             });
+            var previousPreference = world.computeOnServer(server -> ServerRuntime.get(server).connections().waitingRosterEntries()
+                .stream().filter(entry -> entry.playerId().equals(playerId)).findFirst().map(entry -> entry.state())
+                .orElse(net.methanium.veiled.connection.JoinState.UNDECIDED));
+            try {
+                var optOut = world.computeOnServer(server -> {
+                    var player = server.getPlayerList().getPlayer(playerId);
+                    return ServerRuntime.get(server).connections().explicitlyLeave(playerId, player.getGameProfile().name());
+                });
+                test.waitFor(client -> optOut.isDone());
+                optOut.join();
+                var respawnSequence = new long[1];
+                world.runOnServer(server -> {
+                    var previous = server.getPlayerList().getPlayer(playerId);
+                    var manager = ServerRuntime.get(server);
+                    var contexts = manager.spatialContexts();
+                    var voice = VoiceRoutingRegistry.forServer(server);
+                    var previousUpdate = contexts.current(previous);
+                    if (manager.connections().restrictedPlayer(previous))
+                        throw new AssertionError("Player still subject to roster-based restriction");
+                    voice.attach(previous, playerId, replacement, net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Status.ACTIVE,
+                        net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Role.PARTICIPANT);
+                    previous.setHealth(0);
+                    previous.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+                    var respawned = server.getPlayerList().getPlayer(playerId);
+                    if (respawned == previous || respawned.connection != previous.connection)
+                        throw new AssertionError("Respawn did not replace the player on the existing connection");
+                    respawnSequence[0] = contexts.current(respawned).contextSequence();
+                    if (respawnSequence[0] <= previousUpdate.contextSequence() || contexts.hasConnection(previous))
+                        throw new AssertionError("Respawn did not transfer the connection sequence");
+                    if (voice.snapshot().endpoint(previous) != null || voice.snapshot().endpoint(respawned) == null)
+                        throw new AssertionError("Respawn did not transfer voice ownership");
+                    contexts.publish(server);
+                    var data = graphData[0];
+                    ServerPlayNetworking.send(respawned, new SpatialContextPayload(previousUpdate));
+                    var retiredTarget = new GuidanceTarget(replacement, "old-objective", 30,
+                        new PositionRegion(previous.getX() + 3, previous.getY(), previous.getZ(), 0, 0, 1).target());
+                    ServerPlayNetworking.send(respawned, new GuidancePayload(new GuidanceUpdate(replacement, previousUpdate.contextSequence(),
+                        retiredTarget.targetRevision(), Optional.of(retiredTarget))));
+                    ServerPlayNetworking.send(respawned, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, data.fragment(0)));
+                    ServerPlayNetworking.send(respawned, oldCartography[0]);
+                });
+                test.waitFor(client -> ClientSpatialState.sequence() >= respawnSequence[0]);
+                test.waitTicks(5);
+                test.runOnClient(client -> {
+                    var context = ClientSpatialState.context();
+                    if (context != null && (context.id().equals(lobby) || context.id().equals(replacement)))
+                        throw new AssertionError("Pre-respawn spatial packet restored an old attachment");
+                    if (ClientSpatialState.target() != null || !route().waypoints().isEmpty()
+                            || ClientLiveCartographyState.state() != ClientCartographyState.CartographyState.UNAVAILABLE)
+                        throw new AssertionError("Pre-respawn spatial packets restored old scene data");
+                });
+            } finally {
+                var restore = world.computeOnServer(server -> {
+                    var player = server.getPlayerList().getPlayer(playerId);
+                    return ServerRuntime.get(server).connections().setWaitingJoinState(playerId, player.getGameProfile().name(), previousPreference);
+                });
+                test.waitFor(client -> restore.isDone());
+                restore.join();
+            }
         }
     }
 

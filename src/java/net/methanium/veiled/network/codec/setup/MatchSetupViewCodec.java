@@ -62,7 +62,7 @@ public final class MatchSetupViewCodec {
         buf.writeVarInt(view.overrideCount()); buf.writeVarInt(view.timingOverrideCount());
         buf.writeVarInt(view.ruleOverrideCount()); buf.writeVarInt(view.advancedOverrideCount());
         buf.writeVarInt(view.roleOverrideCount());
-        buf.writeVarInt(view.participants().size());
+        buf.writeVarInt(RoomProtocolLimits.requireRosterSize(view.participants().size()));
         for (var player : view.participants()) {
             buf.writeUUID(player.playerId()); buf.writeUtf(player.name()); buf.writeEnum(player.state());
             buf.writeBoolean(player.online()); buf.writeBoolean(player.included());
@@ -87,7 +87,7 @@ public final class MatchSetupViewCodec {
         String selected = buf.readNullable(buffer -> buffer.readUtf());
         int total = buf.readVarInt(), timing = buf.readVarInt(), rules = buf.readVarInt(), advanced = buf.readVarInt();
         int role = buf.readVarInt();
-        int participantCount = size(buf);
+        int participantCount = RoomProtocolLimits.requireRosterSize(buf.readVarInt());
         List<LobbyParticipantView> participants = new ArrayList<>(participantCount);
         for (int i = 0; i < participantCount; i++) participants.add(new LobbyParticipantView(buf.readUUID(), buf.readUtf(),
             buf.readEnum(net.methanium.veiled.connection.JoinState.class), buf.readBoolean(), buf.readBoolean()));
@@ -100,16 +100,17 @@ public final class MatchSetupViewCodec {
             buf.readEnum(net.methanium.veiled.config.model.LocatorBarMode.class), buf.readBoolean());
     }
 
-    private static void writeIssues(RegistryFriendlyByteBuf buf, List<MatchSetupIssueView> issues) {
-        buf.writeVarInt(issues.size());
+    public static void writeIssues(RegistryFriendlyByteBuf buf, List<MatchSetupIssueView> issues) {
+        buf.writeVarInt(RoomProtocolLimits.requireRosterSize(issues.size()));
         for (var issue : issues) {
             buf.writeEnum(issue.severity()); buf.writeUtf(issue.code()); buf.writeUtf(issue.path());
             buf.writeEnum(issue.destination());
-            buf.writeVarInt(issue.arguments().size()); issue.arguments().forEach(buf::writeUtf);
+            buf.writeVarInt(RoomProtocolLimits.requireRosterSize(issue.arguments().size()));
+            issue.arguments().forEach(buf::writeUtf);
         }
     }
 
-    private static List<MatchSetupIssueView> readIssues(RegistryFriendlyByteBuf buf) {
+    public static List<MatchSetupIssueView> readIssues(RegistryFriendlyByteBuf buf) {
         int count = size(buf);
         List<MatchSetupIssueView> issues = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {

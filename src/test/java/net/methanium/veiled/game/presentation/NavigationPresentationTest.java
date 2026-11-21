@@ -28,7 +28,7 @@ class NavigationPresentationTest {
         var target = new PositionRegion(5, 0, 5, 0, 0, 1);
         SessionTestAccess.beginMeeting(session, 100);
         session.positionController().assignAndTransition(player.id(),
-            PositionAssignments.corrective(PositionKind.MEETING_SEAT, target), 100, new PositionTiming(80));
+            PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, target), 100, new PositionTiming(80));
         var views = new PlayerViewService();
         var view = views.build(session, player.id());
         var guidance = new NavigationRoutePayload(session.matchId().value(), session.phase(), view.requiredPosition(),
@@ -45,7 +45,7 @@ class NavigationPresentationTest {
         assertEquals(0, ClientUiState.arrivalRemainingTicks());
 
         session.positionController().assignAndTransition(player.id(),
-            PositionAssignments.corrective(PositionKind.MEETING_SEAT, target), 100, new PositionTiming(80));
+            PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, target), 100, new PositionTiming(80));
         SessionTestAccess.beginFreeDay(session, 110);
         assertFalse(NavigationPathRenderer.matches(guidance, views.build(session, player.id())));
     }

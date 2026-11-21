@@ -1,0 +1,36 @@
+package net.methanium.veiled.tutorial;
+
+import com.google.gson.Gson;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+
+final class TutorialProgressStore {
+    private final Path directory;
+    private final Gson json = new Gson();
+
+    TutorialProgressStore(Path directory) { this.directory = directory; }
+
+    Map<UUID, TutorialProgress> load() throws IOException {
+        var result = new HashMap<UUID, TutorialProgress>();
+        if (!Files.isDirectory(directory)) return result;
+        try (var files = Files.list(directory)) {
+            for (var path : files.filter(file -> file.getFileName().toString().endsWith(".json")).toList()) {
+                if (Files.size(path) > 256 * 1024) throw new IOException("Tutorial checkpoint is too large: " + path);
+                var progress = json.fromJson(Files.readString(path), TutorialProgress.class);
+                if (progress == null || !path.getFileName().toString().equals(progress.playerId() + ".json"))
+                    throw new IOException("Tutorial checkpoint identity mismatch: " + path);
+                result.put(progress.playerId(), progress);
+            }
+        }
+        return result;
+    }
+
+    void save(TutorialProgress progress) throws IOException {
+        DurableFiles.writeUtf8(directory.resolve(progress.playerId() + ".json"), json.toJson(progress));
+    }
+}

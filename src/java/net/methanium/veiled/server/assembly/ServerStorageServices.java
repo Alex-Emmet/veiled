@@ -16,6 +16,7 @@ import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.server.hosting.HostedServerContext;
+import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
 import net.minecraft.server.MinecraftServer;
 
 public final class ServerStorageServices {
@@ -54,15 +55,6 @@ public final class ServerStorageServices {
         return new Paths(gameDir, configDir, storageRoot, mapsDir, transactionsDir, worldRoot, worldConfig, runtime, uploads);
     }
 
-    public static void validateLobbyDestination(net.methanium.veiled.server.lobby.PublicLobbyCoordinator publicLobby,
-            net.methanium.veiled.infrastructure.world.WorldHost worldHost) {
-        if (publicLobby.enabled()) {
-            var recovery = worldHost.recoveryLocation();
-            recovery.level().getChunk(net.minecraft.util.Mth.floor(recovery.position().x()) >> 4, net.minecraft.util.Mth.floor(recovery.position().z()) >> 4);
-            net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(recovery.level(), recovery.position());
-        }
-    }
-
     public static ConfigStore configStore(HostedServerContext context) {
         return context == null ? ConfigStore.defaultStore() : new ConfigStore(context.storage().profileRoot().resolve("waiting.json"));
     }
@@ -95,7 +87,9 @@ public final class ServerStorageServices {
     }
 
     public static net.methanium.veiled.infrastructure.world.VeiledWorldConfig worldConfig(MinecraftServer server, Paths paths) {
-        return WorldConfigStore.load(paths.worldConfigPath(), server.overworld());
+        var bootstrap = PrimaryLobbyBootstrap.find(server);
+        return WorldConfigStore.load(paths.worldConfigPath(), server.overworld(),
+            bootstrap == null ? null : bootstrap.installed().release().definition().daySpawn());
     }
 
     public static MinecraftWorldHost worldHost(MinecraftServer server, Paths paths, WorldStores stores,
@@ -105,7 +99,9 @@ public final class ServerStorageServices {
             stores.templates(), paths.runtimeDir());
         var transferred = new java.util.concurrent.atomic.AtomicBoolean();
         rollback.own(() -> { if (!transferred.get()) backend.shutdown(); return true; });
-        var host = new MinecraftWorldHost(server, backend, config, stores.acoustics());
+        var bootstrap = PrimaryLobbyBootstrap.find(server);
+        var host = bootstrap == null ? new MinecraftWorldHost(server, backend, config, stores.acoustics())
+            : new MinecraftWorldHost(server, backend, config, stores.acoustics(), bootstrap.installed(), bootstrap.pins());
         rollback.own(() -> { host.shutdown(); return true; });
         transferred.set(true);
         return host;

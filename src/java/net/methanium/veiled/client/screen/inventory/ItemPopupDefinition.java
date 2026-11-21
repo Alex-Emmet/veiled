@@ -24,8 +24,19 @@ public record ItemPopupDefinition(ItemKind itemKind, List<PopupCell> cells) {
         return DEFINITIONS.get(kind);
     }
 
+    // Storage popups render the server-accepted page mapping; action popups keep their declared cells.
+    public static ItemPopupDefinition forPage(ItemKind kind, List<Integer> containerSlots) {
+        ItemPopupDefinition base = kind == null ? null : DEFINITIONS.get(kind);
+        if (base == null || base.cells().stream().noneMatch(cell -> cell instanceof PopupCell.Storage)) return base;
+        var container = ItemDefinitionRegistry.standard().require(kind).container();
+        var slots = containerSlots.stream().map(container::slot).toList();
+        if (slots.isEmpty() || slots.contains(null)) return null;
+        return new ItemPopupDefinition(kind, slots.stream()
+            .<PopupCell>map(slot -> new PopupCell.Storage(slot.index(), slot.category())).toList());
+    }
+
     private static java.util.Map<ItemKind, ItemPopupDefinition> createDefinitions() {
-        var registry = new net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry();
+        var registry = ItemDefinitionRegistry.standard();
         var definitions = new java.util.EnumMap<ItemKind, ItemPopupDefinition>(ItemKind.class);
         for (ItemKind kind : ItemKind.values()) {
             var definition = registry.require(kind).popup();

@@ -32,16 +32,19 @@ public final class MapPreviewCoordinator {
             net.methanium.veiled.server.lobby.LobbyReleaseStore releases,
             net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {}
     private final Inputs inputs;
-    final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
+    final Map<UUID, ActivePreview> mapPreviews = new HashMap<>();
     final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
     final Set<UUID> cancelledPreviews = new HashSet<>();
     final Map<String, RuntimeMap> deferredPreviewCleanup = new HashMap<>();
     private final Map<String, net.methanium.veiled.server.lobby.PublicLobbyRuntime> compiledPreviews = new HashMap<>();
     private final Map<String, AutoCloseable> previewPins = new HashMap<>();
     private final Map<String, net.methanium.veiled.server.spatial.VoiceContributionLease> previewVoices = new HashMap<>();
+    private record ActivePreview(ServerPlayer player, RuntimeMap runtime) {}
     private static final class PendingPreview {
+        private final ServerPlayer player;
         private RuntimeMap runtime;
         private CompletableFuture<Void> ready;
+        PendingPreview(ServerPlayer player) { this.player = player; }
         RuntimeMap runtime() { return runtime; }
         CompletableFuture<Void> ready() { return ready; }
     }
@@ -63,7 +66,7 @@ public final class MapPreviewCoordinator {
             throw new IllegalStateException("A map preview is still loading");
         }
         releaseMapPreview(playerId);
-        PendingPreview pending = new PendingPreview();
+        PendingPreview pending = new PendingPreview(player);
         boolean compiled = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY;
         var context = net.methanium.veiled.spatial.SpatialContextId.create();
         var pin = compiled ? inputs.worlds().artifactPins().pin(map.worldTemplateId(), map.artifactRevision()) : null;
@@ -103,7 +106,7 @@ public final class MapPreviewCoordinator {
             try {
                 pending.ready().join();
                 ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
-                if (!cancelled && player != null) {
+                if (!cancelled && player == pending.player) {
                     inputs.scenes().leave(player);
                     MinecraftPlayerAdapter.teleport(player, pending.runtime().level(),
                         pending.runtime().definition().daySpawn());
@@ -111,7 +114,7 @@ public final class MapPreviewCoordinator {
                     var compiled = compiledPreviews.get(pending.runtime().runtimeId());
                     player.setGameMode(compiled == null ? GameType.CREATIVE : GameType.ADVENTURE);
                     if (compiled != null) compiled.admit(player);
-                    mapPreviews.put(playerId, pending.runtime());
+                    mapPreviews.put(playerId, new ActivePreview(player, pending.runtime()));
                     continue;
                 }
             } catch (RuntimeException failure) {
@@ -152,6 +155,22 @@ public final class MapPreviewCoordinator {
         return mapPreviews.containsKey(playerId) || pendingPreviews.containsKey(playerId);
     }
 
+    boolean owns(ServerPlayer player) {
+        var active = mapPreviews.get(player.getUUID());
+        var pending = pendingPreviews.get(player.getUUID());
+        return active != null && active.player() == player || pending != null && pending.player == player;
+    }
+
+    void forget(ServerPlayer player) {
+        for (var runtime : compiledPreviews.values()) runtime.forget(player);
+        var id = player.getUUID();
+        var pending = pendingPreviews.get(id);
+        if (pending != null && pending.player == player) cancelledPreviews.add(id);
+        var active = mapPreviews.get(id);
+        if (active != null && active.player() == player && mapPreviews.remove(id, active))
+            deferPreviewCleanup(active.runtime());
+    }
+
     public void exitMapPreview(UUID playerId) {
         if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
         else releaseMapPreview(playerId);
@@ -160,18 +179,19 @@ public final class MapPreviewCoordinator {
     void releaseMapPreview(UUID playerId) {
         PendingPreview pending = pendingPreviews.get(playerId);
         if (pending != null) throw new IllegalStateException("Map preview is still loading");
-        RuntimeMap preview = mapPreviews.get(playerId);
-        if (preview == null) return;
+        var active = mapPreviews.get(playerId);
+        if (active == null) return;
+        var preview = active.runtime();
         try {
             ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
-            if (player != null && player.level() == preview.level()) {
+            if (player == active.player() && player.level() == preview.level()) {
                 inputs.scenes().enterLobby(player);
                 persistPlayer(player);
             }
             releaseRuntime(preview);
-            mapPreviews.remove(playerId, preview);
+            mapPreviews.remove(playerId, active);
         } catch (RuntimeException failure) {
-            mapPreviews.putIfAbsent(playerId, preview);
+            mapPreviews.putIfAbsent(playerId, active);
             throw failure;
         }
     }
@@ -183,8 +203,11 @@ public final class MapPreviewCoordinator {
 
     void deferDisconnectedPreview(UUID playerId) {
         if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
-        RuntimeMap preview = mapPreviews.remove(playerId);
-        if (preview == null) return;
+        var preview = mapPreviews.remove(playerId);
+        if (preview != null) deferPreviewCleanup(preview.runtime());
+    }
+
+    private void deferPreviewCleanup(RuntimeMap preview) {
         RuntimeMap existing = deferredPreviewCleanup.putIfAbsent(preview.runtimeId(), preview);
         if (existing != null && existing != preview) {
             throw new IllegalStateException("Preview runtime cleanup collision: " + preview.runtimeId());

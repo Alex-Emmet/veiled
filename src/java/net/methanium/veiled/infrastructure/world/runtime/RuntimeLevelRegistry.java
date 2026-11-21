@@ -4,10 +4,12 @@ import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -94,19 +96,30 @@ final class RuntimeLevelRegistry {
     ServerLevel attachRuntime(String targetId, LevelStorageSource.LevelStorageAccess storage,
             ResourceKey<Level> targetKey, LevelStem stem, Path root, String stemSourceId) {
         RuntimeServerThread.require(server);
+        if (storage == ((MinecraftServerWorldAccess) server).veiled$storageAccess())
+            throw new IllegalArgumentException("Primary storage belongs to server lifecycle");
         ServerLevel attached = null;
+        RuntimeLevel owned = null;
         try {
+            if (!targetKey.identifier().equals(RuntimeDimensionIds.create(targetId))
+                    || !runtimeDirectory(targetId).toAbsolutePath().normalize().equals(root.toAbsolutePath().normalize())
+                    || Files.isSymbolicLink(root))
+                throw new IllegalArgumentException("Dynamic level must use its dedicated runtime directory");
             ServerLevel level;
             try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                     net.methanium.veiled.debug.performance.PerformanceStage.DIMENSION_ATTACH)) {
                 level = lifecycle.attach(storage, targetKey, stem);
             }
+            if (!targetKey.equals(level.dimension()) || level == server.overworld())
+                throw new IllegalStateException("Lifecycle returned a foreign level");
             attached = level;
-            active.put(targetId, new RuntimeLevel(level, storage, targetKey, root, stemSourceId));
+            owned = new RuntimeLevel(level, storage, targetKey, root, stemSourceId);
+            if (active.putIfAbsent(targetId, owned) != null)
+                throw new IllegalStateException("Runtime is already registered: " + targetId);
             storage.saveDataTag(server.getWorldData());
             return level;
         } catch (Throwable failure) {
-            active.remove(targetId);
+            if (owned != null) active.remove(targetId, owned);
             if (attached != null) {
                 try { lifecycle.unregister(targetKey, attached); }
                 catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
@@ -247,9 +260,12 @@ final class RuntimeLevelRegistry {
     }
 
     void closeFailedStorage(LevelStorageSource.LevelStorageAccess storage, Path root, Throwable failure) {
+        if (storage == ((MinecraftServerWorldAccess) server).veiled$storageAccess()) return;
         try { storage.safeClose(); }
         catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-        scheduleDirectoryDeletion(root, failure);
+        if (runtimeRoot.toAbsolutePath().normalize().equals(root.toAbsolutePath().normalize().getParent())) {
+            scheduleDirectoryDeletion(root, failure);
+        }
     }
 
     private void scheduleDirectoryDeletion(Path root, Throwable originalFailure) {

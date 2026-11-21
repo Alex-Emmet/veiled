@@ -9,14 +9,14 @@ import java.util.UUID;
 public record MatchItem(UUID id, String definitionId, ItemKind kind, UUID matchId, ItemLocation location,
         long revision, int remainingUses) {
     public MatchItem(UUID id, ItemKind kind, UUID matchId, ItemLocation location, long revision, int remainingUses) {
-        this(id, new ItemDefinitionRegistry().require(kind).id(), kind, matchId, location, revision, remainingUses);
+        this(id, ItemDefinitionRegistry.standard().require(kind).id(), kind, matchId, location, revision, remainingUses);
     }
 
     public MatchItem {
         if (id == null || definitionId == null || definitionId.isBlank() || kind == null || matchId == null || location == null) {
             throw new IllegalArgumentException("Item identity fields cannot be null");
         }
-        if (new ItemDefinitionRegistry().require(definitionId).kind() != kind) {
+        if (ItemDefinitionRegistry.standard().require(definitionId).kind() != kind) {
             throw new IllegalArgumentException("Item definition does not match its kind");
         }
         if (revision < 0 || remainingUses < 0) throw new IllegalArgumentException("Invalid item state");
@@ -27,7 +27,7 @@ public record MatchItem(UUID id, String definitionId, ItemKind kind, UUID matchI
     }
 
     public MatchItem withKind(ItemKind next) {
-        return new MatchItem(id, new ItemDefinitionRegistry().require(next).id(), next, matchId, location, revision + 1, remainingUses);
+        return new MatchItem(id, ItemDefinitionRegistry.standard().require(next).id(), next, matchId, location, revision + 1, remainingUses);
     }
 
     public MatchItem withRemainingUses(int uses) {

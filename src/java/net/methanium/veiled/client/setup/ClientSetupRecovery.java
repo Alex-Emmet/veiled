@@ -51,12 +51,12 @@ public final class ClientSetupRecovery {
         if (!Objects.equals(owner, ClientRoomSession.token()) || !Objects.equals(epoch, room.roomEpoch())) {
             clear(); owner = ClientRoomSession.token(); epoch = room.roomEpoch();
         }
-        if (ClientSetupSnapshotState.revisionsCurrent()) {
+        if (ClientSetupSnapshotState.revisionsCurrent() && !ClientSetupDelivery.awaitingContent()) {
             if (pending != null || error != null || gate.enabled()) { pending = null; error = null; gate.stop(); revision++; }
             staleTicks = 0;
             return;
         }
-        if (!gate.enabled() && (ClientSetupSnapshotState.available() == null || ++staleTicks >= 20)) gate.restart();
+        if (!gate.enabled() && (ClientSetupDelivery.awaitingContent() || ClientSetupSnapshotState.available() == null || ++staleTicks >= 20)) gate.restart();
         if (pending != null && gate.expired(attempt)) {
             timedOut();
         }
@@ -89,9 +89,13 @@ public final class ClientSetupRecovery {
     public static void retry() { if (pending == null && !gate.enabled()) gate.restart(); }
     public static void accepted(SetupSnapshotPayload payload) {
         if (!Objects.equals(epoch, payload.roomEpoch()) || !Objects.equals(owner, ClientRoomSession.token())) return;
-        if (payload.requestId().equals(pending) || ClientSetupSnapshotState.revisionsCurrent()) {
+        boolean replied = payload.requestId().equals(pending);
+        boolean current = ClientSetupSnapshotState.revisionsCurrent();
+        if (replied && current) ClientSetupDelivery.clear();
+        boolean recovered = current && !ClientSetupDelivery.awaitingContent();
+        if (replied || recovered) {
             pending = null;
-            if (ClientSetupSnapshotState.revisionsCurrent()) { error = null; gate.stop(); staleTicks = 0; }
+            if (recovered) { error = null; gate.stop(); staleTicks = 0; }
             else gate.retry(attempt);
             revision++;
             net.methanium.veiled.client.diagnostics.ClientUiOpening.accepted("setup");
@@ -102,7 +106,7 @@ public final class ClientSetupRecovery {
         pending = null; error = Component.translatable(payload.errorKey()); gate.retry(attempt); revision++;
     }
     public static void clear() {
-        if (owner == null && epoch == null && pending == null && error == null) return;
+        if (owner == null && epoch == null && pending == null && error == null && !gate.enabled()) return;
         owner = null; epoch = null; pending = null; error = null; gate.stop(); staleTicks = 0; revision++;
     }
 }

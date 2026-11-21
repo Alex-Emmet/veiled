@@ -77,7 +77,9 @@ public final class MatchWorldOwner {
     }
     public void cancelAll() { for (var runtime : java.util.List.copyOf(creations.values())) backend.cancelClone(runtime); }
     public void releaseSource(String id) {
-        var source = sources.remove(id);
-        if (source != null) source.close();
+        var source = sources.get(id);
+        if (source == null) return;
+        source.close();
+        sources.remove(id, source);
     }
 }

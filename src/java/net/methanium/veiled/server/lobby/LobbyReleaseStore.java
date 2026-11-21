@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.persistence.MapJson;
@@ -26,7 +27,7 @@ public final class LobbyReleaseStore {
     private final WorldTemplateStore templates;
     private final AcousticArtifactStore acoustics;
     private final SpatialArtifactPins pins;
-    private final com.google.gson.Gson json = MapJson.create();
+    private static final com.google.gson.Gson JSON = MapJson.create();
 
     public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
             AcousticArtifactStore acoustics, SpatialArtifactPins pins) {
@@ -51,11 +52,28 @@ public final class LobbyReleaseStore {
         return directory.resolve(id + ".json");
     }
     public LobbyRelease read(String id) throws IOException {
-        var file = path(id);
-        if (Files.size(file) > 16 * 1024 * 1024) throw new IOException("Lobby release metadata is too large");
-        var release = json.fromJson(Files.readString(file), LobbyRelease.class);
-        if (release == null || !release.releaseId().equals(id)) throw new IOException("Lobby release identity mismatch");
-        return release;
+        return decodeManifest(id, readManifest(id));
+    }
+
+    public byte[] readManifest(String id) throws IOException {
+        try (var input = Files.newInputStream(path(id))) {
+            var bytes = input.readNBytes(16 * 1024 * 1024 + 1);
+            if (bytes.length > 16 * 1024 * 1024) throw new IOException("Lobby release metadata is too large");
+            return bytes;
+        }
+    }
+
+    public static LobbyRelease decodeManifest(String id, byte[] bytes) throws IOException {
+        if (bytes.length > 16 * 1024 * 1024) throw new IOException("Lobby release metadata is too large");
+        try {
+            var manifest = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            var release = JSON.fromJson(manifest, LobbyRelease.class);
+            if (release == null || !release.releaseId().equals(id)) throw new IOException("Lobby release identity mismatch");
+            return release;
+        } catch (RuntimeException failure) {
+            throw new IOException("Invalid lobby release metadata", failure);
+        }
     }
 
     public LobbyRelease seal(String id, MapDefinition definition) throws IOException {
@@ -64,7 +82,7 @@ public final class LobbyReleaseStore {
         DurableFiles.createDirectories(directory);
         var staged = directory.resolve(id + ".staged-" + UUID.randomUUID());
         try {
-            Files.writeString(staged, json.toJson(release), StandardOpenOption.CREATE_NEW);
+            Files.writeString(staged, JSON.toJson(release), StandardOpenOption.CREATE_NEW);
             DurableFiles.forceFile(staged);
             Files.createLink(path(id), staged);
             pins.pin(definition.worldTemplateId(), definition.artifactRevision());
@@ -81,13 +99,19 @@ public final class LobbyReleaseStore {
 
     public void verify(LobbyRelease release) throws IOException {
         verifyDefinition(release.definition());
-        if (!inventory(release.definition()).equals(release.artifacts())) throw new IOException("Lobby release artifact inventory or digest mismatch");
+        if (!inventoryByPath(inventory(release.definition())).equals(inventoryByPath(release.artifacts())))
+            throw new IOException("Lobby release artifact inventory or digest mismatch");
+    }
+
+    private static Map<String, LobbyRelease.Artifact> inventoryByPath(List<LobbyRelease.Artifact> artifacts) {
+        return artifacts.stream().collect(java.util.stream.Collectors.toMap(LobbyRelease.Artifact::path, artifact -> artifact));
     }
 
     private void verifyDefinition(MapDefinition map) throws IOException {
         var report = new MapValidationService().validateDefinition(map);
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA || map.kind() != MapKind.LOBBY
                 || !report.valid()) throw new IOException("Invalid lobby definition: " + report.issues());
+        net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
         String template = map.worldTemplateId(); long revision = map.artifactRevision();
         for (var store : List.of(templates, templates.matchVariants())) {
             var validation = store.validate(template, revision, true);
@@ -115,19 +139,21 @@ public final class LobbyReleaseStore {
         files.add(acoustics.path(map.worldTemplateId(), map.artifactRevision()));
         files.add(acoustics.navigationArtifacts().path(map.worldTemplateId(), map.artifactRevision()));
         var inventory = new ArrayList<LobbyRelease.Artifact>();
-        for (var file : files.stream().sorted().toList()) {
+        for (var file : files) {
             var absolute = file.toAbsolutePath().normalize();
             if (!absolute.startsWith(worldRoot) || Files.isSymbolicLink(file)) throw new IOException("Artifact outside world storage");
-            inventory.add(new LobbyRelease.Artifact(worldRoot.relativize(absolute).toString(), Files.size(file), digest(file)));
+            inventory.add(new LobbyRelease.Artifact(PackagePaths.relative(worldRoot, absolute), Files.size(absolute), digest(absolute)));
         }
+        inventory.sort(Comparator.comparing(LobbyRelease.Artifact::path));
         return List.copyOf(inventory);
     }
 
     public static void verifyFiles(Path root, LobbyRelease release) throws IOException {
         var canonical = root.toRealPath();
         for (var artifact : release.artifacts()) {
-            var path = canonical.resolve(artifact.path());
-            if (!path.toRealPath().equals(path) || Files.size(path) != artifact.length()
+            var path = PackagePaths.resolve(canonical, artifact.path()).normalize();
+            if (!path.startsWith(canonical) || !path.toRealPath().equals(path)
+                    || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != artifact.length()
                     || !digest(path).equals(artifact.sha256())) throw new IOException("Lobby artifact mismatch: " + artifact.path());
         }
     }

@@ -16,7 +16,8 @@ import net.minecraft.core.SectionPos;
 public final class NavigationSurfaceScanner {
     private NavigationSurfaceScanner() {}
 
-    static NavigationColumnIndex scan(CapturedMapGeometry geometry, NavigationCollisionSnapshot collision) {
+    static NavigationColumnIndex scan(CapturedMapGeometry geometry, NavigationCollisionSnapshot collision,
+            net.methanium.veiled.position.boundary.CompiledMovementPlan boundary) {
         var result = new NavigationColumnIndex();
         var area = geometry.definition().playArea();
         var bounds = area.bounds();
@@ -33,7 +34,7 @@ public final class NavigationSurfaceScanner {
                     // A player's support box extends .3 blocks beyond its center. Include boundary samples.
                     for (int sx = (int) Math.ceil((box.minX - .3) * 2); sx <= (int) Math.floor((box.maxX + .3) * 2); sx++)
                         for (int sz = (int) Math.ceil((box.minZ - .3) * 2); sz <= (int) Math.floor((box.maxZ + .3) * 2); sz++)
-                            if (area.contains(sx / 2.0, sz / 2.0)) result.add(sx / 2.0, sz / 2.0, box.maxY);
+                            if (boundary.contains(NavigationBoundaryClearance.body(sx / 2.0, sz / 2.0))) result.add(sx / 2.0, sz / 2.0, box.maxY);
                 }
             });
         }

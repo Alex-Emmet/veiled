@@ -140,9 +140,9 @@ public final class InstalledPackageRegistry {
             Path staging=prepared.root().toAbsolutePath().normalize();
             if (!staging.startsWith(packages) || staging.getNameCount() != packages.getNameCount() + 2)
                 throw new IOException("Foreign repair staging");
-            String stagingName = PackagePaths.relative(packages, staging);
-            resolveRepairStaging(packages, stagingName);
-            var record=new RepairJournal(1,release,stagingName,".repair-"+digest+"-"+java.util.UUID.randomUUID());
+            String stagingName = RepairJournalPaths.canonicalStaging(PackagePaths.relative(packages, staging));
+            var record=new RepairJournal(RepairJournalPaths.CURRENT_SCHEMA,release,stagingName,
+                ".repair-"+digest+"-"+java.util.UUID.randomUUID());
             DurableFiles.createDirectories(receipts);
             Path temporary=Files.createTempFile(receipts,".repair-",".part");
             try {
@@ -167,39 +167,80 @@ public final class InstalledPackageRegistry {
             if(!Files.exists(journal))return;
             var object=StrictJson.read(journal,256*1024);
             if(!object.keySet().equals(java.util.Set.of("schema","release","staging","quarantine")))throw new IOException("Invalid repair journal fields");
-            if (StrictJson.integer(object, "schema") != 1) throw new IOException("Invalid repair journal schema");
-            var record=StrictJson.GSON.fromJson(object,RepairJournal.class);
-            if(record.release()==null || !record.release().selection().archiveSha256().equals(digest))throw new IOException("Invalid repair journal identity");
-            completeRepair(record,net.methanium.veiled.hosting.HostCompatibility.current(record.release().compatibility().requiredStemIds()));
+            long schema=StrictJson.integer(object,"schema");
+            if(schema!=1 && schema!=RepairJournalPaths.CURRENT_SCHEMA)throw new IOException("Unsupported repair journal");
+            var original=StrictJson.GSON.fromJson(object,RepairJournal.class);
+            if(original==null || original.release()==null || !original.release().selection().archiveSha256().equals(digest))
+                throw new IOException("Invalid repair journal identity");
+            // Only the accepted legacy staging separator changes; release and quarantine identity are retained.
+            var canonical=new RepairJournal(RepairJournalPaths.CURRENT_SCHEMA,original.release(),
+                RepairJournalPaths.readStaging((int)schema,original.staging()),
+                RepairJournalPaths.quarantine(original.quarantine(),digest));
+            MapCompatibility expected=net.methanium.veiled.hosting.HostCompatibility.current(canonical.release().compatibility().requiredStemIds());
+            if(!canonical.equals(original)) {
+                validateRecoverable(canonical,expected);
+                Path temporary=Files.createTempFile(receipts,".repair-",".part");
+                try {
+                    Files.writeString(temporary,StrictJson.GSON.toJson(canonical));
+                    DurableFiles.replace(temporary,journal);
+                } finally {Files.deleteIfExists(temporary);}
+            }
+            completeRepair(canonical,expected);
         } catch(IllegalArgumentException invalid){throw new IOException("Invalid repair journal",invalid);}
     }
-    static Path resolveRepairStaging(Path packages, String stagingName) throws IOException {
-        if (stagingName != null && stagingName.matches("\\.install-[a-zA-Z0-9_-]+\\\\payload")) {
-            stagingName = stagingName.substring(0, stagingName.lastIndexOf('\\')) + "/payload";
+
+    // Validates whichever content root recovery would promote, before journal metadata is rewritten.
+    private void validateRecoverable(RepairJournal record,MapCompatibility expected) throws IOException {
+        Path realRoot=ownedPackageRoot();
+        Path staged=resolveOwnedRepairPath(realRoot,record.staging());
+        Path quarantined=resolveOwnedRepairPath(realRoot,record.quarantine());
+        Path target=resolveOwnedRepairPath(realRoot,record.release().selection().archiveSha256());
+        if(Files.exists(staged,LinkOption.NOFOLLOW_LINKS)) {
+            MapPackageValidator.validate(staged,record.release(),expected);
+            if(Files.exists(target,LinkOption.NOFOLLOW_LINKS) && Files.exists(quarantined,LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Ambiguous repair quarantine");
+        } else {
+            MapPackageValidator.validate(target,record.release(),expected);
         }
-        if (stagingName == null || !stagingName.matches("\\.install-[a-zA-Z0-9_-]+/payload")) throw new IOException("Unsafe repair staging path");
-        return PackagePaths.resolve(packages, stagingName);
+    }
+
+    private Path ownedPackageRoot() throws IOException {
+        if(Files.isSymbolicLink(packages))throw new IOException("Symlink in package root");
+        return packages.toRealPath();
+    }
+
+    // Caller holds the digest's exclusive source lock and passes only validated repair names.
+    private static Path resolveOwnedRepairPath(Path realRoot,String portable) throws IOException {
+        Path result=PackagePaths.resolve(realRoot,portable);
+        if(!result.startsWith(realRoot) || result.equals(realRoot))throw new IOException("Repair path escaped owned storage");
+        Path cursor=realRoot;
+        for(String segment:portable.split("/")) {
+            cursor=cursor.resolve(segment);
+            if(Files.isSymbolicLink(cursor))throw new IOException("Symlink in repair path");
+        }
+        return result;
     }
 
     // Caller holds the digest's exclusive source lock.
     private void completeRepair(RepairJournal record,MapCompatibility expected) throws IOException {
         String digest=record.release().selection().archiveSha256();
-        if (record.quarantine() == null || !record.quarantine().matches("\\.repair-"+digest+"-[a-f0-9-]{36}"))
-            throw new IOException("Unsafe repair quarantine path");
-        Path staging=resolveRepairStaging(packages, record.staging()),quarantine=packages.resolve(record.quarantine()),target=packages.resolve(digest);
-        for(var path:java.util.List.of(packages,staging.getParent(),staging,quarantine,target))if(Files.isSymbolicLink(path))throw new IOException("Symlink in repair paths");
-        if(Files.exists(staging)) {
+        Path realRoot=ownedPackageRoot();
+        Path staging=resolveOwnedRepairPath(realRoot,record.staging());
+        Path quarantine=resolveOwnedRepairPath(realRoot,record.quarantine());
+        Path target=resolveOwnedRepairPath(realRoot,digest);
+        if(Files.exists(staging,LinkOption.NOFOLLOW_LINKS)) {
             MapPackageValidator.validate(staging,record.release(),expected);
-            if(Files.exists(target)) {
-                if(Files.exists(quarantine))throw new IOException("Ambiguous repair quarantine");
-                Files.move(target,quarantine,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(packages);
+            if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)) {
+                if(Files.exists(quarantine,LinkOption.NOFOLLOW_LINKS))throw new IOException("Ambiguous repair quarantine");
+                Files.move(target,quarantine,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(realRoot);
             }
-            Files.move(staging,target,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(packages);
+            // No copy fallback: an unsupported atomic promotion must not expose partial content.
+            Files.move(staging,target,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(realRoot);
         }
         MapPackageValidator.validate(target,record.release(),expected);
         writeReceipt(record.release());
         FileTreeOps.deleteTree(quarantine);FileTreeOps.deleteTree(staging.getParent());
-        Files.delete(journal(digest));DurableFiles.forceDirectory(receipts);DurableFiles.forceDirectory(packages);
+        Files.delete(journal(digest));DurableFiles.forceDirectory(receipts);DurableFiles.forceDirectory(realRoot);
     }
 
     private static final class RetainedPin {

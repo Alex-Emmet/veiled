@@ -1,6 +1,8 @@
 package net.methanium.veiled.client.navigation;
 
 import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.boundary.ClientBoundaryState;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -25,7 +27,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** Client-thread state, one bounded route worker, and interruption-aware detached searches. */
 public final class ClientNavigationService {
-    private record Destination(UUID context, long sequence, String dimension, net.methanium.veiled.spatial.GuidanceTarget target) {}
+    private record Destination(UUID context, long sequence, String dimension, net.methanium.veiled.spatial.GuidanceTarget target,
+            long boundaryGeneration, BoundaryGeometryContract boundaryContract) {}
     private static final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
         new ThreadPoolExecutor.AbortPolicy());
@@ -75,6 +78,9 @@ public final class ClientNavigationService {
         invalidate(); graph = null; portalEdges = null; obstacleTracker = null; match = null; dimension = null;
         access = new NavigationAccessSnapshot(0, false, Set.of());
     }
+    public static void boundaryChanged() {
+        invalidate();
+    }
     private static void invalidate() {
         searches.cancel();
         searchCache.clear();
@@ -96,7 +102,9 @@ public final class ClientNavigationService {
         var position = client.player.position();
         var region = new PositionRegion(target.destination());
         if (region.target().contains(position.x, position.y, position.z)) { if (destination != null) invalidate(); return; }
-        var next = new Destination(match, contextSequence, dimension, target);
+        var boundary = ClientBoundaryState.collisionPlan(context, dimension);
+        var next = new Destination(match, contextSequence, dimension, target, ClientBoundaryState.generation(),
+            boundary == null ? null : boundary.contract());
         boolean changed = !next.equals(destination);
         if (changed) { invalidate(); destination = next; }
         if (searches.searching() || tick < retryAt) return;
@@ -172,7 +180,7 @@ public final class ClientNavigationService {
         searches.request(() -> {
             var state = plannerState;
             if (state == null || state.epoch() != requestEpoch || !requestDestination.equals(state.destination())) {
-                var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess);
+                var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess, boundary);
                 plannerState = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess);
                 state = plannerState;
             } else {
@@ -194,7 +202,8 @@ public final class ClientNavigationService {
                     immutableObstacleChanges.size());
             return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes());
         }, completed -> {
-            if (!requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access
+            if (requestEpoch != plannerEpoch.get() || requestDestination.boundaryGeneration() != ClientBoundaryState.generation()
+                    || !requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access
                     || connectionEpoch != net.methanium.veiled.client.session.ClientSpatialState.connectionEpoch()
                     || !net.methanium.veiled.client.session.ClientSpatialState.matches(target.contextId(), requestDestination.sequence())
                     || !target.equals(net.methanium.veiled.client.session.ClientSpatialState.target())) return;
@@ -217,7 +226,7 @@ public final class ClientNavigationService {
                 var level = Minecraft.getInstance().level;
                 if (level == null) return;
                 var validator = new ClientNavigationShortcutValidator(level,
-                    immutableGraph.graph(), immutableAccess);
+                    immutableGraph.graph(), immutableAccess, boundary);
                 route = new NavigationRouteSmoother().smooth(plan.rawRoute(), validator::canWalk);
                 plan = new NavigationRoutePlan(plan.nodeIds(), plan.edges(), plan.rawRoute(), route);
                 routePlan = plan;

@@ -1,6 +1,9 @@
 package net.methanium.veiled.game.role.content;
 
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
+import net.methanium.veiled.game.mechanics.effect.CommittedEffectSource;
+import net.methanium.veiled.game.mechanics.effect.ExecutionWinEffect;
+import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.win.model.*;
@@ -26,7 +29,15 @@ import net.methanium.veiled.game.content.core.roles.policies.TwinRules;
 
 
 
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
+import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
+import net.methanium.veiled.game.mechanics.ability.policy.*;
+import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.choice.DeferredChoiceService;
+import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.game.mechanics.ability.policy.DeliveryTiming;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
@@ -190,17 +201,87 @@ class ProposedRoleEngineTest {
         assertTrue(monk.alive());
     }
 
-    @Test void twinsVetoEveryGoodClaimButNotBadClaimsAndRequireTheirCurrentRoles() {
+    @Test void twinBlockerAppliesToGoodClaimsUntilEitherTwinIsDeadOrChangesRole() {
         var session = session("good_twin", "evil_twin", "headsman");
-        session.ledger().causalFact(session.factContext(), new TwinRules.TwinPair(session.players().get(0).id(), session.players().get(1).id()));
-        var good = new net.methanium.veiled.game.mechanics.win.model.WinClaim(Team.GOOD, net.methanium.veiled.game.mechanics.win.model.WinPriority.ROLE_OVERRIDE,
-            "custom", "custom", null, null);
-        var bad = new net.methanium.veiled.game.mechanics.win.model.WinClaim(Team.BAD, net.methanium.veiled.game.mechanics.win.model.WinPriority.ROLE_OVERRIDE,
-            "custom", "custom", null, null);
-        assertTrue(TwinRules.twinsVeto(good, session));
-        assertFalse(TwinRules.twinsVeto(bad, session));
-        session.roles().transform(session.players().get(1).id(), session.content().role("poisoner"));
-        assertFalse(TwinRules.twinsVeto(good, session));
+        var good = session.players().getFirst();
+        var evil = session.players().get(1);
+        var headsman = session.players().getLast();
+        var evaluator = new net.methanium.veiled.game.mechanics.win.rules.WinConditionEvaluator(session);
+        session.ledger().causalFact(session.factContext(), new TwinRules.TwinPair(good.id(), evil.id()));
+        assertEquals(Team.BAD, evaluator.evaluateDetailed(Set.of()).decision().orElseThrow().outcome().winningTeam());
+
+        TestSessionFactory.applyStatus(session, new StatusApplication(headsman.id(), evil.id(), CoreStatuses.DEVOURED, 1));
+        session.committedEffects().addWinEffect(new ExecutionWinEffect(
+            new CommittedEffectSource(good.id(), good.roleGeneration(), UUID.randomUUID(),
+                "good_twin", "test", Team.GOOD, RoleArchetype.VILLAGER),
+            headsman.id(), 10L, session.round(), Team.GOOD, WinPriority.ROLE_OVERRIDE, "committed_good", "test"));
+        session.ledger().execution(net.methanium.veiled.game.history.life.ExecutionRecord.successful(
+            session.round(), 0, headsman.id(), null, 1L, 10L));
+        headsman.markDead();
+        var evaluation = evaluator.evaluateDetailed(Set.of("twin_veto"));
+        assertTrue(evaluation.decision().isEmpty());
+        assertTrue(evaluation.blockedClaims().stream().anyMatch(claim -> claim.claim().ruleId().equals("committed_good")));
+        var blocked = evaluation.blockedClaims().getFirst();
+        assertEquals(Team.GOOD, blocked.claim().winningTeam());
+        var blocker = blocked.blockers().getFirst();
+        assertEquals("twin_veto", blocker.id());
+        assertEquals(evil.id(), blocker.owner());
+        assertEquals(net.methanium.veiled.game.history.role.HistoricalIdentity.from(evil), blocker.ownerIdentity());
+
+        good.markDead();
+        assertTrue(evaluator.evaluateDetailed(Set.of()).blockers().isEmpty());
+        good.revive();
+        evil.markDead();
+        assertTrue(evaluator.evaluateDetailed(Set.of()).blockers().isEmpty());
+        evil.revive();
+        session.roles().transform(evil.id(), session.content().role("poisoner"));
+        assertEquals(Team.GOOD, evaluator.evaluateDetailed(Set.of()).decision().orElseThrow().outcome().winningTeam());
+    }
+
+    @Test void twinBlockerAppliesToAResolvedDeferredGoodClaim() {
+        var session = session("good_twin", "evil_twin", "headsman", "chef");
+        var good = session.players().getFirst();
+        var evil = session.players().get(1);
+        session.ledger().causalFact(session.factContext(), new TwinRules.TwinPair(good.id(), evil.id()));
+        var definition = new AbilityDefinition("deferred_good", "", "", AbilityTrigger.ON_DEATH, ActionWindow.NONE,
+            ResolutionTiming.IMMEDIATE, ResolutionStep.DEATH_EFFECTS, DeliveryTiming.IMMEDIATE,
+            ConsumptionTiming.ON_RESOLUTION_ATTEMPT, UseResetPolicy.NEVER, OwnerLifePolicy.ALIVE_OR_DEAD,
+            PendingActionDeathPolicy.RESOLVE_AFTER_DEATH, 1, TargetRules.OTHER_LIVING_PLAYER,
+            (context, intent, out) -> {
+                out.causalFact(new WinClaim(Team.GOOD, WinPriority.ROLE_OVERRIDE, "deferred_good", "test", good.id(), "good_twin"));
+                return true;
+            });
+        var choice = session.choices().acquire(good.id(), session.newAbilityInstance(good, definition),
+            new GameEvent.GameStarted(), TargetSpec.publicPlayer(true, false),
+            DeferredChoiceService.RolePolicy.RETAIN_ACQUIRED, DeferredChoiceService.Checkpoint.CASCADE,
+            PromptTimeoutPolicies.RANDOM_VALID_PLAYER_OR_SKIP, Set.of(), null,
+            DeferredChoiceService.OutcomeRelevance.CAN_CHANGE_OUTCOME);
+        session.choices().confirm(good.id(), choice.id(), new AbilityTarget.PlayerTarget(evil.id()));
+        session.resolution().pump();
+        var evaluation = session.winConditions().evaluateDetailed(Set.of());
+        var blocked = evaluation.blockedClaims().stream().filter(claim -> claim.claim().ruleId().equals("deferred_good"))
+            .findFirst().orElseThrow();
+        assertEquals(evil.id(), blocked.blockers().getFirst().owner());
+    }
+
+    @Test void potentialManEmitsAnInstigatorNightKillAndRecordsItsSource() {
+        var session = TestSessionFactory.createConfiguredRoles(5L, TestSessionFactory.fastConfig().build(), Set.of(),
+            "potential_man_accomplice", "chef", "general", "empath");
+        SessionTestAccess.beginLaterNight(session, 0);
+        var actor = session.players().getFirst();
+        var victim = session.players().get(1);
+        var ability = session.newAbilityInstance(actor, session.content().ability("potential_man_attempt"));
+        actor.abilities().add(ability);
+        var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(),
+            new AbilityTarget.PlayerTarget(victim.id())), null);
+        assertTrue(result.successful());
+        assertEquals(AttackKind.DEMON_NIGHT_KILL, result.effects().lethalAttempts().getFirst().attackKind());
+        session.applyAbilityResolutions(List.of(result));
+        var death = session.ledger().deaths().getFirst();
+        assertEquals(victim.id(), death.victim());
+        assertTrue(death.causedByInstigatorKill());
+        assertEquals(actor.id(), death.sources().getFirst().actor());
+        assertEquals("potential_man_attempt", death.sources().getFirst().abilityId());
     }
 
     @Test void familyAndPairConstraintsApplyToAllRosterQueries() {

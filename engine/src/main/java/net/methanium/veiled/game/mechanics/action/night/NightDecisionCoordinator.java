@@ -108,11 +108,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         var owned = ownedAbility(playerId, abilityInstanceId);
         var player = owned.player();
         var ability = owned.ability();
-        boolean editing = input.choice(abilityInstanceId) instanceof NightChoice.Selected
-            && input.reserved(abilityInstanceId)
-            && ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION
-            && ability.definition().actionWindow() == ActionWindow.NIGHT;
-        validator.validateUse(player, ability, target, editing);
+        validator.validateUse(player, ability, target, editingPaidNightSelection(ability));
         beforeCommit.run();
         input.cancelAutomaticPass(abilityInstanceId);
 
@@ -264,6 +260,18 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         session.audit("night_start", Long.toString(session.currentTick()));
     }
 
+    public boolean manualSelectionAvailable(GamePlayer player, AbilityInstance ability) {
+        return ownsAbility(player, ability.instanceId())
+            && validator.manualSelectionAvailable(player, ability, editingPaidNightSelection(ability));
+    }
+
+    private boolean editingPaidNightSelection(AbilityInstance ability) {
+        return input.choice(ability.instanceId()) instanceof NightChoice.Selected
+            && input.reserved(ability.instanceId())
+            && ability.definition().consumptionTiming() == ConsumptionTiming.ON_SELECTION
+            && ability.definition().actionWindow() == ActionWindow.NIGHT;
+    }
+
     public net.methanium.veiled.game.mechanics.action.query.ActionDecisionSnapshot decisionSnapshot(
             GamePlayer player, AbilityInstance ability) {
         boolean stale = staleSelection(player, ability);
@@ -271,10 +279,8 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         var target = stale ? null : selectedTarget(player.id(), ability.instanceId());
         boolean locked = ability.definition().actionWindow() == net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NIGHT
             && nightSelectionLocked(player.id());
-        var eligibility = net.methanium.veiled.game.mechanics.action.eligibility.ActionInputEligibility.evaluate(
-            session, player, ability, target != null && !locked, locked);
         return new net.methanium.veiled.game.mechanics.action.query.ActionDecisionSnapshot(
-            ability.instanceId(), selectionWindowId(), state, java.util.Optional.ofNullable(target), locked, eligibility);
+            ability.instanceId(), selectionWindowId(), state, java.util.Optional.ofNullable(target), locked);
     }
 
     public NightDecisionState peekNightDecisionState(GamePlayer player, AbilityInstance ability) {

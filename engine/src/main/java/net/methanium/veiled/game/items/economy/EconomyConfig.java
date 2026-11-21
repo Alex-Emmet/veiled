@@ -17,7 +17,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
         Objects.requireNonNull(catalog);
         products = Map.copyOf(products);
         if (products.isEmpty()) throw new IllegalArgumentException("Shop catalog cannot be empty");
-        ItemDefinitionRegistry definitions = new ItemDefinitionRegistry();
+        ItemDefinitionRegistry definitions = ItemDefinitionRegistry.standard();
         for (var entry : products.entrySet()) {
             ShopProduct product = entry.getValue();
             if (!entry.getKey().equals(product.id())) throw new IllegalArgumentException("Shop product ID mismatch");
@@ -31,7 +31,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
     }
 
     public static EconomyConfig defaults() {
-        var definitions = new ItemDefinitionRegistry();
+        var definitions = ItemDefinitionRegistry.standard();
         var products = new LinkedHashMap<String, ShopProduct>();
         var prices = Map.ofEntries(
             Map.entry("notebook", 25), Map.entry("seal", 10), Map.entry("document_folder", 45),

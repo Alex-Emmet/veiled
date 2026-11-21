@@ -61,6 +61,23 @@ class NavigationGraphTest {
         planner.access(new NavigationAccessSnapshot(3, true, Set.of()), List.of(edge));
         assertInstanceOf(NavigationSearchResult.Found.class, planner.repairAndExtract(100));
     }
+    @Test void dStarLiteBoundaryOverlayRejectsAnEdgeAcrossAConcaveNotch() {
+        var left = new NavigationNode(0, new Vec3(1, 0, 3));
+        var right = new NavigationNode(1, new Vec3(4, 0, 3));
+        var edge = new NavigationEdge(0, 1, 3, List.of(right.position()), List.of());
+        var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER, List.of(left, right),
+            List.of(List.of(edge), List.of()), List.of());
+        var points = new ArrayList<net.methanium.veiled.map.cartography.model.MapPoint>();
+        for (int[] point : new int[][] {{0, 0}, {5, 0}, {5, 5}, {3, 5}, {3, 2}, {2, 2}, {2, 5}, {0, 5}})
+            points.add(new net.methanium.veiled.map.cartography.model.MapPoint(point[0], point[1]));
+        var boundary = NavigationBoundaryClearance.compile(new net.methanium.veiled.map.model.geometry.PolygonArea(points));
+        assertTrue(boundary.contains(NavigationBoundaryClearance.body(1, 3)));
+        assertTrue(boundary.contains(NavigationBoundaryClearance.body(4, 3)));
+        var planner = new DStarLitePlanner(PreparedNavigationGraph.build(graph), new PositionRegion(4, 0, 3, 0, 0, .1),
+            0, new NavigationAccessSnapshot(1, true, Set.of()), boundary);
+        assertInstanceOf(NavigationSearchResult.Unreachable.class, planner.repairAndExtract(100));
+    }
+
     @Test void dStarLiteBudgetPreservesWorkAndRouteProgressMovesForward() {
         var graph = simple();
         var planner = new DStarLitePlanner(PreparedNavigationGraph.build(graph),
@@ -200,7 +217,8 @@ class NavigationGraphTest {
         var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
         var world = new NavigationCollisionSnapshot(geometry);
         var evaluator = new WalkabilityEvaluator(world, .6, 1.8);
-        var candidates = NavigationSurfaceScanner.scan(geometry, world);
+        var boundary = net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance.compile(map.playArea());
+        var candidates = NavigationSurfaceScanner.scan(geometry, world, boundary);
         var actual = new HashSet<Vec3>();
         for (long key : candidates.keys()) for (double y : candidates.heights(key)) {
             var point = new Vec3(NavigationSampling.x(key), y, NavigationSampling.z(key));
@@ -208,7 +226,8 @@ class NavigationGraphTest {
         }
         var expected = new HashSet<Vec3>();
         for (int x = 2; x <= 30; x++) for (int z = 2; z <= 30; z++)
-            if (map.playArea().contains(x / 2.0, z / 2.0)) expected.addAll(evaluator.landings(x / 2.0, z / 2.0, .01, 13.19));
+            if (boundary.contains(new net.methanium.veiled.position.boundary.BoundaryBox(
+                    x / 2.0 - .3, z / 2.0 - .3, x / 2.0 + .3, z / 2.0 + .3))) expected.addAll(evaluator.landings(x / 2.0, z / 2.0, .01, 13.19));
         assertEquals(expected, actual);
         assertTrue(actual.stream().anyMatch(point -> point.y == 8));
     }

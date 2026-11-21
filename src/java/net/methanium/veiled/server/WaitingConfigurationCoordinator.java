@@ -115,7 +115,7 @@ public final class WaitingConfigurationCoordinator {
             public long editorRevision() { return WaitingConfigurationCoordinator.this.room.presence().editorRevision(); }
             public long rosterRevision() { return WaitingConfigurationCoordinator.this.room.presence().rosterRevision(); }
             public AdministrationAvailability administrationAvailability() { return WaitingConfigurationCoordinator.this.room.availability().administrationAvailability(null); }
-            public GameStartCheck checkStart() { return WaitingConfigurationCoordinator.this.room.startup().checkStart(); }
+            public List<ValidationIssue> startIssues() { return WaitingConfigurationCoordinator.this.room.availability().startAssessment(); }
         }, commit::config, commit::revision, this::validateWaitingConfiguration, this::resolveGameConfig);
         this.publication = new SetupPublicationScheduler(new SetupPublicationScheduler.Access() {
             public long tick() { return WaitingConfigurationCoordinator.this.room.server().getTickCount(); }
@@ -232,15 +232,10 @@ public final class WaitingConfigurationCoordinator {
         var configuration = active == null ? waitingConfig().roster().configuration() : active.rosterConfiguration();
         var setupGuaranteed = active == null ? java.util.Set.<String>of()
             : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
-        var baseRules = active == null
-            ? lobbyPublicRoleRules(configuration)
-            : net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(active.matchParameters().roleRules()));
-        int playerCount = active == null ? this.room.connections().waitingParticipants().size()
-            : configuration.publicCounts().total();
-        var issues = active == null ? roleSynergyIssues(configuration, playerCount)
-            : projection.cachedSynergyIssues(configuration, playerCount, new SetupProjectionBuilder.SynergyKey(
-                configuration, playerCount, active.matchParameters().roleRules()));
-        var publicRules = addPublicInteractions(baseRules, issues);
+        var publicRules = active == null
+            ? candidatePublicRules(waitingConfig(), projection.candidateRosterAnalysis(
+                waitingConfig(), this.room.connections().waitingParticipants().size()).synergy())
+            : matchPublicRules(active, configuration);
         var inputs = new BookInputs(active == null ? null : active.matchId().value(), configuration, setupGuaranteed, publicRules);
         if (inputs.equals(cachedBookInputs)) return cachedBookReference;
         cachedBookReference = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(
@@ -248,6 +243,26 @@ public final class WaitingConfigurationCoordinator {
             this.content.catalog(), configuration, setupGuaranteed, publicRules, this.content.analysis());
         cachedBookInputs = inputs;
         return cachedBookReference;
+    }
+
+    private List<PublicRoleRuleView> matchPublicRules(GameSession active, RosterConfiguration configuration) {
+        var rules = active.matchParameters().roleRules();
+        int count = configuration.publicCounts().total();
+        return addPublicInteractions(publicRules(rules), projection.cachedSynergyIssues(
+            configuration, count, rules));
+    }
+
+    private static List<PublicRoleRuleView> publicRules(net.methanium.veiled.game.session.state.RoleRuleValues rules) {
+        return net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(
+            net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(rules));
+    }
+
+    SetupProjectionBuilder.CandidateRosterAnalysis candidateRosterAnalysis(WaitingConfig candidate, int count) {
+        return projection.candidateRosterAnalysis(candidate, count);
+    }
+
+    List<PublicRoleRuleView> candidatePublicRules(WaitingConfig candidate, List<RoleSynergyIssue> synergy) {
+        return addPublicInteractions(lobbyPublicRoleRules(candidate), synergy);
     }
 
     static List<PublicRoleRuleView> addPublicInteractions(List<PublicRoleRuleView> base, List<RoleSynergyIssue> issues) {
@@ -259,15 +274,12 @@ public final class WaitingConfigurationCoordinator {
         return List.copyOf(result);
     }
 
-    private List<net.methanium.veiled.network.view.reference.PublicRoleRuleView> lobbyPublicRoleRules(
-            net.methanium.veiled.game.content.role.roster.model.RosterConfiguration roster) {
-        if (waitingConfig().mapId() == null) return List.of(unresolvedPublicRoleRule("map_unselected"));
+    private List<PublicRoleRuleView> lobbyPublicRoleRules(WaitingConfig candidate) {
+        if (candidate.mapId() == null) return List.of(unresolvedPublicRoleRule("map_unselected"));
         try {
-            GameConfig effective = GameConfigResolver.resolve(this.content.sources().requireMatchMap(waitingConfig().mapId()).gameDefaults(),
-                waitingConfig().gameOverrides());
-            GameConfigValidator.validate(effective);
-            var values = net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(effective, roster);
-            return net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(values));
+            var effective = resolveGameConfig(this.content.sources().requireMatchMap(candidate.mapId()), candidate.gameOverrides());
+            return publicRules(net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(
+                effective, candidate.roster().configuration()));
         } catch (IllegalArgumentException | IllegalStateException invalidConfiguration) {
             return List.of(unresolvedPublicRoleRule("configuration_invalid"));
         }

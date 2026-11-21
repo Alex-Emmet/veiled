@@ -50,11 +50,12 @@ final class ItemPopupPresenter {
         if (clip != null)
             net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(net.minecraft.client.Minecraft.getInstance().gui.screen(),
                 clip, menu.popupSourceItemId());
-        if (definition.itemKind() == net.methanium.veiled.game.items.item.model.ItemKind.DOCUMENT_FOLDER) {
+        boolean paged = menu.popupPageCount() > 1;
+        if (paged) {
             graphics.text(font, Component.literal("‹"), layout.x() - 9, layout.y() + 7, 0xFFFFFFFF, false);
             graphics.text(font, Component.literal("›"), layout.x() + layout.width() + 2,
                 layout.y() + 7, 0xFFFFFFFF, false);
-            Component page = Component.translatable("screen.veiled.folder.page", menu.popupPage() + 1, 5);
+            Component page = Component.translatable("screen.veiled.folder.page", menu.popupPage() + 1, menu.popupPageCount());
             graphics.text(font, page, layout.x() + (layout.width() - font.width(page)) / 2,
                 layout.y() - font.lineHeight - 1, 0xFFE4D7BA, true);
         }
@@ -63,7 +64,7 @@ final class ItemPopupPresenter {
             var lines = font.split(popupFeedback, availableWidth);
             int textX = Math.max(8, Math.min(layout.x(), width - availableWidth - 8));
             int textY = layout.y() - lines.size() * font.lineHeight - 4;
-            if (definition.itemKind() == net.methanium.veiled.game.items.item.model.ItemKind.DOCUMENT_FOLDER) {
+            if (paged) {
                 textY -= font.lineHeight + 2;
             }
             if (textY < 4) textY = layout.y() + 26;
@@ -78,7 +79,8 @@ final class ItemPopupPresenter {
         if (!menu.isPopupOpen()) return null;
         int sourceSlot = menu.popupSourceMenuSlot();
         if (sourceSlot < 0 || sourceSlot >= menu.slots.size()) return null;
-        return ItemPopupDefinition.forKind(net.methanium.veiled.item.VeiledItems.kind(menu.getSlot(sourceSlot).getItem().getItem()));
+        return ItemPopupDefinition.forPage(net.methanium.veiled.item.VeiledItems.kind(menu.getSlot(sourceSlot).getItem().getItem()),
+            menu.popupContainerSlots());
     }
 
     ItemPopupLayout layout(net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu, Player player, int width, int height, ItemPopupDefinition definition) {

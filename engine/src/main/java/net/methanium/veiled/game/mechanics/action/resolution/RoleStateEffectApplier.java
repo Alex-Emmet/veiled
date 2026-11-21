@@ -89,25 +89,9 @@ final class RoleStateEffectApplier {
         for (AbilityResolution result : results) {
             for (RoleTransformEffect transform : result.effects().transformations()) {
                 result.effects().applied();
-                var before = net.methanium.veiled.game.history.role.HistoricalIdentity.from(session.player(transform.target()));
-                String previous = session.player(transform.target()).role().definition().id();
-                events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
-                long changeId = session.ledger().recordFact(session.factContext(), new net.methanium.veiled.game.history.role.RoleChangeCauseRecord(
-                    session.round(), session.currentTick(), transform.target(), transform.source(), result.ability().instanceId(),
-                    result.ability().definition().id(), previous, transform.newRoleId())).id();
-                if (transform.predecessor() != null) {
-                    var evidence = new java.util.ArrayList<Long>();
-                    for (var fact : session.ledger().timeline()) {
-                        if ((transform.triggeringDeath() != null && transform.triggeringDeath().equals(fact.value()))
-                                || (transform.triggeringExecution() != null && transform.triggeringExecution().equals(fact.value())))
-                            evidence.add(fact.id());
-                    }
-                    evidence.add(changeId);
-                    session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.role.SuccessionRecord(
-                        result.ability().definition().id(), transform.predecessor(), before,
-                        net.methanium.veiled.game.history.role.HistoricalIdentity.from(session.player(transform.target())),
-                        transform.triggeringDeath(), transform.triggeringExecution(), evidence));
-                }
+                events.add(session.roles().transformWithHistory(transform,
+                    new net.methanium.veiled.game.history.role.SuccessionRecord.Ability(result.ability().definition().id()),
+                    result.ability().instanceId()));
             }
             for (var pair : result.effects().pairedTransforms()) {
                 int firstGeneration = session.player(pair.first()).roleGeneration();

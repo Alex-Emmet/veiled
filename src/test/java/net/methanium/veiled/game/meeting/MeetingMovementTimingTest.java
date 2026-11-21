@@ -199,7 +199,7 @@ class MeetingMovementTimingTest {
         session.tick(deadline);
         assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
         assertEquals("splash.veiled.night.title", host.publicSplashes.getLast().title());
-        assertEquals(net.methanium.veiled.position.PositionLockMode.HARD, session.positionFor(session.players().getFirst().id()).lockMode());
+        assertEquals(net.methanium.veiled.position.ContainmentMode.IMMEDIATE, session.positionFor(session.players().getFirst().id()).containmentMode());
     }
 
     private void assign(int index, String roleId) {

@@ -33,7 +33,7 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
     public static final int HOTBAR_START = 0;
     public static final int OFFHAND_INDEX = 9;
     public static final int POPUP_START = 10;
-    public static final int POPUP_CAPACITY = 6;
+    public static final int POPUP_CAPACITY = net.methanium.veiled.game.items.item.popup.PopupPresentation.STORAGE_PAGE_SIZE;
     public static final int ARMOR_START = POPUP_START + POPUP_CAPACITY;
     public static final int ARMOR_COUNT = 4;
 
@@ -114,6 +114,8 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
     public int popupSourceMenuSlot() { return popupController.popupSourceMenuSlot(); }
     public UUID popupSourceItemId() { return popupController.popupSourceItemId(); }
     public int popupPage() { return popupController.popupPage(); }
+    public int popupPageCount() { return popupController.popupPageCount(); }
+    public java.util.List<Integer> popupContainerSlots() { return popupController.popupContainerSlots(); }
     public long popupGeneration() { return popupController.popupGeneration(); }
     public UUID popupSessionId() { return popupController.popupSessionId(); }
     public boolean matchesPopup(UUID sessionId, long generation) { return popupController.matchesPopup(sessionId, generation); }
@@ -409,13 +411,17 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
 
     private void clickPopupSlot(int visibleIndex, Player player) {
         if (session == null || ownerId == null || !isPopupOpen() || !ownerId.equals(player.getUUID())
-                || visibleIndex >= POPUP_CAPACITY || !popupSlots[visibleIndex].isActive()) return;
+                || visibleIndex < 0 || visibleIndex >= POPUP_CAPACITY || !popupSlots[visibleIndex].isActive()) return;
         MatchItem source = validatedPopupSource(player);
         if (source == null) {
             closeInvalidPopup(player);
             return;
         }
-        int absoluteSlot = (source.kind() == ItemKind.DOCUMENT_FOLDER ? popupPage() * POPUP_CAPACITY : 0) + visibleIndex;
+        int absoluteSlot = popupController.containerSlot(source, visibleIndex);
+        if (absoluteSlot < 0) {
+            resynchronizeMenu();
+            return;
+        }
         UUID occupantId = session.items().containers().itemAt(session.items(), source.id(), absoluteSlot);
         MatchItem occupant = occupantId == null ? null : session.items().require(occupantId);
         MatchItem cursorItem = authoritativeStack(getCarried(), true);
@@ -513,10 +519,10 @@ public final class VeiledInventoryMenu extends AbstractContainerMenu implements 
             if (!active || stack == null || stack.isEmpty() || !isPopupOpen()) return false;
             ItemKind containerKind = popupController.sourceKind();
             ItemKind itemKind = net.methanium.veiled.item.VeiledItems.kind(stack.getItem());
-            if (containerKind == null || itemKind == null) return false;
-            int absoluteSlot = (containerKind == ItemKind.DOCUMENT_FOLDER ? popupPage() * POPUP_CAPACITY : 0) + popupIndex;
+            var slots = popupContainerSlots();
+            if (containerKind == null || itemKind == null || popupIndex >= slots.size()) return false;
             return new net.methanium.veiled.game.items.item.definitions.ItemContainerService()
-                .accepts(containerKind, absoluteSlot, itemKind);
+                .accepts(containerKind, slots.get(popupIndex), itemKind);
         }
         @Override public boolean mayPickup(Player player) { return active; }
     }

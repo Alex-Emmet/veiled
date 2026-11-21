@@ -24,10 +24,7 @@ public final class MatchNavigation {
     public MatchNavigation(MinecraftMatchHost host, GameSession session, NavigationTransferData data) {
         this.host = host; this.session = session; this.data = data;
         var server = host.runtimeLevel().getServer();
-        var map = host.runtimeDefinition();
-        delivery = new SpatialNavigationDelivery(server, ServerRuntime.get(server).spatialContexts(),
-            new SpatialContextView(host.acoustics().contextId(), SpatialContextKind.MATCH, host.runtimeWorldId(),
-                map.id(), map.revision(), map.artifactRevision()), data);
+        delivery = new SpatialNavigationDelivery(server, ServerRuntime.get(server).spatialContexts(), host.spatialContext(), data);
         projector = new NavigationAccessProjector(pos ->
             net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController.isNightLocked(host.runtimeLevel(), pos));
     }

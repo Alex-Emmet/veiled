@@ -136,6 +136,7 @@ public final class GameManager {
     public EditorAcousticOperations editorAcoustics() { return editorAcoustics; }
     WorldHost worldHost;
     private net.methanium.veiled.server.lobby.PublicLobbyCoordinator publicLobby;
+    private final net.methanium.veiled.tutorial.TutorialOrchestrator tutorials;
     private net.methanium.veiled.server.lobby.LobbyReleaseStore lobbyReleases;
     private net.methanium.veiled.server.lobby.LobbyReleaseAdministration lobbyReleaseAdministration;
     public net.methanium.veiled.server.lobby.LobbyReleaseAdministration lobbyReleaseAdministration() { return lobbyReleaseAdministration; }
@@ -143,9 +144,13 @@ public final class GameManager {
     private final net.methanium.veiled.server.spatial.PlayerSpatialContexts spatialContexts;
     private net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes;
     public boolean eligibleForNextMatch(UUID player) {
-        return !mapAdmin.hasActiveSession(player) && !previews.hasMapPreview(player);
+        return !mapAdmin.hasActiveSession(player) && !previews.hasMapPreview(player)
+            && !tutorials.blocksAdmission(player);
     }
+    public net.methanium.veiled.tutorial.TutorialOrchestrator tutorials() { return tutorials; }
     public net.methanium.veiled.server.spatial.PlayerSpatialContexts spatialContexts() { return spatialContexts; }
+    private final net.methanium.veiled.server.spatial.SpatialBoundaryService boundaries;
+    public net.methanium.veiled.server.spatial.SpatialBoundaryService boundaries() { return boundaries; }
     public net.methanium.veiled.server.lobby.PublicLobbyCoordinator publicLobby() { return publicLobby; }
     public net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes() { return scenes; }
     net.methanium.veiled.server.lobby.LobbyReleaseStore lobbyReleases() { return lobbyReleases; }
@@ -231,6 +236,12 @@ public final class GameManager {
         this.spatialAssets = serverOwners.spatialAssets();
         this.assetSendScheduler = serverOwners.assetSendScheduler();
         this.matchRuntime = matchOwners.matchRuntime();
+        var matches = matchRuntime;
+        this.boundaries = new net.methanium.veiled.server.spatial.SpatialBoundaryService(server, spatialContexts,
+            new net.methanium.veiled.server.match.MatchBoundaryProjector(server, () -> {
+                if (matches.active() != null) return matches.active().session();
+                return matches.pending() == null ? null : matches.pending().session();
+            }, worldOwners.publicLobby(), matchOwners.observers(), worldOwners.editorRuntimes()));
         this.matchAccess = matchOwners.matchAccess();
         this.startup = matchOwners.startup();
         this.matchPortals = matchOwners.matchPortals();
@@ -289,6 +300,7 @@ public final class GameManager {
         this.lobbyReleases = worldOwners.lobbyReleases();
         this.lobbyReleaseAdministration = worldOwners.lobbyReleaseAdministration();
         this.worldConfigPath = worldOwners.worldConfigPath();
+        this.tutorials = worldOwners.tutorials();
         this.scenes = worldOwners.scenes();
         this.templateStore = worldOwners.templateStore();
         this.acousticArtifacts = worldOwners.acousticArtifacts();
@@ -312,7 +324,10 @@ public final class GameManager {
         return participantNetwork;
     }
 
-    public void tick() { supervisor.tick(); }
+    public void tick() {
+        supervisor.tick();
+        tutorials.tick();
+    }
 
     public net.methanium.veiled.server.audience.MatchAudienceService observers() { return observers; }
     public PlayerVisibilityService visibility() { return visibility; }
@@ -374,7 +389,11 @@ public final class GameManager {
         participantNetwork.clear();
         net.methanium.veiled.server.lifecycle.ServerShutdown.run(new net.methanium.veiled.server.lifecycle.ServerShutdown.Steps(
             rosterAllocator::close,
-            publicLobby::beginShutdown,
+            () -> {
+                scenes.stopTransfers();
+                tutorials.beginShutdown();
+                publicLobby.beginShutdown();
+            },
             publishedCartography::close,
             panoramaService::close,
             assetSendScheduler::close,
@@ -383,6 +402,8 @@ public final class GameManager {
             shutdown::shutdown,
             recaps::close,
             scenes::evacuateRuntimes,
+            tutorials::drain,
+            connections::closeRosterStorage,
             publicLobby::finishShutdown,
             locatorPolicy::restore,
             voice::shutdown,
@@ -402,11 +423,25 @@ public final class GameManager {
 
     public void declineAutomaticObservation(ServerPlayer player) { automaticObservers.decline(player); }
 
+    public void playerReplaced(ServerPlayer previous, ServerPlayer replacement, boolean initialize) {
+        tutorials.disconnect(previous);
+        automaticObservers.replaced(previous, replacement);
+        scenes.disconnect(previous);
+        publicLobby.readyLobby().ifPresent(runtime -> runtime.forget(previous));
+        previews.forget(previous);
+        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).disconnect(previous);
+        boundaries.disconnect(previous);
+        spatialContexts.replacePlayer(previous, replacement);
+        if (initialize) connections.queuePlayerInitialization(replacement);
+    }
+
     public void onDisconnectEvent(ServerPlayer player) {
+        tutorials.disconnect(player);
         automaticObservers.disconnected(player);
         recaps.disconnected(player.getUUID());
         scenes.disconnect(player);
         net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).disconnect(player);
+        boundaries.disconnect(player);
         spatialContexts.disconnect(player);
         publicLobby.readyLobby().ifPresent(runtime -> runtime.forget(player));
         UUID id = player.getUUID();

@@ -46,6 +46,17 @@ final class MapGeometryValidatorTest {
             issue.path().equals("executionPositions[0]")));
     }
 
+    @Test void publicationRejectsCompilerBudgetAndInsufficientSpawnClearance() {
+        for (double radius : new double[] { 1_000_000, .4 }) {
+            var spawn = new PositionRegion(0, 64, 0, 0, 0, .2);
+            var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "Test", "test",
+                new CircularPlayArea(0, 0, radius), spawn, List.of(), List.of(),
+                net.methanium.veiled.config.model.GameConfigs.standard(), 1);
+            String expected = radius < 1 ? "map.boundary.clearance" : "map.boundary.compile";
+            assertTrue(hasIssue(map, expected));
+        }
+    }
+
     private boolean hasIssue(MapDefinition map, String code) {
         return validator.validate(map).issues().stream().anyMatch(issue -> issue.code().equals(code));
     }

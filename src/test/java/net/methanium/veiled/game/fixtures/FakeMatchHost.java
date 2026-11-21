@@ -34,11 +34,13 @@ public final class FakeMatchHost implements MatchHost {
     public double defendingGain = 1.0D;
     private final PlayerMovementPort movement = new PlayerMovementPort() {
         public boolean online(UUID player) { return false; }
+        public boolean readyForContainment(UUID player) { return false; }
+        public void installPositionState(UUID player, net.methanium.veiled.position.PositionState state) {}
+        public void validatePlacement(UUID player, net.methanium.veiled.position.PositionAssignment assignment) {}
         public boolean inside(UUID player, net.methanium.veiled.position.PositionConstraint constraint) { return false; }
         public void rememberValidPosition(UUID player) {}
         public void clearValidPosition(UUID player) {}
         public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-        public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
         public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) {}
     };
 

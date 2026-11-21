@@ -35,17 +35,17 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 public final class SpatialMetadataCodec {
     private SpatialMetadataCodec() {}
     public static void location(RegistryFriendlyByteBuf buf, NamedLocation value) {
-        buf.writeUtf(value.id(), 80); buf.writeUtf(value.labelKey(), 256); SpatialCodecs.target(buf, value.target().target());
+        buf.writeUtf(value.id(), SpatialMetadata.MAX_ID_LENGTH); buf.writeUtf(value.labelKey(), NamedLocation.MAX_LABEL_LENGTH); SpatialCodecs.target(buf, value.target().target());
     }
     public static NamedLocation location(RegistryFriendlyByteBuf buf) {
-        return new NamedLocation(buf.readUtf(80), buf.readUtf(256), new PositionRegion(SpatialCodecs.target(buf)));
+        return new NamedLocation(buf.readUtf(SpatialMetadata.MAX_ID_LENGTH), buf.readUtf(NamedLocation.MAX_LABEL_LENGTH), new PositionRegion(SpatialCodecs.target(buf)));
     }
     public static void volume(RegistryFriendlyByteBuf buf, TriggerVolume value) {
-        buf.writeUtf(value.id(), 80); buf.writeDouble(value.minX()); buf.writeDouble(value.minY()); buf.writeDouble(value.minZ());
+        buf.writeUtf(value.id(), SpatialMetadata.MAX_ID_LENGTH); buf.writeDouble(value.minX()); buf.writeDouble(value.minY()); buf.writeDouble(value.minZ());
         buf.writeDouble(value.maxX()); buf.writeDouble(value.maxY()); buf.writeDouble(value.maxZ());
     }
     public static TriggerVolume volume(RegistryFriendlyByteBuf buf) {
-        return new TriggerVolume(buf.readUtf(80), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
+        return new TriggerVolume(buf.readUtf(SpatialMetadata.MAX_ID_LENGTH), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble(), buf.readDouble());
     }
     public static void write(RegistryFriendlyByteBuf buf, SpatialMetadata value) {
         buf.writeVarInt(value.locations().size()); for (var location : value.locations()) location(buf, location);

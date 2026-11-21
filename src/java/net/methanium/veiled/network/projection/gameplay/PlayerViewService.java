@@ -42,7 +42,6 @@ import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
-import net.methanium.veiled.game.mechanics.ability.policy.ActionWindowRules;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
@@ -50,7 +49,6 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.Team;
-import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
@@ -299,7 +297,7 @@ public final class PlayerViewService {
         NightDecisionState decisionState = decision.state();
         boolean selectionLocked = decision.locked();
         boolean manual = ability.definition().actionWindow() != ActionWindow.NONE;
-        boolean available = decision.inputEligibility().allowed();
+        boolean available = session.actions().manualSelectionAvailable(viewer, ability);
         var presentation = ActionPresentationRegistry.forAbility(ability.definition().id());
         var display = ability.definition();
         return new AbilityView(

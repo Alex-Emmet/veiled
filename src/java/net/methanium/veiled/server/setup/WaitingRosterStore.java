@@ -26,12 +26,15 @@ public final class WaitingRosterStore {
 
     private record Data(List<WaitingRoster.Entry> entries) {}
 
+    Path path() { return file; }
+
     public WaitingRoster load() {
         WaitingRoster roster = new WaitingRoster();
-        if (!Files.isRegularFile(file)) return roster;
+        if (Files.notExists(file)) return roster;
         try {
             Data data = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), Data.class);
-            if (data == null || data.entries() == null) return roster;
+            if (data == null || data.entries() == null) throw new IOException("Missing legacy roster entries");
+            WaitingRoster.validateEntries(data.entries());
             for (var entry : data.entries())
                 roster.restore(entry.playerId(), entry.lastKnownName(), entry.state());
             return roster;

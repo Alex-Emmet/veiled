@@ -359,6 +359,9 @@ public final class RuntimeWorldGameTests {
                     WorldSource source, String targetId) {
                 return delegate.cloneWorldAsync(source, targetId);
             }
+            @Override public boolean ownsRuntime(String runtimeId, ServerLevel level) {
+                return delegate.ownsRuntime(runtimeId, level);
+            }
             @Override public void saveWorld(String runtimeId) { delegate.saveWorld(runtimeId); }
             @Override public void deleteWorld(String runtimeId) { delegate.deleteWorld(runtimeId); }
             @Override public void rollbackClone(String runtimeId) {

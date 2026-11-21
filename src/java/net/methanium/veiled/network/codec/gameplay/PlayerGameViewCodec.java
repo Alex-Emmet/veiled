@@ -42,8 +42,6 @@ import net.minecraft.network.codec.StreamCodec;
 public final class PlayerGameViewCodec {
     private PlayerGameViewCodec() {}
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, PlayerGameView> CODEC =
-        StreamCodec.of(PlayerGameViewCodec::write, PlayerGameViewCodec::read);
     public static final StreamCodec<RegistryFriendlyByteBuf, PublicMatchView> PUBLIC_CODEC =
         StreamCodec.of(PlayerGameViewCodec::writePublic, PlayerGameViewCodec::readPublic);
     public static final StreamCodec<RegistryFriendlyByteBuf, PrivatePlayerView> PRIVATE_CODEC =
@@ -256,82 +254,10 @@ public final class PlayerGameViewCodec {
         BoundedCodecPrimitives.list(buffer, lunaticPlayers, BoundedCodecPrimitives::uuid);
     }
 
-    private static void write(RegistryFriendlyByteBuf buffer, PlayerGameView view) {
-        uuid(buffer, view.matchId());
-        uuid(buffer, view.selfId());
-        buffer.writeEnum(view.phase());
-        buffer.writeVarInt(view.round());
-        buffer.writeLong(view.ticksRemaining());
-        writePrivateIdentity(buffer, view.ownRole(), view.ownWinConditions(), view.alive(), view.nightReady(),
-            view.deadYesVotesRemaining(), view.abilities(), view.prompts(), view.knowledge(), view.badTeamMembers());
-        BoundedCodecPrimitives.list(buffer, view.players(), PlayerGameViewCodec::player);
-        BoundedCodecPrimitives.list(buffer, view.publicActions(), PlayerGameViewCodec::publicAction);
-        roster(buffer, view.publicRoster());
-        publicParameters(buffer, view.publicParameters());
-        optional(buffer, view.requiredPosition(), PlayerGameViewCodec::position);
-        nomination(buffer, view.nomination());
-        earlyEndVote(buffer, view.earlyEndVote());
-        tableLayout(buffer, view.tableLayout());
-        meeting(buffer, view.meeting());
-        vote(buffer, view.vote());
-        clientTiming(buffer, view.clientTiming());
-        optional(buffer, view.result(), PlayerGameViewCodec::result);
-        writeRoleProgress(buffer, view.roleState());
-        BoundedCodecPrimitives.list(buffer, view.publicDeclarations(), PlayerGameViewCodec::publicDeclaration);
-        writePrivateHistory(buffer, view.roleState().plaguePlayers(), view.roleState().hostessNeighbours(), view.roleState().adderPoisonPlayers(),
-            view.roleState().adderKillPlayers(), view.roleState().observedLunaticDecisions(), view.roleState().knownLunaticPlayers());
-        buffer.writeBoolean(view.paused());
-    }
-
     private static void writeRoleProgress(RegistryFriendlyByteBuf buffer, RolePrivateState state) {
         BoundedCodecPrimitives.list(buffer, state.hitmanTargets(), BoundedCodecPrimitives::string);
         BoundedCodecPrimitives.list(buffer, state.hitmanCompleted(), BoundedCodecPrimitives::string);
         buffer.writeVarInt(state.hunterTrophies());
-    }
-
-    private static PlayerGameView read(RegistryFriendlyByteBuf buffer) {
-        var matchId = uuid(buffer);
-        var selfId = uuid(buffer);
-        var phase = buffer.readEnum(MatchPhase.class);
-        var round = buffer.readVarInt();
-        var ticksRemaining = buffer.readLong();
-        var ownRole = RolePublicViewCodec.read(buffer);
-        var ownWinConditions = list(buffer, BoundedCodecPrimitives::string);
-        var alive = buffer.readBoolean();
-        var nightReady = buffer.readBoolean();
-        var deadYesVotesRemaining = buffer.readVarInt();
-        var abilities = list(buffer, ParticipantDetailCodec::ability);
-        var prompts = list(buffer, ParticipantDetailCodec::prompt);
-        var knowledge = list(buffer, KnowledgeViewCodec.CODEC::decode);
-        var badTeamMembers = list(buffer, ParticipantDetailCodec::badTeamMember);
-        var players = list(buffer, PlayerGameViewCodec::player);
-        var publicActions = list(buffer, PlayerGameViewCodec::publicAction);
-        var publicRoster = roster(buffer);
-        var publicParameters = publicParameters(buffer);
-        var requiredPosition = optional(buffer, PlayerGameViewCodec::position);
-        var nomination = nomination(buffer);
-        var earlyEndVote = earlyEndVote(buffer);
-        var tableLayout = tableLayout(buffer);
-        var meeting = meeting(buffer);
-        var vote = vote(buffer);
-        var clientTiming = clientTiming(buffer);
-        var result = optional(buffer, PlayerGameViewCodec::result);
-        var hitmanTargets = list(buffer, BoundedCodecPrimitives::string);
-        var hitmanCompleted = list(buffer, BoundedCodecPrimitives::string);
-        int hunterTrophies = buffer.readVarInt();
-        var publicDeclarations = list(buffer, PlayerGameViewCodec::publicDeclaration);
-        var roleState = new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(
-            hitmanTargets, hitmanCompleted, hunterTrophies,
-            list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid),
-            list(buffer, BoundedCodecPrimitives::uuid), list(buffer, BoundedCodecPrimitives::uuid),
-            list(buffer, ParticipantDetailCodec::lunaticDecision), list(buffer, BoundedCodecPrimitives::uuid));
-        var paused = buffer.readBoolean();
-        return new PlayerGameView(
-            matchId, selfId, phase, round, ticksRemaining, ownRole,
-            ownWinConditions, alive, nightReady, deadYesVotesRemaining, abilities, prompts,
-            knowledge, badTeamMembers, players, publicActions, publicRoster, publicParameters,
-            requiredPosition, nomination, earlyEndVote, tableLayout, meeting, vote,
-            clientTiming, result, roleState, publicDeclarations, paused);
     }
 
     private static void writePublic(RegistryFriendlyByteBuf buffer, PublicMatchView view) {

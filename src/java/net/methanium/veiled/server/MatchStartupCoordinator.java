@@ -315,6 +315,9 @@ public final class MatchStartupCoordinator {
             }
             pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.WAITING_FOR_CLIENTS), tick);
             pending.session().positionController().tick(tick);
+            // Publish before waiting: readiness names a boundary revision the client must accept first.
+            var boundaries = net.methanium.veiled.server.ServerRuntime.get(runtime.server()).boundaries();
+            boundaries.refreshAll();
             int required = 0, received = 0;
             for (var participant : pending.session().players()) {
                 var player = runtime.server().getPlayerList().getPlayer(participant.id());
@@ -323,13 +326,15 @@ public final class MatchStartupCoordinator {
                 required++;
                 if (pending.readiness.acknowledged(participant.id()) && player.level() == pending.runtime().level()) { received++; continue; }
                 if (pending.readiness.acknowledged(participant.id())) pending.readiness.forget(participant.id());
-                if (pending.readiness.token(participant.id()) == null) {
+                var boundary = boundaries.installed(player);
+                if (pending.readiness.token(participant.id()) == null && boundary.isPresent()) {
                     long token = pending.readiness.request(participant.id());
                     var house = pending.session().slot(participant).house();
                     net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
                         new net.methanium.veiled.network.payload.match.MatchClientLoadingPayload(pending.matchId().value(),
                             pending.runtime().level().dimension().identifier().toString(),
-                            net.minecraft.util.Mth.floor(house.x()) >> 4, net.minecraft.util.Mth.floor(house.z()) >> 4, token));
+                            net.minecraft.util.Mth.floor(house.x()) >> 4, net.minecraft.util.Mth.floor(house.z()) >> 4, token,
+                            boundary.get().contextId().value(), boundary.get().contextSequence(), boundary.get().boundaryRevision()));
                 }
             }
             pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, received, required, ""), tick);
@@ -455,6 +460,12 @@ public final class MatchStartupCoordinator {
         WaitingRoster.Snapshot roster = ports.roster().snapshot();
         List<UUID> participants = roster.participants();
         List<ValidationIssue> issues = new ArrayList<>();
+        int roomSize = ports.roster().roomSize();
+        if (roomSize > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER) {
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "room.roster.overflow", "players",
+                List.of(Integer.toString(roomSize))));
+            return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
+        }
         for (UUID participant : participants) {
             if (!roster.connectedParticipants().contains(participant)) issues.add(new ValidationIssue(
                 IssueSeverity.WARNING, "player.roster.offline_explicit", "players",
@@ -558,6 +569,7 @@ final class MatchStartupPorts {
     }
     interface Roster {
         void resetHands();
+        int roomSize();
         WaitingRoster.Snapshot snapshot();
         NextMatchRoleAdministration roles();
         RosterAllocator allocator();
@@ -592,9 +604,10 @@ final class MatchStartupPorts {
         return new Ports(new Setup() {
             public WaitingConfigurationCoordinator configuration() { return configuration; }
             public boolean storageBusy() { return storage.busy(); }
-            public boolean saving() { return configuration.saving() || hostedMaps != null && hostedMaps.startBlocked(); }
+            public boolean saving() { return connections.rosterSaving() || configuration.saving() || hostedMaps != null && hostedMaps.startBlocked(); }
         }, new Roster() {
             public void resetHands() { connections.resetHands(); }
+            public int roomSize() { return connections.waitingPlayerStatuses().size(); }
             public WaitingRoster.Snapshot snapshot() { return connections.waitingRosterSnapshot(); }
             public NextMatchRoleAdministration roles() { return roles; }
             public RosterAllocator allocator() { return allocator; }

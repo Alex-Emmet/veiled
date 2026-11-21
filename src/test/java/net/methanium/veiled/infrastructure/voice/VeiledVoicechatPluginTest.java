@@ -24,7 +24,7 @@ class VeiledVoicechatPluginTest {
         ClientVoiceEventBridge.uninstall();
     }
 
-    private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
+    static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (instance, method, arguments) -> {
             if (method.getDeclaringClass() == Object.class) return switch (method.getName()) {
                 case "equals" -> instance == arguments[0];
@@ -38,7 +38,7 @@ class VeiledVoicechatPluginTest {
     private static VoicechatConnection connection(UUID id) {
         return connection(id, fixtureBinding(id));
     }
-    private static VoicechatConnection connection(UUID id, Object binding) {
+    static VoicechatConnection connection(UUID id, Object binding) {
         return connection(id, binding, null);
     }
     private static VoicechatConnection connection(UUID id, Object binding, UUID groupId) {
@@ -63,12 +63,12 @@ class VeiledVoicechatPluginTest {
         return handlers;
     }
     @SuppressWarnings("unchecked")
-    private static <T> void deliver(Class<T> type, T event) { ((Consumer<T>) events().get(type)).accept(event); }
+    static <T> void deliver(Class<T> type, T event) { ((Consumer<T>) events().get(type)).accept(event); }
 
     private static <T extends SoundPacketEvent<?>> boolean cancelled(Class<T> type, UUID speaker, UUID listener, String source) {
         return scopedCancelled(type, speaker == null ? null : connection(speaker), listener == null ? null : connection(listener), source);
     }
-    private static <T extends SoundPacketEvent<?>> boolean scopedCancelled(Class<T> type, VoicechatConnection speaker, VoicechatConnection listener, String source) {
+    static <T extends SoundPacketEvent<?>> boolean scopedCancelled(Class<T> type, VoicechatConnection speaker, VoicechatConnection listener, String source) {
         boolean[] cancelled = {false};
         var event = proxy(type, (ignored, method, arguments) -> switch (method.getName()) {
             case "getSenderConnection" -> speaker;

@@ -9,7 +9,12 @@ import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
-import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
+import net.methanium.veiled.game.content.core.InstigatorSuccessionRules;
+import net.methanium.veiled.game.history.role.RoleChangeRecord;
+import net.methanium.veiled.game.history.role.SuccessionRecord;
+import net.methanium.veiled.game.session.random.GameRandom;
+import net.methanium.veiled.game.session.random.RandomDomain;
+import net.methanium.veiled.game.session.state.SessionTestAccess;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,16 +25,18 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
-import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
-import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
-import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
 import net.methanium.veiled.game.mechanics.death.model.DeathSource;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.event.GameEvents;
+import net.methanium.veiled.game.content.core.CoreStatuses;
+import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
 import net.methanium.veiled.game.content.role.definition.RoleRegistry;
@@ -43,29 +50,17 @@ class InstigatorSuccessionTest {
     }
 
     @Test
-    void impSuccessionTransformsLivingAccomplice() {
-        GameSession session = TestSessionFactory.create(3);
+    void impSuccessionTransformsLivingAccompliceBelowTheScarletThreshold() {
+        var session = TestSessionFactory.create(4);
+        assignDefaults(session);
         var imp = session.players().getFirst();
-        var accomplice = session.players().get(1);
-        imp.setRole(new RoleInstance(RoleRegistry.get("imp")));
-        accomplice.setRole(new RoleInstance(RoleRegistry.get("poisoner")));
-        imp.markDead();
-        var ability = new AbilityInstance(AbilityRegistry.get("imp_succession"));
-        imp.abilities().add(ability);
-
-        var effects = new ResolutionAccumulator();
-        var effect = ability.definition().effect().resolve(
-            new ResolutionContext(session, ability, new GameEvent.PlayerDied(
-                new DeathRecord(imp.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())),
-                net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(imp)),
-            new AbilityIntent(imp.id(), ability.instanceId(), new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.NoTarget()),
-            effects
-        );
-
-        assertEquals(true, effect);
-        assertEquals(1, effects.transformations().size());
-        assertEquals(accomplice.id(), effects.transformations().getFirst().target());
-        assertEquals("imp", effects.transformations().getFirst().newRoleId());
+        var poisoner = session.players().get(1);
+        assign(session, imp, "imp", "imp_succession");
+        assign(session, poisoner, "poisoner");
+        var deaths = session.deaths().resolve(List.of(selfKillRequest(imp, "imp_kill")));
+        session.resolveEvents(GameEvents.forDeaths(deaths));
+        assertEquals(3, deaths.getFirst().livingAfterBatch());
+        assertEquals("imp", poisoner.role().definition().id());
     }
 
     @Test
@@ -102,31 +97,85 @@ class InstigatorSuccessionTest {
     @Test void scarletWomanTakesNormallyDyingDevourer() { assertScarletTakesNormallyDyingRole("devourer"); }
 
     @Test
-    void scarletWomanDoesNotClaimBelowFiveLivingPlayers() {
-        GameSession session = shabalothAndScarlet(6);
-        var shabaloth = session.players().get(0);
-        var scarlet = session.players().get(1);
-        var otherVictim = session.players().get(2);
+    void scarletThresholdUsesSurvivorsOfTheWholeDeathBatch() {
+        for (int startingPlayers : List.of(6, 7)) {
+            var session = shabalothAndScarlet(startingPlayers);
+            var instigator = session.players().getFirst();
+            var scarlet = session.players().get(1);
+            var otherVictim = session.players().get(2);
+            int previousGeneration = scarlet.roleGeneration();
+            long previousLifeRevision = instigator.lifeRevision();
 
-        List<DeathRecord> deaths = session.deaths().resolve(List.of(
-            normalDeathRequest(shabaloth), normalDeathRequest(otherVictim)));
-        session.resolveEvents(deaths.stream().map(GameEvent.PlayerDied::new)
-            .map(event -> (GameEvent) event).toList());
+            var deaths = session.deaths().resolve(List.of(
+                normalDeathRequest(instigator), normalDeathRequest(otherVictim)));
+            int survivors = startingPlayers - 2;
+            assertEquals(2, deaths.size());
+            assertTrue(deaths.stream().allMatch(death ->
+                death.livingBeforeBatch() == startingPlayers
+                && death.livingAfterBatch() == survivors
+                && death.batchId() == deaths.getFirst().batchId()));
+            assertEquals(previousLifeRevision + 1, instigator.lifeRevision());
 
-        assertEquals("scarlet_woman", scarlet.role().definition().id());
+            session.resolveEvents(
+                GameEvents.forDeaths(deaths));
+            assertTrue(session.resolution().stable());
+            var successionFacts = session.ledger().timeline().stream()
+                .filter(fact -> fact.value()
+                    instanceof net.methanium.veiled.game.history.role.SuccessionRecord record
+                    && record.source().equals(new net.methanium.veiled.game.history.role.SuccessionRecord.Ability("scarlet_woman_change")))
+                .toList();
+
+            if (survivors == 4) {
+                assertEquals("scarlet_woman", scarlet.role().definition().id());
+                assertEquals(previousGeneration, scarlet.roleGeneration());
+                assertTrue(session.ledger().roleChanges().isEmpty());
+                assertTrue(successionFacts.isEmpty());
+                continue;
+            }
+
+            assertEquals(5, survivors);
+            assertEquals("shabaloth", scarlet.role().definition().id());
+            assertEquals(previousGeneration + 1, scarlet.roleGeneration());
+            assertEquals(1, successionFacts.size());
+            var successionFact = successionFacts.getFirst();
+            var succession = (net.methanium.veiled.game.history.role.SuccessionRecord)
+                successionFact.value();
+            var instigatorDeath = deaths.stream()
+                .filter(death -> death.victim().equals(instigator.id()))
+                .findFirst().orElseThrow();
+            assertEquals(instigatorDeath, succession.triggeringDeath());
+            assertEquals("scarlet_woman", succession.successorBefore().actualRoleId());
+            assertEquals("shabaloth", succession.successorAfter().actualRoleId());
+            assertEquals(previousGeneration + 1,
+                succession.successorAfter().roleGeneration());
+
+            var deathFact = session.ledger().timeline().stream()
+                .filter(fact -> fact.value().equals(instigatorDeath))
+                .findFirst().orElseThrow();
+            var causeFact = session.ledger().timeline().stream()
+                .filter(fact -> fact.value()
+                    instanceof net.methanium.veiled.game.history.role.RoleChangeCauseRecord cause
+                    && cause.player().equals(scarlet.id())
+                    && cause.sourceAbilityId().equals("scarlet_woman_change"))
+                .findFirst().orElseThrow();
+            assertTrue(succession.evidenceFactIds().contains(deathFact.id()));
+            assertTrue(succession.evidenceFactIds().contains(causeFact.id()));
+            assertTrue(deathFact.id() < causeFact.id());
+            assertTrue(causeFact.id() < successionFact.id());
+        }
     }
 
     @Test
     void potentialManScarletEligibilityRequiresFiveSurvivorsOfTheRedirectedDeath() {
         GameSession session = shabalothAndScarlet(6);
         var shabaloth = session.players().getFirst();
-        assertTrue(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+        assertTrue(InstigatorSuccessionRules.potentialManCanRedirectTo(session, shabaloth.id()));
 
         session.players().getLast().markDead();
-        assertFalse(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+        assertFalse(InstigatorSuccessionRules.potentialManCanRedirectTo(session, shabaloth.id()));
 
         assign(session, shabaloth, "imp");
-        assertTrue(CorePotentialManRules.successionPossible(session, shabaloth.id()));
+        assertTrue(InstigatorSuccessionRules.potentialManCanRedirectTo(session, shabaloth.id()));
     }
 
     @Test
@@ -140,6 +189,104 @@ class InstigatorSuccessionTest {
         session.deaths().resolve(List.of(request, normalDeathRequest(session.players().getLast())));
 
         assertEquals("imp", scarlet.role().definition().id());
+    }
+
+    @Test
+    void dudFirstScarletRetainsTheClaimWhilePoisonDoesNotSuppressIt() {
+        for (var status : List.of(CoreStatuses.DEVOURED, CoreStatuses.POISONED)) {
+            var session = shabalothAndScarlet(6);
+            var instigator = session.players().getFirst();
+            var first = session.players().get(1);
+            var later = session.players().get(2);
+            assign(session, later, "scarlet_woman", "scarlet_woman_change");
+            TestSessionFactory.applyStatus(session, new StatusApplication(later.id(), first.id(), status, 1));
+
+            session.resolveEvents(GameEvents.forDeaths(session.deaths().resolve(List.of(normalDeathRequest(instigator)))));
+            assertEquals(status == CoreStatuses.DEVOURED ? "scarlet_woman" : "shabaloth", first.role().definition().id());
+            assertEquals("scarlet_woman", later.role().definition().id());
+        }
+    }
+
+    @Test
+    void redirectedImpSettlesAgainstSurvivingScarletCandidates() {
+        for (boolean scarletDies : List.of(false, true)) {
+            var session = shabalothAndScarlet(7);
+            var imp = session.players().getFirst();
+            var scarlet = session.players().get(1);
+            var poisoner = session.players().get(2);
+            assign(session, imp, "imp");
+            assign(session, poisoner, "poisoner");
+            var request = normalDeathRequest(imp).withSuccessionCause(SuccessionCause.POTENTIAL_MAN_REDIRECTION);
+            var other = normalDeathRequest(scarletDies ? scarlet : session.players().getLast());
+
+            var deaths = session.deaths().resolve(List.of(request, other));
+            assertEquals(scarletDies ? "imp" : "poisoner", poisoner.role().definition().id());
+            assertEquals("scarlet_woman", scarlet.role().definition().id());
+            session.resolveEvents(GameEvents.forDeaths(deaths));
+            assertEquals(scarletDies ? "scarlet_woman" : "imp", scarlet.role().definition().id());
+        }
+    }
+
+    @Test
+    void redirectedImpRecordsSuccessionBeforeDispatchWithOneSeededSuccessorDraw() {
+        long seed = 1;
+        var expectedRandom = new GameRandom(RandomDomain.NIGHT_RESOLUTION.seed(seed));
+        assertEquals(10, expectedRandom.betweenInclusive(0, 11));
+        assertEquals(0, expectedRandom.betweenInclusive(0, 0));
+        int successorIndex = expectedRandom.betweenInclusive(2, 3);
+        long nextRandom = expectedRandom.nextLong();
+
+        var session = TestSessionFactory.createConfiguredRoles(seed, TestSessionFactory.fastConfig().build(),
+            java.util.Set.of(), "imp", "potential_man_villager", "poisoner", "baron", "washerwoman");
+        SessionTestAccess.beginLaterNight(session, 0);
+        var imp = session.players().getFirst();
+        var potentialMan = session.players().get(1);
+        var successor = session.players().get(successorIndex);
+        var observed = new java.util.ArrayList<String>();
+        var template = session.content().ability("scarlet_woman_change");
+        var watcher = AbilityDefinition.builder("observe_redirected_succession")
+            .text("", "")
+            .trigger(AbilityTrigger.ON_ROLE_CHANGE,
+                (match, owner, ability, event) -> event instanceof GameEvent.RoleChanged change
+                    && change.player().equals(successor.id()))
+            .input(template.input()).lifecycle(template.lifecycle())
+            .effect((context, intent, out) -> {
+                observed.add(successor.role().definition().id());
+                return true;
+            }).build();
+        potentialMan.abilities().add(session.newAbilityInstance(potentialMan, watcher));
+        var original = normalDeathRequest(potentialMan);
+        var deaths = session.deaths().resolve(List.of(new DeathRequest(
+            original.victim(), original.cause(), original.sources(), true)));
+        assertEquals(imp.id(), deaths.getFirst().victim());
+        assertTrue(potentialMan.alive());
+        assertEquals("imp", successor.role().definition().id());
+        assertEquals(nextRandom, session.random().nextLong());
+
+        var successionFact = session.ledger().facts(SuccessionRecord.class).getFirst();
+        var succession = successionFact.value();
+        var source = (SuccessionRecord.PotentialManRedirection) succession.source();
+        assertEquals(potentialMan.id(), source.redirectedPlayer().player());
+        assertEquals(imp.id(), succession.predecessor().player());
+        assertEquals(successor.id(), succession.successorAfter().player());
+        assertEquals(deaths.getFirst(), succession.triggeringDeath());
+        var evidence = session.ledger().timeline().stream()
+            .filter(fact -> succession.evidenceFactIds().contains(fact.id())).toList();
+        assertEquals(3, evidence.size());
+        assertEquals(source.redirectFactId(), evidence.getFirst().id());
+        assertEquals(deaths.getFirst(), evidence.get(1).value());
+        assertEquals(successor.id(), ((RoleChangeRecord) evidence.getLast().value()).player());
+        assertTrue(evidence.getLast().id() < successionFact.id());
+        assertTrue(observed.isEmpty());
+        session.resolveEvents(GameEvents.forDeaths(deaths));
+        assertEquals(List.of("imp"), observed);
+        session.resolveEvents(GameEvents.forDeaths(session.deaths().resolve(List.of(normalDeathRequest(successor)))));
+        long evaluatedAfter = session.ledger().latestFactId();
+        var decision = session.winConditions().evaluateDetailed(java.util.Set.of()).decision().orElseThrow();
+        var story = new net.methanium.veiled.presentation.recap.VictoryStoryProjector().project(decision, evaluatedAfter + 1,
+            new net.methanium.veiled.presentation.recap.RecapFactIndex(session.ledger().timeline()), evaluatedAfter);
+        assertTrue(story.contributions().stream().anyMatch(contribution -> contribution.eventId() == successionFact.id()
+            && contribution.presentationId().equals("redirected_succession")));
     }
 
     @Test

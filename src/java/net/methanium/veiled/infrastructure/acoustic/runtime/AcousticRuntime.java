@@ -155,12 +155,12 @@ public final class AcousticRuntime {
     public void release() {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic release requires the server thread");
         if (released) return;
+        retireRouting();
+        fieldCache.release();
         released = true;
         var reference = runtimes.get(level);
         if (reference != null && reference.get() == this) runtimes.remove(level);
-        fieldCache.release();
         voiceSnapshot = AcousticVoiceSnapshot.empty();
-        retireRouting();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.gauge(
             net.methanium.veiled.debug.performance.PerformanceGauge.ACOUSTIC_FIELD_CACHE_BYTES, metricOwner, 0);
     }

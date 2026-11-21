@@ -41,6 +41,9 @@ public final class CameraInventoryGameTests {
             menu.togglePopup(player, camera.id(), 0);
             UUID popup = menu.popupSessionId();
             long generation = menu.popupGeneration();
+            helper.assertTrue(menu.currentPopupState().containerSlots().equals(List.of(0, 1, 2))
+                    && menu.currentPopupState().pageCount() == 1,
+                "The camera popup must project the catalogue's lens, film and flash slots on one page");
 
             menu.clicked(VeiledInventoryMenu.POPUP_START, 0, ContainerInput.PICKUP, player);
             helper.assertTrue(items.require(lensA.id()).location().equals(new ItemLocation.Cursor(owner, 7)),
@@ -68,14 +71,20 @@ public final class CameraInventoryGameTests {
             menu.clicked(3, 0, ContainerInput.PICKUP, player);
             var before = items.require(invalid.id());
             var attachmentBefore = items.require(lensB.id());
+            var popupBefore = menu.currentPopupState();
             menu.clicked(VeiledInventoryMenu.POPUP_START, 0, ContainerInput.PICKUP, player);
             helper.assertTrue(items.require(invalid.id()).equals(before)
-                    && items.require(lensB.id()).equals(attachmentBefore) && menu.matchesPopup(popup, generation),
+                    && items.require(lensB.id()).equals(attachmentBefore) && menu.matchesPopup(popup, generation)
+                    && menu.currentPopupState().equals(popupBefore),
                 "An invalid attachment must preserve the cursor, attachment, revisions and popup");
+            menu.clicked(VeiledInventoryMenu.POPUP_START + 1, 0, ContainerInput.PICKUP, player);
+            helper.assertTrue(items.require(invalid.id()).equals(before) && menu.currentPopupState().equals(popupBefore),
+                "A wrong-category film slot must reject the folder without changing popup state");
             menu.clicked(3, 0, ContainerInput.PICKUP, player);
             menu.togglePopup(player, invalid.id(), 3);
             helper.assertTrue(menu.isPopupOpen() && menu.popupSourceItemId().equals(invalid.id())
                     && !popup.equals(menu.popupSessionId()), "Right-clicking another container must replace the popup");
+            checkFolderPages(helper, items, menu, player, invalid.id());
             menu.togglePopup(player, invalid.id(), 3);
             helper.assertTrue(!menu.isPopupOpen(), "Right-clicking the same container must close its popup");
             menu.removed(player);
@@ -84,5 +93,30 @@ public final class CameraInventoryGameTests {
             manager.server.getPlayerList().remove(player);
         }
         helper.succeed();
+    }
+
+    private static void checkFolderPages(GameTestHelper helper, net.methanium.veiled.game.items.item.transaction.ItemService items,
+            VeiledInventoryMenu menu, net.minecraft.server.level.ServerPlayer player, UUID folder) {
+        var last = items.create(ItemKind.LETTER, new ItemLocation.Contained(folder, 29), 0, 0);
+        var first = menu.currentPopupState();
+        helper.assertTrue(first.pageCount() == 5 && first.containerSlots().equals(List.of(0, 1, 2, 3, 4, 5)),
+            "The folder popup must derive five six-cell pages from its thirty container slots");
+        helper.assertTrue(menu.changePopupPage(player, first.popupSessionId(), first.generation(), 5) == null
+                && menu.currentPopupState().equals(first), "A page past the end must be rejected without side effects");
+        helper.assertTrue(menu.changePopupPage(player, first.popupSessionId(), first.generation() - 1, 4) == null
+                && menu.currentPopupState().equals(first), "A stale generation must not change the page");
+        var lastPage = menu.changePopupPage(player, first.popupSessionId(), first.generation(), 4);
+        helper.assertTrue(lastPage != null && lastPage.page() == 4 && lastPage.generation() == first.generation() + 1
+                && lastPage.containerSlots().equals(List.of(24, 25, 26, 27, 28, 29)),
+            "The final page must map visible cells to absolute slots 24 through 29");
+        helper.assertTrue(menu.popupSlot(5).isActive() && !menu.popupSlot(5).getItem().isEmpty()
+                && last.id().toString().equals(menu.popupSlot(5).getItem().get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE)),
+            "The final visible cell must project the item in absolute slot 29");
+        menu.clicked(VeiledInventoryMenu.POPUP_START + 5, 0, ContainerInput.PICKUP, player);
+        helper.assertTrue(items.require(last.id()).location().equals(new ItemLocation.Cursor(player.getUUID(), menu.containerId)),
+            "Clicking the final cell must take the item from absolute slot 29");
+        menu.clicked(VeiledInventoryMenu.POPUP_START + 5, 0, ContainerInput.PICKUP, player);
+        helper.assertTrue(items.require(last.id()).location().equals(new ItemLocation.Contained(folder, 29)),
+            "Returning the item must restore absolute slot 29");
     }
 }

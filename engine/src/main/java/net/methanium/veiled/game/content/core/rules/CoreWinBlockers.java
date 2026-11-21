@@ -35,18 +35,6 @@ public final class CoreWinBlockers {
                     return active;
                 }),
             new MatchWinBlockerRule("twin_veto", MatchWinBlockerRule.Stage.AFTER_ROLE_SUPPRESSIONS,
-                MatchWinBlockerRule.IgnorePolicy.ALWAYS_EVALUATE, session -> {
-                    var active = new ArrayList<WinBlocker>();
-                    session.ledger().factValues(TwinRules.TwinPair.class).stream().forEach(pair -> {
-                            var good = session.player(pair.good());
-                            var evil = session.player(pair.evil());
-                            if (good.alive() && evil.alive() && good.role().definition().id().equals("good_twin")
-                                    && evil.role().definition().id().equals("evil_twin"))
-                                active.add(new WinBlocker("twin_veto", evil.id(), evil.role().definition().id(),
-                                    evil.role().functionalDefinition().id(), Set.of(), true,
-                                    net.methanium.veiled.game.history.role.HistoricalIdentity.from(evil)));
-                        });
-                    return active;
-                }));
+                MatchWinBlockerRule.IgnorePolicy.ALWAYS_EVALUATE, TwinRules::blockers));
     }
 }

@@ -4,6 +4,7 @@ import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.game.items.item.transaction.*;
 
 import java.util.UUID;
+import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
 import net.methanium.veiled.game.items.item.model.MatchItem;
@@ -26,17 +27,12 @@ public final class ItemStackAdapter {
         stack.set(VeiledItems.ITEM_INSTANCE, item.id().toString());
         stack.set(VeiledItems.ITEM_DEFINITION, item.definitionId());
         stack.set(VeiledItems.ITEM_REVISION, item.revision());
-        if (item.kind() == ItemKind.FILM_BW || item.kind() == ItemKind.FILM_COLOR) {
-            stack.setCount(item.remainingUses());
-        }
-        int maximumUses = switch (item.kind()) {
-            case CROWBAR -> 5;
-            case LOCKPICK -> 10;
-            default -> 0;
-        };
-        if (maximumUses > 0) {
-            stack.set(net.minecraft.core.component.DataComponents.DAMAGE,
-                maximumUses - item.remainingUses());
+        var definition = ItemDefinitionRegistry.standard().require(item.definitionId());
+        switch (definition.usePresentation()) {
+            case NONE -> { }
+            case STACK_COUNT -> stack.setCount(item.remainingUses());
+            case DAMAGE -> stack.set(net.minecraft.core.component.DataComponents.DAMAGE,
+                definition.initialUses() - item.remainingUses());
         }
         return stack;
     }

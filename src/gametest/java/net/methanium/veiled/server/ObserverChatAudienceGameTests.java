@@ -94,6 +94,67 @@ public final class ObserverChatAudienceGameTests {
         helper.succeed();
     }
 
+    @GameTest public void proximityChatFollowsExactCurrentVoiceConnections(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var manager = ServerRuntime.get(server);
+        var registry = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server);
+        var speaker = ObserverTestMatch.player(manager, "ChatSpeaker");
+        var listener = ObserverTestMatch.player(manager, "ChatListener");
+        var silent = ObserverTestMatch.player(manager, "ChatSilent");
+        var cookie = CommonListenerCookie.createInitial(listener.getGameProfile(), false);
+        var replaced = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+        var context = net.methanium.veiled.spatial.SpatialContextId.create();
+        var activeMatch = manager.matchRuntime.active();
+        manager.matchRuntime.replaceForFixture(null);
+        var lease = registry.open(context);
+        try {
+            var epochs = new java.util.HashMap<UUID, Long>();
+            for (var player : List.of(speaker, listener, silent)) {
+                manager.spatialContexts().attach(player, new net.methanium.veiled.spatial.SpatialContextView(context,
+                    net.methanium.veiled.spatial.SpatialContextKind.EDITOR, player.level().dimension().identifier().toString(), "chat-test", 0, 0));
+                epochs.put(player.getUUID(), registry.attach(player, player.getUUID(), context,
+                    net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Status.ACTIVE,
+                    net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Role.PARTICIPANT));
+            }
+            var audible = java.util.Map.of(speaker.getUUID(), java.util.Set.of(listener.getUUID()));
+            lease.sink().replace(new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot(epochs.keySet(), audible), epochs);
+            assertProximityBroadcast(helper, server, speaker, "nearby message", java.util.Map.of(
+                speaker, true, listener, true, silent, false));
+            assertProximityBroadcast(helper, server, speaker, "!global message", java.util.Map.of(
+                speaker, true, listener, true, silent, true));
+
+            epochs.put(listener.getUUID(), registry.attach(replaced, listener.getUUID(), context,
+                net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Status.ACTIVE,
+                net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Role.PARTICIPANT));
+            lease.sink().replace(new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot(epochs.keySet(), audible), epochs);
+            var spatial = registry.snapshot();
+            helper.assertTrue(net.methanium.veiled.server.chat.ChatSpatialAudience.mayHear(spatial, speaker, replaced),
+                "The replacement connection inherits the acoustic route");
+            helper.assertFalse(net.methanium.veiled.server.chat.ChatSpatialAudience.mayHear(spatial, speaker, listener),
+                "The replaced connection object loses the route even though its UUID still matches");
+            assertProximityBroadcast(helper, server, speaker, "after replacement", java.util.Map.of(
+                speaker, true, listener, false, silent, false));
+        } finally {
+            lease.close();
+            manager.matchRuntime.replaceForFixture(activeMatch);
+            for (var player : List.of(speaker, listener, silent)) {
+                manager.spatialContexts().clear(player);
+                server.getPlayerList().remove(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    private static void assertProximityBroadcast(GameTestHelper helper, net.minecraft.server.MinecraftServer server,
+            ServerPlayer source, String body, java.util.Map<ServerPlayer, Boolean> expected) {
+        try (var probe = new ChatBroadcastProbe()) {
+            server.getPlayerList().broadcastChatMessage(signedMessage(source, body), source,
+                net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, source));
+            expected.forEach((player, delivered) -> helper.assertTrue((probe.deliveredTo(player) != null) == delivered,
+                "Unexpected proximity chat delivery for " + player.getGameProfile().name() + ": " + body));
+        }
+    }
+
     @GameTest public void nestedBroadcastRestoresFrameEvenWhenInnerOperationFails(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         ChatAudienceService.broadcast(server, () -> {
@@ -124,12 +185,16 @@ public final class ObserverChatAudienceGameTests {
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
-    private static void assertBroadcast(GameTestHelper helper, net.minecraft.server.MinecraftServer server,
-            ServerPlayer source, ServerPlayer admin, ServerPlayer participant, String body, boolean publicMessage) {
+    private static net.minecraft.network.chat.PlayerChatMessage signedMessage(ServerPlayer source, String body) {
         var unsigned = net.minecraft.network.chat.PlayerChatMessage.unsigned(source.getUUID(), body);
-        var message = new net.minecraft.network.chat.PlayerChatMessage(unsigned.link(),
+        return new net.minecraft.network.chat.PlayerChatMessage(unsigned.link(),
             new net.minecraft.network.chat.MessageSignature(new byte[net.minecraft.network.chat.MessageSignature.BYTES]),
             unsigned.signedBody(), null, unsigned.filterMask());
+    }
+
+    private static void assertBroadcast(GameTestHelper helper, net.minecraft.server.MinecraftServer server,
+            ServerPlayer source, ServerPlayer admin, ServerPlayer participant, String body, boolean publicMessage) {
+        var message = signedMessage(source, body);
         try (var probe = new ChatBroadcastProbe()) {
             server.getPlayerList().broadcastChatMessage(message, source,
                 net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, source));

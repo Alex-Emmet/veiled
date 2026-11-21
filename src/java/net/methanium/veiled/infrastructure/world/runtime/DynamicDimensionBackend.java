@@ -17,6 +17,7 @@ public interface DynamicDimensionBackend {
     default java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
         return java.util.concurrent.CompletableFuture.completedFuture(cloneWorld(source, targetId));
     }
+    boolean ownsRuntime(String id, ServerLevel level);
     void saveWorld(String id);
     void deleteWorld(String id);
     default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }

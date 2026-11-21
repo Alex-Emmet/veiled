@@ -22,7 +22,6 @@ import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.payload.inventory.HandStatePayload;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.network.payload.setup.roster.RosterSetupPayload;
-import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.methanium.veiled.network.payload.gameplay.spatial.VoiceGainSnapshotPayload;
 import net.methanium.veiled.infrastructure.voice.ClientVoiceGainState;
@@ -46,6 +45,13 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Chunk.TYPE,(p,c) -> net.methanium.veiled.client.panorama.ClientPanoramas.chunk(p));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.Result.TYPE,
             (p, c) -> net.methanium.veiled.client.hosting.ClientHostedMapSelection.receive(p.result()));
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload.Result.TYPE,
+            (result, context) -> context.client().execute(() -> {
+                var room = ClientRoomState.view();
+                if (room == null || !room.roomEpoch().equals(result.roomEpoch())) return;
+                net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
+                    "screen.veiled.room.participation_result." + result.status().name().toLowerCase(java.util.Locale.ROOT)), 100);
+            }));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.TYPE,
             (p,c) -> c.client().execute(() -> {
                 ClientRoomState.readyResult(p);
@@ -54,34 +60,24 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.match.StartMatchResultPayload.TYPE,
             (p, c) -> c.client().execute(() -> net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.startResult(p.result())));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result.TYPE,
-            (p, c) -> c.client().execute(() -> net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.receive(p)));
+            (p, c) -> net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.receive(p));
         ClientCartographyCatalogueState.register();
-        registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.TYPE,
-            (payload, context) -> {
-                long generation = ClientRoomState.generation();
-                context.client().execute(() -> {
-                    if (generation != ClientRoomState.generation()) return;
-                    ClientSetupOperations.receive(payload);
-                    if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer)
-                        consumer.refreshFromGameSettings();
-                });
-            });
-        registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomViewPayload.TYPE,
-            (payload, context) -> {
-                long generation = ClientRoomState.generation();
-                context.client().execute(() -> {
-                    if (generation != ClientRoomState.generation()) return;
-                    if (ClientRoomState.update(payload.view(), context.player().getUUID())) {
-                        ClientRoomSession.accept(payload.view());
-                        net.methanium.veiled.client.hosting.ClientHostedMapSelection.reconcile();
-                        net.methanium.veiled.client.hosting.ClientHostedMapProgress.reconcile();
-                        net.methanium.veiled.client.panorama.ClientPanoramas.roomAccepted();
-                        net.methanium.veiled.client.screen.setup.room.RoomNavigation.surfaceChanged();
-                        if (ClientBookReferenceState.missingDocuments()) ClientPlayNetworking.send(
-                            new net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload(payload.view().roomEpoch()));
-                    }
-                });
-            });
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.TYPE, (payload, context) -> {
+            ClientSetupOperations.receive(payload);
+            if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer)
+                consumer.refreshFromGameSettings();
+        });
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomViewPayload.TYPE, (payload, context) -> {
+            if (ClientRoomState.update(payload.view(), context.player().getUUID())) {
+                ClientRoomSession.accept(payload.view());
+                net.methanium.veiled.client.hosting.ClientHostedMapSelection.reconcile();
+                net.methanium.veiled.client.hosting.ClientHostedMapProgress.reconcile();
+                net.methanium.veiled.client.panorama.ClientPanoramas.roomAccepted();
+                net.methanium.veiled.client.screen.setup.room.RoomNavigation.surfaceChanged();
+                if (ClientBookReferenceState.missingDocuments()) ClientPlayNetworking.send(
+                    new net.methanium.veiled.network.payload.documents.RequestPublicReferencesPayload(payload.view().roomEpoch()));
+            }
+        });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientPortalPolicyState.receive(payload)));
@@ -89,16 +85,18 @@ public final class VeiledClientNetworking {
             net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload.TYPE,
             (payload, context) -> context.client().execute(() ->
                 net.methanium.veiled.client.screen.inventory.ItemPopupRenderer.updateCameraInfo(payload)));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                if (context.client().player == null
-                        || !(context.client().player.containerMenu instanceof net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu)
-                        || menu.containerId != payload.containerId() || payload.generation() < menu.popupGeneration()) return;
-                menu.setPopupState(payload);
-                if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen screen) {
-                    screen.popupStateChanged();
-                }
-            }));
+        registerRoomReceiver(net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE, (payload, context) -> {
+            if (context.client().player == null
+                    || !(context.client().player.containerMenu instanceof net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu)
+                    || menu.containerId != payload.containerId() || payload.generation() < menu.popupGeneration()) return;
+            boolean contextChanged = !java.util.Objects.equals(menu.popupSessionId(), payload.popupSessionId())
+                || !java.util.Objects.equals(menu.popupSourceItemId(), payload.sourceItemId());
+            boolean generationChanged = payload.generation() != menu.popupGeneration();
+            menu.setPopupState(payload);
+            if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.inventory.VeiledScreen screen) {
+                screen.popupStateChanged(contextChanged, generationChanged);
+            }
+        });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.inventory.ItemPopupFeedbackPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 var player = context.client().player;
@@ -244,55 +242,13 @@ public final class VeiledClientNetworking {
                 if (!payload.allowed() && net.methanium.veiled.client.screen.setup.room.RoomNavigation.isSetupScreen(context.client().gui.screen()))
                     context.client().gui.setScreen(null);
             }));
-        registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.MatchSetupPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                boolean changed = ClientMatchSetupState.update(payload.view());
-                if (!payload.view().equals(ClientMatchSetupState.view())) return;
-                if (payload.view().selectedMapId() == null) ClientGameSettingsState.clear();
-                Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen());
-                else if (changed && !(current instanceof net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen)
-                        && current instanceof net.methanium.veiled.client.screen.setup.dashboard.MatchSetupViewConsumer consumer) consumer.refreshFromMatchSetup();
-            }));
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.MatchSetupPayload.TYPE, (payload, context) -> {
+            if (payload.open()) ClientSetupDelivery.open(context.client(), ClientSetupDelivery.Destination.DASHBOARD, payload.view().revision());
+        });
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.TYPE,
-            (payload, context) -> {
-                long generation = ClientRoomState.generation();
-                context.client().execute(() -> {
-                    if (generation != ClientRoomState.generation()) return;
-                    var room = ClientRoomState.view();
-                    if (room == null || !room.roomEpoch().equals(payload.roomEpoch()) || !room.capabilities().editSetup()) return;
-                    var current = ClientSetupSnapshotState.current();
-                    if (current != null && payload.revision() < current.revision()) return;
-                    if (payload.rosterSetup().playerCount() != payload.matchSetup().roster().playerCount()
-                            || payload.gameSettings() != null && !payload.gameSettings().mapId().equals(payload.matchSetup().selectedMapId())) {
-                        net.methanium.veiled.Veiled.LOGGER.warn("Rejected inconsistent setup snapshot {}", payload.revision());
-                        return;
-                    }
-                    boolean changed = ClientSetupSnapshotState.update(payload);
-                    net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.observe(payload);
-                    ClientMatchSetupState.update(payload.matchSetup());
-                    ClientRosterSetupState.update(payload.rosterSetup());
-                    if (payload.gameSettings() == null) ClientGameSettingsState.clear();
-                    else ClientGameSettingsState.update(payload.gameSettings());
-                    ClientSetupRecovery.accepted(payload);
-                    if (changed) {
-                        Screen active = context.client().gui.screen();
-                        if (active instanceof net.methanium.veiled.client.screen.LiveVeiledScreen) {
-                            ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
-                        } else if (active instanceof
-                                net.methanium.veiled.client.screen.setup.dashboard.MatchSetupViewConsumer consumer) {
-                            consumer.refreshFromMatchSetup();
-                        } else if (active instanceof
-                                net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer) {
-                            consumer.refreshFromGameSettings();
-                        }
-                    }
-                });
-            });
+            (payload, context) -> ClientSetupDelivery.snapshot(context.client(), payload));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                ClientSetupRecovery.failed(payload);
-            }));
+            (payload, context) -> ClientSetupRecovery.failed(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(VoiceGainSnapshotPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientVoiceGainState.replace(payload.gains())));
         registerRoomReceiver(net.methanium.veiled.network.payload.documents.BookReferencePayload.TYPE,
@@ -315,26 +271,12 @@ public final class VeiledClientNetworking {
             (payload, context) -> ClientMapEditorState.acceptSaveProgress(payload.sessionId(), payload.progress()));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload.TYPE,
             (payload, context) -> ClientMapEditorState.close(payload.sessionId()));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.setup.settings.GameSettingsPayload.TYPE, (payload, context) ->
-            context.client().execute(() -> {
-                boolean changed = ClientGameSettingsState.update(payload.view());
-                if (!payload.view().equals(ClientGameSettingsState.view())) return;
-                Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen(null));
-                else if (changed && current instanceof net.methanium.veiled.client.screen.LiveVeiledScreen)
-                    ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
-                else if (changed && current instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer) consumer.refreshFromGameSettings();
-            }));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(RosterSetupPayload.TYPE, (payload, context) ->
-            context.client().execute(() -> {
-                boolean changed = ClientRosterSetupState.update(payload.view());
-                if (!payload.view().equals(ClientRosterSetupState.view())) return;
-                Screen current = context.client().gui.screen();
-                if (payload.open()) context.client().gui.setScreen(new RosterSetupScreen());
-                else if (changed && current instanceof net.methanium.veiled.client.screen.LiveVeiledScreen)
-                    ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.SETUP));
-                else if (changed && current instanceof net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen setup) setup.refreshFromMatchSetup();
-            }));
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.settings.GameSettingsPayload.TYPE, (payload, context) -> {
+            if (payload.open()) ClientSetupDelivery.open(context.client(), ClientSetupDelivery.Destination.SETTINGS, payload.view().revision());
+        });
+        registerRoomReceiver(RosterSetupPayload.TYPE, (payload, context) -> {
+            if (payload.open()) ClientSetupDelivery.open(context.client(), ClientSetupDelivery.Destination.ROSTER, payload.view().revision());
+        });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             HandStatePayload.TYPE,
             (payload, context) -> context.client().execute(() ->

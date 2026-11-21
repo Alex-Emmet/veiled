@@ -6,6 +6,7 @@ import java.util.Objects;
 
 public record SpatialMetadata(List<NamedLocation> locations, List<TriggerVolume> triggerVolumes) {
     public static final int MAX_ENTRIES = 256;
+    public static final int MAX_ID_LENGTH = 80;
     public static final SpatialMetadata EMPTY = new SpatialMetadata(List.of(), List.of());
 
     public SpatialMetadata {
@@ -16,8 +17,8 @@ public record SpatialMetadata(List<NamedLocation> locations, List<TriggerVolume>
         requireUnique(triggerVolumes.stream().map(TriggerVolume::id).toList());
     }
 
-    static void requireId(String id) {
-        if (id == null || id.length() > 80 || !id.matches("[a-z0-9][a-z0-9._-]*")) throw new IllegalArgumentException("Invalid spatial ID");
+    public static void requireId(String id) {
+        if (id == null || id.length() > MAX_ID_LENGTH || !id.matches("[a-z0-9][a-z0-9._-]*")) throw new IllegalArgumentException("Invalid spatial ID");
     }
 
     private static void requireUnique(List<String> ids) {

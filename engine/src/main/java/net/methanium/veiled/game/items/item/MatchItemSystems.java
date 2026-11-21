@@ -54,7 +54,7 @@ public final class MatchItemSystems {
             long seed, GameRandom forensicRandom, GameRandom economyRandom, PhotographRepository photographs) {
         custody = new ItemCustodyService();
         items = new ItemService(matchId, custody);
-        definitions = new ItemDefinitionRegistry();
+        definitions = ItemDefinitionRegistry.standard();
         documents = new DocumentStore();
         notebooks = new NotebookService(documents, items);
         documentReads = new DocumentReadService(items, documents);

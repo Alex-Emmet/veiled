@@ -15,7 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class NavigationArtifactCodec {
-    public static final int FORMAT_VERSION = 2;
+    public static final int FORMAT_VERSION = 3;
     public static final int MAX_BYTES = 64 * 1024 * 1024;
     private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
     private NavigationArtifactCodec() {}

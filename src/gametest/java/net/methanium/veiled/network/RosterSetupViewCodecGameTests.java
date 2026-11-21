@@ -28,9 +28,9 @@ import net.methanium.veiled.network.receiver.setup.*;
 import net.methanium.veiled.network.receiver.spatial.*;
 
 
-import net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec;
 
 import java.util.List;
+import net.methanium.veiled.network.view.gameplay.participant.PrivatePlayerView;
 
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -93,11 +93,18 @@ public final class RosterSetupViewCodecGameTests {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(),
             helper.getLevel().registryAccess());
 
-        PlayerGameViewCodec.CODEC.encode(buffer, original);
-        PlayerGameView decoded = PlayerGameViewCodec.CODEC.decode(buffer);
-
-        if (!original.badTeamMembers().equals(decoded.badTeamMembers())) throw new AssertionError("Player game view codec changed bad-team members");
-        if (!original.ownRole().equals(decoded.ownRole())) throw new AssertionError("Player game view codec changed own role text");
-        helper.succeed();
+        var own = new PrivatePlayerView(original.matchId(), 1, 1, 0, original.selfId(), original.ownRole(),
+            original.ownWinConditions(), original.alive(), original.nightReady(), original.deadYesVotesRemaining(),
+            original.abilities(), original.prompts(), original.knowledge(), original.badTeamMembers(),
+            original.requiredPosition(), original.nomination(), original.earlyEndVote(), original.vote(), original.roleState());
+        var codec = net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.CODEC;
+        try {
+            codec.encode(buffer, new net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload(own));
+            var decoded = codec.decode(buffer).view();
+            helper.assertTrue(own.equals(decoded) && buffer.readableBytes() == 0, "Private payload changed bad-team members or own role");
+            helper.succeed();
+        } finally {
+            buffer.release();
+        }
     }
 }

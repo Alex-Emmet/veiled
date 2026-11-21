@@ -371,8 +371,10 @@ public final class MinecraftMatchHost implements MatchHost {
         return runtimeMap().level();
     }
 
-    public boolean isMeetingArea(PositionRegion region) {
-        return region.equals(runtimeMap().definition().meetingArea());
+    public net.methanium.veiled.spatial.SpatialContextView spatialContext() {
+        var map = runtimeDefinition();
+        return new net.methanium.veiled.spatial.SpatialContextView(acoustics().contextId(),
+            net.methanium.veiled.spatial.SpatialContextKind.MATCH, runtimeWorldId(), map.id(), map.revision(), map.artifactRevision());
     }
 
     public void teleport(ServerPlayer player, PositionRegion region) {
@@ -449,7 +451,9 @@ public final class MinecraftMatchHost implements MatchHost {
         if (player == null) return;
         PlayerSafetyPolicy.initializeNewMatch(player);
         player.setGameMode(GameType.ADVENTURE);
-        net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).transitioning(player);
+        var manager = net.methanium.veiled.server.ServerRuntime.find(server);
+        if (manager != null) manager.scenes().leave(player);
+        else net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).transitioning(player);
         grantSpyglass(player);
         try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_TELEPORT)) {

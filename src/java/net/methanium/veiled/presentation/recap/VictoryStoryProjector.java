@@ -65,13 +65,16 @@ public final class VictoryStoryProjector {
         for (var fact : facts.facts()) {
             if (fact.id() > outcomeEvaluatedAfterFactId) continue;
             if (fact.value() instanceof SuccessionRecord succession) {
-                String id = switch (succession.sourceAbilityId()) {
-                    case "scarlet_woman_change" -> "scarlet_succession";
-                    case "imp_succession" -> "imp_succession";
-                    case "greater_imp_succession" -> "greater_imp_succession";
-                    case "hydra_execution_succession" -> "hydra_succession";
-                    case "fang_gu_kill" -> "fang_gu_jump";
-                    default -> null;
+                String id = switch (succession.source()) {
+                    case SuccessionRecord.PotentialManRedirection ignored -> "redirected_succession";
+                    case SuccessionRecord.Ability ability -> switch (ability.id()) {
+                        case "scarlet_woman_change" -> "scarlet_succession";
+                        case "imp_succession" -> "imp_succession";
+                        case "greater_imp_succession" -> "greater_imp_succession";
+                        case "hydra_execution_succession" -> "hydra_succession";
+                        case "fang_gu_kill" -> "fang_gu_jump";
+                        default -> null;
+                    };
                 };
                 if (id != null) {
                     var evidence = new java.util.ArrayList<>(succession.evidenceFactIds());
@@ -284,6 +287,17 @@ public final class VictoryStoryProjector {
                 case "scarlet_succession", "snake_charm" -> RecapMessage.of("result.veiled.modifier." + event.presentationId() + ".subtitle",
                     new RecapMessage.Player(successor.player()), new RecapMessage.Role(event.subjects().get(1).actualRoleId()),
                     new RecapMessage.Player(predecessor.player()));
+                case "redirected_succession" -> {
+                    var succession = (SuccessionRecord) facts.fact(event.eventId()).orElseThrow().value();
+                    var source = (SuccessionRecord.PotentialManRedirection) succession.source();
+                    var redirected = source.redirectedPlayer();
+                    yield redirected == null
+                        ? RecapMessage.of("result.veiled.modifier.redirected_succession.fallback.subtitle",
+                            new RecapMessage.Player(predecessor.player()), new RecapMessage.Player(successor.player()))
+                        : RecapMessage.of("result.veiled.modifier.redirected_succession.subtitle",
+                            new RecapMessage.Player(redirected.player()), new RecapMessage.Player(predecessor.player()),
+                            new RecapMessage.Player(successor.player()));
+                }
                 default -> RecapMessage.of("result.veiled.modifier." + event.presentationId() + ".subtitle",
                     new RecapMessage.Player(predecessor.player()), new RecapMessage.Player(successor.player()));
             };

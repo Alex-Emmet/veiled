@@ -25,15 +25,12 @@ public final class MovementCorrectionWindows {
                 windows.put(key, window = new Window());
             }
             window.count++;
-            // Pulls change velocity, not position. Their zero is not a displacement sample.
-            if (correction.operation() != MinecraftMovementPort.Operation.PULL) {
-                int bucket = 0;
-                for (double bound : DISTANCE_BOUNDS) {
-                    if (correction.displacement() <= bound) break;
-                    bucket++;
-                }
-                window.distances[bucket]++;
+            int bucket = 0;
+            for (double bound : DISTANCE_BOUNDS) {
+                if (correction.displacement() <= bound) break;
+                bucket++;
             }
+            window.distances[bucket]++;
         } catch (RuntimeException | LinkageError ignored) { }
     }
 

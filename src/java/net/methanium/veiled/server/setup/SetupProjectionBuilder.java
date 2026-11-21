@@ -18,7 +18,7 @@ import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.methanium.veiled.network.view.setup.roster.RosterSetupView;
 import net.methanium.veiled.network.view.setup.settings.GameSettingsView;
 
-import net.methanium.veiled.config.presets.RosterPreset;
+import net.methanium.veiled.network.projection.setup.SetupRosterProjector;
 import net.methanium.veiled.config.model.WaitingRosterConfig;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigOverrides;
@@ -61,7 +61,7 @@ public final class SetupProjectionBuilder {
         long editorRevision();
         long rosterRevision();
         AdministrationAvailability administrationAvailability();
-        GameStartCheck checkStart();
+        List<ValidationIssue> startIssues();
     }
 
     private final Inputs source;
@@ -73,7 +73,7 @@ public final class SetupProjectionBuilder {
     private long roleSetupRevision;
     private long setupSnapshotRevision;
     private SetupSnapshotPayload preparedSetup;
-    public record SynergyKey(RosterConfiguration configuration, int playerCount, RoleRuleValues rules) {}
+    private record SynergyKey(RosterConfiguration configuration, int playerCount, RoleRuleValues rules) {}
     private record SetupSnapshotInputs(UUID epoch, long configRevision, long editorRevision, long rosterRevision,
             MatchSetupView match, RosterSetupView roster, GameSettingsView settings,
             List<net.methanium.veiled.network.view.setup.settings.MatchPresetOptionView> presets, boolean presetLoadFailed) {}
@@ -118,16 +118,28 @@ public final class SetupProjectionBuilder {
 
     public List<RoleSynergyIssue> roleSynergyIssues(RosterConfiguration configuration, int playerCount) {
         if (!validateRosterConfiguration(configuration, playerCount).valid()) return List.of();
-        var key = new SynergyKey(configuration, playerCount, lobbyRoleRules(configuration));
-        return cachedSynergyIssues(configuration, playerCount, key);
+        return cachedSynergyIssues(configuration, playerCount, lobbyRoleRules(waitingConfig(), configuration));
     }
 
-    private RoleRuleValues lobbyRoleRules(RosterConfiguration configuration) {
+    public record CandidateRosterAnalysis(RoleRuleValues rules, RosterConfigurationValidator.Result validation,
+            List<RoleSynergyIssue> synergy) {}
+
+    public CandidateRosterAnalysis candidateRosterAnalysis(WaitingConfig candidate, int playerCount) {
+        var configuration = candidate.roster().configuration();
+        var validation = validateRosterConfiguration(configuration, playerCount);
+        var rules = lobbyRoleRules(candidate, configuration);
+        var synergy = validation.valid()
+            ? cachedSynergyIssues(configuration, playerCount, rules)
+            : List.<RoleSynergyIssue>of();
+        return new CandidateRosterAnalysis(rules, validation, synergy);
+    }
+
+    private RoleRuleValues lobbyRoleRules(WaitingConfig candidate, RosterConfiguration configuration) {
         RoleRuleValues rules = null;
-        if (waitingConfig().mapId() != null) {
-            var map = source.matchMap(waitingConfig().mapId());
+        if (candidate.mapId() != null) {
+            var map = source.matchMap(candidate.mapId());
             if (map != null && map.kind() == net.methanium.veiled.map.model.MapKind.MATCH) {
-                var effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig().gameOverrides());
+                var effective = GameConfigResolver.resolve(map.gameDefaults(), candidate.gameOverrides());
                 if (GameConfigValidator.issues(effective).isEmpty())
                     rules = MatchParameters.resolveRoleRules(effective, configuration);
             }
@@ -135,10 +147,11 @@ public final class SetupProjectionBuilder {
         return rules;
     }
 
-    public List<RoleSynergyIssue> cachedSynergyIssues(RosterConfiguration configuration, int playerCount, SynergyKey key) {
+    public List<RoleSynergyIssue> cachedSynergyIssues(RosterConfiguration configuration, int playerCount, RoleRuleValues rules) {
+        var key = new SynergyKey(configuration, playerCount, rules);
         var previous = synergyCache.get(key);
         if (previous != null) return previous;
-        var result = source.synergyValidator().analyze(configuration, playerCount, key.rules());
+        var result = source.synergyValidator().analyze(configuration, playerCount, rules);
         if (synergyCache.size() == 32) synergyCache.remove(synergyCache.keySet().iterator().next());
         synergyCache.put(key, result);
         return result;
@@ -146,50 +159,14 @@ public final class SetupProjectionBuilder {
 
     public net.methanium.veiled.network.view.setup.roster.RosterSetupView rosterSetupView() {
         source.requireWaitingState();
-        RosterConfiguration configuration = waitingConfig().roster().configuration();
-        java.util.Set<String> selectedRoles = configuration.possibleRoleIds();
+        var candidate = waitingConfig();
         int playerCount = source.waitingParticipants().size();
-        var synergy = roleSynergyIssues(configuration, playerCount);
-        var inputs = new RoleSetupInputs(waitingConfig().roster(), playerCount, lobbyRoleRules(configuration), synergy);
+        var analysis = candidateRosterAnalysis(candidate, playerCount);
+        var inputs = new RoleSetupInputs(candidate.roster(), playerCount, analysis.rules(), analysis.synergy());
         if (inputs.equals(cachedRoleSetupInputs)) return cachedRoleSetup;
-        var validation = validateRosterConfiguration(configuration, playerCount);
-        List<net.methanium.veiled.network.view.setup.roster.RoleSetupIssueView> issues = validation.issues().stream()
-            .map(net.methanium.veiled.network.projection.setup.RosterIssueProjector::project)
-            .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        synergy.forEach(warning -> issues.add(
-            new net.methanium.veiled.network.view.setup.roster.RoleSetupIssueView(
-                net.methanium.veiled.network.view.setup.roster.RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments())));
-        issues.sort(java.util.Comparator.comparing((net.methanium.veiled.network.view.setup.roster.RoleSetupIssueView issue) ->
-            issue.severity() != net.methanium.veiled.network.view.setup.roster.RoleSetupIssueSeverity.ERROR)
-            .thenComparing(net.methanium.veiled.network.view.setup.roster.RoleSetupIssueView::code));
-        List<net.methanium.veiled.network.view.setup.roster.RoleSetupArchetypeView> summaries = new ArrayList<>();
-        for (var archetype : net.methanium.veiled.game.content.role.definition.RoleArchetype.values()) {
-            int candidates = (int) selectedRoles.stream().map(source.content().roles()::get)
-                .filter(role -> role != null && role.archetype() == archetype)
-                .map(role -> net.methanium.veiled.game.content.role.definition.RoleFamilies.publicRoleId(role.id())).distinct().count();
-            summaries.add(new net.methanium.veiled.network.view.setup.roster.RoleSetupArchetypeView(
-                archetype.name(), configuration.publicCounts().get(archetype), candidates));
-        }
-        List<net.methanium.veiled.network.view.setup.roster.RoleSetupEntryView> roles = source.content().allRoles().stream()
-            .filter(role -> !role.id().equals("goon_burdener"))
-            .sorted(java.util.Comparator.comparing(net.methanium.veiled.game.content.role.definition.RoleDefinition::archetype)
-                .thenComparing(net.methanium.veiled.game.content.role.definition.RoleDefinition::id))
-            .map(role -> {
-                var variants = role.id().equals("goon") ? net.methanium.veiled.game.content.role.definition.RoleFamilies.GOON : java.util.Set.of(role.id());
-                return new net.methanium.veiled.network.view.setup.roster.RoleSetupEntryView(
-                    net.methanium.veiled.network.projection.gameplay.RoleViewProjector.project(role),
-                    variants.stream().anyMatch(selectedRoles::contains),
-                    variants.stream().allMatch(validation.impossibleRoles()::contains),
-                    variants.stream().anyMatch(validation.guaranteedRoles()::contains));
-            })
-            .toList();
-        List<net.methanium.veiled.network.view.setup.roster.RosterPresetOptionView> presets = source.content().presets().values().stream()
-            .sorted(java.util.Comparator.comparing(RosterPreset::id))
-            .map(preset -> new net.methanium.veiled.network.view.setup.roster.RosterPresetOptionView(
-                preset.id(), preset.supports(playerCount), preset.countsByPlayerCount().keySet().stream().sorted().toList())).toList();
+        cachedRoleSetup = SetupRosterProjector.project(++roleSetupRevision, source.content(), candidate.roster(),
+            playerCount, analysis.validation(), analysis.synergy());
         cachedRoleSetupInputs = inputs;
-        cachedRoleSetup = new net.methanium.veiled.network.view.setup.roster.RosterSetupView(++roleSetupRevision,
-            waitingConfig().roster().sourcePresetId(), playerCount, presets, summaries, roles, issues);
         return cachedRoleSetup;
     }
 
@@ -412,8 +389,14 @@ public final class SetupProjectionBuilder {
         var defaultLocator = selectedMap == null ? net.methanium.veiled.config.model.LocatorBarMode.DOTS
             : selectedMap.gameDefaults().locatorBarMode();
         var locatorOverride = waitingConfig().gameOverrides().locatorBarMode();
-        return new MatchSetupView(revision, summary, waitingConfig().mapId(), total, timing, rules, advanced, role, participants,
-            maps, source.checkStart().issues().stream().map(SetupProjectionBuilder::projectIssue).toList(),
+        boolean overflow = participants.size() > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER;
+        var issues = overflow ? List.of(projectIssue(new ValidationIssue(IssueSeverity.ERROR, "room.roster.overflow",
+            "players", List.of(Integer.toString(participants.size())))))
+            : source.startIssues().stream().map(SetupProjectionBuilder::projectIssue).toList();
+        var visibleParticipants = overflow
+            ? List.<net.methanium.veiled.network.view.setup.room.LobbyParticipantView>of() : participants;
+        return new MatchSetupView(revision, summary, waitingConfig().mapId(), total, timing, rules, advanced, role, visibleParticipants,
+            maps, issues,
             locatorOverride == null ? defaultLocator : locatorOverride, defaultLocator, locatorOverride != null);
     }
 }

@@ -30,7 +30,8 @@ public final class NavigationGraphCompiler {
         record Column(double x, double z) {}
         var columns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
         var special = new LinkedHashMap<Column, List<NavigationNode>>();
-        var surfaces = NavigationSurfaceScanner.scan(geometry, world);
+        var boundary = NavigationBoundaryClearance.compile(map.playArea());
+        var surfaces = NavigationSurfaceScanner.scan(geometry, world, boundary);
         var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
         long candidateLandings = 0;
         int columnsVisited = 0;
@@ -49,6 +50,7 @@ public final class NavigationGraphCompiler {
         }
         // Exact destination coordinates are deliberately not rounded into lattice keys.
         for (var target : targets) if (target != null) {
+            if (!boundary.contains(NavigationBoundaryClearance.body(target.x(), target.z()))) continue;
             var column = new Column(target.x(), target.z());
             if (special.containsKey(column)) continue;
             boolean lattice = target.x() * 2 == Math.rint(target.x() * 2) && target.z() * 2 == Math.rint(target.z() * 2);
@@ -72,12 +74,12 @@ public final class NavigationGraphCompiler {
                         && !(state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock)) return;
                 var pos = new BlockPos(section.minBlockX() + x, section.minBlockY() + y, section.minBlockZ() + z);
                 if (!NavigationBlockPolicy.climbable(state, geometry.getBlockState(pos.below()))) return;
-                if (!map.playArea().contains(pos.getX() + .5, pos.getZ() + .5)) return;
                 // Sample the whole block, including its top and sides, so every rung can
                 // connect to platforms in any direction. Adjacent blocks share samples.
                 for (int dx = 0; dx <= 2; dx++) for (int dy = 0; dy <= 2; dy++) for (int dz = 0; dz <= 2; dz++) {
                     var point = new Vec3(pos.getX() + dx / 2.0, pos.getY() + dy / 2.0, pos.getZ() + dz / 2.0);
-                    if (!ladderPoints.add(point) || !evaluator.climbing(point)) continue;
+                    if (!boundary.contains(NavigationBoundaryClearance.body(point.x, point.z))
+                            || !ladderPoints.add(point) || !evaluator.climbing(point)) continue;
                     if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
                     var node = new NavigationNode(nodes.size(), point, NavigationNodeKind.LADDER);
                     nodes.add(node);
@@ -122,7 +124,7 @@ public final class NavigationGraphCompiler {
                 var walk = climb ? Optional.<List<Vec3>>empty() : evaluator.walk(point, to.position());
                 var traversal = climb ? TraversalType.CLIMB : walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;
                 var passage = climb ? evaluator.climb(point, to.position()) : walk.or(() -> evaluator.jump(point, to.position()));
-                if (passage.isEmpty()) continue;
+                if (passage.isEmpty() || !NavigationBoundaryClearance.allows(boundary, point, passage.get())) continue;
                 double cost = 0;
                 Vec3 previous = point;
                 for (var next : passage.get()) { cost += previous.distanceTo(next); previous = next; }

@@ -30,6 +30,7 @@ public final class MatchCommands {
                 var source = context.getSource();
                 var player = source.getPlayerOrException();
                 var manager = manager(source);
+                manager.setupAccess().sendSetupSnapshot(player, net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH);
                 net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
                     new net.methanium.veiled.network.payload.setup.snapshot.MatchSetupPayload(manager.configuration().matchSetupView(), true));
             })));

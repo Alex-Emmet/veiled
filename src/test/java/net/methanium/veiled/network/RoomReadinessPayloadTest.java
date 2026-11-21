@@ -63,7 +63,15 @@ class RoomReadinessPayloadTest {
         var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
         try {
             var room=new RoomView(UUID.randomUUID(),10,WaitingMode.PRIVATE_ROOM,RoomStage.WAITING,PlayerSurface.PRIVATE_ROOM,
-                new SetupCapabilities(true,true,true,true),11,12,13,14,List.of(),new RoomStartStatus(false,List.of("map.selection.missing")),null,null,15,16);
+                new SetupCapabilities(true,true,true,true),11,12,13,14,
+                List.of(new net.methanium.veiled.network.view.setup.room.RoomPlayerView(UUID.randomUUID(), "Player",
+                    net.methanium.veiled.connection.JoinState.UNDECIDED, true, true,
+                    net.methanium.veiled.network.view.setup.room.LobbyPresence.PRIVATE_WAITING,
+                    net.methanium.veiled.network.view.setup.room.ReadyState.NOT_READY, true)),
+                new RoomStartStatus(false, List.of(new net.methanium.veiled.network.view.setup.room.MatchSetupIssueView(
+                    net.methanium.veiled.map.validation.IssueSeverity.ERROR, "map.selection.missing", "mapId",
+                    net.methanium.veiled.network.view.setup.room.SetupIssueDestination.MAP_SELECTION, List.of()))),
+                null,null,15,16);
             RoomViewPayload.CODEC.encode(buffer,new RoomViewPayload(room));
             var decoded=RoomViewPayload.CODEC.decode(buffer).view();
             assertEquals(room,decoded);

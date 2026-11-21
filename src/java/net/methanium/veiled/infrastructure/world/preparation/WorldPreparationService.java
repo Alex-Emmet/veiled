@@ -95,8 +95,11 @@ public final class WorldPreparationService {
         queue.future().whenComplete((ignored, failure) -> {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
                 net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_PREPARE, System.nanoTime() - started);
-            if (failure != null) { lease.release(); result.completeExceptionally(failure); }
-            else result.complete(lease);
+            if (failure != null) {
+                try { lease.release(); }
+                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+                result.completeExceptionally(failure);
+            } else result.complete(lease);
         });
         result.whenCompleteAsync((ignored, failure) -> {
             if (failure != null) { queue.cancel(); lease.release(); }
@@ -114,9 +117,9 @@ public final class WorldPreparationService {
         int remaining = owners.get(packed) - 1;
         if (remaining > 0) owners.put(packed, remaining);
         else {
-            owners.remove(packed);
             level.getChunkSource().removeTicketWithRadius(preparationTicket,
                 new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed)), PREPARATION_TICKET_RADIUS);
+            owners.remove(packed);
         }
         if (owners.isEmpty()) ticketOwners.remove(level);
     }

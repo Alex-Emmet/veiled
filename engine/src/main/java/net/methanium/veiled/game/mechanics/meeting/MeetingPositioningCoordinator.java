@@ -37,7 +37,7 @@ final class MeetingPositioningCoordinator {
         for (GamePlayer player : session.players()) {
             session.positionController().assignAndTransition(
                 player.id(),
-                PositionAssignments.corrective(PositionKind.MEETING_SEAT,
+                PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT,
                     session.slot(player).meetingSeat()),
                 tick, timing);
         }
@@ -48,7 +48,7 @@ final class MeetingPositioningCoordinator {
     void teleportOutsideMeetingArea() {
         for (GamePlayer player : session.players()) {
             if (!session.positionController().inside(player.id(),
-                    new net.methanium.veiled.position.PositionConstraint.Region(session.map().meetingArea())))
+                    new net.methanium.veiled.position.PositionConstraint.Horizontal(session.map().meetingArea().horizontalRegion())))
                 session.positionController().teleportToAssignment(player.id());
         }
     }
@@ -66,7 +66,7 @@ final class MeetingPositioningCoordinator {
         for (GamePlayer player : session.players()) {
             if (meeting.executionBoard.contains(player.id())) continue;
             session.positionController().assign(player.id(),
-                PositionAssignments.corrective(PositionKind.FREE, session.map().meetingArea()));
+                PositionAssignments.meetingArea(session.map().meetingArea()));
         }
     }
 
@@ -76,7 +76,7 @@ final class MeetingPositioningCoordinator {
         for (GamePlayer player : session.players()) {
             if (meeting.executionBoard.contains(player.id())) continue;
             session.positionController().assignAndTransition(player.id(),
-                PositionAssignments.corrective(PositionKind.MEETING_SEAT, session.slot(player).meetingSeat()),
+                PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, session.slot(player).meetingSeat()),
                 tick, timing);
         }
     }
@@ -99,7 +99,7 @@ final class MeetingPositioningCoordinator {
             occupied.add(region);
             session.positionController().assignAndTransition(
                 entry.nominee(),
-                PositionAssignments.corrective(PositionKind.EXECUTION_SLOT, region),
+                PositionAssignments.containAfterArrival(PositionKind.EXECUTION_SLOT, region),
                 tick, timing);
         }
     }

@@ -181,14 +181,10 @@ public final class InventoryNetworking {
             (payload, context) -> {
                 var player = context.player();
                 var menu = popupMenu(player, payload.containerId());
-                if (menu == null) return;
-                var state = menu.togglePopup(player, payload.itemId(), payload.sourceMenuSlot());
-                if (state != null) {
-                    menu.broadcastChanges();
-                    ServerPlayNetworking.send(player,
-                        new net.methanium.veiled.network.payload.inventory.PopupStatePayload(state.containerId(), state.open(),
-                            state.popupSessionId(), state.sourceItemId(), state.sourceMenuSlot(), state.page(), state.generation()));
-                }
+                // A client without the current popup payload cannot display page state, so it never opens one.
+                if (menu == null || !ServerPlayNetworking.canSend(player,
+                        net.methanium.veiled.network.payload.inventory.PopupStatePayload.TYPE)) return;
+                publishPopupState(player, menu, menu.togglePopup(player, payload.itemId(), payload.sourceMenuSlot()));
             });
         ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.CloseItemPopupPayload.TYPE,
@@ -196,9 +192,7 @@ public final class InventoryNetworking {
                 var player = context.player();
                 var menu = popupMenu(player, payload.containerId());
                 if (menu == null || !menu.matchesPopup(payload.popupSessionId(), payload.generation())) return;
-                var state = menu.closePopup();
-                menu.broadcastChanges();
-                ServerPlayNetworking.send(player, state);
+                publishPopupState(player, menu, menu.closePopup());
             });
         ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload.TYPE,
@@ -206,11 +200,8 @@ public final class InventoryNetworking {
                 var player = context.player();
                 var menu = popupMenu(player, payload.containerId());
                 if (menu == null) return;
-                var state = menu.changePopupPage(player, payload.popupSessionId(), payload.generation(), payload.page());
-                if (state != null) {
-                    menu.broadcastChanges();
-                    ServerPlayNetworking.send(player, state);
-                }
+                publishPopupState(player, menu,
+                    menu.changePopupPage(player, payload.popupSessionId(), payload.generation(), payload.page()));
             });
         ServerPlayNetworking.registerGlobalReceiver(
             net.methanium.veiled.network.payload.inventory.PopupActionPayload.TYPE,
@@ -310,6 +301,15 @@ public final class InventoryNetworking {
                     sendFailure(player, "popup_action", failure);
                 }
             });
+    }
+
+    // Synchronizes the menu before the popup state so the client sees matching page contents.
+    private static void publishPopupState(net.minecraft.server.level.ServerPlayer player,
+            net.methanium.veiled.server.item.inventory.VeiledInventoryMenu menu,
+            net.methanium.veiled.network.payload.inventory.PopupStatePayload state) {
+        if (state == null) return;
+        menu.broadcastChanges();
+        ServerPlayNetworking.send(player, state);
     }
 
     private static net.methanium.veiled.server.item.inventory.VeiledInventoryMenu popupMenu(

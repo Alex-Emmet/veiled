@@ -18,7 +18,6 @@ import net.minecraft.server.MinecraftServer;
 
 public final class NextMatchRoleAdministration {
     private final MinecraftServer server;
-    private final WaitingRoster waitingRoster;
     private final ContentCatalog content;
     private final RosterPlanner rosterPlanner;
     private final WaitingConfigurationCoordinator configuration;
@@ -32,11 +31,10 @@ public final class NextMatchRoleAdministration {
     private PinValidationInputs pinValidationInputs;
     private List<net.methanium.veiled.map.validation.ValidationIssue> pinValidationIssues = List.of();
 
-    public NextMatchRoleAdministration(MinecraftServer server, WaitingRoster waitingRoster, ContentCatalog content,
+    public NextMatchRoleAdministration(MinecraftServer server, ContentCatalog content,
             RosterPlanner rosterPlanner, WaitingConfigurationCoordinator configuration,
             PlayerConnectionCoordinator connections, BooleanSupplier locked, Supplier<GameSession> session) {
         this.server = server;
-        this.waitingRoster = waitingRoster;
         this.content = content;
         this.rosterPlanner = rosterPlanner;
         this.configuration = configuration;
@@ -58,7 +56,7 @@ public final class NextMatchRoleAdministration {
         var code = net.methanium.veiled.game.participant.admin.AdminResult.Code.INVALID;
         if (nextRoleAssignmentsLocked()) return net.methanium.veiled.game.participant.admin.AdminResult.rejected(
             net.methanium.veiled.game.participant.admin.AdminResult.Code.LOCKED, "ALLOCATION_LOCKED");
-        if (waitingRoster.find(player).isEmpty() && server.getPlayerList().getPlayer(player) == null
+        if (!connections.isKnownPlayer(player)
                 && (session.get() == null || session.get().findPlayer(player) == null))
             return net.methanium.veiled.game.participant.admin.AdminResult.rejected(code, "UNKNOWN_PLAYER");
         if (!content.roles().containsKey(roleId)) return net.methanium.veiled.game.participant.admin.AdminResult.rejected(code, "UNKNOWN_ROLE");

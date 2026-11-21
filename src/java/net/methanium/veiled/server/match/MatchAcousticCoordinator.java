@@ -23,7 +23,7 @@ public final class MatchAcousticCoordinator {
             if (!(connection instanceof ServerPlayer player) || listener.status() != SpatialVoiceSnapshot.Status.ACTIVE
                     || !context.equals(listener.contextId()) || !current(contribution, listener)) return;
             var attachment = contexts.current(player);
-            if (attachment.context().isEmpty() || !attachment.context().get().id().equals(context)) return;
+            if (!contexts.canPublishDependents(player, context, attachment.contextSequence())) return;
             var entries = new HashMap<UUID, VoiceMixPayload.Entry>();
             speakers.forEach(entry -> {
                     var speaker = entry.getValue();

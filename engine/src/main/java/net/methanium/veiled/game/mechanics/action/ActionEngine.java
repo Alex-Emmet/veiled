@@ -77,6 +77,10 @@ public final class ActionEngine {
         return decisions.decisionSnapshot(player, ability);
     }
 
+    public boolean manualSelectionAvailable(GamePlayer player, AbilityInstance ability) {
+        return !session.paused() && decisions.manualSelectionAvailable(player, ability);
+    }
+
     public NightDecisionState peekNightDecisionState(GamePlayer player, AbilityInstance ability) {
         return decisions.peekNightDecisionState(player, ability);
     }

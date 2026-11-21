@@ -65,6 +65,69 @@ import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
 public final class SetupNetworking {
     private SetupNetworking() {}
 
+    private static void setParticipantState(SetLobbyParticipantStatePayload request, ServerPlayNetworking.Context context) {
+        var actor = context.player();
+        var manager = ServerRuntime.get(context.server());
+        var connections = manager.connections();
+        var epoch = manager.roomEpoch();
+        if (!epoch.equals(request.roomEpoch())) {
+            sendRosterResult(manager, actor, request, SetLobbyParticipantStatePayload.Result.Status.CONFLICT);
+            return;
+        }
+        if (!manager.setupAccess().canOpenLobbySetup(actor)) {
+            sendRosterResult(manager, actor, request, SetLobbyParticipantStatePayload.Result.Status.FORBIDDEN);
+            return;
+        }
+
+        try {
+            var completion = connections.setWaitingJoinState(actor.getUUID(), request.playerId(),
+                connections.knownPlayerName(request.playerId()), request.state(), request.operationId(), request.expectedPreferenceRevision());
+            if (!completion.isDone()) {
+                sendRosterResult(manager, actor, request, connections.rosterUncertain()
+                    ? SetLobbyParticipantStatePayload.Result.Status.STORAGE_UNCERTAIN
+                    : SetLobbyParticipantStatePayload.Result.Status.PENDING);
+            }
+            completion.whenComplete((committedRevision, failure) -> {
+                if (context.server().getPlayerList().getPlayer(actor.getUUID()) != actor
+                        || !manager.roomEpoch().equals(epoch)) return;
+                var status = failure == null ? SetLobbyParticipantStatePayload.Result.Status.COMMITTED
+                    : failure instanceof net.methanium.veiled.server.setup.LobbyRosterPersistence.UnresolvedPreferenceException
+                        ? SetLobbyParticipantStatePayload.Result.Status.STORAGE_UNCERTAIN
+                        : SetLobbyParticipantStatePayload.Result.Status.STORAGE_FAILED;
+                sendRosterResult(actor, request, status, committedRevision == null
+                    ? connections.preferenceRevision() : committedRevision);
+                if (failure == null && manager.setupAccess().canOpenLobbySetup(actor)) {
+                    try {
+                        manager.setupAccess().sendSetupSnapshot(actor, SetupSnapshotPayload.PUSH);
+                    } catch (RuntimeException deliveryFailure) {
+                        Veiled.LOGGER.warn("Could not send setup after committed participation change", deliveryFailure);
+                    }
+                }
+            });
+        } catch (RuntimeException failure) {
+            var status = failure instanceof VeiledOperationException operation && operation.translationKey()
+                    .filter("error.veiled.setup.saving"::equals).isPresent()
+                ? SetLobbyParticipantStatePayload.Result.Status.BUSY
+                : SetLobbyParticipantStatePayload.Result.Status.CONFLICT;
+            sendRosterResult(manager, actor, request, status);
+        }
+    }
+
+    private static void sendRosterResult(GameManager manager, net.minecraft.server.level.ServerPlayer player,
+            SetLobbyParticipantStatePayload request, SetLobbyParticipantStatePayload.Result.Status status) {
+        sendRosterResult(player, request, status, manager.connections().preferenceRevision());
+    }
+
+    private static void sendRosterResult(net.minecraft.server.level.ServerPlayer player, SetLobbyParticipantStatePayload request,
+            SetLobbyParticipantStatePayload.Result.Status status, long revision) {
+        try {
+            ServerPlayNetworking.send(player, new SetLobbyParticipantStatePayload.Result(
+                request.roomEpoch(), request.operationId(), revision, status));
+        } catch (RuntimeException deliveryFailure) {
+            Veiled.LOGGER.warn("Could not send roster operation result", deliveryFailure);
+        }
+    }
+
     public static void registerTypes() {
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload.TYPE,
             net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload.CODEC);
@@ -99,6 +162,8 @@ public final class SetupNetworking {
             net.methanium.veiled.network.payload.setup.room.LobbySetupAccessPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload.TYPE,
             net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SetLobbyParticipantStatePayload.Result.TYPE,
+            SetLobbyParticipantStatePayload.Result.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(MatchSetupPayload.TYPE, MatchSetupPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RequestMatchSetupPayload.TYPE, RequestMatchSetupPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SetupSnapshotPayload.TYPE, SetupSnapshotPayload.CODEC);
@@ -124,31 +189,12 @@ public final class SetupNetworking {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload.TYPE,
             (payload, context) -> {
                 var manager = ServerRuntime.get(context.server());
-                manager.setupApplications().apply(context.player(), payload).thenAccept(result -> {
-                    // Admission owns authority. Delivery still requires this exact live connection and epoch.
-                    if (context.server().getPlayerList().getPlayer(context.player().getUUID()) != context.player()
-                            || !manager.roomEpoch().equals(payload.roomEpoch())) return;
-                    try {
-                        ServerPlayNetworking.send(context.player(), result);
-                        if (manager.setupAccess().canOpenLobbySetup(context.player())) manager.setupAccess().sendSetupSnapshot(context.player(), SetupSnapshotPayload.PUSH);
-                    } catch (RuntimeException failure) {
-                        net.methanium.veiled.Veiled.LOGGER.warn("Setup result delivery failed; the recorded result remains available", failure);
-                    }
-                });
+                manager.setupApplications().apply(context.player(), payload)
+                    .thenAccept(result -> {
+                        if (manager.roomEpoch().equals(payload.roomEpoch())) manager.setupAccess().sendSetupResult(context.player(), result);
+                    });
             });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload.TYPE,
-            (payload, context) -> {
-                var player = context.player();
-                if (!ServerRuntime.get(context.server()).setupAccess().canOpenLobbySetup(player)) {
-                    sendFailure(player, "set_lobby_participant", "PERMISSION_DENIED"); return;
-                }
-                try {
-                    var manager = ServerRuntime.get(context.server());
-                    if (manager.connections().waitingPlayerStatuses().stream().noneMatch(status -> status.playerId().equals(payload.playerId())))
-                        throw new GameRuleException("UNKNOWN_PLAYER");
-                    manager.connections().setWaitingJoinState(payload.playerId(), manager.connections().knownPlayerName(payload.playerId()), payload.state());
-                } catch (RuntimeException exception) { sendFailure(player, "set_lobby_participant", exception); }
-            });
+        ServerPlayNetworking.registerGlobalReceiver(SetLobbyParticipantStatePayload.TYPE, SetupNetworking::setParticipantState);
         ServerPlayNetworking.registerGlobalReceiver(RequestMatchSetupPayload.TYPE, (payload, context) -> {
             var player = context.player();
             try {

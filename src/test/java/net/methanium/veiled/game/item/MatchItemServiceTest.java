@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 class MatchItemServiceTest {
     @Test
     void lensDefinitionsHaveIndependentStableIdentitiesAndRanges() {
-        var definitions = new net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry();
+        var definitions = net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry.standard();
 
         assertEquals(28, definitions.require("veiled:lens_standard").minimumFocalLengthMm());
         assertEquals(50, definitions.require("veiled:lens_standard").maximumFocalLengthMm());
@@ -33,6 +33,21 @@ class MatchItemServiceTest {
         assertEquals(100, definitions.require("veiled:lens_long").minimumFocalLengthMm());
         assertEquals(200, definitions.require("veiled:lens_long").maximumFocalLengthMm());
         assertEquals("veiled:lens_standard", definitions.require(ItemKind.LENS).id());
+    }
+
+    @Test
+    void zeroUseCreationDefaultsFilmButKeepsToolsEmpty() {
+        var fixture = ItemFixture.create();
+        var holder = new ItemLocation.Held(fixture.actor(), 0);
+        assertEquals(20, fixture.items().create(ItemKind.FILM_BW, holder, 0, 1).remainingUses());
+        assertEquals(20, fixture.items().create(UUID.randomUUID(), "veiled:film_color",
+            new ItemLocation.Held(fixture.actor(), 1), 0, 1).remainingUses());
+        assertEquals(3, fixture.items().create(ItemKind.FILM_BW, new ItemLocation.Held(fixture.actor(), 2), 3, 1).remainingUses());
+        assertEquals(0, fixture.items().create(ItemKind.CROWBAR, new ItemLocation.Held(fixture.actor(), 3), 0, 1).remainingUses());
+        assertEquals(0, fixture.items().create(UUID.randomUUID(), "veiled:lockpick",
+            new ItemLocation.Held(fixture.actor(), 4), 0, 1).remainingUses());
+        assertEquals(1, fixture.items().create(ItemKind.FINGERPRINT_POWDER, new ItemLocation.Held(fixture.actor(), 5), 1, 1)
+            .remainingUses());
     }
 
     @Test
@@ -232,7 +247,7 @@ class MatchItemServiceTest {
         assertEquals(true, containers.accepts(ItemKind.CAMERA_CASE, 3, ItemKind.CAMERA));
         assertEquals(false, containers.accepts(ItemKind.CAMERA_CASE, 0, ItemKind.FILM_COLOR));
         assertEquals(false, containers.accepts(ItemKind.CAMERA_CASE, 4, ItemKind.CAMERA));
-        var caseDefinition = new net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry()
+        var caseDefinition = net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry.standard()
             .require("veiled:camera_case");
         assertEquals(4, caseDefinition.popup().cells().size());
 

@@ -14,6 +14,7 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.server.setup.*;
 import net.methanium.veiled.server.observer.ObserverCoordinator;
 import java.util.Map;
+import java.util.UUID;
 import net.methanium.veiled.config.model.WaitingRosterConfigurationEditor;
 import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.config.model.WaitingConfig;
@@ -184,6 +185,7 @@ public final class GameManagerComposition {
             LobbyRuntimeAccess lobbyAccess,
             WorldHost worldHost,
             net.methanium.veiled.server.lobby.PublicLobbyCoordinator publicLobby,
+            net.methanium.veiled.tutorial.TutorialOrchestrator tutorials,
             net.methanium.veiled.server.lobby.LobbyReleaseStore lobbyReleases,
             net.methanium.veiled.server.lobby.LobbyReleaseAdministration lobbyReleaseAdministration,
             java.nio.file.Path worldConfigPath,
@@ -210,6 +212,7 @@ public final class GameManagerComposition {
             java.util.Objects.requireNonNull(lobbyAccess);
             java.util.Objects.requireNonNull(worldHost);
             java.util.Objects.requireNonNull(publicLobby);
+            java.util.Objects.requireNonNull(tutorials);
             java.util.Objects.requireNonNull(lobbyReleases);
             java.util.Objects.requireNonNull(lobbyReleaseAdministration);
             java.util.Objects.requireNonNull(worldConfigPath);
@@ -268,7 +271,7 @@ public final class GameManagerComposition {
         var tabs = new PlayerTabPresentationService(server, matchAccess::session, observers, roomPresence::epoch, matchRuntime::active);
 
         var configStore = storageServices.config();
-        var waitingAccess = new net.methanium.veiled.server.lifecycle.WaitingAccess(matchRuntime, matchAccess,
+        var waitingAccess = new net.methanium.veiled.server.lifecycle.WaitingAccess(matchRuntime, matchAccess, stopping::get,
             () -> shutdownOwner.failedStartCleanupStatus().orElseThrow().runtimeId());
         var configuration = new WaitingConfigurationCoordinator(configStore, waitingAccess::require, server, hostedMaps);
         var waitingConfiguration = configuration;
@@ -287,6 +290,13 @@ public final class GameManagerComposition {
         var diagnostics = ServerRuntime.diagnostics(server);
         var waitingRosterStore = storageServices.rosterStore();
         var waitingRoster = storageServices.roster();
+        var rosterFiles = storageServices.rosterFiles();
+        var knownPlayers = new net.methanium.veiled.server.setup.KnownPlayerDirectory(
+            rosterFiles.names(), rosterFiles.identities());
+        var rosterPersistence = new net.methanium.veiled.server.setup.LobbyRosterPersistence(server, rosterFiles,
+            document -> waitingRoster.replacePreferences(document.preferences()));
+        connections.bindRosterStorage(rosterPersistence, knownPlayers);
+        rollback.own(() -> { connections.closeRosterStorage(); return true; });
         MinecraftPresentation.clearStaleMatchTeam(server);
         boolean hasPersistedWaitingConfig = storageServices.persistedWaiting();
         WaitingConfig loadedWaiting = storageServices.waiting();
@@ -297,7 +307,7 @@ public final class GameManagerComposition {
         var rosterAnalysis = contentServices.analysis();
         var rosterConfigurationValidator = contentServices.validator();
         var roleSynergyValidator = contentServices.synergy();
-        var nextMatchRoles = new NextMatchRoleAdministration(server, waitingRoster, content, rosterPlanner,
+        var nextMatchRoles = new NextMatchRoleAdministration(server, content, rosterPlanner,
             configuration, connections, () -> ownedRuntime.pending() != null, matchAccess::session);
         var paths = storageServices.paths();
         var matchPresets = new net.methanium.veiled.config.presets.MatchPresetRepository(paths.configDir().resolve("veiled/match-presets.json"));
@@ -372,9 +382,22 @@ public final class GameManagerComposition {
             var pending = ownedRuntime.pending();
             return pending != null && pending.participants().contains(player);
         }, observerCoordinator::pendingEvacuation);
+        java.util.function.Predicate<UUID> availableForParticipation = player ->
+            !mapAdminOwner.hasActiveSession(player) && !previewOwner.hasMapPreview(player);
+        var tutorialRoot = paths.storageRoot() == null ? worldConfigPath.getParent() : paths.storageRoot();
+        var tutorials = new net.methanium.veiled.tutorial.TutorialOrchestrator(server, worldHost, publicLobby,
+            spatialContexts, tutorialRoot.resolve("tutorial-progress"), player -> {
+                var session = matchAccess.session();
+                var pending = matchRuntime.pending();
+                return !stopping.get() && availableForParticipation.test(player)
+                    && (session == null || session.findPlayer(player) == null)
+                    && (pending == null || !pending.participants().contains(player));
+            }, configuration::markRoleSetupDirty);
+        java.util.function.Predicate<UUID> eligibleForNextMatch = player ->
+            availableForParticipation.test(player) && !tutorials.blocksAdmission(player);
         var startup = new MatchStartupCoordinator(new MatchStartupCoordinator.Runtime(server, worldHost, matchRuntime,
             matchMapSources, sessions, locatorPolicy, roomPresence, waitingVoice, scenes,
-            waitingAccess::require, player -> !mapAdminOwner.hasActiveSession(player) && !previewOwner.hasMapPreview(player), shutdown,
+            waitingAccess::require, eligibleForNextMatch, shutdown,
             configuration::markBookReferenceDirty, nextMatchRoles::consume, automaticObservers::activated));
         var observerInteractions = new net.methanium.veiled.server.observer.ObserverInteractionServices(server, roomPresence::epoch, matchAccess::session,
             observers, matchAccess::activeLevel, observerCoordinator::pendingEvacuation, shutdown::terminationRequested);
@@ -391,7 +414,7 @@ public final class GameManagerComposition {
             new SetupApplicationService.Room(server, roomPresence::epoch, waitingAccess::waiting,
                 context != null, roomPresence, connections, startup),
             new SetupApplicationService.Configuration(configuration, matchMapSources, mapAdmin),
-            new SetupApplicationService.Roster(content, rosterConfigurationValidator, rosterAnalysis, rosterEditor, matchPresets));
+            new SetupApplicationService.Roster(content, rosterAnalysis, rosterEditor, matchPresets));
         var setupAccess = new SetupAvailabilityService(server, waitingAccess::waiting, () -> matchOwner.session() != null,
             () -> ownedRuntime.pending() != null, () -> shutdownOwner.pendingFailedStartCleanup != null,
             publicLobby, mapAdmin, editorWorlds, previews, shutdown, configuration, matchMapSources,
@@ -492,10 +515,10 @@ public final class GameManagerComposition {
             matchPresets, observers, observerCoordinator, worldHost::waitingAnchor, waitingVoice, routedPacketSender,
             matchRuntime, matchAccess, roomPresence, shutdown, hostedMaps, context != null,
             context == null ? null : context.owner(), stopping::get));
-        connections.bind(PlayerConnectionPorts.assemble(matchAccess, matchRuntime, waitingRoster, waitingRosterStore,
+        connections.bind(PlayerConnectionPorts.assemble(matchAccess, matchRuntime, waitingRoster,
             configuration, startup, matchAdministration, voice, lifecycle, observers, observerCoordinator, tabs, recaps,
             roomPresence, worldAccess, scenes, worldHost::waitingAnchor, automaticObservers, previews, editorWorlds,
-            mapAdmin, setupApplications, context != null, waitingAccess::require));
+            setupApplications, context != null, waitingAccess::require, eligibleForNextMatch));
         if (hostedMaps != null) hostedMaps.bind(new HostedMapService.Capabilities(roomPresence::epoch,
             waitingAccess::waiting, configuration, routedPacketSender));
             return new GameManager(
@@ -506,6 +529,6 @@ public final class GameManagerComposition {
             new RoomOwners(
                 configuration, roomPresence, waitingVoice, publishedCartography, setupApplications, setupAccess, connections, previews, mapOperations, automaticObservers, waitingRoster, waitingRosterStore, configStore, hostedMaps, content, rosterAllocator, rosterPlanner, rosterConfigurationValidator, rosterAnalysis, roleSynergyValidator, rosterEditor, matchPresets, lobbySetupAccess, lifecycle, nextMatchRoles, lobbyCartography, waitingAccess),
             new WorldOwners(
-                maps, matchMapSources, mapAdmin, editorWorlds, editorRuntimes, editorAcoustics, worldAccess, lobbyAccess, worldHost, publicLobby, lobbyReleases, lobbyReleaseAdministration, worldConfigPath, scenes, templateStore, acousticArtifacts, panoramas, panoramaService, packageExports, lanListing, recovery, mapStorage, deletionTransactions, mapSaveTransactions, mapRecovery));
+                maps, matchMapSources, mapAdmin, editorWorlds, editorRuntimes, editorAcoustics, worldAccess, lobbyAccess, worldHost, publicLobby, tutorials, lobbyReleases, lobbyReleaseAdministration, worldConfigPath, scenes, templateStore, acousticArtifacts, panoramas, panoramaService, packageExports, lanListing, recovery, mapStorage, deletionTransactions, mapSaveTransactions, mapRecovery));
     }
 }

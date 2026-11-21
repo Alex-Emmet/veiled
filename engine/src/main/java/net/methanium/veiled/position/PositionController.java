@@ -1,175 +1,136 @@
 package net.methanium.veiled.position;
 
-import net.methanium.veiled.game.session.random.*;
-
-import java.util.HashMap;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.session.random.TickMath;
 
 public final class PositionController {
-    private final GameConfig config;
     private final PlayerMovementPort movement;
     private final Consumer<UUID> assignmentChanged;
-    private final Map<UUID, PositionAssignment>
-        assignments = new HashMap<>();
-
-    private final Map<UUID, PositionTransition>
-        transitions = new HashMap<>();
+    private final Map<UUID, PositionState> states = new HashMap<>();
     private final Map<UUID, Boolean> compliance = new HashMap<>();
-    private final Map<UUID, Long> outsideSince = new HashMap<>();
+    private long revision;
 
-    public PositionController(GameConfig config, PlayerMovementPort movement, Consumer<UUID> assignmentChanged) {
-        this.config = config;
+    public PositionController(PlayerMovementPort movement, Consumer<UUID> assignmentChanged) {
         this.movement = movement;
         this.assignmentChanged = assignmentChanged;
     }
 
-    public void assign(
-        UUID player,
-        PositionAssignment assignment
-    ) {
-        assignments.put(player, assignment);
-        outsideSince.remove(player);
-        compliance.put(player, atAssignment(player));
-        transitions.remove(player);
-        movement.clearValidPosition(player);
-        if (movement.online(player) && movement.inside(player, assignment.constraint())) movement.rememberValidPosition(player);
+    public void assign(UUID id, PositionAssignment assignment) {
+        if (assignment.containmentMode() == ContainmentMode.AFTER_ARRIVAL)
+            throw new IllegalArgumentException("Use an explicit arrival transition");
+        movement.clearValidPosition(id);
+        PositionState state = commit(id, assignment, null, assignment.containmentMode() == ContainmentMode.IMMEDIATE);
+        compliance.put(id, atAssignment(id));
+        if (!movement.readyForContainment(id)) return;
+        if (movement.inside(id, assignment.constraint())) settle(id, state);
+        else if (state.containmentActive()) recoverCurrentContainment(id, state);
     }
 
-    public void assignAndTransition(
-        UUID player,
-        PositionAssignment assignment,
-        long tick,
-        PositionTiming timing
-    ) {
-        assignments.put(player, assignment);
-        outsideSince.remove(player);
-        compliance.put(player, atAssignment(player));
-        movement.clearValidPosition(player);
-        transitions.put(player, new PositionTransition(
-            TickMath.deadline(tick, timing.arrivalTicks())
-        ));
-        assignmentChanged.accept(player);
+    public void assignAndTransition(UUID id, PositionAssignment assignment, long tick, PositionTiming timing) {
+        if (assignment.containmentMode() == ContainmentMode.IMMEDIATE)
+            throw new IllegalArgumentException("Immediate containment cannot require travel");
+        movement.clearValidPosition(id);
+        boolean arrived = movement.readyForContainment(id) && movement.inside(id, assignment.constraint());
+        PositionTransition transition = arrived ? null : new PositionTransition(TickMath.deadline(tick, timing.arrivalTicks()));
+        PositionState state = commit(id, assignment, transition,
+            arrived && assignment.containmentMode() == ContainmentMode.AFTER_ARRIVAL);
+        compliance.put(id, arrived);
+        if (arrived) settle(id, state);
     }
 
-    public PositionAssignment assignment(
-        UUID player
-    ) {
-        return assignments.get(player);
+    public PositionAssignment assignment(UUID id) {
+        PositionState state = states.get(id);
+        return state == null ? null : state.assignment();
     }
 
-    public PositionTransition transition(UUID player) {
-        return transitions.get(player);
+    public PositionState state(UUID id) { return states.get(id); }
+
+    public PositionTransition transition(UUID id) {
+        PositionState state = states.get(id);
+        return state == null ? null : state.transition();
     }
 
-    public boolean atAssignment(UUID playerId) {
-        PositionAssignment assignment = assignments.get(playerId);
-        return assignment != null && movement.online(playerId)
-            && movement.inside(playerId, assignment.constraint());
+    public boolean containmentActive(UUID id) {
+        PositionState state = states.get(id);
+        return state != null && state.containmentActive();
     }
 
-    public boolean inside(UUID player, PositionConstraint constraint) {
-        return movement.online(player) && movement.inside(player, constraint);
+    public boolean atAssignment(UUID id) {
+        PositionState state = states.get(id);
+        return state != null && movement.online(id) && movement.inside(id, state.assignment().constraint());
     }
 
-    public void enforceBoundary(UUID player, boolean inside, PositionRegion fallback, long tick) {
-        if (inside) {
-            outsideSince.remove(player);
-            movement.rememberValidPosition(player);
-            return;
-        }
-        long since = outsideSince.computeIfAbsent(player, ignored -> tick);
-        if (tick - since > config.positionCorrectionGraceTicks()) {
-            movement.restoreLastValidPosition(player, fallback, CorrectionReason.PLAY_AREA_RESTORE);
-            outsideSince.remove(player);
-        } else {
-            movement.pullTowardPosition(player, fallback, CorrectionReason.PLAY_AREA_PULL);
-        }
+    public boolean inside(UUID id, PositionConstraint constraint) {
+        return movement.online(id) && movement.inside(id, constraint);
     }
 
-    public void lockAllCurrentAssignments(PositionLockMode mode) {
-        assignments.replaceAll((id, assignment) -> new PositionAssignment(
-            assignment.kind(), assignment.target(), assignment.constraint(), mode));
-        transitions.clear();
-        outsideSince.clear();
+    // Map recovery for poses that collision could not prevent, such as leaving the vertical band.
+    public void enforceBoundary(UUID id, boolean inside, PositionRegion fallback) {
+        if (inside) movement.rememberValidPosition(id);
+        else movement.restoreLastValidPosition(id, fallback, CorrectionReason.PLAY_AREA_RESTORE);
     }
 
-    public void teleportToAssignment(UUID playerId) {
-        PositionAssignment assignment = assignments.get(playerId);
-        if (assignment == null) throw new IllegalStateException("No position assignment for " + playerId);
-        movement.clearValidPosition(playerId);
-        movement.teleport(playerId, assignment.target(), CorrectionReason.FORCED_ASSIGNMENT);
-        outsideSince.remove(playerId);
-        if (movement.inside(playerId, assignment.constraint())) movement.rememberValidPosition(playerId);
-    }
-
-    public void beginTransition(
-        UUID player,
-        long deadlineTick
-    ) {
-        transitions.put(
-            player,
-            new PositionTransition(
-                deadlineTick
-            )
-        );
-    }
-
-    public void tick(long currentTick) {
-        for (var entry : assignments.entrySet()) {
-            UUID playerId = entry.getKey();
-            PositionAssignment assignment = entry.getValue();
-            PositionTransition before = transitions.get(playerId);
-            tickAssignment(playerId, assignment, currentTick);
-            boolean inside = atAssignment(playerId);
-            Boolean previous = compliance.put(playerId, inside);
-            if (!java.util.Objects.equals(previous, inside)
-                    || !java.util.Objects.equals(before, transitions.get(playerId))) {
-                assignmentChanged.accept(playerId);
+    // Settles pending arrivals once every connected player is inside; offline players are confined for reconnect.
+    public void activateArrivedContainment() {
+        for (UUID id : List.copyOf(states.keySet())) {
+            PositionState state = states.get(id);
+            if (state.containmentActive() || state.assignment().containmentMode() != ContainmentMode.AFTER_ARRIVAL) continue;
+            if (!movement.readyForContainment(id)) {
+                commit(id, state.assignment(), null, true);
+            } else if (movement.inside(id, state.assignment().constraint())) {
+                settle(id, state);
+            } else {
+                throw new IllegalStateException("Connected player " + id + " has not arrived at " + state.assignment().kind());
             }
         }
     }
 
-    private void tickAssignment(UUID playerId, PositionAssignment assignment, long currentTick) {
-        if (!movement.online(playerId)) return;
-        if (movement.inside(playerId, assignment.constraint())) {
-            outsideSince.remove(playerId);
-            movement.rememberValidPosition(playerId);
-            transitions.remove(playerId);
-            return;
-        }
-        if (assignment.lockMode() == PositionLockMode.HARD) {
-            transitions.remove(playerId);
-            outsideSince.remove(playerId);
-            movement.restoreLastValidPosition(playerId, assignment.target(), CorrectionReason.HARD_ASSIGNMENT);
-            return;
-        }
-        PositionTransition transition = transitions.get(playerId);
-        // Explicit arrival transitions still run when return-home movement is otherwise free.
-        if (transition == null) {
-            if (assignment.lockMode() == PositionLockMode.CORRECTIVE) beginCorrection(playerId, currentTick);
-        } else if (currentTick >= transition.deadlineTick()) {
-            movement.teleport(playerId, assignment.target(), CorrectionReason.ASSIGNMENT_GRACE_EXPIRED);
-            transitions.remove(playerId);
-            outsideSince.remove(playerId);
-        }
-        if (assignment.lockMode() == PositionLockMode.CORRECTIVE && outsideSince.containsKey(playerId))
-            movement.pullTowardPosition(playerId, assignment.target(), CorrectionReason.ASSIGNMENT_PULL);
+    public void teleportToAssignment(UUID id) {
+        if (!states.containsKey(id)) throw new IllegalStateException("No position assignment for " + id);
+        placeAtAssignment(id, CorrectionReason.FORCED_ASSIGNMENT);
     }
 
-    private void beginCorrection(UUID playerId, long tick) {
-        outsideSince.put(playerId, tick);
-        transitions.put(playerId, new PositionTransition(
-            TickMath.deadline(tick, config.positionCorrectionGraceTicks())
-        ));
+    // Arrival latches on the accepted pose, not on a client claim.
+    public void acceptedMovement(UUID id) {
+        PositionState state = states.get(id);
+        if (state == null || state.containmentActive()
+                || state.assignment().containmentMode() != ContainmentMode.AFTER_ARRIVAL) return;
+        if (!movement.readyForContainment(id)) return;
+        if (movement.inside(id, state.assignment().constraint())) settle(id, state);
+    }
+
+    public void tick(long currentTick) {
+        for (UUID id : List.copyOf(states.keySet())) {
+            PositionState before = states.get(id);
+            tickAssignment(id, before, currentTick);
+            boolean inside = atAssignment(id);
+            Boolean previous = compliance.put(id, inside);
+            if (!Objects.equals(previous, inside) && states.get(id) == before) assignmentChanged.accept(id);
+        }
+    }
+
+    private void tickAssignment(UUID id, PositionState state, long tick) {
+        if (!movement.readyForContainment(id)) return;
+        if (movement.inside(id, state.assignment().constraint())) {
+            settle(id, state);
+            return;
+        }
+        if (state.containmentActive()) {
+            recoverCurrentContainment(id, state);
+            return;
+        }
+        PositionTransition transition = state.transition();
+        if (transition != null && tick >= transition.deadlineTick()) placeAtAssignment(id, CorrectionReason.ASSIGNMENT_GRACE_EXPIRED);
     }
 
     public boolean allConnectedPlayersInside(Collection<GamePlayer> players) {
@@ -177,16 +138,12 @@ public final class PositionController {
         for (GamePlayer player : players) {
             if (!player.connected()) continue;
             foundConnected = true;
-            PositionAssignment assignment = assignments.get(player.id());
-            if (assignment == null || !movement.online(player.id()) || !movement.inside(player.id(), assignment.constraint())) return false;
+            if (!atAssignment(player.id())) return false;
         }
         return foundConnected;
     }
 
-    public boolean allConnectedPlayersInsideTargets(
-        Collection<GamePlayer> players,
-        Function<GamePlayer, PositionRegion> target
-    ) {
+    public boolean allConnectedPlayersInsideTargets(Collection<GamePlayer> players, Function<GamePlayer, PositionRegion> target) {
         boolean foundConnected = false;
         for (GamePlayer gamePlayer : players) {
             if (!gamePlayer.connected()) continue;
@@ -198,37 +155,60 @@ public final class PositionController {
         return foundConnected;
     }
 
-    public void forceIntoPosition(Collection<UUID> playerIds) {
-        for (UUID id : playerIds) {
-            PositionAssignment assignment = assignments.get(id);
-            if (assignment == null) continue;
-            movement.teleport(id, assignment.target(), CorrectionReason.FORCED_ASSIGNMENT);
-            transitions.remove(id);
-            outsideSince.remove(id);
-        }
+    public void forceIntoPosition(Collection<UUID> ids) {
+        for (UUID id : ids) if (states.containsKey(id)) placeAtAssignment(id, CorrectionReason.FORCED_ASSIGNMENT);
     }
 
     public void forceAllIntoPosition() {
-        for (var entry : assignments.entrySet()) {
-            movement.teleport(entry.getKey(), entry.getValue().target(), CorrectionReason.FORCED_ASSIGNMENT);
-            transitions.remove(entry.getKey());
-            outsideSince.remove(entry.getKey());
-        }
+        forceIntoPosition(List.copyOf(states.keySet()));
     }
 
     public void clearLocks() {
-        outsideSince.clear();
-        assignments.replaceAll((id, assignment) -> new PositionAssignment(
-            assignment.kind(), assignment.target(), assignment.constraint(), PositionLockMode.NONE
-        ));
+        for (UUID id : List.copyOf(states.keySet())) {
+            PositionAssignment assignment = states.get(id).assignment();
+            movement.clearValidPosition(id);
+            commit(id, new PositionAssignment(assignment.kind(), assignment.target(), assignment.constraint(),
+                ContainmentMode.NONE), null, false);
+        }
     }
 
     public void clear() {
-        assignments.keySet().forEach(movement::clearValidPosition);
-        assignments.clear();
-        transitions.clear();
+        List<UUID> ids = List.copyOf(states.keySet());
+        states.clear();
         compliance.clear();
-        outsideSince.clear();
+        revision++;
+        for (UUID id : ids) {
+            movement.clearValidPosition(id);
+            movement.installPositionState(id, null);
+            assignmentChanged.accept(id);
+        }
     }
 
+    private PositionState commit(UUID id, PositionAssignment assignment, PositionTransition transition, boolean active) {
+        PositionState state = new PositionState(++revision, assignment, transition, active);
+        states.put(id, state);
+        movement.installPositionState(id, state);
+        assignmentChanged.accept(id);
+        return state;
+    }
+
+    private void settle(UUID id, PositionState state) {
+        boolean active = state.assignment().containmentMode() != ContainmentMode.NONE;
+        if (state.transition() != null || state.containmentActive() != active) commit(id, state.assignment(), null, active);
+        movement.rememberValidPosition(id);
+    }
+
+    private void recoverCurrentContainment(UUID id, PositionState state) {
+        movement.restoreLastValidPosition(id, state.assignment().target(), CorrectionReason.HARD_ASSIGNMENT);
+        if (movement.inside(id, state.assignment().constraint())) settle(id, state);
+    }
+
+    // Recovery and forced placement settle without creating a new travel grace period.
+    private void placeAtAssignment(UUID id, CorrectionReason reason) {
+        PositionState state = states.get(id);
+        movement.clearValidPosition(id);
+        movement.teleport(id, state.assignment().target(), reason);
+        if (movement.online(id)) movement.validatePlacement(id, state.assignment());
+        settle(id, state);
+    }
 }

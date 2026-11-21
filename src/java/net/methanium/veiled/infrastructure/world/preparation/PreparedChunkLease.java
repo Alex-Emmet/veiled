@@ -10,6 +10,7 @@ public final class PreparedChunkLease {
     private final int radius;
     private final java.util.function.LongConsumer releaseTicket;
     private boolean released;
+    private int releasedChunks;
 
     PreparedChunkLease(ServerLevel level, Set<Long> chunks, int radius, java.util.function.LongConsumer releaseTicket) {
         this.level = level;
@@ -19,7 +20,7 @@ public final class PreparedChunkLease {
         this.releaseTicket = releaseTicket;
     }
 
-    public int chunkCount() { return chunks.size(); }
+    public int chunkCount() { return chunks.size() + releasedChunks; }
     public int radius() { return radius; }
 
     public boolean released() { return released; }
@@ -29,8 +30,11 @@ public final class PreparedChunkLease {
         if (!level.getServer().isSameThread()) {
             throw new IllegalStateException("Chunk preparation lease must be released on the server thread");
         }
-        for (long packed : chunks) {
-            releaseTicket.accept(packed);
+        var owned = chunks.iterator();
+        while (owned.hasNext()) {
+            releaseTicket.accept(owned.next());
+            owned.remove();
+            releasedChunks++;
         }
         released = true;
     }

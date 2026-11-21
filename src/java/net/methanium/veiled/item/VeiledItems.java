@@ -1,17 +1,17 @@
 package net.methanium.veiled.item;
 
-import net.methanium.veiled.game.items.item.model.*;
-
 import java.util.EnumMap;
 import java.util.Map;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.core.component.DataComponentType;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 
 public final class VeiledItems {
@@ -43,36 +43,42 @@ public final class VeiledItems {
     private static final Map<String, Item> DEFINITIONS = new java.util.HashMap<>();
     private static final Map<Item, ItemKind> KINDS = new java.util.IdentityHashMap<>();
 
-    public static final Item GRIMOIRE = register(ItemKind.GRIMOIRE, "grimoire");
-    public static final Item NOTEBOOK = register(ItemKind.NOTEBOOK, "notebook");
-    public static final Item TORN_PAGE = register(ItemKind.TORN_PAGE, "torn_page");
-    public static final Item SEAL = register(ItemKind.SEAL, "seal");
-    public static final Item LETTER = register(ItemKind.LETTER, "letter");
-    public static final Item CONTRACT = register(ItemKind.CONTRACT, "contract");
-    public static final Item LAST_WILL = register(ItemKind.LAST_WILL, "last_will");
-    public static final Item DOCUMENT_FOLDER = register(ItemKind.DOCUMENT_FOLDER, "document_folder");
-    public static final Item CAMERA = register(ItemKind.CAMERA, "camera");
-    public static final Item CAMERA_CASE = register(ItemKind.CAMERA_CASE, "camera_case");
-    public static final Item FILM_BW = register(ItemKind.FILM_BW, "film_bw");
-    public static final Item FILM_COLOR = register(ItemKind.FILM_COLOR, "film_color");
-    public static final Item LENS = register(ItemKind.LENS, "lens_standard");
-    public static final Item LENS_TELEPHOTO = register(ItemKind.LENS, "lens_telephoto");
-    public static final Item LENS_LONG = register(ItemKind.LENS, "lens_long");
-    public static final Item FLASHBULB = register(ItemKind.FLASHBULB, "flashbulb");
-    public static final Item CASSETTE = register(ItemKind.CASSETTE, "cassette");
-    public static final Item PHOTOGRAPH = register(ItemKind.PHOTOGRAPH, "photograph");
-    public static final Item CROWBAR = register(ItemKind.CROWBAR, "crowbar");
-    public static final Item LOCKPICK = register(ItemKind.LOCKPICK, "lockpick");
-    public static final Item FINGERPRINT_POWDER = register(ItemKind.FINGERPRINT_POWDER, "fingerprint_powder");
-    public static final Item LANTERN = register(ItemKind.LANTERN, "lantern");
+    static {
+        var catalogue = ItemDefinitionRegistry.standard();
+        for (var definition : catalogue.all()) registerDefinition(definition);
+        for (ItemKind kind : ItemKind.values()) ITEMS.put(kind, DEFINITIONS.get(catalogue.require(kind).id()));
+    }
 
-    private static Item register(ItemKind kind, String name) {
-        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Veiled.id(name));
+    public static final Item GRIMOIRE = get("veiled:grimoire");
+    public static final Item NOTEBOOK = get("veiled:notebook");
+    public static final Item TORN_PAGE = get("veiled:torn_page");
+    public static final Item SEAL = get("veiled:seal");
+    public static final Item LETTER = get("veiled:letter");
+    public static final Item CONTRACT = get("veiled:contract");
+    public static final Item LAST_WILL = get("veiled:last_will");
+    public static final Item DOCUMENT_FOLDER = get("veiled:document_folder");
+    public static final Item CAMERA = get("veiled:camera");
+    public static final Item CAMERA_CASE = get("veiled:camera_case");
+    public static final Item FILM_BW = get("veiled:film_bw");
+    public static final Item FILM_COLOR = get("veiled:film_color");
+    public static final Item LENS = get("veiled:lens_standard");
+    public static final Item LENS_TELEPHOTO = get("veiled:lens_telephoto");
+    public static final Item LENS_LONG = get("veiled:lens_long");
+    public static final Item FLASHBULB = get("veiled:flashbulb");
+    public static final Item CASSETTE = get("veiled:cassette");
+    public static final Item PHOTOGRAPH = get("veiled:photograph");
+    public static final Item CROWBAR = get("veiled:crowbar");
+    public static final Item LOCKPICK = get("veiled:lockpick");
+    public static final Item FINGERPRINT_POWDER = get("veiled:fingerprint_powder");
+    public static final Item LANTERN = get("veiled:lantern");
+
+    private static void registerDefinition(ItemDefinitionRegistry.ItemDefinition definition) {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Identifier.parse(definition.id()));
+        var presentation = definition.usePresentation();
         Item.Properties properties = new Item.Properties().setId(key)
-            .stacksTo(kind == ItemKind.FILM_BW || kind == ItemKind.FILM_COLOR ? 64 : 1);
-        if (kind == ItemKind.CROWBAR) properties.durability(5);
-        if (kind == ItemKind.LOCKPICK) properties.durability(10);
-        Item item = switch (kind) {
+            .stacksTo(presentation == ItemDefinitionRegistry.UsePresentation.STACK_COUNT ? 64 : 1);
+        if (presentation == ItemDefinitionRegistry.UsePresentation.DAMAGE) properties.durability(definition.initialUses());
+        Item item = switch (definition.kind()) {
             case LANTERN -> new net.minecraft.world.item.BlockItem(
                 net.methanium.veiled.block.VeiledBlocks.LANTERN, properties.useBlockDescriptionPrefix());
             case PHOTOGRAPH -> new PhotographItem(properties);
@@ -80,10 +86,8 @@ public final class VeiledItems {
             default -> new Item(properties);
         };
         item = Registry.register(BuiltInRegistries.ITEM, key, item);
-        ITEMS.putIfAbsent(kind, item);
-        DEFINITIONS.put("veiled:" + name, item);
-        KINDS.put(item, kind);
-        return item;
+        DEFINITIONS.put(definition.id(), item);
+        KINDS.put(item, definition.kind());
     }
 
     public static Item get(ItemKind kind) {

@@ -49,10 +49,14 @@ public final class ServerRuntime {
 
     public static void register() {
         net.methanium.veiled.server.hosting.HostedAdmissions.register();
+        ServerLifecycleEvents.SERVER_STARTING.register(net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap::beforeLevelsOpen);
         net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
             if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
                     net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE))
                 handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.spatial_protocol"));
+            else if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                    net.methanium.veiled.network.payload.spatial.BoundaryProtocolPayload.TYPE))
+                handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.boundary_protocol"));
         });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             var manager = MANAGERS.get(server);
@@ -72,17 +76,23 @@ public final class ServerRuntime {
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
-            if (manager == null || !manager.connections().restrictedPlayer(newPlayer)) {
-                return;
+            if (manager == null) return;
+            boolean restricted = manager.connections().restrictedPlayer(newPlayer);
+            boolean managedScene = manager.spatialContexts().hasAttachment(oldPlayer)
+                || manager.scenes().hasPendingPlacement(oldPlayer)
+                || manager.previews().owns(oldPlayer)
+                || manager.publicLobby().readyLobby().map(lobby -> lobby.ownsOccupant(oldPlayer)).orElse(false);
+            if (!restricted && !managedScene && !manager.spatialContexts().hasConnection(oldPlayer)) return;
+
+            if (restricted) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Restricted Veiled player {} unexpectedly respawned",
+                    newPlayer.getGameProfile().name()
+                );
             }
 
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Restricted Veiled player {} unexpectedly respawned",
-                newPlayer.getGameProfile().name()
-            );
-
-            PlayerSafetyPolicy.enforce(newPlayer);
-            manager.connections().queuePlayerInitialization(newPlayer);
+            if (restricted || managedScene) PlayerSafetyPolicy.enforce(newPlayer);
+            manager.playerReplaced(oldPlayer, newPlayer, restricted || managedScene);
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
@@ -94,6 +104,8 @@ public final class ServerRuntime {
             try {
                 var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
                 if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
+                if (net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.find(server) != null)
+                    net.methanium.veiled.infrastructure.world.runtime.Minecraft263PrimaryLobbyAdapter.initializeBeforeAdmission(server);
                 var manager = net.methanium.veiled.server.assembly.GameManagerAssembly.create(server, context);
                 MANAGERS.put(server, manager);
                 manager.startHostedAdvertisement();
@@ -120,7 +132,10 @@ public final class ServerRuntime {
                 if (manager != null) {
                     try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                             net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
+                        manager.spatialContexts().publish(server);
+                        manager.boundaries().flush();
                         manager.tick();
+                        manager.boundaries().refreshAll();
                         manager.publishLanListing();
                     }
                 }
@@ -162,6 +177,7 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.release(server);
             net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
             net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
             var diagnostics = DIAGNOSTICS.remove(server);

@@ -248,7 +248,7 @@ public final class GameSession {
         this.statusService = new StatusService(this);
         this.suppressions = new net.methanium.veiled.game.mechanics.ability.availability.AbilitySuppressionService(this);
         this.meeting = new MeetingController(this);
-        this.positions = new PositionController(config, host.movement(), player -> views().publish(player));
+        this.positions = new PositionController(host.movement(), player -> views().publish(player));
         this.outcome = new SessionOutcome(this);
         this.outputs = new SessionOutputs(this);
         this.information = new InformationService(this);
@@ -348,7 +348,7 @@ public final class GameSession {
         var assignment = positionController().assignment(player);
         return phase() == MatchPhase.RETURN_HOME && assignment != null
             && assignment.kind() == net.methanium.veiled.map.model.position.PositionKind.HOUSE
-            && assignment.lockMode() == net.methanium.veiled.position.PositionLockMode.HARD;
+            && assignment.constraint() instanceof net.methanium.veiled.position.PositionConstraint.Room && positions.containmentActive(player);
     }
 
     public List<GamePlayer> players() {

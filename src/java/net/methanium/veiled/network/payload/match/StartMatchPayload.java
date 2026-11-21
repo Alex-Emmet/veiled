@@ -1,6 +1,7 @@
 package net.methanium.veiled.network.payload.match;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.codec.setup.RoomProtocolLimits;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -11,7 +12,9 @@ public record StartMatchPayload(java.util.UUID roomEpoch, java.util.UUID operati
     public StartMatchPayload {
         acknowledgedUnreadyPlayers=java.util.Set.copyOf(acknowledgedUnreadyPlayers);
         acknowledgedOfflineReservations=java.util.Set.copyOf(acknowledgedOfflineReservations);
-        if (expectedSetupRevision<0 || expectedConfigRevision<0 || acknowledgedUnreadyPlayers.size()>4096 || acknowledgedOfflineReservations.size()>4096)
+        RoomProtocolLimits.requireRosterSize(acknowledgedUnreadyPlayers.size());
+        RoomProtocolLimits.requireRosterSize(acknowledgedOfflineReservations.size());
+        if (expectedSetupRevision < 0 || expectedConfigRevision < 0)
             throw new IllegalArgumentException("Invalid start review");
     }
     public StartMatchPayload(java.util.UUID roomEpoch,java.util.UUID operationId,long expectedSetupRevision) {
@@ -36,8 +39,7 @@ public record StartMatchPayload(java.util.UUID roomEpoch, java.util.UUID operati
         buffer.writeVarInt(players.size()); players.stream().sorted().forEach(buffer::writeUUID);
     }
     private static java.util.Set<java.util.UUID> readPlayers(RegistryFriendlyByteBuf buffer) {
-        int count=buffer.readVarInt();
-        if (count<0 || count>4096) throw new IllegalArgumentException("Start review roster limit");
+        int count = RoomProtocolLimits.requireRosterSize(buffer.readVarInt());
         var players=new java.util.HashSet<java.util.UUID>();
         for (int i=0;i<count;i++) if (!players.add(buffer.readUUID())) throw new IllegalArgumentException("Duplicate start review account");
         return players;

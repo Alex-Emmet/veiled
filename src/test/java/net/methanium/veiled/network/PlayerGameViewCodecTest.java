@@ -31,9 +31,14 @@ import net.methanium.veiled.network.receiver.setup.*;
 import net.methanium.veiled.network.receiver.spatial.*;
 
 
-import net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import net.methanium.veiled.network.payload.match.PublicMatchViewPayload;
+import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
+import net.methanium.veiled.network.payload.match.ObserverMatchViewPayload;
+import net.methanium.veiled.network.projection.gameplay.MatchSnapshots;
+import net.minecraft.network.codec.StreamCodec;
 
 import java.util.List;
 import java.util.UUID;
@@ -57,7 +62,7 @@ import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
 
 class PlayerGameViewCodecTest {
-    @Test void privateLunaticChoicesKeepTypedTargetsAndConfirmationInBothCodecs() {
+    @Test void privateLunaticChoicesKeepTypedTargetsAndConfirmation() {
         var session = net.methanium.veiled.game.fixtures.TestSessionFactory.createNightSelection(2);
         var viewer = session.players().getFirst().id();
         var source = session.players().get(1).id();
@@ -93,20 +98,39 @@ class PlayerGameViewCodecTest {
             base.earlyEndVote(),
             base.vote(),
             new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(base.roleState().hitmanTargets(), base.roleState().hitmanCompleted(), base.roleState().hunterTrophies(), base.roleState().plaguePlayers(), base.roleState().hostessNeighbours(), base.roleState().adderPoisonPlayers(), base.roleState().adderKillPlayers(), decisions, List.of(source)));
+        assertProductionRoundTrip(shared, original);
+    }
+
+    @Test void productionPayloadsRoundTripAndAssembleAtMatchingRevisions() {
+        var session = net.methanium.veiled.game.fixtures.TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        net.methanium.veiled.game.session.state.SessionTestAccess.beginLaterNight(session, 0);
+        var service = new PlayerViewService();
+        var shared = service.buildPublic(session, 7);
+        assertProductionRoundTrip(shared, service.buildPrivate(session, session.players().getFirst().id(), 8, shared));
+    }
+
+    private static void assertProductionRoundTrip(PublicMatchView shared, PrivatePlayerView own) {
+        var publicPacket = roundTrip(PublicMatchViewPayload.CODEC, new PublicMatchViewPayload(shared));
+        var privatePacket = roundTrip(PrivatePlayerViewPayload.CODEC, new PrivatePlayerViewPayload(own));
+        var observerPacket = roundTrip(ObserverMatchViewPayload.CODEC, new ObserverMatchViewPayload(shared));
+        assertEquals(shared, publicPacket.view());
+        assertEquals(own, privatePacket.view());
+        assertEquals(publicPacket.view(), observerPacket.view());
+        var snapshots = new MatchSnapshots();
+        assertNull(snapshots.receive(privatePacket.view(), own.viewerId()));
+        assertEquals(own.combine(shared), snapshots.receive(publicPacket.view()));
+    }
+
+    private static <T> T roundTrip(StreamCodec<RegistryFriendlyByteBuf, T> codec, T value) {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
-            PlayerGameViewCodec.PRIVATE_CODEC.encode(buffer, original);
-            assertEquals(original, PlayerGameViewCodec.PRIVATE_CODEC.decode(buffer));
+            codec.encode(buffer, value);
+            var decoded = codec.decode(buffer);
             assertEquals(0, buffer.readableBytes());
-            buffer.clear();
-            PlayerGameViewCodec.CODEC.encode(buffer, original.combine(shared));
-            assertEquals(original.combine(shared), PlayerGameViewCodec.CODEC.decode(buffer));
-            assertEquals(0, buffer.readableBytes());
-            buffer.clear();
-            PlayerGameViewCodec.PUBLIC_CODEC.encode(buffer, shared);
-            assertEquals(shared, PlayerGameViewCodec.PUBLIC_CODEC.decode(buffer));
-            assertEquals(0, buffer.readableBytes());
-        } finally { buffer.release(); }
+            return decoded;
+        } finally {
+            io.netty.util.ReferenceCountUtil.release(buffer);
+        }
     }
 
     @Test
@@ -142,14 +166,17 @@ class PlayerGameViewCodecTest {
                     new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk"))),
                 List.of(), List.of(), -1, List.of(
                     new net.methanium.veiled.game.knowledge.presentation.PublicDeclaration(1, 3, "heretic", "", "role.veiled.monk")));
-            RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
-            try {
-                PlayerGameViewCodec.CODEC.encode(buffer, original);
-                assertEquals(original, PlayerGameViewCodec.CODEC.decode(buffer));
-                assertEquals(0, buffer.readableBytes());
-            } finally {
-                buffer.release();
-            }
+            var shared = new PublicMatchView(original.matchId(), 7, 0, original.phase(), original.round(),
+                original.ticksRemaining(), original.players(), original.publicActions(), original.publicRoster(),
+                original.publicParameters(), original.tableLayout(), original.meeting(), original.clientTiming(),
+                original.result(), original.publicDeclarations(), original.paused());
+            var own = new PrivatePlayerView(original.matchId(), 8, shared.revision(), 0, original.selfId(),
+                original.ownRole(), original.ownWinConditions(), original.alive(), original.nightReady(),
+                original.deadYesVotesRemaining(), original.abilities(), original.prompts(), original.knowledge(),
+                original.badTeamMembers(), original.requiredPosition(), original.nomination(), original.earlyEndVote(),
+                original.vote(), original.roleState());
+            assertEquals(original, own.combine(shared));
+            assertProductionRoundTrip(shared, own);
         }
     }
 }

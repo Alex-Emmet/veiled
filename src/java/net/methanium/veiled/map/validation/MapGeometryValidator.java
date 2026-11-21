@@ -11,6 +11,7 @@ public final class MapGeometryValidator {
     public ValidationReport validate(MapDefinition map) {
         List<ValidationIssue> issues = new ArrayList<>();
         if (map == null || map.playArea() == null) return new ValidationReport(issues);
+        PhysicalMapValidation.validate(map, issues);
         requireInside(map, map.daySpawn(), "daySpawn", issues);
         for (var location : map.spatial().locations()) {
             requireInside(map, location.target(), "spatial.locations[" + location.id() + "].target", issues);

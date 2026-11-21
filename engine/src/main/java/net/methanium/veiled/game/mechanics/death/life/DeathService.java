@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.mechanics.death.life;
 
+import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -101,20 +102,14 @@ public final class DeathService {
                 new DeathEventId(session.matchId().value(), nextDeathSequence++), session.resolution().logicalPhase());
             long deathFactId = session.ledger().death(session.factContext(), record).id();
             if (request.successionCause() == SuccessionCause.POTENTIAL_MAN_REDIRECTION) {
-                var redirected = session.ledger().timeline().stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules.RedirectedAttack attack
-                    && attack.instigator().equals(victim.id()) && (attack.request().equals(request)
-                        || !request.executionIds().isEmpty() && attack.request().executionIds().stream().anyMatch(request.executionIds()::contains))).toList();
-                if (redirected.size() == 1) {
-                    var source = redirected.getFirst();
-                    var attack = (net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules.RedirectedAttack) source.value();
+                CorePotentialManRules.redirectFact(session, request).ifPresent(source ->
                     session.ledger().causalFact(session.factContext(), new ResultContextRecord(ResultContextRecord.Kind.REDIRECTED_SUCCESSION,
-                        attack.originalIdentity(), List.of(HistoricalIdentity.from(victim)), List.of(source.id(), deathFactId), ""));
-                }
+                        source.value().originalIdentity(), List.of(HistoricalIdentity.from(victim)), List.of(source.id(), deathFactId), "")));
             }
             PendingFangGu jump = pendingFangGu.remove(victim.id());
             if (jump != null && request.sources().stream().anyMatch(source ->
                     source.actor().equals(victim.id()) && source.abilityId().equals("fang_gu_succession"))) {
-                session.ledger().causalFact(session.factContext(), new SuccessionRecord("fang_gu_kill",
+                session.ledger().causalFact(session.factContext(), new SuccessionRecord(new SuccessionRecord.Ability("fang_gu_kill"),
                     jump.predecessor(), jump.before(), jump.after(), record, null,
                     List.of(jump.attackFactId(), jump.replacementFactId(), deathFactId)));
             }
@@ -124,7 +119,7 @@ public final class DeathService {
         }
         List<DeathRecord> finalized = List.copyOf(records);
         pendingFangGu.clear();
-        net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules.finalized(session, finalized, merged);
+        CorePotentialManRules.finalized(session, finalized, merged);
         victims.forEach(session.actions()::reconcilePlayer);
         session.onDeathsFinalized(finalized);
         return finalized;

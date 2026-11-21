@@ -107,8 +107,13 @@ public final class PublishedAcousticsGameTests {
                                              releases.verify(sealed);
                                              throw new AssertionError("Modified release artifacts were accepted");
                                          } catch (java.io.IOException | IllegalStateException expected) {}
+                                         try {
+                                             net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, sealed);
+                                             throw new AssertionError("Tampered lobby files passed portable verification");
+                                         } catch (java.io.IOException expected) {}
                                      } finally { java.nio.file.Files.write(navigation, bytes); }
                                      releases.verify(sealed);
+                                     checkPortableInventory(root, releases, sealed);
                                      return sealed;
                                  }).thenComposeAsync(release -> {
                                      helper.assertTrue(host.artifactPins().pinned(id, 1), "Sealed release must retain compiled artifacts");
@@ -192,5 +197,24 @@ public final class PublishedAcousticsGameTests {
             net.methanium.veiled.map.model.MapDefinition definition, Runnable commit) {
         return new net.methanium.veiled.map.persistence.MapRevisionCommitter.MetadataCommit(
             () -> {}, () -> { commit.run(); return new net.methanium.veiled.map.persistence.MapRepository.PersistedDefinition(definition, false); }, ignored -> {});
+    }
+
+    // Lobby inventories serialize canonical slash paths and verify files through the portable resolver.
+    private static void checkPortableInventory(java.nio.file.Path root, net.methanium.veiled.server.lobby.LobbyReleaseStore releases,
+            net.methanium.veiled.server.lobby.LobbyRelease sealed) throws java.io.IOException {
+        var paths = sealed.artifacts().stream().map(net.methanium.veiled.server.lobby.LobbyRelease.Artifact::path).toList();
+        if (!paths.equals(paths.stream().sorted().toList()) || paths.stream().anyMatch(path -> path.indexOf('\\') >= 0
+                || !path.equals(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.requireCanonical(path))))
+            throw new AssertionError("Lobby inventory paths must be sorted canonical portable strings");
+        net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, sealed);
+        var manifest = new String(releases.readManifest("candidate"), java.nio.charset.StandardCharsets.UTF_8);
+        var foreign = manifest.replace(paths.getFirst(), paths.getFirst().replace("/", "\\\\"));
+        try {
+            net.methanium.veiled.server.lobby.LobbyReleaseStore.decodeManifest("candidate",
+                foreign.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            throw new AssertionError("Foreign-separator lobby metadata was accepted");
+        } catch (java.io.IOException expected) {}
+        if (!java.util.Arrays.equals(releases.readManifest("candidate"), manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+            throw new AssertionError("Verification rewrote sealed lobby metadata");
     }
 }

@@ -5,9 +5,13 @@ import net.methanium.veiled.server.item.physical.*;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.lobby.LobbyInteractionPolicy;
+import net.methanium.veiled.server.lobby.LobbyInteractionPolicy.Action;
 import net.methanium.veiled.server.item.physical.GroundItemInteractionService;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -18,7 +22,7 @@ public abstract class VeiledItemDropMixin {
     private void veiled$dropSelectedMatchItem(boolean entireStack, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         var manager = ServerRuntime.find(player.level().getServer());
-        if (manager != null && manager.privateWaitingRestricted(player)) { ci.cancel(); return; }
+        if (veiled$blocksDrop(manager, player)) { ci.cancel(); return; }
         if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
         new GroundItemInteractionService().dropSelected(player, entireStack);
         ci.cancel();
@@ -30,9 +34,15 @@ public abstract class VeiledItemDropMixin {
             CallbackInfoReturnable<ItemEntity> cir) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         var manager = ServerRuntime.find(player.level().getServer());
-        if (manager != null && manager.privateWaitingRestricted(player)) { cir.setReturnValue(null); return; }
+        if (veiled$blocksDrop(manager, player)) { cir.setReturnValue(null); return; }
         if (manager == null || !manager.isActiveMatchLevel(player.level())) return;
         if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != null
                 || stack.has(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE)) cir.setReturnValue(null);
+    }
+
+    @Unique
+    private static boolean veiled$blocksDrop(GameManager manager, ServerPlayer player) {
+        return manager != null && (LobbyInteractionPolicy.denies(manager, player, Action.DROP_ITEM)
+            || manager.privateWaitingRestricted(player));
     }
 }

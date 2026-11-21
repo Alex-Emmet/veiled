@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
+import net.methanium.veiled.game.content.core.InstigatorSuccessionRules;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.Team;
@@ -12,8 +13,7 @@ import net.methanium.veiled.game.knowledge.information.registration.PublicRegist
 public final class RoleSynergyRules {
     private RoleSynergyRules() {}
 
-    public static List<RoleSynergyRule> basic() {
-        var kills = RoleCapabilities.INSTIGATOR_NIGHT_KILL;
+    private static List<RoleSynergyRule> basic(Set<String> kills) {
         return List.of(
             new RoleSynergyRule("vigilant", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
             new RoleSynergyRule("sage", "no_instigator_night_kill", RoleSynergyKind.UNUSABLE, kills),
@@ -28,7 +28,8 @@ public final class RoleSynergyRules {
     public static List<PlayerCountSynergyRule> playerCountRules() {
         return List.of(
             new PlayerCountSynergyRule("suicide_bomber", "minimum_players", 6),
-            new PlayerCountSynergyRule("scarlet_woman", "minimum_players", 6),
+            new PlayerCountSynergyRule("scarlet_woman", "minimum_players",
+                InstigatorSuccessionRules.scarletMinimumStartingPlayers()),
             new PlayerCountSynergyRule("zealot", "minimum_players", 5),
             new PlayerCountSynergyRule("witch", "minimum_players", 4),
             new PlayerCountSynergyRule("innkeeper", "minimum_players", 3),
@@ -42,8 +43,7 @@ public final class RoleSynergyRules {
 
     public static List<RoleSynergyRule> forContext(RoleSynergyContext context) {
         var kills = matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.INSTIGATOR_NIGHT_KILL));
-        var rules = new ArrayList<>(basic().stream().map(rule -> new RoleSynergyRule(rule.affectedRoleId(),
-            rule.mechanicId(), rule.kind(), kills)).toList());
+        var rules = new ArrayList<>(basic(kills));
         rules.add(new RoleSynergyRule("sentinel", "no_ability_attack", RoleSynergyKind.UNUSABLE,
             matching(context, role -> RoleCapabilities.has(role, context.content(), RoleCapability.CAUSES_ATTRIBUTABLE_NIGHT_DEATH))));
         rules.add(new RoleSynergyRule("auditor", "no_counted_vote_modifier", RoleSynergyKind.PARTIALLY_IMPAIRED,

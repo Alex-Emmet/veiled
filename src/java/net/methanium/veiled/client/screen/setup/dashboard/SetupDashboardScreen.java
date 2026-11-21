@@ -222,7 +222,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         addPageButton(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
             var room = ClientRoomState.view();
             var unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
-                : room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).map(RoomPlayerView::name).toList();
+                : room.players().stream().filter(p -> p.included() && p.online() && p.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY).map(RoomPlayerView::name).toList();
             var offline = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
                 : room.players().stream().filter(p -> p.included() && !p.online()).map(RoomPlayerView::name).toList();
             if ((!unready.isEmpty() || !offline.isEmpty()) && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
@@ -280,7 +280,12 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             action(name, () -> {
                 var next = switch (p.state()) { case UNDECIDED -> net.methanium.veiled.connection.JoinState.EXPLICIT_YES;
                     case EXPLICIT_YES -> net.methanium.veiled.connection.JoinState.EXPLICIT_NO; case EXPLICIT_NO -> net.methanium.veiled.connection.JoinState.UNDECIDED; };
-                ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(p.playerId(), next));
+                var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+                if (room != null && room.capabilities().editSetup() && room.players().stream()
+                        .anyMatch(current -> current.playerId().equals(p.playerId()) && current.state() == p.state())) {
+                    ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(room.roomEpoch(), UUID.randomUUID(),
+                        room.preferenceRevision(), p.playerId(), next));
+                }
             });
             label(Component.translatable(p.online() ? "screen.veiled.dashboard.online" : "screen.veiled.setup.offline"), 0xFFAAAAAA);
         }

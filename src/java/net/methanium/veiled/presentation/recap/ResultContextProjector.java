@@ -63,7 +63,7 @@ final class ResultContextProjector {
             if (context.kind() == ResultContextRecord.Kind.REDIRECTED_SUCCESSION) {
                 var succession = selected.stream().filter(event -> event.kind() == ResultContribution.Kind.SUCCESSION
                     && event.evidenceFactIds().stream().anyMatch(captured.affectedFactIds()::contains)).findFirst().orElse(null);
-                if (succession == null || succession.subjects().size() < 2) continue;
+                if (succession == null || succession.subjects().size() < 2 || succession.presentationId().equals(id)) continue;
                 message = RecapMessage.of("result.veiled.modifier." + id + ".subtitle", actor,
                     new RecapMessage.Player(succession.actor().player()), new RecapMessage.Player(succession.subjects().get(1).player()));
             } else if (context.kind() == ResultContextRecord.Kind.ABILITY_DEVOURED) {

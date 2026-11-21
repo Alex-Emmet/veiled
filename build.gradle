@@ -124,6 +124,7 @@ dependencies {
 test {
 	useJUnitPlatform()
 	environment "ALSOFT_DRIVERS", "null"
+	jvmArgumentProviders.add({ -> ["-Dveiled.test.runtimeClasspath=${classpath.asPath}"] } as org.gradle.process.CommandLineArgumentProvider)
 	// Tests use declared dependencies, not the developer's runtime mods directory.
 	systemProperty "fabric.modsFolder", layout.buildDirectory.dir("unit-test-mods").get().asFile.absolutePath
 }
@@ -164,6 +165,13 @@ tasks.register("generateConfigDocumentation", JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = "net.methanium.veiled.config.settings.ConfigDocumentation"
 	args layout.projectDirectory.file("docs/settings-reference.md").asFile.absolutePath
+}
+
+tasks.register("enrollPrimaryLobby", JavaExec) {
+	group = "administration"
+	description = "Enrolls one stopped Minecraft save for the primary public lobby."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOwnership"
 }
 
 tasks.named("check") {

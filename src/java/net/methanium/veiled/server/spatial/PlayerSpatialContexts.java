@@ -2,9 +2,11 @@ package net.methanium.veiled.server.spatial;
 
 import java.util.*;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.network.payload.spatial.*;
 import net.methanium.veiled.spatial.*;
 import net.methanium.veiled.map.model.position.PositionTarget;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PlayerSpatialContexts {
@@ -12,6 +14,8 @@ public final class PlayerSpatialContexts {
         long sequence, guidanceRevision;
         SpatialContextView view;
         GuidanceTarget target;
+        boolean contextDirty;
+        boolean guidanceDirty;
     }
     private final Map<ServerPlayer, Connection> connections = new IdentityHashMap<>();
     public SpatialContextUpdate current(ServerPlayer player) {
@@ -22,24 +26,89 @@ public final class PlayerSpatialContexts {
     public SpatialContextUpdate attach(ServerPlayer player, SpatialContextView view) {
         var state = connections.computeIfAbsent(player, ignored -> new Connection());
         if (!Objects.equals(state.view, view)) {
-            state.sequence++; state.view = view; state.target = null; state.guidanceRevision = 0;
-            ServerPlayNetworking.send(player, new SpatialContextPayload(current(player)));
+            updateContext(state, view);
         }
         return current(player);
     }
     public void clear(ServerPlayer player) {
         var state = connections.computeIfAbsent(player, ignored -> new Connection());
-        state.sequence++; state.view = null; state.target = null; state.guidanceRevision = 0;
-        ServerPlayNetworking.send(player, new SpatialContextPayload(current(player)));
+        updateContext(state, null);
     }
-    public void guidance(ServerPlayer player, String targetId, PositionTarget destination) {
+    private static void updateContext(Connection state, SpatialContextView view) {
+        state.sequence++;
+        state.view = view;
+        state.target = null;
+        state.guidanceRevision = 0;
+        state.contextDirty = true;
+        state.guidanceDirty = false;
+    }
+    public GuidanceTarget guidance(ServerPlayer player, String targetId, PositionTarget destination) {
         var state = connections.get(player);
         if (state == null || state.view == null) throw new IllegalStateException("Guidance requires an active attachment");
-        if (destination == null && state.target == null) return;
-        if (state.target != null && state.target.targetId().equals(targetId) && state.target.destination().equals(destination)) return;
+        if (destination == null && state.target == null) return null;
+        if (state.target != null && state.target.targetId().equals(targetId) && state.target.destination().equals(destination))
+            return state.target;
         long revision = ++state.guidanceRevision;
         state.target = destination == null ? null : new GuidanceTarget(state.view.id(), targetId, revision, destination);
-        ServerPlayNetworking.send(player, new GuidancePayload(new GuidanceUpdate(state.view.id(), state.sequence, revision, Optional.ofNullable(state.target))));
+        state.guidanceDirty = true;
+        return state.target;
+    }
+    public void clearGuidance(ServerPlayer player, GuidanceTarget target) {
+        var state = connections.get(player);
+        if (target != null && state != null && state.target == target) guidance(player, target.targetId(), null);
+    }
+
+    public void publish(MinecraftServer server) {
+        if (!server.isSameThread()) throw new IllegalStateException("Spatial publication requires server thread");
+        for (var player : List.copyOf(connections.keySet())) {
+            var state = connections.get(player);
+            if (state == null || !owns(player, state)) continue;
+            long sequence = state.sequence;
+            try {
+                if (state.contextDirty) {
+                    ServerPlayNetworking.send(player, new SpatialContextPayload(current(player)));
+                    if (!owns(player, state) || state.sequence != sequence) continue;
+                    state.contextDirty = false;
+                }
+                if (state.guidanceDirty && !state.contextDirty) {
+                    long revision = state.guidanceRevision;
+                    var update = new GuidanceUpdate(state.view.id(), sequence, revision, Optional.ofNullable(state.target));
+                    ServerPlayNetworking.send(player, new GuidancePayload(update));
+                    if (owns(player, state) && state.sequence == sequence && state.guidanceRevision == revision)
+                        state.guidanceDirty = false;
+                }
+            } catch (RuntimeException failure) {
+                Veiled.LOGGER.debug("Spatial context or guidance delivery failed", failure);
+            }
+        }
+    }
+    public boolean canPublishDependents(ServerPlayer player, SpatialContextId id, long sequence) {
+        var state = connections.get(player);
+        return state != null && !state.contextDirty && state.sequence == sequence
+            && state.view != null && state.view.id().equals(id) && owns(player, state);
+    }
+    private boolean owns(ServerPlayer player, Connection state) {
+        return connections.get(player) == state && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
+    }
+    public boolean hasConnection(ServerPlayer player) {
+        return connections.containsKey(player);
+    }
+    public boolean hasAttachment(ServerPlayer player) {
+        var state = connections.get(player);
+        return state != null && state.view != null;
+    }
+    public void replacePlayer(ServerPlayer previous, ServerPlayer replacement) {
+        var server = replacement.level().getServer();
+        if (!server.isSameThread()) throw new IllegalStateException("Player replacement requires server thread");
+        if (previous == replacement) return;
+        if (previous.level().getServer() != server || !previous.getUUID().equals(replacement.getUUID())
+                || previous.connection != replacement.connection) {
+            throw new IllegalArgumentException("Different player connection");
+        }
+        if (hasConnection(replacement)) throw new IllegalStateException("Replacement was attached before transfer");
+        var state = connections.remove(previous);
+        if (state != null) connections.put(replacement, state);
+        clear(replacement);
     }
     public boolean matches(ServerPlayer player, SpatialContextId id, long sequence) {
         var current = current(player);

@@ -67,18 +67,20 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             buf.writeVarLong(v.configRevision()); buf.writeVarLong(v.editorContextRevision()); buf.writeVarLong(v.rosterRevision());
             buf.writeVarLong(v.publicRulesRevision());
             buf.writeVarLong(v.waitingCycle()); buf.writeVarLong(v.selectionRevision());
-            buf.writeVarInt(v.players().size());
+            buf.writeVarInt(RoomProtocolLimits.requireRosterSize(v.players().size()));
             for (var p : v.players()) {
                 buf.writeUUID(p.playerId()); buf.writeUtf(p.name(), 64);
                 buf.writeByte(switch (p.state()) { case UNDECIDED -> 0; case EXPLICIT_YES -> 1; case EXPLICIT_NO -> 2; });
                 buf.writeBoolean(p.online()); buf.writeBoolean(p.included());
-                buf.writeBoolean(p.waitingVoice()); buf.writeBoolean(p.ready());
+                buf.writeEnum(p.presence()); buf.writeEnum(p.readiness()); buf.writeBoolean(p.maySetReady());
             }
             buf.writeBoolean(v.startStatus().ready());
-            buf.writeVarInt(v.startStatus().reasonKeys().size());
-            for (var key : v.startStatus().reasonKeys()) buf.writeUtf(key, 256);
+            buf.writeVarInt(v.startStatus().unavailableRosterSize());
+            MatchSetupViewCodec.writeIssues(buf, v.startStatus().issues());
             writeId(buf, v.matchId()); writeId(buf, v.resultMatchId());
             buf.writeBoolean(v.joinCode() != null); if (v.joinCode() != null) buf.writeUtf(v.joinCode(), 4);
+            buf.writeVarLong(v.preferenceRevision());
+            buf.writeNullable(v.lobbyStatusKey(), (buffer, key) -> buffer.writeUtf(key, 128));
         }, buf -> {
             UUID epoch = buf.readUUID(); long revision = revision(buf);
             var mode = switch (buf.readUnsignedByte()) {
@@ -100,7 +102,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             long config = revision(buf), editor = revision(buf), roster = revision(buf);
             long rules = revision(buf);
             long cycle=revision(buf), selection=revision(buf);
-            int count = count(buf, 4096);
+            int count = RoomProtocolLimits.requireRosterSize(buf.readVarInt());
             var players = new ArrayList<RoomPlayerView>(count);
             for (int i = 0; i < count; i++) {
                 UUID id = buf.readUUID(); String name = buf.readUtf(64);
@@ -108,23 +110,21 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
                     case 0 -> JoinState.UNDECIDED; case 1 -> JoinState.EXPLICIT_YES; case 2 -> JoinState.EXPLICIT_NO;
                     default -> throw new IllegalArgumentException("Unknown participation state");
                 };
-                players.add(new RoomPlayerView(id, name, state, buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
+                players.add(new RoomPlayerView(id, name, state, buf.readBoolean(), buf.readBoolean(),
+                    buf.readEnum(LobbyPresence.class), buf.readEnum(ReadyState.class), buf.readBoolean()));
             }
-            boolean ready = buf.readBoolean(); int reasons = count(buf, 256);
-            var keys = new ArrayList<String>(reasons);
-            for (int i = 0; i < reasons; i++) keys.add(buf.readUtf(256));
+            boolean ready = buf.readBoolean();
+            int unavailableRosterSize = buf.readVarInt();
+            var issues = MatchSetupViewCodec.readIssues(buf);
             return new RoomViewPayload(new RoomView(epoch, revision, mode, stage, surface, capabilities, config,
-                editor, roster, rules, players, new RoomStartStatus(ready, keys), readId(buf), readId(buf),cycle,selection, buf.readBoolean() ? buf.readUtf(4) : null));
+                editor, roster, rules, players, new RoomStartStatus(ready, issues, unavailableRosterSize),
+                readId(buf), readId(buf), cycle, selection, buf.readBoolean() ? buf.readUtf(4) : null,
+                revision(buf), buf.readNullable(buffer -> buffer.readUtf(128))));
         });
 
     private static long revision(RegistryFriendlyByteBuf buf) {
         long value = buf.readVarLong();
         if (value < 0) throw new IllegalArgumentException("Negative revision");
-        return value;
-    }
-    private static int count(RegistryFriendlyByteBuf buf, int max) {
-        int value = buf.readVarInt();
-        if (value < 0 || value > max) throw new IllegalArgumentException("Invalid room list size");
         return value;
     }
     private static void writeId(RegistryFriendlyByteBuf buf, UUID id) {

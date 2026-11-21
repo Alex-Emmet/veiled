@@ -11,7 +11,7 @@ import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen
 
 import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
 
-import net.methanium.veiled.client.setup.ClientRosterSetupState;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.config.settings.GameSettingCatalog;
 import net.methanium.veiled.network.view.setup.room.MatchSetupIssueView;
 import net.minecraft.client.Minecraft;
@@ -47,7 +47,7 @@ final class SetupIssueNavigation {
                 var definition = GameSettingCatalog.require(issue.path());
                 if (definition.ownerRoleId().isPresent()) {
                     String roleId = definition.ownerRoleId().orElseThrow();
-                    var role = ClientRosterSetupState.entry(roleId).orElse(null);
+                    var role = ClientSetupSnapshotState.entry(roleId).orElse(null);
                     Screen parent = role == null ? back : new RoleInfoScreen(back, role.role());
                     client.gui.setScreen(new GameSettingListScreen(parent, Component.translatable("screen.veiled.setup.game_settings"),
                         key -> key.ownerRoleId().filter(roleId::equals).isPresent()).highlight(issue.path()));

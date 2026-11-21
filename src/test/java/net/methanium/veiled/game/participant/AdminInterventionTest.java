@@ -238,14 +238,18 @@ class AdminInterventionTest {
         session.setPaused(true, 0, administrator);
         var service = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
         var shared = service.buildPublic(session, 3);
-        var combined = service.buildPrivate(session, session.players().getFirst().id(), 4, shared).combine(shared);
+        var own = service.buildPrivate(session, session.players().getFirst().id(), 4, shared);
+        var combined = own.combine(shared);
         assertTrue(combined.paused());
         var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), net.minecraft.core.RegistryAccess.EMPTY);
         try {
-            net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec.PUBLIC_CODEC.encode(buffer, shared);
-            assertEquals(shared, net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec.PUBLIC_CODEC.decode(buffer));
-            net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec.CODEC.encode(buffer, combined);
-            assertEquals(combined, net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec.CODEC.decode(buffer));
+            var publicCodec = net.methanium.veiled.network.payload.match.PublicMatchViewPayload.CODEC;
+            var privateCodec = net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.CODEC;
+            publicCodec.encode(buffer, new net.methanium.veiled.network.payload.match.PublicMatchViewPayload(shared));
+            var decodedShared = publicCodec.decode(buffer).view();
+            assertEquals(shared, decodedShared);
+            privateCodec.encode(buffer, new net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload(own));
+            assertEquals(combined, privateCodec.decode(buffer).view().combine(decodedShared));
         } finally { buffer.release(); }
         assertTrue(new net.methanium.veiled.network.view.gameplay.publicview.MatchClockView(shared).applyTo(shared).paused());
     }

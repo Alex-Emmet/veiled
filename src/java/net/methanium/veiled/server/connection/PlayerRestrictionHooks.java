@@ -3,6 +3,9 @@ package net.methanium.veiled.server.connection;
 import net.methanium.veiled.server.observer.*;
 
 import net.methanium.veiled.server.*;
+import net.methanium.veiled.server.lobby.LobbyInteractionPolicy;
+import net.methanium.veiled.server.lobby.LobbyInteractionPolicy.Action;
+import net.methanium.veiled.server.lobby.LobbyInteractionPolicy.Decision;
 
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,11 +33,8 @@ public final class PlayerRestrictionHooks {
             if (net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protectedForSave(serverLevel)) return InteractionResult.FAIL;
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.get(serverLevel.getServer());
-            if (manager.lobbyAccess().isLobbyLevel(serverLevel)) {
-                var lobby = manager.lobbyAccess().lobbyRuntime(serverLevel);
-                return lobby != null && lobby.occupants().contains(serverPlayer) && lobby.prepared().acoustics().registeredPortal(hit.getBlockPos())
-                    ? InteractionResult.PASS : InteractionResult.FAIL;
-            }
+            var lobbyDecision = LobbyInteractionPolicy.decide(manager, serverPlayer, Action.USE_BLOCK, hit.getBlockPos());
+            if (lobbyDecision != Decision.DELEGATE) return lobbyDecision == Decision.ALLOW ? InteractionResult.PASS : InteractionResult.FAIL;
             if (manager.privateWaitingRestricted(serverPlayer)) return InteractionResult.FAIL;
             if (!ObserverInteractionPolicy.mayInteract(serverPlayer, manager)) {
                 manager.observerInteractions().portalFeedback().sendIfApplicable(serverPlayer, hit.getBlockPos());
@@ -61,20 +61,24 @@ public final class PlayerRestrictionHooks {
         net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.find(serverPlayer.level().getServer());
+            if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ITEM)) return InteractionResult.FAIL;
             if (manager != null && manager.observerReferences().mayUse(serverPlayer, hand)) return InteractionResult.SUCCESS;
             if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
             return InteractionResult.PASS;
         });
-        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) ->
-            player instanceof ServerPlayer serverPlayer
-                ? interactionBlocked(serverPlayer) ? net.minecraft.world.InteractionResult.FAIL
-                    : net.methanium.veiled.network.receiver.photography.FingerprintNetworking.investigate(serverPlayer, entity, hand)
-                        ? net.minecraft.world.InteractionResult.SUCCESS : net.minecraft.world.InteractionResult.PASS
-                : net.minecraft.world.InteractionResult.PASS);
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
+            var manager = ServerRuntime.get(serverPlayer.level().getServer());
+            if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ENTITY) || interactionBlocked(serverPlayer))
+                return InteractionResult.FAIL;
+            return net.methanium.veiled.network.receiver.photography.FingerprintNetworking.investigate(serverPlayer, entity, hand)
+                ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        });
         net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             if (player instanceof ServerPlayer serverPlayer) {
-                if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
                 var manager = ServerRuntime.get(serverPlayer.level().getServer());
+                if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.ATTACK_ENTITY) || interactionBlocked(serverPlayer))
+                    return InteractionResult.FAIL;
                 if (manager.observers().adminObserver(player.getUUID()) && entity instanceof ServerPlayer target
                         && manager.session() != null && manager.session().findPlayer(target.getUUID()) != null)
                     return InteractionResult.FAIL;

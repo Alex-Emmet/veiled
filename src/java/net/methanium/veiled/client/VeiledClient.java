@@ -41,10 +41,20 @@ public final class VeiledClient
             net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE, (payload, context) -> {});
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.spatial.SpatialContextPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> ClientSpatialState.receive(payload.update())));
+            (payload, context) -> ClientSpatialState.receive(payload.update()));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.spatial.GuidancePayload.TYPE,
-            (payload, context) -> context.client().execute(() -> ClientSpatialState.receive(payload.update())));
+            (payload, context) -> ClientSpatialState.receive(payload.update()));
+        net.methanium.veiled.client.boundary.ClientBoundaryNetworking.register();
+        net.methanium.veiled.client.boundary.BoundaryRenderer.register();
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(
+            net.methanium.veiled.network.payload.spatial.LobbyDestinationsPayload.TYPE,
+            (payload, context) -> context.client().execute(() ->
+                net.methanium.veiled.client.session.ClientLobbyDestinationState.receive(payload)));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(
+            net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload.TYPE,
+            (payload, context) -> context.client().execute(() ->
+                net.methanium.veiled.client.session.ClientLobbyTutorialState.receive(payload)));
         ClientPortalInteraction.register();
         net.methanium.veiled.client.observer.ClientChatAudience.register();
         CameraViewfinderState.register();

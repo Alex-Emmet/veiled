@@ -51,14 +51,17 @@ public final class ClientPhotographCapture {
         }
     }
 
-    public static void capturePendingFrame() {
-        net.methanium.veiled.network.payload.photography.CameraCapturePayload request;
+    // Claimed while a view is extracted, so that view omits guidance and its readback captures exactly this request.
+    static net.methanium.veiled.network.payload.photography.CameraCapturePayload claimForExtraction() {
         synchronized (WAITING_FOR_FRAME) {
-            if (WAITING_FOR_FRAME.isEmpty()) return;
+            if (WAITING_FOR_FRAME.isEmpty()) return null;
             var first = WAITING_FOR_FRAME.entrySet().iterator().next();
-            request = first.getValue();
             WAITING_FOR_FRAME.remove(first.getKey());
+            return first.getValue();
         }
+    }
+
+    public static void capture(net.methanium.veiled.network.payload.photography.CameraCapturePayload request) {
         var client = Minecraft.getInstance();
         var work=ClientDiagnostics.beginOperation(request.requestId());
         try {

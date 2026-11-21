@@ -13,7 +13,7 @@ import java.util.UUID;
 public final class HostingProtocol {
     public static final int MAJOR = 3;
     public static final int MAX_FRAME = 8192;
-    public static final String WIRE = "veiled-private-wire-v9";
+    public static final String WIRE = "veiled-private-wire-v10";
     public static final String CONTENT = "veiled-precompiled-match-v1";
     public static final String VOICE = "veiled-relay-voice-v1";
     public static final String RELAY = "veiled-relay-v3";

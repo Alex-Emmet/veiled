@@ -395,7 +395,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private void start() {
         var room = ClientRoomState.view();
         if (room == null) return;
-        var unready = room.players().stream().filter(p -> p.included() && p.online() && !p.ready()).map(RoomPlayerView::name).toList();
+        var unready = room.players().stream().filter(p -> p.included() && p.online() && p.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY).map(RoomPlayerView::name).toList();
         var offline = room.players().stream().filter(p -> p.included() && !p.online()).map(RoomPlayerView::name).toList();
         if ((!unready.isEmpty() || !offline.isEmpty()) && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
             Component.translatable("screen.veiled.room.start_review", unready.isEmpty() ? Component.translatable("command.veiled.none") : Component.literal(String.join(", ", unready)), offline.isEmpty() ? Component.translatable("command.veiled.none") : Component.literal(String.join(", ", offline))), () -> model.start(room)));
@@ -416,8 +416,9 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         discard.active = model.dirty() && !model.busy();
         start.active = capabilities.startMatch() && snapshot != null && (model.startPending() || ClientSetupSnapshotState.revisionsCurrent() && snapshot.matchSetup().ready() && !model.dirty() && !model.busy());
         Component blocked = model.startBlock(snapshot);
-        if (blocked == null) blocked = ClientRoomState.view().startStatus().reasonKeys().stream().findFirst()
-            .map(Component::translatable).orElse(Component.translatable("error.veiled.match.start_blocked"));
+        if (blocked == null) blocked = ClientRoomState.view().startStatus().issues().stream().findFirst()
+            .map(net.methanium.veiled.client.screen.setup.dashboard.MatchSetupIssueText::message)
+            .orElse(Component.translatable("error.veiled.match.start_blocked"));
         start.setTooltip(start.active ? null : net.minecraft.client.gui.components.Tooltip.create(blocked));
         start.setMessage(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"));
     }
@@ -490,9 +491,9 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         if (room != null && drawerBody == null) {
             if (readyControl != null && readyControl.visible && children().contains(readyControl))
                 net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "room.readiness", room.readyToken());
-            if (start != null && start.visible && !start.active && !room.startStatus().reasonKeys().isEmpty()
+            if (start != null && start.visible && !start.active && !room.startStatus().issues().isEmpty()
                     && net.methanium.veiled.client.onboarding.OnboardingActionConcepts.tooltipVisible(start))
-                net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "room.start_blocker", room.startStatus().reasonKeys());
+                net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "room.start_blocker", room.startStatus().issues());
             if (invite != null && room.capabilities().manageSharing() && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16
                     && width >= 80)
                 net.methanium.veiled.client.onboarding.OnboardingExposure.roomTopic(this, "host.sharing", room.roomEpoch());

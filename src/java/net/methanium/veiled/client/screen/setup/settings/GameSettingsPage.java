@@ -207,7 +207,7 @@ public final class GameSettingsPage implements RoomPage {
             Component tooltip = null;
             var model = SetupDashboardModel.get();
             boolean previewed = model.preview() != null && model.preview().settings() != null;
-            var committed = net.methanium.veiled.client.setup.ClientGameSettingsState.view();
+            var committed = net.methanium.veiled.client.setup.ClientSetupSnapshotState.settings();
             var pendingResets = draft.snapshot().clear();
             for (var row : rows) {
                 var entry = row.entry();

@@ -30,6 +30,8 @@ final class ItemPopupSessionController {
     private final VeiledInventoryMenu.PopupSlot[] popupSlots;
     private PopupSession popup;
     private long popupGeneration;
+    private int popupPageCount = 1;
+    private java.util.List<Integer> popupContainerSlots = java.util.List.of();
     private net.methanium.veiled.network.payload.inventory.CameraAttachmentInfoPayload lastCameraInfo;
 
     ItemPopupSessionController(VeiledInventoryMenu menu, Inventory inventory, GameSession session, UUID ownerId,
@@ -47,6 +49,8 @@ final class ItemPopupSessionController {
     public int popupSourceMenuSlot() { return popup == null ? -1 : popup.sourceMenuSlot(); }
     public UUID popupSourceItemId() { return popup == null ? null : popup.sourceItemId(); }
     public int popupPage() { return popup == null ? 0 : popup.page(); }
+    public int popupPageCount() { return popupPageCount; }
+    public java.util.List<Integer> popupContainerSlots() { return popupContainerSlots; }
     public long popupGeneration() { return popupGeneration; }
     public UUID popupSessionId() { return popup == null ? null : popup.sessionId(); }
     public boolean matchesPopup(UUID sessionId, long generation) {
@@ -68,10 +72,11 @@ final class ItemPopupSessionController {
         for (int i = 0; i < POPUP_CAPACITY; i++) popupSlots[i].setPopupActive(false);
         if (popup == null) {
             clearProjection();
-        } else {
-            int visible = storageCells(sourceKind());
-            for (int i = 0; i < visible; i++) popupSlots[i].setPopupActive(true);
+            return;
         }
+        popupPageCount = state.pageCount();
+        popupContainerSlots = state.containerSlots();
+        for (int i = 0; i < popupContainerSlots.size(); i++) popupSlots[i].setPopupActive(true);
     }
 
     public PopupStatePayload togglePopup(Player player, UUID claimedItemId, int sourceMenuSlot) {
@@ -105,9 +110,9 @@ final class ItemPopupSessionController {
 
     public PopupStatePayload currentPopupState() {
         return popup == null
-            ? new PopupStatePayload(menu.containerId, false, null, null, -1, 0, popupGeneration)
+            ? PopupStatePayload.closed(menu.containerId, popupGeneration)
             : new PopupStatePayload(menu.containerId, true, popup.sessionId(), popup.sourceItemId(),
-                popup.sourceMenuSlot(), popup.page(), popupGeneration);
+                popup.sourceMenuSlot(), popup.page(), popupPageCount, popupContainerSlots, popupGeneration);
     }
 
     void broadcastChanges() {
@@ -143,13 +148,25 @@ final class ItemPopupSessionController {
     public PopupStatePayload changePopupPage(Player player, UUID popupSessionId, long expectedGeneration, int page) {
         if (session == null || popup == null || player.containerMenu != menu
                 || !ownerId.equals(player.getUUID()) || !popup.sessionId().equals(popupSessionId)
-                || popup.generation() != expectedGeneration || validatedPopupSource(player) == null
-                || sourceKind() != ItemKind.DOCUMENT_FOLDER
-                || page < 0 || page >= 5 || page == popup.page()) return null;
+                || popup.generation() != expectedGeneration || page == popup.page()) return null;
+        MatchItem source = validatedPopupSource(player);
+        if (source == null || page < 0 || page >= popupPageCount || storagePage(source, page) == null) return null;
         popupGeneration++;
         popup = new PopupSession(popup.sessionId(), popup.sourceItemId(), popup.sourceMenuSlot(), page, popupGeneration);
-        projectContents(session.items().require(popup.sourceItemId()));
+        projectContents(source);
         return currentPopupState();
+    }
+
+    // Absolute container slot behind a visible popup cell on the current authoritative page, or -1.
+    int containerSlot(MatchItem source, int visibleIndex) {
+        ContainerPage page = storagePage(source, popupPage());
+        return page == null || visibleIndex < 0 || visibleIndex >= page.slots().size()
+            ? -1 : page.slots().get(visibleIndex).slot();
+    }
+
+    private ContainerPage storagePage(MatchItem source, int page) {
+        if (session.itemSystems().definitions().require(source.definitionId()).container() == null) return null;
+        return session.items().containers().page(session.items(), source.id(), page, POPUP_CAPACITY);
     }
 
     public PopupStatePayload closePopup() {
@@ -163,19 +180,20 @@ final class ItemPopupSessionController {
 
     void projectContents(MatchItem source) {
         clearProjection();
-        int visible = storageCells(source.kind());
-        if (visible == 0) return;
-        int start = source.kind() == ItemKind.DOCUMENT_FOLDER ? popup.page() * POPUP_CAPACITY : 0;
-        int count = visible;
-        for (int cell = 0; cell < count; cell++) {
-            UUID itemId = session.items().containers().itemAt(session.items(), source.id(), start + cell);
-            if (itemId == null) continue;
-            popupProjection.setItem(cell, stackAdapter.create(session.items().require(itemId)));
+        ContainerPage page = storagePage(source, popup.page());
+        if (page == null) return;
+        popupPageCount = page.pageCount();
+        popupContainerSlots = page.slots().stream().map(ContainerPage.SlotView::slot).toList();
+        for (int visible = 0; visible < page.slots().size(); visible++) {
+            UUID itemId = page.slots().get(visible).itemId();
+            if (itemId != null) popupProjection.setItem(visible, stackAdapter.create(session.items().require(itemId)));
+            popupSlots[visible].setPopupActive(true);
         }
-        for (int i = 0; i < visible; i++) popupSlots[i].setPopupActive(true);
     }
 
     private void clearProjection() {
+        popupPageCount = 1;
+        popupContainerSlots = java.util.List.of();
         for (int i = 0; i < POPUP_CAPACITY; i++) {
             popupProjection.setItem(i, ItemStack.EMPTY);
             popupSlots[i].setPopupActive(false);
@@ -194,16 +212,6 @@ final class ItemPopupSessionController {
         } catch (IllegalArgumentException unknownDefinition) {
             return false;
         }
-    }
-
-    private int storageCells(ItemKind kind) {
-        if (kind == null) return 0;
-        return switch (kind) {
-            case CAMERA -> 3;
-            case CAMERA_CASE -> 4;
-            case DOCUMENT_FOLDER -> POPUP_CAPACITY;
-            default -> 0;
-        };
     }
 
 }

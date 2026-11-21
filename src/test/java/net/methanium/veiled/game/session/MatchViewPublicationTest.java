@@ -64,7 +64,15 @@ class MatchViewPublicationTest {
         var host = (FakeMatchHost) session.host();
         host.publications.clear();
         host.allPublications = 0;
+        var views = new PlayerViewService();
+        assertTrue(views.build(session, actor.id()).abilities().getFirst().availableNow());
+        var rejected = org.junit.jupiter.api.Assertions.assertThrows(
+            net.methanium.veiled.game.session.error.GameRuleException.class,
+            () -> session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()));
+        assertEquals("INVALID_TARGET", rejected.code());
+        assertTrue(host.publications.isEmpty());
         session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(session.players().get(1).id()));
+        assertNotNull(views.build(session, actor.id()).abilities().getFirst().selectedTarget());
         session.clearNightDecision(actor.id(), ability.instanceId());
         session.passAbility(actor.id(), ability.instanceId());
         assertEquals(List.of(actor.id(), actor.id(), actor.id()), host.publications);

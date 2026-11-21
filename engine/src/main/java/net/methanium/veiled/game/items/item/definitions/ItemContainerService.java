@@ -70,7 +70,8 @@ public final class ItemContainerService {
         int start = page * pageSize;
         int end = Math.min(definition.slots().size(), start + pageSize);
         List<ContainerPage.SlotView> slots = new ArrayList<>(end - start);
-        for (int slot = start; slot < end; slot++) {
+        for (int offset = start; offset < end; offset++) {
+            int slot = definition.slots().get(offset).index();
             UUID itemId = itemAt(items, containerId, slot);
             MatchItem item = itemId == null ? null : items.require(itemId);
             slots.add(new ContainerPage.SlotView(slot, itemId, item == null ? null : item.kind(),

@@ -30,6 +30,9 @@ import net.methanium.veiled.game.mechanics.meeting.HandStateService;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 
 public final class TestSessionFactory {
+    // Movement assignments require a target; match maps always declare a day spawn.
+    private static final PositionRegion DAY_SPAWN = new PositionRegion(0, 0, 0, 0, 0, 1);
+
     public static ContentCatalog initializeCoreContent() {
         net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry.initialize();
         net.methanium.veiled.game.content.core.CoreAbilities.initialize();
@@ -69,7 +72,7 @@ public final class TestSessionFactory {
         var counts = new RosterCounts(2, 0, 0, 0);
         var rosterConfiguration = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(counts, allRoleIds());
         var roster = new RoleRoster(Map.of(), List.of(), counts);
-        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, DAY_SPAWN,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0);
         return create(MatchId.create(), fastConfig().build(), rosterConfiguration, ids, map, roster);
     }
@@ -133,7 +136,7 @@ public final class TestSessionFactory {
         for (int index = 0; index < ids.size(); index++) assignments.put(ids.get(index), roles.get(index));
         var roster = new RoleRoster(assignments, roles, counts);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "configured-test", "Configured test",
-            "minecraft:overworld", null, null,
+            "minecraft:overworld", null, DAY_SPAWN,
             playerSlots(roleIds.length),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, roleIds.length + 2));
@@ -182,7 +185,7 @@ public final class TestSessionFactory {
         b.nightMinimumTicks = nightMinimumTicks;
         var config = b.build();
         var roster = new RoleRoster(Map.of(), List.of(), new RosterCounts(count, 0, 0, 0));
-        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, DAY_SPAWN,
             playerSlots(count),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, count + 2));
@@ -208,12 +211,12 @@ public final class TestSessionFactory {
     }
 
     public static MapDefinition testMap() {
-        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, DAY_SPAWN,
             List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0);
     }
 
     public static MapDefinition testMap(int playerCount) {
-        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, null,
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "test", "test", "minecraft:overworld", null, DAY_SPAWN,
             playerSlots(playerCount),
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), GameConfigs.standard(), 0,
             new PositionRegion(0, 0, 0, 0, 0, playerCount + 2));

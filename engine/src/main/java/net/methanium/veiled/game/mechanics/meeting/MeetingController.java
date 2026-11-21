@@ -24,7 +24,6 @@ import net.methanium.veiled.game.history.meeting.MeetingRecord;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
 import net.methanium.veiled.game.mechanics.action.resolution.NominationPlacementEffect;
 import net.methanium.veiled.game.participant.player.GamePlayer;
-import net.methanium.veiled.position.PositionLockMode;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.session.error.GameRuleException;
@@ -146,7 +145,7 @@ public final class MeetingController {
         if (cancelDeadNomination(tick)) return;
         if (tick >= positioning.returnToSeatsDeadline) session.positionController().forceAllIntoPosition();
         else if (!session.positionController().allConnectedPlayersInside(session.players())) return;
-        session.positionController().lockAllCurrentAssignments(PositionLockMode.CORRECTIVE);
+        session.positionController().activateArrivedContainment();
         nominationEndTick = TickMath.deadline(tick, session.config().nominationDelayTicks());
         state = MeetingState.NOMINATION_PENDING;
         session.presentation().setDefendingSpeaker(currentNomination.nominee(), session.config().defenderVoiceGain());

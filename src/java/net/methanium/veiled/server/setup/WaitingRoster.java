@@ -60,6 +60,33 @@ public final class WaitingRoster {
         return state(playerId).participates(online);
     }
 
+    public void replacePreferences(List<Entry> preferences) {
+        validateEntries(preferences);
+        var replacement = new LinkedHashMap<UUID, Entry>();
+        for (var entry : preferences) {
+            if (entry.state() != JoinState.UNDECIDED) replacement.put(entry.playerId(), entry);
+        }
+        entries.clear();
+        entries.putAll(replacement);
+    }
+
+    static void validateEntries(List<Entry> entries) {
+        var ids = new java.util.HashSet<UUID>();
+        for (var entry : entries) {
+            java.util.Objects.requireNonNull(entry);
+            validateIdentity(entry.playerId(), entry.lastKnownName());
+            java.util.Objects.requireNonNull(entry.state());
+            if (!ids.add(entry.playerId())) throw new IllegalArgumentException("Duplicate roster player");
+        }
+    }
+
+    static void validateIdentity(UUID player, String name) {
+        java.util.Objects.requireNonNull(player);
+        if (name == null || name.isBlank() || name.length() > 64 || name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid roster player name");
+        }
+    }
+
     public List<Entry> entries() { return List.copyOf(entries.values()); }
     public Optional<Entry> find(UUID playerId) { return Optional.ofNullable(entries.get(playerId)); }
     public Optional<Entry> findByName(String name) {

@@ -5,7 +5,7 @@
     "inventory.PrivateWaitingPacketMixin",
     "observer.ObserverReferenceInventoryMixin",
     "inventory.PausedParticipantPacketMixin",
-    "inventory.PrivateWaitingMenuMixin",
+    "inventory.RestrictedMenuMixin",
     "hosting.HostingLoginAccess",
     "hosting.HostingCommonConnectionAccess",
     "hosting.HostingLoginMixin",
@@ -38,7 +38,9 @@
     "persistence.PlayerListPlayerDataMixin",
     "persistence.PlayerListLoginTraceMixin",
     "persistence.PlayerDataStorageTraceMixin",
-    "persistence.PrepareSpawnTaskTraceMixin"
+    "persistence.PrepareSpawnTaskTraceMixin",
+    "movement.BoundaryCollisionMixin",
+    "movement.BoundaryMovePacketMixin"
   ],
   "client": [
     "client.notebook.MultiLineEditBoxAccessor",
@@ -84,7 +86,9 @@
     "client.observer.PlayerNameVisibilityMixin",
     "client.presentation.MenuScreensAccessor",
     "client.presentation.WidgetTooltipAccessor",
-    "client.presentation.WidgetTooltipTimingAccessor"
+    "client.presentation.WidgetTooltipTimingAccessor",
+    "client.movement.ClientBoundaryCollisionMixin",
+    "client.boundary.BoundaryRenderPassMixin"
   ],
   "injectors": {
     "defaultRequire": 1

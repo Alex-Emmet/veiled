@@ -23,7 +23,7 @@ public final class ItemService {
     private final Set<UUID> pendingDeliveries = new HashSet<>();
     private final ItemCustodyService custody;
     private final ItemContainerService containers = new ItemContainerService();
-    private final ItemDefinitionRegistry definitions = new ItemDefinitionRegistry();
+    private final ItemDefinitionRegistry definitions = ItemDefinitionRegistry.standard();
 
     public ItemService(UUID matchId, ItemCustodyService custody) {
         this.matchId = matchId;
@@ -100,10 +100,11 @@ public final class ItemService {
         }
     }
 
-    private static int initialUses(ItemCreation creation) {
+    // Zero film uses means a fresh roll; zero tool uses stays zero.
+    private int initialUses(ItemCreation creation) {
         if (creation.remainingUses() > 0) return creation.remainingUses();
         return switch (creation.kind()) {
-            case FILM_BW, FILM_COLOR -> 20;
+            case FILM_BW, FILM_COLOR -> definitions.require(creation.definitionId()).initialUses();
             default -> 0;
         };
     }

@@ -8,12 +8,17 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.server.setup.*;
 
 import java.util.UUID;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.server.lobby.PublicLobbyCoordinator;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -33,9 +38,9 @@ public final class SetupAvailabilityService {
     private final WaitingRoomCoordinator roomPresence;
     private final MatchPacketSender send;
     private int startCheckTick = Integer.MIN_VALUE;
-    private boolean startReady;
+    private List<ValidationIssue> startIssues = List.of();
     private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map,
-            long roleAssignmentRevision) {}
+            long roleAssignmentRevision, boolean saving) {}
     private StartCheckInputs startCheckInputs;
 
     SetupAvailabilityService(MinecraftServer server, BooleanSupplier waiting, BooleanSupplier activeMatch,
@@ -54,6 +59,7 @@ public final class SetupAvailabilityService {
     public boolean canOpenLobbySetup(ServerPlayer player) {
         return SetupAuthority.mayEdit(server, player, waiting.getAsBoolean())
             && player.level() == publicLobby.currentDestination().level()
+            && (!publicLobby.enabled() || publicLobby.readyLobby().filter(runtime -> runtime.contains(player)).isPresent())
             && !mapAdmin.hasActiveSession(player.getUUID());
     }
 
@@ -61,6 +67,16 @@ public final class SetupAvailabilityService {
         if (!canOpenLobbySetup(player)) throw new IllegalStateException("Match setup is not available");
         roomPresence.publish(player);
         send.send(player, configuration.setupSnapshot(requestId));
+    }
+
+    public void sendSetupResult(ServerPlayer player, SetupApplyResultPayload result) {
+        if (server.getPlayerList().getPlayer(player.getUUID()) != player || !roomPresence.epoch().equals(result.roomEpoch())) return;
+        try {
+            send.send(player, result);
+            if (canOpenLobbySetup(player)) sendSetupSnapshot(player, SetupSnapshotPayload.PUSH);
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.warn("Setup result delivery failed; the recorded result remains available", failure);
+        }
     }
 
     public AdministrationAvailability administrationAvailability(UUID administrator) {
@@ -71,27 +87,6 @@ public final class SetupAvailabilityService {
         var workspace = administrator == null ? null : mapAdmin.workspaceFor(administrator);
         boolean editorLoading = administrator != null && editorWorlds.hasPendingPreparation(administrator);
         boolean operational = waiting.getAsBoolean();
-        boolean canStart = operational
-            && !mapAdmin.hasActiveSessions()
-            && !editorWorlds.hasPendingPreparation()
-            && !editorWorlds.hasRegisteredRuntimes()
-            && !editorWorlds.hasDeferredCleanup()
-            && !previews.hasAnyRuntimeOrCleanup()
-            && !shutdown.hasPendingCleanup();
-        if (canStart) {
-            var map = configuration.waitingConfig().mapId() == null ? null : matchMapSources.matchMap(configuration.waitingConfig().mapId());
-            var inputs = new StartCheckInputs(configuration.waitingConfig(), connections.waitingRosterSnapshot(), map, nextMatchRoles.revision());
-            // Configuration and roster edits invalidate immediately. Refresh external artifacts once a second.
-            if (!inputs.equals(startCheckInputs) || server.getTickCount() - startCheckTick >= 20) {
-                boolean templateAvailable = map != null
-                    && configuration.mapWorldState(map) == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE;
-                startReady = templateAvailable && startup.checkStart().ready();
-                startCheckInputs = inputs;
-                startCheckTick = server.getTickCount();
-            }
-        } else {
-            startCheckInputs = null;
-        }
 
         return new AdministrationAvailability(
             operational,
@@ -101,12 +96,35 @@ public final class SetupAvailabilityService {
             editorOpen,
             editorLoading,
             editorWorlds.hasDeferredCleanup(),
-            canStart && startReady,
+            startAssessment().stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR),
             shutdown.hasPendingCleanup(),
             workspace == null ? null : workspace.state(),
             administrator != null && previews.hasActivePreview(administrator),
             administrator != null && previews.hasPendingPreview(administrator)
         );
+    }
+
+    public List<ValidationIssue> startAssessment() {
+        if (!waiting.getAsBoolean()) {
+            startCheckInputs = null;
+            return List.of(new ValidationIssue(IssueSeverity.ERROR,
+                startingMatch.getAsBoolean() ? "game.start.pending" : "game.cleanup.pending", "runtime", List.of()));
+        }
+        var config = configuration.waitingConfig();
+        var map = config.mapId() == null ? null : matchMapSources.matchMap(config.mapId());
+        var inputs = new StartCheckInputs(config, connections.waitingRosterSnapshot(), map,
+            nextMatchRoles.revision(), connections.rosterSaving());
+        int tick = server.getTickCount();
+        if (!inputs.equals(startCheckInputs) || tick - startCheckTick >= 20) {
+            var issues = new java.util.ArrayList<>(startup.checkStart().issues());
+            if (map != null && configuration.mapWorldState(map) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "game.start.unavailable", "map", List.of()));
+            }
+            startIssues = List.copyOf(issues);
+            startCheckInputs = inputs;
+            startCheckTick = tick;
+        }
+        return startIssues;
     }
 
 

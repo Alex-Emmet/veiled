@@ -79,6 +79,69 @@ class NightDecisionTest {
     }
 
     @Test
+    void requiredChoiceWithoutALegalTargetLeavesTheNightReady() {
+        var ability = addAbility("advocate_choose");
+        target.markDead();
+        var views = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
+        assertTrue(views.build(session, actor.id()).abilities().getFirst().availableNow());
+        assertTrue(session.actions().nightReady(actor.id()));
+        var rejection = assertThrows(GameRuleException.class,
+            () -> session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id())));
+        assertEquals("INVALID_TARGET", rejection.code());
+        assertTrue(session.actions().nightReady(actor.id()));
+    }
+
+    @Test
+    void onlyApparentNightKillCanBeSelectedByAGoodActor() {
+        var match = TestSessionFactory.createConfiguredRoles("soldier", "lunatic", "imp", "chef");
+        var soldier = match.players().getFirst();
+        var lunatic = match.players().get(1);
+        var mechanical = match.newAbilityInstance(soldier, match.content().ability("imp_kill"));
+        soldier.abilities().add(mechanical);
+        match.selectedRoles().presentLunatic(lunatic, "imp");
+        match.lunaticObservations().initialize();
+        SessionTestAccess.beginLaterNight(match, 0);
+
+        var views = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
+        var choice = new AbilityTarget.PlayerTarget(match.players().getLast().id());
+        assertFalse(views.build(match, soldier.id()).abilities().getFirst().availableNow());
+        var rejection = assertThrows(GameRuleException.class,
+            () -> match.selectAbility(soldier.id(), mechanical.instanceId(), choice));
+        assertEquals("ABILITY_UNAVAILABLE", rejection.code());
+
+        var apparent = lunatic.abilities().getFirst();
+        assertTrue(views.build(match, lunatic.id()).abilities().getFirst().availableNow());
+        match.selectAbility(lunatic.id(), apparent.instanceId(), choice);
+        assertEquals(NightDecisionState.SELECTED, match.actions().nightDecisionState(lunatic, apparent));
+        var admitted = NightAdmissionTestAccess.admit(match, NightAdmissionTestAccess.freeze(match)).getFirst();
+        assertEquals(apparent.instanceId(), admitted.ability().instanceId());
+        var resolution = new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(match).executeLocked(admitted);
+        assertTrue(resolution.successful());
+        assertTrue(resolution.effects().lethalAttempts().isEmpty());
+    }
+
+    @Test
+    void poisonedInformationChoiceStaysAvailableAndResolvesAsUnreliable() {
+        var match = TestSessionFactory.createConfiguredRoles("dreamer", "imp", "monk", "saint");
+        SessionTestAccess.beginLaterNight(match, 0);
+        var dreamer = match.players().getFirst();
+        var subject = match.players().get(1);
+        var ability = match.newAbilityInstance(dreamer, match.content().ability("dreamer_info"));
+        dreamer.abilities().add(ability);
+        TestSessionFactory.applyStatus(match, new net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication(
+            subject.id(), dreamer.id(), net.methanium.veiled.game.content.core.CoreStatuses.POISONED, 1));
+
+        assertTrue(new net.methanium.veiled.network.projection.gameplay.PlayerViewService()
+            .build(match, dreamer.id()).abilities().getFirst().availableNow());
+        match.selectAbility(dreamer.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(subject.id()));
+        var admitted = NightAdmissionTestAccess.admit(match, NightAdmissionTestAccess.freeze(match)).getFirst();
+        var resolution = new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(match).executeLocked(admitted);
+        assertTrue(resolution.successful());
+        assertFalse(resolution.effects().observations().isEmpty());
+        assertTrue(resolution.effects().unreliableInformationForced());
+    }
+
+    @Test
     void selectedDecisionRemainsSelectedAfterNightCloses() {
         var ability = addAbility("advocate_choose");
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
@@ -283,6 +346,49 @@ class NightDecisionTest {
         assertEquals(0, ability.usesRemaining());
         assertThrows(GameRuleException.class, () -> session.actions().clearNightDecision(actor.id(), ability.instanceId()));
         assertEquals(0, ability.usesRemaining());
+    }
+
+    @Test
+    void frozenNightRejectsBeforeCheckingTheTarget() {
+        var ability = addPaidAbility(ConsumptionTiming.ON_LOCK);
+        session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        NightAdmissionTestAccess.lockAllAndSnapshot(session);
+
+        assertFalse(new net.methanium.veiled.network.projection.gameplay.PlayerViewService()
+            .build(session, actor.id()).abilities().getFirst().availableNow());
+        var rejection = assertThrows(GameRuleException.class,
+            () -> session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()));
+        assertEquals("NIGHT_CHOICES_LOCKED", rejection.code());
+    }
+
+    @Test
+    void roleAndLifeChangesAfterFreezeInvalidateAdmission() {
+        for (boolean changeRole : java.util.List.of(false, true)) {
+            var match = TestSessionFactory.createNightSelection(2);
+            var owner = match.players().getFirst();
+            var ability = match.newAbilityInstance(owner, match.content().ability("advocate_choose"));
+            owner.abilities().add(ability);
+            match.selectAbility(owner.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(match.players().getLast().id()));
+            var frozen = NightAdmissionTestAccess.freeze(match);
+            assertEquals(1, frozen.size());
+            if (changeRole) {
+                match.roles().transform(owner.id(), match.content().role("monk"));
+            } else {
+                owner.markDead();
+                owner.revive();
+            }
+            assertTrue(NightAdmissionTestAccess.admit(match, frozen).isEmpty());
+        }
+    }
+
+    @Test
+    void admittedActionCanResolveAfterItsOwnerDies() {
+        var ability = addImmediateNightAbility();
+        session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
+        var admitted = NightAdmissionTestAccess.admit(session, NightAdmissionTestAccess.freeze(session)).getFirst();
+        actor.markDead();
+        assertTrue(new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session)
+            .executeLocked(admitted).successful());
     }
 
     @Test

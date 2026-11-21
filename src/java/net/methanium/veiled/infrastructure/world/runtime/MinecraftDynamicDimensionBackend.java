@@ -6,6 +6,7 @@ import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +18,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
 
 /** Coordinates runtime recovery, cloning, level lifecycle, and template publication. */
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
@@ -51,7 +54,10 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         WorldTemplateStore matchTemplates = templates.matchVariants();
         publisher = new TemplateRevisionPublisher(server, runtimes, templates, matchTemplates, io);
         this.io = io;
+        var primaryRoot = ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(Level.OVERWORLD);
         recoveryReady = io.run(() -> {
+            refusePrimaryStorage(primaryRoot, runtimeRoot);
+            refusePrimaryStorage(primaryRoot, trashRoot);
             Files.createDirectories(runtimeRoot);
             try (var worlds = Files.newDirectoryStream(runtimeRoot)) {
                 for (Path world : worlds) FileTreeOps.deleteTree(world);
@@ -62,6 +68,16 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         recoveryReady.whenComplete((ignored, failure) -> {
             if (failure != null) Veiled.LOGGER.error("Veiled runtime recovery failed; world allocation is blocked", failure);
         });
+    }
+
+    private static void refusePrimaryStorage(Path primary, Path disposable) throws IOException {
+        if (Files.isSymbolicLink(disposable))
+            throw new IOException("Disposable world storage is a symbolic link: " + disposable);
+        var primaryRoot = primary.toRealPath();
+        var canonical = Files.exists(disposable) ? disposable.toRealPath()
+            : disposable.toAbsolutePath().normalize();
+        if (primaryRoot.startsWith(canonical) || primary.toAbsolutePath().normalize().startsWith(disposable.toAbsolutePath().normalize()))
+            throw new IOException("Primary world is inside disposable world storage: " + disposable);
     }
 
     @Override
@@ -79,6 +95,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public void cancelClone(String runtimeId) {
         cloner.cancelClone(runtimeId);
+    }
+
+    @Override
+    public boolean ownsRuntime(String id, ServerLevel level) {
+        RuntimeServerThread.require(server);
+        return RuntimeDimensionIds.isRuntime(level) && runtimes.contains(id, level);
     }
 
     @Override

@@ -135,12 +135,13 @@ class NavigationTest {
     }
 
     @Test void nightConfinementAndCancelledTransitionsNeverRequestNavigation() {
-        var assignment = PositionAssignments.corrective(PositionKind.HOUSE, destination);
+        var assignment = PositionAssignments.containAfterArrival(PositionKind.HOUSE, destination);
         assertNotNull(NavigationService.request(assignment, new PositionTransition(100), MatchPhase.RETURN_HOME));
         assertNull(NavigationService.request(assignment, new PositionTransition(100), MatchPhase.NIGHT_SELECTION));
         assertNull(NavigationService.request(assignment, null, MatchPhase.RETURN_HOME));
         var hard = PositionAssignments.hardRoom(PositionKind.HOUSE, destination, new net.methanium.veiled.spatial.geometry.AcousticRoomId(1));
-        assertNull(NavigationService.request(hard, new PositionTransition(100), MatchPhase.RETURN_HOME));
+        // Immediate containment never carries a travel transition.
+        assertNull(NavigationService.request(hard, null, MatchPhase.RETURN_HOME));
     }
 
     @Test void destinationChangesRecalculateImmediatelyAndArrivalClearsTheRoute() {

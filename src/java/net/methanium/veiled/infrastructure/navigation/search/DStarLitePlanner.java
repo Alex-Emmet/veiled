@@ -41,14 +41,21 @@ public final class DStarLitePlanner {
 
     public DStarLitePlanner(PreparedNavigationGraph prepared, PositionRegion target, int start,
             NavigationAccessSnapshot access) {
+        this(prepared, target, start, access, null);
+    }
+
+    public DStarLitePlanner(PreparedNavigationGraph prepared, PositionRegion target, int start,
+            NavigationAccessSnapshot access, net.methanium.veiled.position.boundary.CompiledMovementPlan boundary) {
         this.prepared = Objects.requireNonNull(prepared);
-        this.costs = new NavigationEdgeCosts(access);
+        this.costs = new NavigationEdgeCosts(access, boundary == null || boundary.volumes().isEmpty() ? null : edge ->
+            NavigationBoundaryClearance.allows(boundary, prepared.graph().nodes().get(edge.from()).position(), edge.passage()));
         int size = prepared.graph().nodes().size();
         g = new double[size]; rhs = new double[size]; versions = new int[size];
         Arrays.fill(g, INF); Arrays.fill(rhs, INF);
         for (var node : prepared.graph().nodes()) {
             Vec3 p = node.position();
-            if (target.target().contains(p.x, p.y, p.z)) goals.set(node.id());
+            if (target.target().contains(p.x, p.y, p.z)
+                    && (boundary == null || boundary.contains(NavigationBoundaryClearance.body(p.x, p.z)))) goals.set(node.id());
         }
         this.start = this.lastStart = start;
         for (int goal = goals.nextSetBit(0); goal >= 0; goal = goals.nextSetBit(goal + 1)) {

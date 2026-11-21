@@ -32,6 +32,8 @@ public final class ClientMatchLoading {
             if ((client.player.blockPosition().getX() >> 4) != request.chunkX()
                     || (client.player.blockPosition().getZ() >> 4) != request.chunkZ()
                     || !client.level.hasChunk(request.chunkX(), request.chunkZ())) return;
+            if (!net.methanium.veiled.client.boundary.ClientBoundaryState.readyFor(new net.methanium.veiled.spatial.SpatialContextId(
+                    request.contextId()), request.contextSequence(), request.boundaryRevision())) return;
             ClientPlayNetworking.send(new MatchClientReadyPayload(request.matchId(), request.token()));
             pending = null;
         });

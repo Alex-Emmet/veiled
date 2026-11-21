@@ -152,6 +152,7 @@ public final class RecapPresentationRegistry {
         add(m, "modifier.ability_devoured.subtitle", P, P, M);
         add(m, "modifier.borrowed_rule.subtitle modifier.borrowed_rule.ending.subtitle", P, R);
         add(m, "modifier.redirected_succession.subtitle", P, P, P);
+        add(m, "modifier.redirected_succession.fallback.subtitle", P, P);
         add(m, "modifier.decisive_registration.subtitle", P, R, P);
         add(m, "modifier.decisive_registration.team.subtitle", P, Type.TEAM, P);
         add(m, "modifier.decisive_registration.detail.subtitle", P, R, R);

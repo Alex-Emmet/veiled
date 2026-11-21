@@ -29,7 +29,9 @@ public final class SettingsCommands {
                 if (id == null || manager.maps().get(id) == null) {
                     CommandOutput.sendTranslated(source, "command.veiled.maps.selected_unavailable", id == null ? "none" : id);
                 } else {
-                    ServerPlayNetworking.send(source.getPlayerOrException(),
+                    var player = source.getPlayerOrException();
+                    manager.setupAccess().sendSetupSnapshot(player, net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH);
+                    ServerPlayNetworking.send(player,
                         new GameSettingsPayload(manager.configuration().gameSettingsView(), true));
                 }
             })));

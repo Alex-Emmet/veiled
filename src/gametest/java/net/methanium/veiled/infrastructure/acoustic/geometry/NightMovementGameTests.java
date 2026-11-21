@@ -114,6 +114,13 @@ public final class NightMovementGameTests {
                 player.setPos(boundary.getX() + 0.5, boundary.getY(), boundary.getZ() + 0.5);
                 controller.tick(1);
                 helper.assertTrue(player.position().equals(remembered), "Feet and upper body must both occupy valid room cells");
+                var collision = new PublishedRoomCollision(topology, room);
+                var crossing = new net.minecraft.world.phys.Vec3(2, 0, 0);
+                var walking = new net.minecraft.world.phys.Vec3(0, 0, -1);
+                helper.assertTrue(!collision.accepts(player.getBoundingBox(), crossing),
+                    "Full-body movement must detect the published obstruction between same-room endpoints");
+                helper.assertTrue(collision.accepts(player.getBoundingBox(), walking),
+                    "The alternate passage must remain open to the full body");
                 for (boolean open : List.of(true, false)) {
                     if (boundaryType == AcousticCellType.PORTAL) level.setBlockAndUpdate(boundary,
                          Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, open));
@@ -139,6 +146,6 @@ public final class NightMovementGameTests {
         var host = new MinecraftMatchHost(level.getServer(), new PreparedMatchRuntime(runtime, new AcousticRuntime(level, topology),
             new RuntimePositionPlan(Map.of(0, room))), new WorldLocation(level, house), Map.of(player.getUUID(), name),
             net.methanium.veiled.server.ServerRuntime.get(level.getServer()).voice());
-        return new PositionController(runtime.definition().gameDefaults(), host.movement(), ignored -> {});
+        return new PositionController(host.movement(), ignored -> {});
     }
 }

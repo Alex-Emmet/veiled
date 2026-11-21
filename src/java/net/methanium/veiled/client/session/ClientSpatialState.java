@@ -25,6 +25,10 @@ public final class ClientSpatialState {
         if (acceptance != SpatialContextCursor.Acceptance.CHANGED) return;
         sequence = next.contextSequence();
         guidance.clear();
+        // A new context's restrictions are unknown until the server supplies them.
+        net.methanium.veiled.client.boundary.ClientBoundaryState.clear();
+        ClientLobbyDestinationState.clear();
+        ClientLobbyTutorialState.clear();
         ClientLiveCartographyState.clear();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.clear();
         net.methanium.veiled.client.voice.VeiledSpatialVoice.reset();
@@ -35,9 +39,18 @@ public final class ClientSpatialState {
         if (acceptance == SpatialContextCursor.Acceptance.CONFLICT)
             net.methanium.veiled.Veiled.LOGGER.error("Conflicting guidance revision {}", next.targetRevision());
     }
+    public static void receive(BoundaryUpdate next) {
+        long generation = net.methanium.veiled.client.boundary.ClientBoundaryState.generation();
+        net.methanium.veiled.client.boundary.ClientBoundaryState.receive(context, next);
+        if (generation != net.methanium.veiled.client.boundary.ClientBoundaryState.generation())
+            ClientNavigationService.boundaryChanged();
+    }
     public static void disconnected() {
         connectionEpoch++; sequence = 0; context.disconnected(); guidance.clear();
+        ClientLobbyDestinationState.clear();
+        ClientLobbyTutorialState.clear();
         ClientLiveCartographyState.disconnected();
         net.methanium.veiled.client.navigation.NavigationGraphReceiver.clear();
+        net.methanium.veiled.client.boundary.ClientBoundaryState.clear();
     }
 }

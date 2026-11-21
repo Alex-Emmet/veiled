@@ -47,6 +47,17 @@ final class PrivateMatchObserverPlacement<C> {
         assignments.computeIfPresent(access.id(player), (id, assignment) -> assignment.player() == player ? null : assignment);
     }
 
+    void replaced(C previous, C replacement) {
+        var id = access.id(previous);
+        var assignment = assignments.get(id);
+        if (assignment == null || assignment.player() != previous) return;
+        if (assignment.state() == State.DECLINED) {
+            assignments.put(id, new Assignment<>(replacement, assignment.match(), State.DECLINED, 0, 0));
+        } else {
+            assignments.remove(id);
+        }
+    }
+
     void tick(long tick) {
         int budget = 4;
         var iterator = assignments.entrySet().iterator();
@@ -113,6 +124,8 @@ record PrivateMatchObserverAdapter(net.minecraft.server.MinecraftServer server,
         var active = matchAccess.session();
         if (!hosted || stopping.getAsBoolean() || runtime.pending() != null
                 || !matchAccess.healthy(active) || player.isRemoved()
+                || !((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) player.connection)
+                    .veiled$connection().isConnected()
                 || server.getPlayerList().getPlayer(player.getUUID()) != player
                 || active.findPlayer(player.getUUID()) != null) return null;
         return active.matchId().value();

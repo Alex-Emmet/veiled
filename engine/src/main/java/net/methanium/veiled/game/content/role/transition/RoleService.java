@@ -10,7 +10,13 @@ import net.methanium.veiled.game.content.role.roster.search.*;
 import net.methanium.veiled.game.content.role.roster.calibration.*;
 
 
+import java.util.ArrayList;
 import java.util.UUID;
+import net.methanium.veiled.game.history.role.HistoricalIdentity;
+import net.methanium.veiled.game.history.role.RoleChangeCauseRecord;
+import net.methanium.veiled.game.history.role.SuccessionRecord;
+import net.methanium.veiled.game.mechanics.action.effect.role.RoleTransformEffect;
+import net.methanium.veiled.game.mechanics.event.GameEvent;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
@@ -53,6 +59,36 @@ public final class RoleService {
         finishPrepared(playerId, previous);
         announce(playerId);
         return new net.methanium.veiled.game.mechanics.event.GameEvent.RoleChanged(playerId, previous, newRole.id());
+    }
+
+    public GameEvent.RoleChanged transformWithHistory(RoleTransformEffect transform, SuccessionRecord.Source source,
+            UUID abilityInstanceId) {
+        var player = session.player(transform.target());
+        var before = HistoricalIdentity.from(player);
+        long beforeChange = session.ledger().latestFactId();
+        var event = transform(player.id(), session.content().role(transform.newRoleId()));
+        long causeId = 0;
+        if (source instanceof SuccessionRecord.Ability ability) {
+            causeId = session.ledger().recordFact(session.factContext(), new RoleChangeCauseRecord(
+                session.round(), session.currentTick(), player.id(), transform.source(), abilityInstanceId,
+                ability.id(), before.actualRoleId(), transform.newRoleId())).id();
+        }
+        if (transform.predecessor() != null) {
+            var evidence = new ArrayList<Long>();
+            boolean redirected = source instanceof SuccessionRecord.PotentialManRedirection;
+            if (source instanceof SuccessionRecord.PotentialManRedirection redirection && redirection.redirectFactId() > 0)
+                evidence.add(redirection.redirectFactId());
+            for (var fact : session.ledger().timeline()) {
+                if ((transform.triggeringDeath() != null && transform.triggeringDeath().equals(fact.value()))
+                        || (transform.triggeringExecution() != null && transform.triggeringExecution().equals(fact.value()))
+                        || (redirected && fact.id() > beforeChange && fact.value() instanceof RoleChangeRecord change
+                            && change.player().equals(player.id()))) evidence.add(fact.id());
+            }
+            if (causeId > 0) evidence.add(causeId);
+            session.ledger().causalFact(session.factContext(), new SuccessionRecord(source, transform.predecessor(),
+                before, HistoricalIdentity.from(player), transform.triggeringDeath(), transform.triggeringExecution(), evidence));
+        }
+        return event;
     }
 
     private void announce(UUID playerId) {

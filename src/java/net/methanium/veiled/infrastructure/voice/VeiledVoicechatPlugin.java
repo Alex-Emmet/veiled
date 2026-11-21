@@ -12,7 +12,6 @@ import de.maxhenkel.voicechat.api.events.SoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.VoiceDistanceEvent;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticConstants;
 
 public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     @Override
@@ -61,35 +60,11 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
 
     private void onMicrophonePacket(MicrophonePacketEvent event) {
         var sender = event.getSenderConnection();
-
         Object player = sender == null ? null : sender.getPlayer().getPlayer();
-        var found = scopedEndpoint(player);
-        if (found != null) {
-            var snapshot = found.snapshot();
-            var member = found.endpoint();
-            VoiceTelemetry.Decision decision;
-            if (snapshot.muted().contains(member.playerId())) {
-                event.cancel(); decision = VoiceTelemetry.Decision.MICROPHONE_MUTED;
-            } else if (member.managed() && !member.mayTransmit()) {
-                event.cancel(); decision = VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING;
-            } else {
-                var contribution = member.contextId() == null
-                    ? null
-                    : snapshot.contributions().get(member.contextId());
-                if (member.managed() && (contribution == null || !contribution.current(member))) {
-                    event.cancel();
-                    decision = VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING;
-                } else {
-                    decision = contribution != null && contribution.acoustics().pendingSources().contains(member.playerId())
-                        ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS : VoiceTelemetry.Decision.MICROPHONE_ALLOWED;
-                }
-            }
-            VoiceTelemetry.count(decision, true);
-            return;
-        }
-        event.cancel();
-        VoiceTelemetry.count(VoiceTelemetry.Decision.MICROPHONE_MISSING_ENDPOINT_DENY, true);
-        return;
+        var decision = ScopedVoicePolicy.microphone(VeiledVoiceRouting.servers().values(), player);
+        if (decision != VoiceTelemetry.Decision.MICROPHONE_ALLOWED
+                && decision != VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS) event.cancel();
+        VoiceTelemetry.count(decision, true);
     }
 
     private static RoomVoiceRoutingSnapshot roomFor(de.maxhenkel.voicechat.api.VoicechatServerApi api) {
@@ -98,31 +73,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
         return RoomVoiceRoutingSnapshot.publicLobby();
     }
 
-    private record ScopedEndpoint(SpatialVoiceSnapshot snapshot, SpatialVoiceSnapshot.Endpoint endpoint) {}
-
-    private static ScopedEndpoint scopedEndpoint(Object player) {
-        for (var snapshot : VeiledVoiceRouting.servers().values()) {
-            var member = snapshot.endpoint(player);
-            if (member != null) return new ScopedEndpoint(snapshot, member);
-        }
-        return null;
-    }
-
     private void onVoiceDistance(VoiceDistanceEvent event) {
         var sender = event.getSenderConnection();
-
         Object player = sender == null ? null : sender.getPlayer().getPlayer();
-        var found = scopedEndpoint(player);
-        if (found != null) {
-            var member = found.endpoint();
-            if (member.managed()) {
-                float candidate = found.snapshot().candidateDistance(member);
-                event.setDistance(event.getPacket().isWhispering() ? Math.min(candidate, event.getDistance()) : candidate);
-            }
-            return;
-        }
-        event.setDistance(0);
-        return;
+        Float distance = ScopedVoicePolicy.distance(VeiledVoiceRouting.servers().values(), player);
+        if (distance != null)
+            event.setDistance(distance > 0 && event.getPacket().isWhispering() ? Math.min(distance, event.getDistance()) : distance);
     }
 
     private void onEntitySound(EntitySoundPacketEvent event) { filterSound(event, VoicePacketKind.ENTITY); }
@@ -130,56 +86,39 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     private void onStaticSound(StaticSoundPacketEvent event) { filterSound(event, VoicePacketKind.STATIC); }
 
     private void filterSound(SoundPacketEvent<?> event, VoicePacketKind packetKind) {
-
-        var snapshots = VeiledVoiceRouting.servers();
-        Object speaker = event.getSenderConnection() == null ? null : event.getSenderConnection().getPlayer().getPlayer();
-        Object listener = event.getReceiverConnection() == null ? null : event.getReceiverConnection().getPlayer().getPlayer();
-        for (var snapshot : snapshots.values()) {
-            var from = snapshot.endpoint(speaker);
-            var to = snapshot.endpoint(listener);
-            if (from == null || to == null) continue;
-            if (snapshot.muted().contains(from.playerId()) || from.managed() && !from.mayTransmit()
-                    || to.managed() && to.status() != SpatialVoiceSnapshot.Status.ACTIVE) {
-                event.cancel();
-                VoiceTelemetry.count(snapshot.muted().contains(from.playerId())
-                    ? VoiceTelemetry.Decision.MUTED : VoiceTelemetry.Decision.NON_TRANSMITTING, true);
-                return;
-            }
-            if (snapshot.room().epoch() != null) {
-                var senderConnection = event.getSenderConnection();
-                var receiverConnection = event.getReceiverConnection();
-                var decision = snapshot.room().route(from.playerId(), to.playerId(),
-                    SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) ? "group" : "other",
-                    senderConnection.getGroup() == null ? null : senderConnection.getGroup().getId(),
-                    receiverConnection.getGroup() == null ? null : receiverConnection.getGroup().getId());
-                if (decision != RoomVoiceRoutingSnapshot.Decision.DELEGATE) {
-                    if (decision == RoomVoiceRoutingSnapshot.Decision.DENY) event.cancel();
-                    VoiceTelemetry.count(decision == RoomVoiceRoutingSnapshot.Decision.DENY
-                        ? VoiceTelemetry.Decision.ROOM_DENY : VoiceTelemetry.Decision.ROOM_ALLOW, true);
-                    return;
-                }
-            }
-            if (!SoundPacketEvent.SOURCE_PROXIMITY.equals(event.getSource())) {
-                boolean denied = from.managed() || to.managed() || snapshot.muted().contains(from.playerId());
-                if (from.managed() || to.managed() || snapshot.muted().contains(from.playerId())) {
-                    if (SoundPacketEvent.SOURCE_GROUP.equals(event.getSource()) || SoundPacketEvent.SOURCE_SPECTATOR.equals(event.getSource()))
-                        VeiledVoiceRouting.recordBypassCancellation();
-                    else VeiledVoiceRouting.recordUnhandledMatchSource(event.getSource());
-                    event.cancel();
-                }
-                VoiceTelemetry.count(denied ? VoiceTelemetry.Decision.NON_PROXIMITY_DENY : VoiceTelemetry.Decision.NON_PROXIMITY_ALLOW, true);
-                return;
-            }
-            var decision = snapshot.proximity(speaker, listener);
-            VeiledVoiceRouting.recordProximity(packetKind, decision != SpatialVoiceSnapshot.Decision.DENY);
-            VoiceTelemetry.count(decision == SpatialVoiceSnapshot.Decision.DENY
-                ? VoiceTelemetry.Decision.PROXIMITY_DENY : VoiceTelemetry.Decision.PROXIMITY_ALLOW, true);
-            if (decision == SpatialVoiceSnapshot.Decision.DENY) event.cancel();
-            return;
+        var sender = event.getSenderConnection();
+        var receiver = event.getReceiverConnection();
+        String rawSource = event.getSource();
+        var source = switch (rawSource == null ? "" : rawSource) {
+            case SoundPacketEvent.SOURCE_PROXIMITY -> ScopedVoicePolicy.Source.PROXIMITY;
+            case SoundPacketEvent.SOURCE_GROUP -> ScopedVoicePolicy.Source.GROUP;
+            case SoundPacketEvent.SOURCE_SPECTATOR -> ScopedVoicePolicy.Source.SPECTATOR;
+            case SoundPacketEvent.SOURCE_PLUGIN -> ScopedVoicePolicy.Source.PLUGIN;
+            default -> ScopedVoicePolicy.Source.UNKNOWN;
+        };
+        var result = ScopedVoicePolicy.delivery(VeiledVoiceRouting.servers().values(),
+            sender == null ? null : sender.getPlayer().getPlayer(), receiver == null ? null : receiver.getPlayer().getPlayer(),
+            source, groupId(sender), groupId(receiver));
+        boolean denied = result.decision() == SpatialVoiceSnapshot.Decision.DENY;
+        if (denied) event.cancel();
+        VoiceTelemetry.count(switch (result.reason()) {
+            case MISSING_ENDPOINT -> VoiceTelemetry.Decision.MISSING_ENDPOINT_DENY;
+            case MUTED -> VoiceTelemetry.Decision.MUTED;
+            case NON_TRANSMITTING -> VoiceTelemetry.Decision.NON_TRANSMITTING;
+            case ROOM -> denied ? VoiceTelemetry.Decision.ROOM_DENY : VoiceTelemetry.Decision.ROOM_ALLOW;
+            case NON_PROXIMITY -> denied ? VoiceTelemetry.Decision.NON_PROXIMITY_DENY : VoiceTelemetry.Decision.NON_PROXIMITY_ALLOW;
+            case PROXIMITY -> denied ? VoiceTelemetry.Decision.PROXIMITY_DENY : VoiceTelemetry.Decision.PROXIMITY_ALLOW;
+        }, true);
+        if (result.reason() == ScopedVoicePolicy.Reason.PROXIMITY) VeiledVoiceRouting.recordProximity(packetKind, !denied);
+        if (result.reason() == ScopedVoicePolicy.Reason.NON_PROXIMITY && denied) {
+            if (source == ScopedVoicePolicy.Source.GROUP || source == ScopedVoicePolicy.Source.SPECTATOR) VeiledVoiceRouting.recordBypassCancellation();
+            else VeiledVoiceRouting.recordUnhandledMatchSource(rawSource);
         }
-        event.cancel();
-        VoiceTelemetry.count(VoiceTelemetry.Decision.MISSING_ENDPOINT_DENY, true);
-        return;
+    }
+
+    private static UUID groupId(de.maxhenkel.voicechat.api.VoicechatConnection connection) {
+        var group = connection == null ? null : connection.getGroup();
+        return group == null ? null : group.getId();
     }
 
     enum VoicePacketKind { ENTITY, LOCATIONAL, STATIC }

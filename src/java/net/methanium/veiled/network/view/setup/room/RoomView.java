@@ -17,7 +17,16 @@ import java.util.UUID;
 public record RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, RoomStage stage,
         PlayerSurface surface, SetupCapabilities capabilities, long configRevision,
         long editorContextRevision, long rosterRevision, long publicRulesRevision, List<RoomPlayerView> players,
-        RoomStartStatus startStatus, UUID matchId, UUID resultMatchId, long waitingCycle, long selectionRevision, String joinCode) {
+        RoomStartStatus startStatus, UUID matchId, UUID resultMatchId, long waitingCycle, long selectionRevision,
+        String joinCode, long preferenceRevision, String lobbyStatusKey) {
+    public RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, RoomStage stage, PlayerSurface surface,
+            SetupCapabilities capabilities, long configRevision, long editorContextRevision, long rosterRevision,
+            long publicRulesRevision, List<RoomPlayerView> players, RoomStartStatus startStatus,
+            UUID matchId, UUID resultMatchId, long waitingCycle, long selectionRevision, String joinCode) {
+        this(roomEpoch, roomRevision, mode, stage, surface, capabilities, configRevision, editorContextRevision,
+            rosterRevision, publicRulesRevision, players, startStatus, matchId, resultMatchId, waitingCycle,
+            selectionRevision, joinCode, 0, null);
+    }
     public RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, RoomStage stage,
             PlayerSurface surface, SetupCapabilities capabilities, long configRevision, long editorContextRevision,
             long rosterRevision, long publicRulesRevision, List<RoomPlayerView> players, RoomStartStatus startStatus,

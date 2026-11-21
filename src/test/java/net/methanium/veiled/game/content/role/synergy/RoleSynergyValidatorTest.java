@@ -39,7 +39,10 @@ class RoleSynergyValidatorTest {
         assertIssue(general, "sage", "no_instigator_night_kill", SynergyCertainty.GUARANTEED, RoleSynergyKind.UNUSABLE);
         var mixed = configuration("sage", "general", "imp");
         assertIssue(mixed, "sage", "no_instigator_night_kill", SynergyCertainty.POSSIBLE, RoleSynergyKind.UNUSABLE);
-        for (String producer : RoleCapabilities.INSTIGATOR_NIGHT_KILL) {
+        for (var role : content.roles().values()) {
+            if (role.rosterArchetype() != net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR
+                    || !RoleCapabilities.has(role, content, RoleCapability.INSTIGATOR_NIGHT_KILL)) continue;
+            String producer = role.id();
             var config = configuration("sage", producer);
             if (producer.equals("fang_gu")) {
                 var pool = new HashSet<>(config.possibleRoleIds());
@@ -50,6 +53,38 @@ class RoleSynergyValidatorTest {
             assertTrue(feasibility.valid(), producer + ": " + feasibility.issues());
             assertFalse(validator.analyze(config, 4).stream().anyMatch(issue -> issue.roleId().equals("sage")), producer);
         }
+    }
+
+    @Test void nightKillDiagnosticsUseTheCatalogueForEveryRole() {
+        var config = new RosterConfiguration(new RosterCounts(2, 0, 1, 1), content.roles().keySet());
+        var context = new RoleSynergyContext(content, config, null);
+        var rules = RoleSynergyRules.forContext(context).stream()
+            .filter(rule -> rule.mechanicId().equals("no_instigator_night_kill")).toList();
+        assertFalse(rules.isEmpty());
+        for (var role : content.roles().values()) {
+            boolean canAttack = RoleCapabilities.has(role, content, RoleCapability.INSTIGATOR_NIGHT_KILL);
+            for (var rule : rules) {
+                assertEquals(canAttack, rule.producerRoleIds().contains(role.id()), role.id());
+            }
+        }
+    }
+
+    @Test void potentialManCanSupplyTheAttackCapabilityBesideGeneral() {
+        assertTrue(RoleCapabilities.has(content.role("potential_man_accomplice"), content,
+            RoleCapability.INSTIGATOR_NIGHT_KILL));
+        var config = new RosterConfiguration(new RosterCounts(2, 1, 1, 1),
+            Set.of("sage", "soldier", "chef", "monk", "empath", "saint", "poisoner", "potential_man_accomplice", "general"));
+        var feasibility = new RosterConfigurationValidator(content, planner).validate(config, 5);
+        assertTrue(feasibility.valid(), feasibility.issues().toString());
+        assertTrue(validator.analyze(config, 5).stream().anyMatch(issue ->
+            issue.roleId().equals("sage") && issue.mechanicId().equals("no_instigator_night_kill")
+                && issue.certainty() == SynergyCertainty.POSSIBLE));
+
+        var plan = planner.findWithForcedRoles(config, 5,
+            List.of(content.role("sage"), content.role("potential_man_accomplice"))).orElseThrow();
+        var roster = new RoleRoster(Map.of(), plan.selectedRoles(), plan.actualCounts());
+        assertFalse(validator.analyzeSelected(roster, config, null).stream().anyMatch(issue ->
+            issue.roleId().equals("sage") && issue.mechanicId().equals("no_instigator_night_kill")));
     }
 
     @Test void retainsIndependentMayorAndGrandmotherMechanics() {
@@ -147,6 +182,13 @@ class RoleSynergyValidatorTest {
         var three = new RosterConfiguration(new RosterCounts(1, 0, 1, 1), pool);
         assertTrue(validator.analyze(three, 3).stream().anyMatch(issue -> issue.roleId().equals("witch")
             && issue.mechanicId().equals("minimum_players")));
+        pool.addAll(Set.of("monk", "soldier", "empath", "saint"));
+        for (int count : List.of(5, 6)) {
+            var config = new RosterConfiguration(new RosterCounts(count - 3, 1, 1, 1), pool);
+            assertTrue(new RosterConfigurationValidator(content, planner).validate(config, count).valid());
+            assertEquals(count == 5, validator.analyze(config, count).stream().anyMatch(issue ->
+                issue.roleId().equals("scarlet_woman") && issue.mechanicId().equals("minimum_players")));
+        }
         var impossible = new RosterConfiguration(new RosterCounts(2, 1, 0, 1), pool);
         assertFalse(validator.analyze(impossible, 4).stream().anyMatch(issue -> issue.roleId().equals("scarlet_woman")));
     }

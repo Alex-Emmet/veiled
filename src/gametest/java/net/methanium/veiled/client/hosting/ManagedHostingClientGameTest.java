@@ -35,8 +35,10 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
                 context.waitFor(client -> publication.get().isDone());
                 publication.get().join();
             } finally { world.getServer().runOnServer(server -> fixture.close()); }
-            try { release = fixture.install(); }
-            catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+            try {
+                release = fixture.install();
+                new InstalledPackageRepairChecks(release).run();
+            } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
         }
 
         try {

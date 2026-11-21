@@ -31,6 +31,8 @@ public final class PublishedAcousticGeometry {
         portalsByIndex = Map.copyOf(lookup);
     }
 
+    AcousticGrid grid() { return grid; }
+
     public AcousticMedium mediumAt(int index) {
         if (index < 0 || index >= grid.cellCount()) return null;
         return switch (grid.typeAt(index)) {

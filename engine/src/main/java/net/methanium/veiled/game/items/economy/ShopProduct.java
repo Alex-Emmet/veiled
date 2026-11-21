@@ -18,7 +18,7 @@ public record ShopProduct(String id, String definitionId, ItemKind kind, ShopPri
         }
         Objects.requireNonNull(pricePolicy);
         Objects.requireNonNull(stockPolicy);
-        if (new ItemDefinitionRegistry().require(definitionId).kind() != kind) {
+        if (ItemDefinitionRegistry.standard().require(definitionId).kind() != kind) {
             throw new IllegalArgumentException("Shop product definition does not match its kind");
         }
     }

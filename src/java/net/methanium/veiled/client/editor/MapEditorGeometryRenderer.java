@@ -21,6 +21,8 @@ public final class MapEditorGeometryRenderer {
             net.methanium.veiled.map.validation.IssueLocation issue, double playAreaY) {}
     private static final List<String> OVERLAYS = List.of("day", "meeting", "houses", "seats", "execution",
         "issues", "play-area", "pairing", "order");
+    private static final net.methanium.veiled.position.boundary.BoundaryCompiler boundaries =
+        new net.methanium.veiled.position.boundary.BoundaryCompiler();
     private static GeometryKey cachedKey;
     private static List<Line> cachedGeometry = List.of();
 
@@ -116,20 +118,7 @@ public final class MapEditorGeometryRenderer {
         if (ClientMapEditorState.overlay("play-area")) for (var volume : view.spatial().triggerVolumes())
             cuboid(lines, volume.minX(), volume.minY(), volume.minZ(), volume.maxX(), volume.maxY(), volume.maxZ(), 0xB0E46820);
         if (ClientMapEditorState.overlay("play-area") && view.playArea() != null) {
-            var area = view.playArea();
-            double y = minecraft.player.getY() + 0.08;
-            if (area.shape() instanceof net.methanium.veiled.map.model.geometry.CircularPlayArea)
-                ring(lines, area.centerX(), y, area.centerZ(), area.radius(), 0xB0FFFFFF, 2, false);
-            else {
-                var bounds = area.shape().bounds();
-                var vertices = area.shape() instanceof net.methanium.veiled.map.model.geometry.PolygonArea polygon ? polygon.vertices() : List.of(
-                    new net.methanium.veiled.map.cartography.model.MapPoint(bounds.minX(), bounds.minZ()), new net.methanium.veiled.map.cartography.model.MapPoint(bounds.maxX(), bounds.minZ()),
-                    new net.methanium.veiled.map.cartography.model.MapPoint(bounds.maxX(), bounds.maxZ()), new net.methanium.veiled.map.cartography.model.MapPoint(bounds.minX(), bounds.maxZ()));
-                for (int i = 0; i < vertices.size(); i++) {
-                    var a = vertices.get(i); var b = vertices.get((i + 1) % vertices.size());
-                    lines.add(new Line(new Vec3(a.x(), y, a.y()), new Vec3(b.x(), y, b.y()), 0xB0FFFFFF, 2));
-                }
-            }
+            addPlayAreaContour(lines, view.playArea().shape(), minecraft.player.getY() + .08);
         }
         for (int i = 0; i < view.slots().size(); i++) {
             var slot = view.slots().get(i);
@@ -142,6 +131,23 @@ public final class MapEditorGeometryRenderer {
             }
         }
         return List.copyOf(lines);
+    }
+
+    private static void addPlayAreaContour(List<Line> lines, net.methanium.veiled.map.model.geometry.PlayArea area, double y) {
+        net.methanium.veiled.position.boundary.CompiledBoundaryVolume volume;
+        try {
+            volume = boundaries.compile(new net.methanium.veiled.position.boundary.BoundaryVolume("editor",
+                net.methanium.veiled.position.boundary.BoundaryReason.MAP, area,
+                new net.methanium.veiled.position.boundary.VerticalPolicy.Unbounded()));
+        } catch (IllegalArgumentException rejected) {
+            return;
+        }
+        var contour = volume.contour();
+        for (int i = 0; i < contour.size(); i++) {
+            var a = contour.get(i).add(volume.origin());
+            var b = contour.get((i + 1) % contour.size()).add(volume.origin());
+            lines.add(new Line(new Vec3(a.x(), y, a.z()), new Vec3(b.x(), y, b.z()), 0xB0FFFFFF, 2));
+        }
     }
 
     private static Vec3 center(net.methanium.veiled.network.view.cartography.MapEditorRegionView region) {

@@ -70,14 +70,12 @@ public final class ClientFeatureLifecycles {
         cleanup("GroundItemTargeting", net.methanium.veiled.client.item.GroundItemTargeting::clear);
         cleanup("VeiledItemInputController", net.methanium.veiled.client.item.VeiledItemInputController::reset);
         cleanup("ClientLetterPresentationStore", () -> net.methanium.veiled.client.screen.book.workspace.ClientLetterPresentationStore.get().clear());
-        cleanup("ClientRosterSetupState", ClientRosterSetupState::clear);
         cleanup("ClientBookReferenceState", ClientBookReferenceState::clear);
         cleanup("ClientRoomState", ClientRoomState::clear);
         cleanup("ClientCartographyCatalogueState", ClientCartographyCatalogueState::clear);
         cleanup("RoomNavigation", net.methanium.veiled.client.screen.setup.room.RoomNavigation::clear);
-        cleanup("ClientGameSettingsState", ClientGameSettingsState::clear);
         cleanup("ClientLocatorBarState", net.methanium.veiled.client.locator.ClientLocatorBarState::clear);
-        cleanup("ClientMatchSetupState", ClientMatchSetupState::clear);
+        cleanup("ClientSetupDelivery", ClientSetupDelivery::clear);
         cleanup("ClientSetupSnapshotState", ClientSetupSnapshotState::clear);
         cleanup("ClientSetupRecovery", ClientSetupRecovery::clear);
         cleanup("ClientCatalogueWorkflows", net.methanium.veiled.client.hosting.ClientCatalogueWorkflows::clearRooms);

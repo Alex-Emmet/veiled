@@ -1,193 +1,244 @@
 package net.methanium.veiled.game.participant;
 
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.game.fixtures.TestSessionFactory;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import net.methanium.veiled.game.fixtures.TestSessionFactory;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.position.ContainmentMode;
+import net.methanium.veiled.position.CorrectionReason;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.position.PositionAssignment;
-import net.methanium.veiled.position.PositionController;
-import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.position.PositionConstraint;
-import net.methanium.veiled.position.PositionLockMode;
+import net.methanium.veiled.position.PositionController;
+import net.methanium.veiled.position.PositionState;
+import net.methanium.veiled.position.PositionTiming;
 
 class PositionControllerTest {
+    private static final PositionRegion SEAT = new PositionRegion(1, 0, 1, 0, 0, 1);
+    private static final PositionRegion OTHER_SEAT = new PositionRegion(9, 0, 9, 0, 0, 1);
+
+    // Records every port operation; inside() answers from the current set of satisfied constraints.
+    private static final class Movement implements PlayerMovementPort {
+        final Set<UUID> online = new HashSet<>();
+        final Set<PositionConstraint> satisfied = new HashSet<>();
+        final Map<UUID, PositionState> installed = new HashMap<>();
+        final List<String> operations = new ArrayList<>();
+        boolean teleportSatisfies = true;
+        boolean placementFails;
+        public boolean online(UUID player) { return online.contains(player); }
+        public boolean readyForContainment(UUID player) { return online.contains(player); }
+        public boolean inside(UUID player, PositionConstraint constraint) { return online(player) && satisfied.contains(constraint); }
+        public void installPositionState(UUID player, PositionState state) { installed.put(player, state); }
+        public void rememberValidPosition(UUID player) { operations.add("remember"); }
+        public void clearValidPosition(UUID player) { operations.add("clear"); }
+        public void restoreLastValidPosition(UUID player, PositionRegion fallback, CorrectionReason reason) { operations.add("restore"); }
+        public void teleport(UUID player, PositionRegion region, CorrectionReason reason) {
+            operations.add("teleport");
+            if (teleportSatisfies && online(player)) satisfied.add(new PositionConstraint.Region(region));
+        }
+        public void validatePlacement(UUID player, PositionAssignment assignment) {
+            if (placementFails) throw new IllegalStateException("Invalid placement");
+        }
+    }
+
+    private final UUID id = UUID.randomUUID();
+    private final Movement movement = new Movement();
+    private final List<UUID> publications = new ArrayList<>();
+    private final PositionController positions = new PositionController(movement, publications::add);
+
     @Test
     void seatedPlayerNeedsNoGuidanceAndComplianceChangesPublishWithoutTransition() {
-        UUID id = UUID.randomUUID();
-        boolean[] inside = {true};
-        int[] publications = {0};
-        var target = new PositionRegion(1, 0, 1, 0, 0, 1);
-        var movement = new PlayerMovementPort() {
-            public boolean online(UUID player) { return true; }
-            public boolean inside(UUID player, PositionConstraint constraint) { return inside[0]; }
-            public void rememberValidPosition(UUID player) {}
-            public void clearValidPosition(UUID player) {}
-            public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError(); }
-            public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-            public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) { inside[0] = true; }
-        };
-        var positions = new PositionController(net.methanium.veiled.config.model.GameConfigs.standard(), movement,
-            player -> publications[0]++);
-        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, target));
+        movement.online.add(id);
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
+        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, SEAT));
+        publications.clear();
         assertTrue(positions.atAssignment(id));
-        assertFalse(needsGuidance(positions, id));
+        assertFalse(needsGuidance(id));
         positions.tick(1);
-        assertEquals(0, publications[0]);
-        inside[0] = false;
+        assertEquals(0, publications.size());
+        movement.satisfied.clear();
         positions.tick(2);
-        assertTrue(needsGuidance(positions, id));
-        assertEquals(1, publications[0]);
-        inside[0] = true;
+        assertTrue(needsGuidance(id));
+        assertEquals(1, publications.size());
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
         positions.tick(3);
-        assertFalse(needsGuidance(positions, id));
-        assertEquals(2, publications[0]);
-        positions.assign(id, PositionAssignments.free(PositionKind.HOUSE, target));
-        positions.tick(4);
-        assertEquals(2, publications[0]);
+        assertFalse(needsGuidance(id));
+        assertEquals(2, publications.size());
     }
 
-    private static boolean needsGuidance(PositionController positions, UUID id) {
-        var assignment = positions.assignment(id);
-        var target = assignment.target();
+    private boolean needsGuidance(UUID player) {
+        var target = positions.assignment(player).target();
         return net.methanium.veiled.client.hud.ClientUiState.needsPositionGuidance(
-            new net.methanium.veiled.network.view.gameplay.participant.PositionView(assignment.kind(), "test", target.x(), target.y(),
-                target.z(), target.radius(), 0, positions.atAssignment(id)));
+            new net.methanium.veiled.network.view.gameplay.participant.PositionView(positions.assignment(player).kind(), "test",
+                target.x(), target.y(), target.z(), target.radius(), 0, positions.atAssignment(player)));
     }
 
     @Test
-    void earlyArrivalClearsGuidanceDeadlineWithoutTeleporting() {
-        UUID id = UUID.randomUUID();
-        boolean[] arrived = {false};
-        int[] teleports = {0};
-        int[] publications = {0};
-        var movement = new PlayerMovementPort() {
-            public boolean online(UUID player) { return true; }
-            public boolean inside(UUID player, PositionConstraint constraint) { return arrived[0]; }
-            public void rememberValidPosition(UUID player) {}
-            public void clearValidPosition(UUID player) {}
-            public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError(); }
-            public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-            public void teleport(UUID player, PositionRegion region, net.methanium.veiled.position.CorrectionReason reason) { teleports[0]++; }
-        };
-        var positions = new PositionController(net.methanium.veiled.config.model.GameConfigs.standard(), movement, player -> publications[0]++);
-        var target = new PositionRegion(1, 0, 1, 0, 0, 1);
-        positions.assignAndTransition(id, PositionAssignments.free(PositionKind.HOUSE, target), 10, new PositionTiming(20));
-        positions.tick(11);
-        arrived[0] = true;
-        positions.tick(12);
+    void earlyArrivalLatchesContainmentAndClearsTheDeadlineWithoutTeleporting() {
+        movement.online.add(id);
+        positions.assignAndTransition(id, PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT),
+            10, new PositionTiming(20));
+        assertEquals(30, positions.transition(id).deadlineTick());
+        assertFalse(movement.installed.get(id).containmentActive());
+
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
+        positions.acceptedMovement(id);
+
         assertNull(positions.transition(id));
+        assertTrue(positions.containmentActive(id));
+        assertTrue(movement.installed.get(id).containmentActive());
         positions.tick(30);
-        assertEquals(0, teleports[0]);
-        assertEquals(2, publications[0]);
+        assertFalse(movement.operations.contains("teleport"));
+    }
+
+    private void assignSeatWhileInside() {
+        movement.online.add(id);
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
+        positions.assignAndTransition(id, PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT),
+            10, new PositionTiming(20));
     }
 
     @Test
-    void replacingLockedHouseAssignmentCancelsCorrection() {
-        GameSession session = TestSessionFactory.create(1);
-        var player = session.players().getFirst();
-        PositionRegion house = new PositionRegion(1, 2, 3, 0, 0, 1);
-        PositionRegion daySpawn = new PositionRegion(4, 5, 6, 0, 0, 1);
-        int[] teleports = {0};
-        PlayerMovementPort movement = new PlayerMovementPort() {
-            public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionConstraint constraint) { return false; }
-            public void rememberValidPosition(UUID id) {}
-            public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { teleports[0]++; }
-        };
-        PositionController positions = new PositionController(session.config(), movement, ignored -> {});
-        positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, house));
-        positions.tick(100);
-        var correction = positions.transition(player.id());
-
-        positions.assign(player.id(), PositionAssignments.free(PositionKind.FREE, daySpawn));
-
-        assertNull(positions.transition(player.id()));
-        positions.tick(correction.deadlineTick());
-        positions.tick(correction.deadlineTick() + 1);
-        positions.tick(correction.deadlineTick() + 2);
-        assertEquals(0, teleports[0]);
-        assertEquals(PositionAssignments.free(PositionKind.FREE, daySpawn), positions.assignment(player.id()));
-        assertNull(positions.transition(player.id()));
+    void playerAlreadyInsideATravelTargetSettlesImmediately() {
+        assignSeatWhileInside();
+        assertNull(positions.transition(id));
+        assertTrue(positions.containmentActive(id));
     }
 
     @Test
-    void transitionTeleportsAtArrivalDeadlineWithoutMinecraftPlayer() {
-        GameSession session = TestSessionFactory.create(1);
-        var player = session.players().getFirst();
-        player.setConnected(true);
-        PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
-        Set<UUID> inside = new HashSet<>();
-        int[] publications = {0};
-        PlayerMovementPort movement = new PlayerMovementPort() {
-            public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionConstraint constraint) { return inside.contains(id); }
-            public void rememberValidPosition(UUID id) {}
-            public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { inside.add(id); }
-        };
-        PositionController positions = new PositionController(session.config(), movement, ignored -> publications[0]++);
-        positions.assignAndTransition(player.id(), PositionAssignments.free(PositionKind.HOUSE, region),
+    void transitionPlacesAtDeadlineAndSettlesWithoutANewGracePeriod() {
+        movement.online.add(id);
+        positions.assignAndTransition(id, PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT),
             10, new PositionTiming(2));
-
-        assertEquals(1, publications[0]);
-        assertFalse(positions.allConnectedPlayersInside(session.players()));
         positions.tick(11);
-        assertFalse(inside.contains(player.id()));
+        assertFalse(movement.operations.contains("teleport"));
         positions.tick(12);
-        assertTrue(inside.contains(player.id()));
-        assertNull(positions.transition(player.id()));
-        positions.tick(15);
-        assertTrue(positions.allConnectedPlayersInside(session.players()));
-        assertEquals(PositionLockMode.NONE, positions.assignment(player.id()).lockMode());
+        assertTrue(movement.operations.contains("teleport"));
+        assertNull(positions.transition(id));
+        assertTrue(positions.containmentActive(id));
+        movement.satisfied.clear();
+        positions.tick(13);
+        assertEquals("restore", movement.operations.getLast());
+        assertNull(positions.transition(id));
     }
 
     @Test
-    void lockedPositionCorrectionWaitsForConfiguredGrace() {
-        GameSession session = TestSessionFactory.create(1);
+    void seatReplacementRemovesTheOldLatchBeforePublishing() {
+        assignSeatWhileInside();
+        assertTrue(positions.containmentActive(id));
+
+        positions.assignAndTransition(id, PositionAssignments.containAfterArrival(PositionKind.EXECUTION_SLOT, OTHER_SEAT),
+            11, new PositionTiming(20));
+
+        PositionState installed = movement.installed.get(id);
+        assertFalse(installed.containmentActive());
+        assertEquals(OTHER_SEAT, installed.assignment().target());
+        assertEquals(31, installed.transition().deadlineTick());
+        assertEquals("clear", movement.operations.getLast());
+    }
+
+    @Test
+    void failedPlacementDoesNotClaimArrival() {
+        movement.online.add(id);
+        movement.placementFails = true;
+        positions.assignAndTransition(id, PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT),
+            10, new PositionTiming(2));
+        assertThrows(IllegalStateException.class, () -> positions.tick(12));
+        assertFalse(positions.containmentActive(id));
+        assertEquals(12, positions.transition(id).deadlineTick());
+    }
+
+    @Test
+    void offlineAssignmentsWaitForReconnectPlacement() {
+        positions.assign(id, PositionAssignments.meetingArea(SEAT));
+        assertTrue(positions.containmentActive(id));
+        positions.tick(5);
+        assertFalse(movement.operations.contains("restore"));
+
+        movement.online.add(id);
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
+        movement.satisfied.add(new PositionConstraint.Horizontal(SEAT.horizontalRegion()));
+        positions.teleportToAssignment(id);
+        assertEquals(List.of("clear", "teleport", "remember"), movement.operations.subList(1, 4));
+    }
+
+    @Test
+    void arrivedContainmentConfinesOfflineArrivalsAndRejectsConnectedStragglers() {
+        UUID offline = UUID.randomUUID();
+        movement.online.add(id);
+        var seat = PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT);
+        positions.assignAndTransition(id, seat, 10, new PositionTiming(20));
+        positions.assignAndTransition(offline, seat, 10, new PositionTiming(20));
+        assertThrows(IllegalStateException.class, positions::activateArrivedContainment);
+
+        movement.satisfied.add(new PositionConstraint.Region(SEAT));
+        positions.activateArrivedContainment();
+        assertTrue(positions.containmentActive(id));
+        assertTrue(positions.containmentActive(offline));
+        assertNull(positions.transition(offline));
+    }
+
+    @Test
+    void releaseAndClearPublishAnUnrestrictedState() {
+        movement.online.add(id);
+        positions.assign(id, PositionAssignments.meetingArea(SEAT));
+        positions.clearLocks();
+        PositionState released = movement.installed.get(id);
+        assertEquals(ContainmentMode.NONE, released.assignment().containmentMode());
+        assertFalse(released.containmentActive());
+        assertNull(released.transition());
+
+        publications.clear();
+        positions.clear();
+        assertNull(movement.installed.get(id));
+        assertEquals(List.of(id), publications);
+        assertNull(positions.assignment(id));
+    }
+
+    @Test
+    void immediateContainmentRecoversAnOutsidePlayerWithinTheMutation() {
+        movement.online.add(id);
+        positions.assign(id, PositionAssignments.meetingArea(SEAT));
+        assertEquals(List.of("clear", "restore"), movement.operations);
+        assertThrows(IllegalArgumentException.class,
+            () -> positions.assign(id, PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, SEAT)));
+        assertThrows(IllegalArgumentException.class,
+            () -> positions.assignAndTransition(id, PositionAssignments.meetingArea(SEAT), 1, new PositionTiming(1)));
+    }
+
+    @Test
+    void stateRevisionsIncreaseAcrossReplacementAndClearing() {
+        positions.assign(id, PositionAssignments.free(PositionKind.FREE, SEAT));
+        long first = positions.state(id).revision();
+        positions.clear();
+        positions.assign(id, PositionAssignments.free(PositionKind.FREE, SEAT));
+        assertTrue(positions.state(id).revision() > first + 1);
+    }
+
+    @Test
+    void connectedSessionPlayersMustAllBeInside() {
+        var session = TestSessionFactory.create(1);
         var player = session.players().getFirst();
         player.setConnected(true);
-        var builder = net.methanium.veiled.config.model.GameConfigBuilder.from(session.config());
-        builder.voterTurnStepTicks = 1;
-        builder.positionCorrectionGraceTicks = 3;
-        var config = builder.build();
-        PositionRegion region = new PositionRegion(1, 2, 3, 0, 0, 1);
-        boolean[] teleported = {false};
-        PlayerMovementPort movement = new PlayerMovementPort() {
-            public boolean online(UUID id) { return true; }
-            public boolean inside(UUID id, PositionConstraint constraint) { return teleported[0]; }
-            public void rememberValidPosition(UUID id) {}
-            public void clearValidPosition(UUID id) {}
-            public void restoreLastValidPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { throw new AssertionError("Unexpected hard correction"); }
-            public void pullTowardPosition(UUID id, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
-            public void teleport(UUID id, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { teleported[0] = true; }
-        };
-        PositionController positions = new PositionController(config, movement, ignored -> {});
-        positions.assign(player.id(), PositionAssignments.corrective(PositionKind.HOUSE, region));
-
-        positions.tick(100);
-        assertEquals(103, positions.transition(player.id()).deadlineTick());
-        positions.tick(102);
-        assertFalse(teleported[0]);
-        positions.tick(103);
-        assertTrue(teleported[0]);
+        movement.online.add(player.id());
+        positions.assignAndTransition(player.id(), PositionAssignments.free(PositionKind.HOUSE, SEAT), 10, new PositionTiming(2));
+        assertFalse(positions.allConnectedPlayersInside(session.players()));
+        positions.tick(12);
+        assertTrue(positions.allConnectedPlayersInside(session.players()));
+        assertFalse(positions.containmentActive(player.id()));
     }
 }

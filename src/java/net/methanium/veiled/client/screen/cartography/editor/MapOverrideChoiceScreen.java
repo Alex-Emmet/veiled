@@ -6,7 +6,7 @@ import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.client.setup.*;
 
-import net.methanium.veiled.client.setup.ClientMatchSetupState;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.network.payload.setup.map.SelectMatchMapPayload;
 import net.methanium.veiled.network.view.setup.room.MatchSetupMapView;
 import net.minecraft.client.gui.components.Button;
@@ -30,7 +30,7 @@ public final class MapOverrideChoiceScreen extends SetupScreen {
     private void select(boolean clear) { net.methanium.veiled.client.setup.ClientSetupOperations.send(new SelectMatchMapPayload(map.id(), clear)); goBack(); }
     @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         super.extractRenderState(graphics, mouseX, mouseY, delta);
-        var setup = ClientMatchSetupState.view();
+        var setup = ClientSetupSnapshotState.match();
         if (setup != null) {
             int y = 40;
             for (var line : font.split(Component.translatable("screen.veiled.map_selection.overrides.message", setup.overrideCount()), SetupLayout.contentWidth(width))) {

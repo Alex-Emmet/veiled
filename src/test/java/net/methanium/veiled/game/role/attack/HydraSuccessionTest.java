@@ -109,7 +109,9 @@ class HydraSuccessionTest {
     @Test
     void scarletWomanPrivatelyReceivesExecutedHydraAndStillClaimsOtherHydraDeaths() {
         for (boolean execution : List.of(true, false)) {
-            var session = hydraSession("hydra", "scarlet_woman", "baron", "chef", "slayer", "soldier");
+            var session = execution
+                ? hydraSession("hydra", "scarlet_woman", "baron", "chef", "slayer")
+                : hydraSession("hydra", "scarlet_woman", "baron", "chef", "slayer", "soldier");
             SessionTestAccess.beginFreeDay(session, 0);
             var hydra = session.players().getFirst();
             if (execution) {

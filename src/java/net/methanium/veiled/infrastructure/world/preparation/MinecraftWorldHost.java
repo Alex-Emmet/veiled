@@ -8,6 +8,13 @@ import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
 import net.methanium.veiled.infrastructure.world.WorldHost;
 import net.methanium.veiled.infrastructure.world.WorldHostDiagnostics;
 import net.methanium.veiled.infrastructure.world.WorldLease;
+import net.methanium.veiled.infrastructure.world.WorldLifecycleOwnership;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
+import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
+import net.methanium.veiled.server.spatial.VoiceContributionSink;
+import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldSource;
@@ -64,7 +71,8 @@ public final class MinecraftWorldHost implements WorldHost {
 
     private final net.methanium.veiled.infrastructure.world.hosting.MatchWorldOwner matches;
     private final Map<net.methanium.veiled.spatial.SpatialContextId, String> lobbyCreations = new HashMap<>();
-    private final SpatialArtifactPins artifactPins = new SpatialArtifactPins();
+    private final SpatialArtifactPins artifactPins;
+    private final InstalledLobby installedPrimary;
     private net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes;
     public void configureScenes(net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {
         if (this.scenes != null) throw new IllegalStateException("Scene ownership already configured");
@@ -77,6 +85,39 @@ public final class MinecraftWorldHost implements WorldHost {
         if (scenes != null) scenes.leave(player);
     }
     @Override public SpatialArtifactPins artifactPins() { return artifactPins; }
+
+    @Override
+    public RuntimeMap bindPrimaryLobby(InstalledLobby installed, SpatialContextId context) {
+        requireInstallation(installed);
+        var level = server.overworld();
+        if (level == null || !level.dimension().equals(Level.OVERWORLD) || server.getLevel(Level.OVERWORLD) != level)
+            throw new IllegalStateException("Primary level is unavailable");
+
+        var map = installedPrimary.release().definition();
+        if (map.kind() != MapKind.LOBBY) throw new IllegalArgumentException("Lobby definition required");
+        if (!map.verticalBounds().equals(map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY())))
+            throw new IllegalArgumentException("Lobby bounds exceed primary level");
+        var id = "primary_lobby_" + context.value().toString().replace("-", "");
+        leases.install(new WorldLease(id, WorldPurpose.LOBBY, context.value(), map.worldTemplateId(), level,
+            WorldLifecycleOwnership.SERVER_PRIMARY));
+        return new RuntimeMap(map, id, level, WorldPurpose.LOBBY);
+    }
+
+    @Override
+    public OwnedSpatialPreparation prepareInstalledLobby(RuntimeMap runtime, InstalledLobby installed, VoiceContributionSink sink) {
+        requireInstallation(installed);
+        var lease = leases.require(runtime, WorldPurpose.LOBBY);
+        if (lease.ownership() != WorldLifecycleOwnership.SERVER_PRIMARY)
+            throw new IllegalArgumentException("Installed preparation requires a primary lobby binding");
+        return preparations.prepareSpatialWorld(runtime, installedPrimary.release(), installedPrimary,
+            new SpatialContextId(lease.owner()), sink);
+    }
+
+    private void requireInstallation(InstalledLobby installed) {
+        if (!server.isSameThread()) throw new IllegalStateException("Primary lobby requires the server thread");
+        if (installedPrimary == null || !installedPrimary.receipt().equals(installed.receipt()))
+            throw new IllegalArgumentException("Installation is not owned by this server");
+    }
 
     @Override public CompletableFuture<RuntimeMap> createLobbyWorldAsync(MapDefinition map, net.methanium.veiled.spatial.SpatialContextId id) {
         if (map.kind() != net.methanium.veiled.map.model.MapKind.LOBBY) throw new IllegalArgumentException("Lobby map required");
@@ -91,7 +132,10 @@ public final class MinecraftWorldHost implements WorldHost {
     }
     @Override public CompletableFuture<PreparedSpatialRuntime> prepareLobbyWorld(RuntimeMap runtime,
             net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
-        return preparations.prepareSpatialWorld(runtime, release, new net.methanium.veiled.spatial.SpatialContextId(leases.require(runtime, WorldPurpose.LOBBY).owner()), sink);
+        var lease = leases.require(runtime, WorldPurpose.LOBBY);
+        if (lease.ownership() == WorldLifecycleOwnership.SERVER_PRIMARY)
+            throw new IllegalArgumentException("Primary lobby requires installed preparation");
+        return preparations.prepareSpatialWorld(runtime, release, new SpatialContextId(lease.owner()), sink);
     }
     @Override public CompletableFuture<PreparedSpatialRuntime> prepareCompiledPreview(RuntimeMap runtime,
             net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId context,
@@ -116,8 +160,27 @@ public final class MinecraftWorldHost implements WorldHost {
 
     public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
             WorldPreparationService preparation, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore artifacts) {
+        this(server, backend, config, preparation, artifacts, null, new SpatialArtifactPins());
+    }
+
+    public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore artifacts, InstalledLobby installed,
+            SpatialArtifactPins pins) {
+        this(server, backend, config, new WorldPreparationService(config.preparationLimits().outstandingChunks()), artifacts, installed, pins);
+    }
+
+    private MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config,
+            WorldPreparationService preparation, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore artifacts,
+            InstalledLobby installed, SpatialArtifactPins pins) {
         this.server = server;
-        this.leases = new net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry(server);
+        if (installed != null) {
+            var bootstrap = PrimaryLobbyBootstrap.find(server);
+            if (bootstrap == null || !bootstrap.installed().receipt().equals(installed.receipt()))
+                throw new IllegalArgumentException("Primary lobby receipt does not match this server's save owner");
+        }
+        this.installedPrimary = installed;
+        this.artifactPins = java.util.Objects.requireNonNull(pins);
+        this.leases = new net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry(server, backend, installed);
         this.backend = backend;
         this.matches = new net.methanium.veiled.infrastructure.world.hosting.MatchWorldOwner(server, backend, leases,
             matchSources, (id, definition, source) -> acquireAsync(id, WorldPurpose.MATCH, null, definition, source));
@@ -128,7 +191,7 @@ public final class MinecraftWorldHost implements WorldHost {
         acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,
             config.preparationLimits().geometryWorkers(), config.preparationLimits().geometryQueueCapacity());
         geometryTasks = new WorldIoExecutor((java.util.concurrent.ThreadPoolExecutor) acousticWorkers);
-        preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, acousticRuntimeWorkers);
+        preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, artifactIo, acousticRuntimeWorkers);
         acousticArtifacts = artifacts;
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode());
         inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
@@ -153,17 +216,17 @@ public final class MinecraftWorldHost implements WorldHost {
         drained.handle((ignored, failure) -> null).join();
         matches.cancelAll();
         for (String runtimeId : java.util.List.copyOf(lobbyCreations.values())) backend.cancelClone(runtimeId);
-        for (WorldLease lease : java.util.List.copyOf(leases.values())) {
-            acoustics.invalidateRuntime(lease.id());
-            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.release(lease.level());
-        }
         preparations.shutdown();
+        for (WorldLease lease : leases.values()) {
+            acoustics.invalidateRuntime(lease.id());
+            preparations.releaseSpatialAcoustics(lease.id());
+            if (lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME) AcousticRuntime.release(lease.level());
+        }
         inspections.cancelAll();
         geometryTasks.drain().handle((ignored, failure) -> null).join();
         artifactResidency.clear();
         backend.shutdown();
-        for (var source : matchSources.values()) source.close();
-        matchSources.clear();
+        for (String id : java.util.List.copyOf(matchSources.keySet())) matches.releaseSource(id);
         geometryTasks.terminate();
         acousticRuntimeWorkers.shutdownNow();
     }
@@ -171,14 +234,21 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
             java.util.concurrent.Callable<T> operation) {
+        var work = submitArtifactJob(stage, operation);
+        return work.workerFinished().thenCompose(ignored -> work.completion());
+    }
+
+    @Override
+    public <T> WorldIoExecutor.Submission<T> submitArtifactJob(net.methanium.veiled.debug.performance.PerformanceStage stage,
+            java.util.concurrent.Callable<T> operation) {
         long submitted = System.nanoTime();
         var work = artifactIo.submit(() -> {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
             return net.methanium.veiled.debug.performance.PerformanceTimer.measure(stage, operation);
         });
-        var owned = work.workerFinished().thenCompose(ignored -> work.completion());
-        owned.whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - submitted));
-        return owned.copy();
+        work.workerFinished().whenComplete((ignored, failure) ->
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - submitted));
+        return work;
     }
 
     @Override
@@ -338,7 +408,10 @@ public final class MinecraftWorldHost implements WorldHost {
         return previews.preparePreviewWorld(runtime);
     }
 
-    @Override public void releasePreparation(RuntimeMap runtime) { preparations.releasePreparation(runtime); }
+    @Override public void releasePreparation(RuntimeMap runtime) {
+        if (leases.contains(runtime.runtimeId())) leases.require(runtime, runtime.purpose());
+        preparations.releasePreparation(runtime);
+    }
     @Override public void activatePreparedRuntime(RuntimeMap runtime) { preparations.activatePreparedRuntime(runtime); }
 
     @Override
@@ -347,6 +420,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void cancelPreparation(RuntimeMap runtime) {
+        if (leases.contains(runtime.runtimeId())) leases.require(runtime, runtime.purpose());
         preparations.cancelPreparation(runtime);
         inspections.cancel(runtime.runtimeId());
     }
@@ -403,7 +477,8 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public void release(RuntimeMap runtimeMap) {
         WorldLease lease = leases.require(runtimeMap, runtimeMap.purpose());
-        if (!lease.level().players().isEmpty()) {
+        boolean disposable = lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME;
+        if (disposable && !lease.level().players().isEmpty()) {
             String occupants = lease.level().players().stream()
                 .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
                 .collect(java.util.stream.Collectors.joining(", "));
@@ -411,15 +486,18 @@ public final class MinecraftWorldHost implements WorldHost {
                 + " still contains players [" + occupants + "]");
         }
         cancelPreparation(runtimeMap);
+        preparations.retireSpatialPreparation(runtimeMap, !disposable);
         preparations.releaseLobbyResidency(runtimeMap);
-        net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.release(runtimeMap.level());
-        backend.deleteWorld(lease.id());
-        artifactResidency.releaseRuntime(runtimeMap.runtimeId());
-        net.methanium.veiled.map.runtime.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
-        if (lease.purpose() == WorldPurpose.EDIT) editors.released(lease);
-        // Keep the lease until all release bookkeeping succeeds. Backend deletion is retryable.
-        leases.remove(lease);
+        preparations.releaseSpatialAcoustics(lease.id());
+        artifactResidency.releaseRuntime(lease.id());
         matches.releaseSource(lease.id());
+        if (disposable) {
+            AcousticRuntime.release(runtimeMap.level());
+            backend.deleteWorld(lease.id());
+            net.methanium.veiled.map.runtime.EditorWorldMutationTracker.runtimeReleased(runtimeMap);
+            if (lease.purpose() == WorldPurpose.EDIT) editors.released(lease);
+        }
+        leases.remove(lease);
     }
 
     @Override

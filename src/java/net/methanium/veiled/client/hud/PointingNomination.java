@@ -101,8 +101,9 @@ public final class PointingNomination {
         suppressAttackUntilRelease = true;
         UUID nominee = findTarget(client);
         if (canNominate(nominee)) {
-            VeiledClientActions.nominate(nominee);
+            // Lower the hand first: the nomination changes the window, which would make a later toggle stale
             net.methanium.veiled.client.VeiledClientActions.toggleHand(HandState.POINTING);
+            VeiledClientActions.nominate(nominee);
             ClientHandState.set(client.player.getUUID(), HandState.DOWN);
             target = null;
         }

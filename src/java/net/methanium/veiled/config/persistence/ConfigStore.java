@@ -1,5 +1,6 @@
 package net.methanium.veiled.config.persistence;
 
+import net.methanium.veiled.config.model.BoundaryPresentationSettings;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigOverrides;
 import net.methanium.veiled.config.model.GameConfigs;
@@ -33,19 +34,32 @@ public final class ConfigStore {
     public void saveWaiting(WaitingConfig config) { saveWaitingConfig(waiting, config); }
 
     public static net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings loadNavigationSettings() {
-        Path path = DIRECTORY.resolve("navigation.json");
         try {
-            Files.createDirectories(DIRECTORY);
-            if (!Files.exists(path)) {
-                var defaults = net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings.defaults();
-                Files.writeString(path, GSON.toJson(defaults), StandardCharsets.UTF_8);
-                return defaults;
-            }
-            return java.util.Objects.requireNonNull(GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8),
-                net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings.class));
+            return loadSettings("navigation.json", net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings.class,
+                net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings::defaults);
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Unable to load navigation settings", exception);
         }
+    }
+
+    public static BoundaryPresentationSettings loadBoundaryPresentationSettings() {
+        try {
+            return loadSettings("boundary.json", BoundaryPresentationSettings.class, () -> BoundaryPresentationSettings.DEFAULT);
+        } catch (IOException | RuntimeException exception) {
+            net.methanium.veiled.Veiled.LOGGER.warn("Unable to load boundary presentation settings", exception);
+            return BoundaryPresentationSettings.DEFAULT;
+        }
+    }
+
+    private static <T> T loadSettings(String filename, Class<T> type, java.util.function.Supplier<T> createDefaults) throws IOException {
+        var path = DIRECTORY.resolve(filename);
+        Files.createDirectories(DIRECTORY);
+        if (!Files.exists(path)) {
+            T defaults = createDefaults.get();
+            Files.writeString(path, GSON.toJson(defaults), StandardCharsets.UTF_8);
+            return defaults;
+        }
+        return java.util.Objects.requireNonNull(GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), type));
     }
 
     public static boolean waitingConfigExists() { return Files.isRegularFile(WAITING); }

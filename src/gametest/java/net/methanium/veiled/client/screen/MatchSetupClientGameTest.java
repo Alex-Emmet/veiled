@@ -62,8 +62,9 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             context.waitFor(client -> client.player != null && ClientBookReferenceState.view() != null);
             world.getServer().runOnServer(server -> operator.grant(server, server.getPlayerList().getPlayers().getFirst()));
             context.waitFor(client -> ClientLobbySetupAccessState.canOpen());
+            SetupRecoveryClientScenario.commandsAndMutation(context, world.getServer());
             context.runOnClient(client -> client.gui.setScreen(new InventoryScreen(client.player)));
-            context.waitFor(client -> client.gui.screen() instanceof SetupDashboardScreen && ClientRosterSetupState.view() != null);
+            context.waitFor(client -> client.gui.screen() instanceof SetupDashboardScreen && ClientSetupSnapshotState.roster() != null);
             context.runOnClient(client -> {
                 ClientLobbySetupAccessState.update(false);
                 client.gui.setScreen(new InventoryScreen(client.player));
@@ -98,22 +99,21 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 ClientLobbySetupAccessState.update(true);
                 var maps = java.util.stream.IntStream.range(0, 18).mapToObj(i ->
                     new MatchSetupMapView("map_" + i, "Map " + i, 12, 2, true, List.of())).toList();
-                var setup = ClientMatchSetupState.view();
+                var setup = ClientSetupSnapshotState.match();
                 var warning = new MatchSetupIssueView(net.methanium.veiled.map.validation.IssueSeverity.WARNING,
                     "roster.synergy.no_instigator_night_kill.unusable.possible", "roster", SetupIssueDestination.ROLES,
                     List.of("sage"));
-                ClientMatchSetupState.update(new MatchSetupView(Long.MAX_VALUE, setup.roster(), "map_0", 0, 0, 0, 0, 0,
-                    setup.participants(), maps, List.of(warning), setup.locatorBarMode(), setup.defaultLocatorBarMode(), false));
-                var roster = ClientRosterSetupState.view();
-                ClientRosterSetupState.update(new RosterSetupView(Long.MAX_VALUE, roster.sourcePresetId(), roster.playerCount(),
+                var matchFixture = new MatchSetupView(Long.MAX_VALUE, setup.roster(), "map_0", 0, 0, 0, 0, 0,
+                    setup.participants(), maps, List.of(warning), setup.locatorBarMode(), setup.defaultLocatorBarMode(), false);
+                var roster = ClientSetupSnapshotState.roster();
+                var rosterFixture = new RosterSetupView(Long.MAX_VALUE, roster.sourcePresetId(), roster.playerCount(),
                     roster.presets(), roster.archetypes(), roster.roles(), List.of(new RoleSetupIssueView(
-                        RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments()))));
+                        RoleSetupIssueSeverity.WARNING, warning.code(), warning.arguments())));
                 var defaults = GameConfigs.standard();
                 var settings = GameSettingCatalog.all().stream().map(key -> new GameSettingEntryView(key.id(),
                     key.format(key.configuredValue(defaults)), null, key.format(key.configuredValue(defaults)), key.type().name(),
                     key.inputValue(key.configuredValue(defaults)), key.inputValue(key.configuredValue(defaults)))).toList();
-                ClientGameSettingsState.update(new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
-                atomicFixture(ClientMatchSetupState.view());
+                atomicFixture(matchFixture, rosterFixture, new GameSettingsView(Long.MAX_VALUE, "map_0", settings, List.of()));
                 RosterCounterClientScenario.run(client);
                 SetupRecoveryClientScenario.run(client);
                 for (String locale : List.of("en_us", "de_de")) {
@@ -144,18 +144,18 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         root.tick();
         if (!button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("Compatibility warnings disabled Start");
-        var readyView = ClientMatchSetupState.view();
+        var readyView = ClientSetupSnapshotState.match();
         var failure = new MatchSetupIssueView(net.methanium.veiled.map.validation.IssueSeverity.ERROR,
             "error.veiled.map.action_handled_elsewhere", "runtime", SetupIssueDestination.RUNTIME, List.of());
-        ClientMatchSetupState.update(new MatchSetupView(readyView.revision(), readyView.roster(), readyView.selectedMapId(),
+        var blockedView = new MatchSetupView(readyView.revision(), readyView.roster(), readyView.selectedMapId(),
             readyView.overrideCount(), readyView.timingOverrideCount(), readyView.ruleOverrideCount(), readyView.advancedOverrideCount(),
             readyView.roleOverrideCount(), readyView.participants(), readyView.maps(), List.of(failure),
-            readyView.locatorBarMode(), readyView.defaultLocatorBarMode(), readyView.locatorBarOverridden()));
-        atomicFixture(ClientMatchSetupState.view());
+            readyView.locatorBarMode(), readyView.defaultLocatorBarMode(), readyView.locatorBarOverridden());
+        atomicFixture(blockedView, ClientSetupSnapshotState.roster(), ClientSetupSnapshotState.settings());
         root.refreshFromMatchSetup();
         if (button(root, Component.translatable("screen.veiled.match_setup.start").getString()).active)
             throw new AssertionError("A server runtime error did not disable Start");
-        ClientMatchSetupState.update(readyView); atomicFixture(readyView); root.refreshFromMatchSetup();
+        atomicFixture(readyView, ClientSetupSnapshotState.roster(), ClientSetupSnapshotState.settings()); root.refreshFromMatchSetup();
         root.showMaps();
         for (int step = 0; step < 24; step++) {
             assertBounds(root);
@@ -177,10 +177,10 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         if (!(roles.getFocused() instanceof EditBox refreshed) || refreshed.getCursorPosition() != 2 || !refreshed.getValue().equals("witch"))
             throw new AssertionError("Snapshot refresh lost the search cursor or query");
         search = (EditBox) roles.getFocused(); search.setValue("");
-        var role = ClientRosterSetupState.view().roles().getFirst().role();
+        var role = ClientSetupSnapshotState.roster().roles().getFirst().role();
         checkBack(client, new RoleInfoScreen(roles, role), roles, width, height);
-        checkBack(client, new RoleSetupIssueScreen(roles, ClientRosterSetupState.view().issues(), 0), roles, width, height);
-        checkBack(client, new MapOverrideChoiceScreen(root, ClientMatchSetupState.view().maps().getFirst()), root, width, height);
+        checkBack(client, new RoleSetupIssueScreen(roles, ClientSetupSnapshotState.roster().issues(), 0), roles, width, height);
+        checkBack(client, new MapOverrideChoiceScreen(root, ClientSetupSnapshotState.match().maps().getFirst()), root, width, height);
         checkBack(client, new SetupConfirmScreen(root, Component.literal("Confirm fixture"), () -> {}), root, width, height);
         checkBack(client, new SetupGameSettingsScreen(root), root, width, height);
         checkBack(client, roles, root, width, height);
@@ -222,7 +222,9 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             settings.setFocused(field); field.setValue("6m30s"); field.setCursorPosition(2);
             var players = new java.util.ArrayList<>(view.players());
             players.add(new RoomPlayerView(java.util.UUID.randomUUID(), "Routing fixture",
-                net.methanium.veiled.connection.JoinState.values()[0], true, false, false, true));
+                net.methanium.veiled.connection.JoinState.UNDECIDED, true, false,
+                net.methanium.veiled.network.view.setup.room.LobbyPresence.PRIVATE_WAITING,
+                net.methanium.veiled.network.view.setup.room.ReadyState.UNAVAILABLE, false));
             var next = privateProjection(view, view.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
             acceptNavigation(next);
             if (client.gui.screen() != settings || settings.getFocused() != field || field.getCursorPosition() != 2
@@ -406,6 +408,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
 
     private static void checkConnectionOwnership(Minecraft client) {
         var projection=ClientRoomState.view();
+        var retained = ClientSetupSnapshotState.current();
         var actual=client.getConnection().getConnection();
         var oldConnection=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.CLIENTBOUND);
         var replacement=new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.CLIENTBOUND);
@@ -420,6 +423,12 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             if(!ClientRoomSession.ownsAttempt(next,nextAttempt))throw new AssertionError("Binding invalidated the initiating attempt");
             client.gui.setScreen(null);
             if(!(net.methanium.veiled.client.screen.setup.room.RoomTestAccess.joining(client.gui.screen())))throw new AssertionError("Delayed room projection exposed gameplay");
+            ClientRoomState.update(projection);
+            ClientRoomSession.accept(projection);
+            net.methanium.veiled.client.network.ClientPayloadDispatch.applyOwned(old, oldConnection,
+                () -> ClientSetupDelivery.snapshot(client, retained));
+            if (ClientSetupSnapshotState.current() != null)
+                throw new AssertionError("Old connection installed setup for a replacement with the same room epoch");
         } finally {
             ClientRoomSession.disconnected(replacement);ClientRoomSession.bind(actual);
             ClientRoomState.update(projection);ClientRoomSession.accept(projection);RoomNavigation.clear();
@@ -427,13 +436,13 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static void atomicFixture(MatchSetupView view) {
+    private static void atomicFixture(MatchSetupView view, RosterSetupView roster, GameSettingsView settings) {
         var current = ClientSetupSnapshotState.current();
-        ClientSetupSnapshotState.update(new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(
+        ClientSetupDelivery.snapshot(Minecraft.getInstance(), new net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload(
             net.methanium.veiled.client.setup.ClientRoomState.view().roomEpoch(), ClientRoomState.view().configRevision(),
             ClientRoomState.view().editorContextRevision(), ClientRoomState.view().rosterRevision(),
             net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH, current == null ? 1 : current.revision() + 1,
-            view, ClientRosterSetupState.view(), ClientGameSettingsState.view(), List.of(), false));
+            view, roster, settings, List.of(), false));
     }
 
     private static void checkSettingsDraft(Minecraft client, Screen back, int width, int height) {

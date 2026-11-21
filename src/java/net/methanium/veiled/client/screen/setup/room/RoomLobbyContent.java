@@ -47,11 +47,21 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
                 y += 24;
             }
         } else if (!map) {
+            if (!room.startStatus().issues().isEmpty()) {
+                for (var issue : room.startStatus().issues()) {
+                    var message = net.methanium.veiled.client.screen.setup.dashboard.MatchSetupIssueText.message(issue);
+                    int lineHeight = font.split(message, Math.max(1, w)).size() * (font.lineHeight + 2) + 4;
+                    var line = new MultiLineTextWidget(x, y, message, font).setMaxWidth(Math.max(1, w));
+                    line.visible = y >= body.top() && y + lineHeight <= body.bottom();
+                    add.accept(line);
+                    y += lineHeight;
+                }
+            }
             var own = minecraft.player == null ? null : room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
             if (own != null && !capabilities.manageSharing()) {
-                var ready = bodyButton(Component.translatable(ClientRoomState.readyPending() ? "screen.veiled.room.retry_ready" : own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), x, y, w, () -> ClientRoomState.setReady(!own.ready()));
+                var ready = bodyButton(Component.translatable(ClientRoomState.readyPending() ? "screen.veiled.room.retry_ready" : own.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), x, y, w, () -> ClientRoomState.setReady(own.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY));
                 screen.readyControl(ready);
-                ready.active = own.included() && own.online() && own.waitingVoice() && room.stage() == RoomStage.WAITING;
+                ready.active = own.maySetReady();
                 if (!ready.active) ready.setTooltip(Tooltip.create(Component.translatable(
                     "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage()).readiness())));
                 y += 24;
@@ -70,7 +80,8 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
                         choiceX, y, choiceWidth, () -> {
                             var current = ClientRoomState.view();
                             if (current != null && current.capabilities().editSetup())
-                                ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(p.playerId(), choice));
+                                ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(room.roomEpoch(), java.util.UUID.randomUUID(),
+                                    room.preferenceRevision(), p.playerId(), choice));
                         });
                     button.active = capabilities.editSetup() && p.state() != choice;
                 }

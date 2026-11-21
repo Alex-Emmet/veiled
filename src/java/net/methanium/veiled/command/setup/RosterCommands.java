@@ -34,10 +34,9 @@ public final class RosterCommands {
                 var manager = manager(source);
                 var player = source.getPlayerOrException();
                 String selectedId = manager.configuration().waitingConfig().mapId();
-                if (selectedId != null && manager.maps().get(selectedId) != null) ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.setup.settings.GameSettingsPayload(manager.configuration().gameSettingsView(), false));
-                else if (selectedId != null) CommandOutput.sendTranslated(source,
-                    "command.veiled.maps.selected_unavailable", selectedId);
+                if (selectedId != null && manager.maps().get(selectedId) == null)
+                    CommandOutput.sendTranslated(source, "command.veiled.maps.selected_unavailable", selectedId);
+                manager.setupAccess().sendSetupSnapshot(player, net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH);
                 ServerPlayNetworking.send(player, new RosterSetupPayload(manager.configuration().rosterSetupView(), true));
             })));
         roster.then(Commands.literal("show").executes(context -> {

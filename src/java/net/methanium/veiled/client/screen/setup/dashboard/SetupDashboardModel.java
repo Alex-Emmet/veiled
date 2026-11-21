@@ -95,9 +95,10 @@ public final class SetupDashboardModel {
         if (pendingStart != null) { ClientPlayNetworking.send(pendingStart); return; }
         var snapshot = ClientSetupSnapshotState.available();
         if (dirty() || busy() || snapshot == null || !ClientSetupSnapshotState.revisionsCurrent() || !snapshot.matchSetup().ready()) return;
-        var unready=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && player.online() && !player.ready())
+        boolean privateReview = reviewed != null && reviewed.mode() == net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM;
+        var unready=!privateReview?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && player.online() && player.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY)
             .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
-        var offline=reviewed==null?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && !player.online())
+        var offline=!privateReview?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && !player.online())
             .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
         pendingStart = new net.methanium.veiled.network.payload.match.StartMatchPayload(epoch, UUID.randomUUID(), snapshot.revision(),
             reviewed==null?snapshot.configRevision():reviewed.configRevision(),reviewed==null?null:reviewed.readyToken(),unready,offline);
@@ -133,11 +134,11 @@ public final class SetupDashboardModel {
     public GameSettingsView settingsView() {
         var projected = preview();
         return projected != null && projected.settings() != null ? projected.settings()
-            : ClientSetupSnapshotState.available() == null ? null : ClientSetupSnapshotState.available().gameSettings();
+            : ClientSetupSnapshotState.settings();
     }
     public RosterSetupView rosterView() {
         var projected = preview();
-        return projected != null && projected.roster() != null ? projected.roster() : ClientRosterSetupState.view();
+        return projected != null && projected.roster() != null ? projected.roster() : ClientSetupSnapshotState.roster();
     }
     public Component editBlockedReason() {
         if (!authorized()) {

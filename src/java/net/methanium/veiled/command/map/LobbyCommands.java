@@ -7,6 +7,7 @@ import net.methanium.veiled.server.runtime.*;
 import com.mojang.brigadier.arguments.*;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 
@@ -15,10 +16,24 @@ final class LobbyCommands {
     static void register(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("lobby")
             .then(Commands.literal("status").executes(context -> {
-                context.getSource().sendSuccess(() -> Component.literal(CommandManagers.require(context.getSource()).publicLobby().status()), false);
+                var source = context.getSource();
+                var lobby = CommandManagers.require(source).publicLobby();
+                source.sendSuccess(() -> VeiledPermissions.canAdminister(source) ? Component.literal(lobby.status())
+                    : Component.translatable(lobby.lifecycleStatus().publicReasonKey()), false);
                 return 1;
             }))
-            .then(Commands.literal("go").then(Commands.argument("location", StringArgumentType.word()).executes(context ->
+            .then(tutorial())
+            .then(Commands.literal("go").then(Commands.argument("location", StringArgumentType.word())
+                .suggests((context, builder) -> {
+                    var source = context.getSource();
+                    var player = source.getPlayer();
+                    var manager = net.methanium.veiled.server.ServerRuntime.find(source.getServer());
+                    if (player == null || manager == null) return builder.buildFuture();
+                    var runtime = manager.lobbyAccess().lobbyRuntime(player.level());
+                    if (runtime == null || !runtime.contains(player)) return builder.buildFuture();
+                    return SharedSuggestionProvider.suggest(runtime.release().definition().spatial().locations().stream()
+                        .map(net.methanium.veiled.map.spatial.NamedLocation::id), builder);
+                }).executes(context ->
                 CommandRunner.run(context, "Lobby guidance", () -> {
                     var manager = CommandManagers.require(context.getSource());
                     manager.lobbyAccess().guideToLocation(context.getSource().getPlayerOrException(), StringArgumentType.getString(context, "location"));
@@ -42,10 +57,27 @@ final class LobbyCommands {
             .then(Commands.literal("select").requires(VeiledPermissions::canAdminister)
                 .then(Commands.argument("release", StringArgumentType.word()).executes(context -> CommandRunner.run(context, "Select lobby release", () -> {
                     var source = context.getSource(); var id = StringArgumentType.getString(context, "release");
-                    CommandManagers.require(source).lobbyReleaseAdministration().selectLobbyRelease(id).whenComplete((ignored, failure) -> source.getServer().execute(() -> {
+                    var manager = CommandManagers.require(source);
+                    manager.lobbyReleaseAdministration().selectLobbyRelease(id).whenComplete((ignored, failure) -> source.getServer().execute(() -> {
                         if (failure != null) CommandRunner.reportFailure(source, "Select lobby release", failure);
-                        else source.sendSuccess(() -> Component.translatable("command.veiled.lobby.selected", id), false);
+                        else {
+                            manager.publicLobby().selectOnRestart(id);
+                            source.sendSuccess(() -> Component.translatable("command.veiled.lobby.selected", id), false);
+                        }
                     }));
                 })))));
     }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> tutorial() {
+        var command = Commands.literal("tutorial");
+        for (var action : net.methanium.veiled.network.payload.spatial.LobbyTutorialActionPayload.Action.values()) {
+            command.then(Commands.literal(action.name().toLowerCase(java.util.Locale.ROOT)).executes(context ->
+                CommandRunner.run(context, "Tutorial", () -> {
+                    var source = context.getSource();
+                    CommandManagers.require(source).tutorials().run(source.getPlayerOrException(), action);
+                })));
+        }
+        return command;
+    }
+
 }

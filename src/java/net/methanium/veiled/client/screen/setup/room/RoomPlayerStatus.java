@@ -10,8 +10,8 @@ record RoomPlayerStatus(String presence, String participation, String readiness)
             : stage == RoomStage.PREPARING ? "preparing"
             : stage == RoomStage.RETURNING ? "returning"
             : stage != RoomStage.WAITING ? "transition"
-            : !player.waitingVoice() ? "placement_pending"
-            : player.ready() ? "ready" : "not_ready";
+            : player.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.UNAVAILABLE ? "placement_pending"
+            : player.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "ready" : "not_ready";
         return new RoomPlayerStatus(player.online() ? "online" : "offline",
             player.included() ? "included" : "sitting_out", readiness);
     }

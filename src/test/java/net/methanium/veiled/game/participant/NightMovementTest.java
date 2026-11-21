@@ -38,16 +38,18 @@ class NightMovementTest {
                 int[] restores = {0};
                 PlayerMovementPort movement = new PlayerMovementPort() {
                     public boolean online(UUID player) { return true; }
+                    public boolean readyForContainment(UUID player) { return true; }
+                    public void installPositionState(UUID player, PositionState state) {}
+                    public void validatePlacement(UUID player, PositionAssignment assignment) {}
                     public boolean inside(UUID player, PositionConstraint constraint) {
                         return constraint instanceof PositionConstraint.Room required && required.room().equals(topology.nightRooms().roomAt(position[0]));
                     }
                     public void rememberValidPosition(UUID player) { valid[0] = position[0]; }
                     public void clearValidPosition(UUID player) { valid[0] = null; }
                     public void restoreLastValidPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) { restores[0]++; position[0] = valid[0]; }
-                    public void pullTowardPosition(UUID player, PositionRegion fallback, net.methanium.veiled.position.CorrectionReason reason) {}
                     public void teleport(UUID player, PositionRegion target, net.methanium.veiled.position.CorrectionReason reason) { fail("A valid previous position should be restored"); }
                 };
-                var controller = new PositionController(net.methanium.veiled.config.model.GameConfigs.standard(), movement, ignored -> {});
+                var controller = new PositionController(movement, ignored -> {});
                 var house = new PositionRegion(0, 0, 0, 0, 0, 1);
                 controller.assign(id, PositionAssignments.free(PositionKind.FREE, house));
                 position[0] = listener;

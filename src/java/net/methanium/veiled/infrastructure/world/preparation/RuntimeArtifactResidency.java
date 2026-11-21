@@ -46,15 +46,21 @@ final class RuntimeArtifactResidency {
     ArtifactResidency.Status status() { return artifacts.status(); }
     int loadCount() { return loads.size(); }
 
-    CompletableFuture<LoadedArtifacts> loadLobby(net.methanium.veiled.server.lobby.LobbyRelease release) {
-        return submitter.submit(PerformanceStage.ACOUSTIC_ARTIFACT_READ, () -> {
-            net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(acousticArtifacts.worldRoot(), release);
+    Callable<LoadedArtifacts> lobbyRead(net.methanium.veiled.server.lobby.LobbyRelease release,
+            net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
+        var store = installed == null ? acousticArtifacts : installed.assets().acoustics();
+        var root = installed == null ? acousticArtifacts.worldRoot() : installed.assets().worldRoot();
+        return () -> {
+            net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, release);
             var map = release.definition();
-            var topology = acousticArtifacts.load(map.worldTemplateId(), map.artifactRevision());
+            net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
+            var topology = store.load(map.worldTemplateId(), map.artifactRevision());
             var navigation = new NavigationTransferData(
-                acousticArtifacts.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision()));
+                store.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision()));
+            net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(
+                navigation.graph(), net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
             return new LoadedArtifacts(topology, navigation, true);
-        });
+        };
     }
 
     CompletableFuture<LoadedArtifacts> load(RuntimeMap runtime, MatchChunkPreparation preparation) {
@@ -99,6 +105,17 @@ final class RuntimeArtifactResidency {
     }
 
     LoadedArtifacts retainRuntime(RuntimeMap runtime, LoadedArtifacts loaded) {
+        return retainRuntime(runtime, loaded, key(runtime));
+    }
+
+    LoadedArtifacts retainLobby(RuntimeMap runtime, LoadedArtifacts loaded,
+            net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
+        var key = installed == null ? key(runtime) : new Key("lobby:" + installed.receipt().installationId(),
+            runtime.definition().worldTemplateId(), runtime.definition().artifactRevision());
+        return retainRuntime(runtime, loaded, key);
+    }
+
+    private LoadedArtifacts retainRuntime(RuntimeMap runtime, LoadedArtifacts loaded, Key key) {
         var existing = runtimeArtifacts.get(runtime.runtimeId());
         if (existing != null) return existing.value();
         var topology = loaded.topology();
@@ -108,7 +125,7 @@ final class RuntimeArtifactResidency {
         var graph = loaded.navigation() == null ? topology.navigation() : loaded.navigation().graph();
         if (graph != null) decoded += graph.nodes().size() * 96L
             + graph.adjacency().stream().mapToLong(edges -> 24L + edges.size() * 48L).sum() + graph.portals().size() * 32L;
-        var lease = artifacts.admit(key(runtime), loaded, new ArtifactResidency.Weight(
+        var lease = artifacts.admit(key, loaded, new ArtifactResidency.Weight(
             loaded.navigation() == null ? 0 : loaded.navigation().length(), decoded),
             (data, retain) -> new LoadedArtifacts(data.topology(), data.navigation() == null ? null
                 : data.navigation().withOwnership(retain), data.matchTemplate()));
@@ -117,13 +134,17 @@ final class RuntimeArtifactResidency {
     }
 
     void releaseRuntime(String runtimeId) {
-        var retained = runtimeArtifacts.remove(runtimeId);
-        if (retained != null) retained.close();
+        var retained = runtimeArtifacts.get(runtimeId);
+        if (retained == null) return;
+        retained.close();
+        runtimeArtifacts.remove(runtimeId, retained);
     }
 
     void releasePreparation(MatchChunkPreparation preparation) {
-        var retained = preparationArtifacts.remove(preparation);
-        if (retained != null) retained.close();
+        var retained = preparationArtifacts.get(preparation);
+        if (retained == null) return;
+        retained.close();
+        preparationArtifacts.remove(preparation, retained);
     }
 
     void invalidate(String templateId, long revision) {

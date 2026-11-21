@@ -17,6 +17,10 @@ public final class WorldConfigStore {
     private WorldConfigStore() {}
 
     public static VeiledWorldConfig load(Path path, ServerLevel fallback) {
+        return load(path, fallback, null);
+    }
+
+    public static VeiledWorldConfig load(Path path, ServerLevel fallback, PositionRegion installedSpawn) {
         Properties values = new Properties();
         try {
             if (Files.exists(path)) {
@@ -28,14 +32,16 @@ public final class WorldConfigStore {
                 block.getY(),
                 block.getZ() + 0.5,
                 0, 0, 2);
-            String level = values.getProperty("recoveryLevelId", values.getProperty("lobbyLevelId", fallback.dimension().identifier().toString()));
+            String fallbackId = fallback.dimension().identifier().toString();
+            String level = installedSpawn != null ? fallbackId
+                : values.getProperty("recoveryLevelId", values.getProperty("lobbyLevelId", fallbackId));
             if (RuntimeDimensionIds.isRuntime(level)) throw new IllegalArgumentException("Recovery destination cannot be disposable");
             String newMapStem = values.getProperty("newMapStemId", "minecraft:overworld");
             var scanMode = net.methanium.veiled.infrastructure.acoustic.compilation.AcousticScanMode.valueOf(values.getProperty("acousticScanMode", "BUDGETED"));
             var budget = new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationBudget(
                 Integer.parseInt(values.getProperty("acousticScanCellsPerTick", Integer.toString(VeiledWorldConfig.DEFAULT_SCAN_CELLS))),
                 Long.parseLong(values.getProperty("acousticScanNanosPerTick", Long.toString(VeiledWorldConfig.DEFAULT_SCAN_NANOS))));
-            PositionRegion spawn = new PositionRegion(
+            PositionRegion spawn = installedSpawn != null ? installedSpawn : new PositionRegion(
                 Double.parseDouble(values.getProperty("recoveryX", values.getProperty("lobbyX", Double.toString(defaultSpawn.x())))),
                 Double.parseDouble(values.getProperty("recoveryY", values.getProperty("lobbyY", Double.toString(defaultSpawn.y())))),
                 Double.parseDouble(values.getProperty("recoveryZ", values.getProperty("lobbyZ", Double.toString(defaultSpawn.z())))),
@@ -55,7 +61,7 @@ public final class WorldConfigStore {
                 Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")));
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
                 Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
-            boolean writeRecovery = !Files.exists(path) || !values.containsKey("recoveryLevelId");
+            boolean writeRecovery = installedSpawn == null && (!Files.exists(path) || !values.containsKey("recoveryLevelId"));
             if (writeRecovery) {
                 values.setProperty("recoveryLevelId", level);
                 values.setProperty("recoveryX", Double.toString(spawn.x()));

@@ -16,15 +16,6 @@ import org.junit.jupiter.api.io.TempDir;
 class InstallationStagingTest {
     @TempDir Path directory;
 
-    @Test void repairJournalResolvesOnlyTheOwnedPayloadPath() throws Exception {
-        Path target = directory.resolve(".install-prepared").resolve("payload");
-        assertEquals(".install-prepared/payload", net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(directory, target));
-        assertEquals(target, InstalledPackageRegistry.resolveRepairStaging(directory, ".install-prepared/payload"));
-        assertEquals(target, InstalledPackageRegistry.resolveRepairStaging(directory, ".install-prepared\\payload"));
-        assertThrows(java.io.IOException.class, () -> InstalledPackageRegistry.resolveRepairStaging(directory, "../.install-prepared/payload"));
-        assertThrows(java.io.IOException.class, () -> InstalledPackageRegistry.resolveRepairStaging(directory, ".install-prepared\\..\\payload"));
-    }
-
     @Test void reconciliationDeletesAbandonedWorkButPreservesLivePreparedPackages() throws Exception {
         var packages=Files.createDirectory(directory.resolve("packages"));
         var active=Files.createDirectory(packages.resolve(".install-active"));

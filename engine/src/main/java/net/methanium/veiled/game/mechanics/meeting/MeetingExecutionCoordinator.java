@@ -18,7 +18,6 @@ import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.history.life.ExecutionRecord;
 import net.methanium.veiled.game.history.meeting.MeetingRecord;
 import net.methanium.veiled.game.participant.player.GamePlayer;
-import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.position.PositionAssignments;
 
 final class MeetingExecutionCoordinator {
@@ -116,7 +115,7 @@ final class MeetingExecutionCoordinator {
             return;
         }
         session.positionController().assign(executed,
-            PositionAssignments.corrective(PositionKind.FREE, session.map().meetingArea()));
+            PositionAssignments.meetingArea(session.map().meetingArea()));
         if (session.checkWinConditions()) {
             session.ledger().meeting(session.factContext(), new MeetingRecord(session.round(), meeting.executionAttemptsPerformed()));
             meeting.setState(MeetingState.FINISHED);

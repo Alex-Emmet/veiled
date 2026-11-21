@@ -39,6 +39,22 @@ Submitted choices are preserved. Passes, Po charges, answered prompts and deferr
 
 ## Operational recovery
 
+### Public lobby deployment
+
+Publish a lobby map, close its workspace, then use `/veiled lobby seal <map> <revision> <release>`. Use `/veiled lobby select <release>` to select the release for the next restart. Administrator output from `/veiled lobby status` shows the selected, installed, and ready releases.
+
+Stop Minecraft before enrolling the target save. From a source checkout, run `./gradlew enrollPrimaryLobby --args="/path/to/save"` with Java 25. The command checks the Minecraft session lock and prints where the first installation will retain the original terrain. Back up the full save separately to retain player data and other world metadata.
+
+Use a save with the standard Overworld generation preset. The installer rejects custom generation definitions and replaces only the Overworld's `region`, `entities`, and `poi` directories. Each managed restart restores those directories from the installed release bundle. Players return to the release's authored spawn.
+
+Public lobby placement and preparation recover independently. If the lobby is preparing, use `/veiled lobby status` to check its state. Once admitted, use `/veiled lobby go <location>` or the map viewer to select guidance.
+
+Use `/veiled lobby tutorial start` from the public lobby, or open the tutorial controls in the map viewer. The lesson saves progress before advancing. Use `resume` after reconnecting, `pause` to keep your checkpoint, `skip` to leave the lesson, or `replay` to show the current objective again. In-progress and paused lessons exclude players from the next match until they finish or skip.
+
+### Participation history
+
+`/veiled participants` and `/veiled participants page <page>` list connected players and offline reservations. Use `/veiled participants history [page]` to find remembered accounts outside the current roster. The `include`, `exclude`, and `auto` subcommands accept a name or UUID. They confirm a preference after the save commits.
+
 `/veiled player show Alice` inspects remembered roster or match identities, including offline participants. Server-online state is separate from match-connected state. `resync Alice` requires an online recipient and republishes existing waiting, participant or observer state. `return Alice` requires an online active participant in the match world with an authoritative position assignment. It clears their position transition without advancing the phase or restoring inventory.
 
 `/veiled match time add 60` adds sixty seconds to free day or meeting discussion. It does not change future configured durations or other timers. Overflow is invalid.

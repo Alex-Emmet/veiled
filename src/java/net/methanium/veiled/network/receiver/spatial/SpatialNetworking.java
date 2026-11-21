@@ -50,11 +50,16 @@ import net.methanium.veiled.network.payload.setup.snapshot.RequestMatchSetupPayl
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload;
 import net.methanium.veiled.network.payload.match.StartMatchPayload;
+import net.methanium.veiled.network.payload.spatial.LobbyTutorialActionPayload;
+import net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload;
+import net.methanium.veiled.network.payload.spatial.LobbyDestinationsPayload;
+import net.methanium.veiled.network.payload.spatial.SelectLobbyDestinationPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.minecraft.network.chat.Component;
 
 
 public final class SpatialNetworking {
@@ -73,10 +78,27 @@ public final class SpatialNetworking {
             net.methanium.veiled.network.payload.spatial.SpatialContextPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.GuidancePayload.TYPE,
             net.methanium.veiled.network.payload.spatial.GuidancePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(LobbyDestinationsPayload.TYPE, LobbyDestinationsPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SelectLobbyDestinationPayload.TYPE, SelectLobbyDestinationPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(LobbyTutorialStatusPayload.TYPE, LobbyTutorialStatusPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(LobbyTutorialActionPayload.TYPE, LobbyTutorialActionPayload.CODEC);
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(LobbyTutorialActionPayload.TYPE, (payload, context) ->
+            ServerRuntime.get(context.server()).tutorials().request(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).spatialAssets().requestLiveCartography(context.player(), payload.contextId(), payload.sequence(), payload.hash()));
+        ServerPlayNetworking.registerGlobalReceiver(SelectLobbyDestinationPayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            var result = manager.lobbyAccess().selectDestination(context.player(), payload);
+            String message = switch (result) {
+                case ACCEPTED -> null;
+                case STALE_CONTEXT -> "message.veiled.lobby.destination_stale";
+                case UNAVAILABLE -> "message.veiled.lobby.destination_unavailable";
+                case UNKNOWN_LOCATION -> "message.veiled.lobby.destination_unknown";
+            };
+            if (message != null) context.player().sendSystemMessage(Component.translatable(message));
+        });
     }
 }

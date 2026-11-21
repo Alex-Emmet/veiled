@@ -63,10 +63,17 @@ public final class VeiledScreen
     private final RecipientPicker recipientPicker = new RecipientPicker(this, this::sendPopupAction, () -> selectedPopupAction = null);
     private final ItemPopupPresenter popup = new ItemPopupPresenter();
 
-    public void popupStateChanged() {
-        selectedPopupAction = null;
-        popup.clearFeedback();
-        recipientPicker.reset();
+    // A refresh of the same popup keeps valid selections; a new popup or source starts clean.
+    public void popupStateChanged(boolean contextChanged, boolean generationChanged) {
+        var definition = popup.definition(menu);
+        boolean selectionValid = selectedPopupAction != null && definition != null && definition.cells().stream()
+            .anyMatch(cell -> cell instanceof ItemPopupDefinition.PopupCell.Action action
+                && action.actionId().equals(selectedPopupAction));
+        if (contextChanged || !selectionValid) {
+            selectedPopupAction = null;
+            recipientPicker.reset();
+        }
+        if (generationChanged) popup.clearFeedback();
         rebuildWidgets();
     }
 
@@ -308,10 +315,10 @@ public final class VeiledScreen
             if (ItemPopupPresenter.containsPopup(layout, event.x(), event.y())) {
                 ClientPhysicalDocumentSession.cancelOpening(this);
                 int pageDirection = ItemPopupPresenter.popupPageDirection(layout, event.x(), event.y());
-                if (pageDirection != 0 && definition.itemKind() == net.methanium.veiled.game.items.item.model.ItemKind.DOCUMENT_FOLDER
+                if (pageDirection != 0 && menu.popupPageCount() > 1
                         && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                     int next = menu.popupPage() + pageDirection;
-                    if (next >= 0 && next < 5) {
+                    if (next >= 0 && next < menu.popupPageCount()) {
                         net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
                             new net.methanium.veiled.network.payload.inventory.ChangeItemPopupPagePayload(menu.containerId,
                                 menu.popupSessionId(), menu.popupGeneration(), next));

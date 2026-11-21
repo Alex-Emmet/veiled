@@ -16,6 +16,7 @@ public final class AdminParticipantResolver {
         var manager = net.methanium.veiled.server.ServerRuntime.get(source.getServer());
         var known = new java.util.LinkedHashMap<UUID, String>();
         manager.connections().waitingRosterEntries().forEach(entry -> known.put(entry.playerId(), entry.lastKnownName()));
+        manager.connections().knownPlayerEntries().forEach(entry -> known.put(entry.playerId(), entry.name()));
         if (manager.session() != null) manager.session().players().forEach(player ->
             known.put(player.id(), manager.session().playerName(player.id())));
         source.getServer().getPlayerList().getPlayers().forEach(player -> known.put(player.getUUID(), player.getGameProfile().name()));

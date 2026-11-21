@@ -4,7 +4,12 @@ import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
 
+import java.util.List;
 import java.util.Optional;
+import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
+import net.methanium.veiled.game.mechanics.death.model.SuccessionCause;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import java.util.UUID;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -58,15 +63,76 @@ public final class InstigatorSuccessionRules {
             .findFirst();
     }
 
-    public static Optional<GamePlayer> scarletClaimantForBatch(GameSession session, DeathRecord death) {
-        if (hasLivingInstigator(session)) return Optional.empty();
-        Optional<DeathRecord> first = firstClaimableInstigatorDeathInBatch(session, death);
-        if (first.isEmpty() || first.get().livingAfterBatch() < 5) return Optional.empty();
+    private static final int SCARLET_REQUIRED_SURVIVORS = 5;
+
+    public static int scarletMinimumStartingPlayers() {
+        // One qualifying death is the smallest possible death batch.
+        return SCARLET_REQUIRED_SURVIVORS + 1;
+    }
+
+    private static boolean enoughScarletSurvivors(int survivors) {
+        return survivors >= SCARLET_REQUIRED_SURVIVORS;
+    }
+
+    private static List<GamePlayer> livingScarletWomen(GameSession session) {
         return session.playersBySeat().stream()
             .filter(GamePlayer::alive)
             .filter(player -> player.role() != null)
             .filter(player -> player.role().definition().id().equals("scarlet_woman"))
-            .findFirst();
+            .toList();
+    }
+
+    public static Optional<GamePlayer> scarletClaimantForBatch(
+            GameSession session, DeathRecord death) {
+        if (hasLivingInstigator(session)) return Optional.empty();
+        var first = firstClaimableInstigatorDeathInBatch(session, death);
+        if (first.isEmpty()
+                || !enoughScarletSurvivors(first.get().livingAfterBatch())) {
+            return Optional.empty();
+        }
+        return livingScarletWomen(session).stream().findFirst();
+    }
+
+    // Interception can forecast only the victim currently being considered.
+    public static boolean potentialManCanRedirectTo(GameSession session, UUID targetId) {
+        var target = session.player(targetId);
+        if (!target.alive()) return false;
+
+        int bestCaseSurvivors = (int) session.players().stream()
+            .filter(GamePlayer::alive).count() - 1;
+        boolean scarlet = potentialManScarletReservationPresent(
+            session, bestCaseSurvivors);
+        boolean impFallback = target.role().definition().id().equals("imp")
+            && !potentialManImpCandidates(session).isEmpty();
+        return scarlet || impFallback;
+    }
+
+    public static List<GamePlayer> potentialManImpFallbackCandidates(
+            GameSession session, DeathRecord death, DeathRequest request) {
+        if (death.victimRole() == null
+                || !death.victimRole().roleId().equals("imp")
+                || request.successionCause() != SuccessionCause.POTENTIAL_MAN_REDIRECTION
+                || potentialManScarletReservationPresent(
+                    session, death.livingAfterBatch())) {
+            return List.of();
+        }
+        return potentialManImpCandidates(session);
+    }
+
+    private static boolean potentialManScarletReservationPresent(
+            GameSession session, int survivors) {
+        return enoughScarletSurvivors(survivors)
+            && livingScarletWomen(session).stream().anyMatch(player ->
+                !session.statuses().hasFlag(player, StatusFlag.DUD_ABILITIES));
+    }
+
+    private static List<GamePlayer> potentialManImpCandidates(GameSession session) {
+        return session.playersBySeat().stream()
+            .filter(GamePlayer::alive)
+            .filter(player -> player.effectiveTeam() == Team.BAD)
+            .filter(player ->
+                player.role().definition().archetype() == RoleArchetype.ACCOMPLICE)
+            .toList();
     }
 
     public static boolean scarletClaimsThisDeath(GameSession session, UUID scarletWoman, DeathRecord death) {

@@ -16,6 +16,9 @@ import net.methanium.veiled.client.cartography.*;
 import net.methanium.veiled.client.session.*;
 
 import net.methanium.veiled.client.screen.widgets.UiRect;
+import net.methanium.veiled.network.view.LobbyDestinationView;
+import net.methanium.veiled.network.payload.spatial.LobbyTutorialActionPayload.Action;
+import net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload.Status;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
@@ -43,6 +46,10 @@ public final class CartographyPanel extends ReferencePanel {
     private boolean showPages, showHotspots, rebuildPages;
     private CartographyViewerLayout layout;
     private int connectionOffset;
+    private List<LobbyDestinationView> destinations = List.of();
+    private Status tutorialStatus = Status.UNAVAILABLE;
+    private boolean showDestinations;
+    private int destinationOffset;
     private boolean embedded;
     private boolean showConnections;
     public void initInBody(int width, int bodyHeight) {
@@ -90,10 +97,38 @@ public final class CartographyPanel extends ReferencePanel {
     private UiRect paperBounds() { return layout.paper(); }
     private UiRect viewport() { return layout.viewport(); }
     private MapPage page() { var book = book(); return book == null ? null : book.page(pageId); }
-    private MapCanvasTransform transform() { return transforms.computeIfAbsent(pageId, ignored -> fit()); }
+    private MapCanvasTransform transform() {
+        return transforms.computeIfAbsent(pageId, id -> {
+            var saved = source instanceof GameplaySource ? ClientLiveCartographyState.readingView(identity, id) : null;
+            return saved == null ? fit() : restoreView(saved, page(), viewport());
+        });
+    }
     private MapCanvasTransform fit() {
-        var bounds = viewport(); var page = page();
+        return fit(page(), viewport());
+    }
+    private static MapCanvasTransform fit(MapPage page, UiRect bounds) {
         return MapCanvasTransform.fit(page.width(), page.height(), bounds.left(), bounds.top(), bounds.width(), bounds.height());
+    }
+    private static ClientLiveCartographyState.ReadingView readingView(MapCanvasTransform transform, MapPage page, UiRect bounds) {
+        var center = transform.toCanvas((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0);
+        return new ClientLiveCartographyState.ReadingView(center, transform.scale() / fit(page, bounds).scale());
+    }
+    private static MapCanvasTransform restoreView(ClientLiveCartographyState.ReadingView saved, MapPage page, UiRect bounds) {
+        double x = (bounds.left() + bounds.right()) / 2.0;
+        double y = (bounds.top() + bounds.bottom()) / 2.0;
+        return fit(page, bounds).zoom(x, y, saved.relativeScale()).center(saved.center(), x, y);
+    }
+    private void setTransform(MapCanvasTransform transform) {
+        transforms.put(pageId, transform);
+        if (source instanceof GameplaySource && !followPlayer)
+            ClientLiveCartographyState.readingView(identity, pageId, readingView(transform, page(), viewport()));
+    }
+    private List<LobbyDestinationView> availableDestinations() {
+        return source instanceof GameplaySource ? ClientLobbyDestinationState.destinations() : List.of();
+    }
+
+    private Status availableTutorial() {
+        return source instanceof GameplaySource ? ClientLobbyTutorialState.status() : Status.UNAVAILABLE;
     }
 
     @Override protected void init() {
@@ -105,26 +140,24 @@ public final class CartographyPanel extends ReferencePanel {
         }
         boolean multiplePages = book().pages().size() > 1;
         showPages &= multiplePages;
-        layout = embedded ? CartographyViewerLayout.computeInBody(width, height, showPages)
-            : CartographyViewerLayout.compute(width, height - 60, page().width(), page().height(), showPages);
+        destinations = availableDestinations();
+        tutorialStatus = availableTutorial();
+        boolean hasDestinations = !destinations.isEmpty() || tutorialStatus != Status.UNAVAILABLE;
+        showDestinations &= hasDestinations;
+        boolean showSidebar = showPages || showDestinations;
+        layout = embedded ? CartographyViewerLayout.computeInBody(width, height, showSidebar)
+            : CartographyViewerLayout.compute(width, height - 60, page().width(), page().height(), showSidebar);
         var nextViewport = viewport();
         if (previousViewport != null && !previousViewport.equals(nextViewport)) {
-            double dx = (nextViewport.left() + nextViewport.right() - previousViewport.left() - previousViewport.right()) / 2.0;
-            double dy = (nextViewport.top() + nextViewport.bottom() - previousViewport.top() - previousViewport.bottom()) / 2.0;
             transforms.replaceAll((id, saved) -> {
                 var savedPage = book().page(id);
-                double oldScale = MapCanvasTransform.fit(savedPage.width(), savedPage.height(), previousViewport.left(),
-                    previousViewport.top(), previousViewport.width(), previousViewport.height()).scale();
-                double newScale = MapCanvasTransform.fit(savedPage.width(), savedPage.height(), nextViewport.left(),
-                    nextViewport.top(), nextViewport.width(), nextViewport.height()).scale();
-                return saved.pan(dx, dy).zoom((nextViewport.left() + nextViewport.right()) / 2.0,
-                    (nextViewport.top() + nextViewport.bottom()) / 2.0, newScale / oldScale);
+                return restoreView(readingView(saved, savedPage, previousViewport), savedPage, nextViewport);
             });
         }
         previousViewport = nextViewport;
         var window = layout.window();
         int footerWidth = multiplePages ? Math.min(56, (window.width() - 24) / 4) : 0;
-        int locateWidth = Math.min(104, (window.width() - 24 - footerWidth) / 2), fitWidth = locateWidth;
+        int locateWidth = Math.min(104, (window.width() - 24 - footerWidth) / (hasDestinations ? 3 : 2)), fitWidth = locateWidth;
         backButton = null;
         if (multiplePages) {
             backButton = button("screen.veiled.map.back", window.left() + 8, window.bottom() - 26, footerWidth,
@@ -132,11 +165,20 @@ public final class CartographyPanel extends ReferencePanel {
             backButton.active = !history.isEmpty();
         }
         button("screen.veiled.map.locate", window.left() + 8 + (multiplePages ? footerWidth + 4 : 0), window.bottom() - 26, locateWidth, () -> locate(true)).active = showPlayerMarker();
-        button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> transforms.put(pageId, fit()));
+        button("screen.veiled.map.fit", window.right() - 8 - fitWidth, window.bottom() - 26, fitWidth, () -> setTransform(fit()));
+        if (hasDestinations) {
+            String label = destinations.isEmpty() ? "veiled.tutorial.title" : "screen.veiled.map.destinations";
+            button(label, window.right() - 12 - fitWidth - locateWidth, window.bottom() - 26, locateWidth, () -> {
+                showDestinations = !showDestinations;
+                if (showDestinations) showPages = false;
+                rebuildWidgets();
+            });
+        }
         if (multiplePages) button(embedded && showConnections ? "screen.veiled.map.connections" : "screen.veiled.map.pages",
             window.left() + 8, window.top() + 6, Math.max(40, Math.min(120, window.width() - 194)), () -> {
                 if (embedded && showPages && !showConnections) showConnections = true;
                 else { showPages = !showPages; showConnections = false; }
+                if (showPages) showDestinations = false;
                 rebuildWidgets();
             });
         button(showHotspots ? "screen.veiled.map.links_on" : "screen.veiled.map.links_off", window.left() + (multiplePages ? Math.min(132, window.width() - 172) : 8), window.top() + 6, 80,
@@ -168,13 +210,43 @@ public final class CartographyPanel extends ReferencePanel {
                     ? page().displayName() + " -> " + target.displayName() : target.displayName() + " -> " + page().displayName())));
             }
         }
+        if (showDestinations) {
+            var bounds = pageBounds();
+            var tutorialActions = switch (tutorialStatus) {
+                case AVAILABLE, COMPLETED, SKIPPED -> List.of(Action.START);
+                case ACTIVE -> List.of(Action.REPLAY, Action.PAUSE, Action.SKIP);
+                case RESUMABLE, PAUSED -> List.of(Action.RESUME, Action.SKIP);
+                case UNSUPPORTED -> List.of(Action.SKIP);
+                case UNAVAILABLE, WRITING -> List.<Action>of();
+            };
+            int header = tutorialStatus == Status.UNAVAILABLE ? 0 : 22;
+            int visible = Math.max(0, (bounds.height() - header) / 22);
+            int count = destinations.size() + tutorialActions.size();
+            destinationOffset = Math.clamp(destinationOffset, 0, Math.max(0, count - visible));
+            for (int i = destinationOffset; i < Math.min(count, destinationOffset + visible); i++) {
+                int y = bounds.top() + header + (i - destinationOffset) * 22;
+                if (i < tutorialActions.size()) {
+                    var action = tutorialActions.get(i);
+                    button("veiled.tutorial.action." + action.name().toLowerCase(Locale.ROOT), bounds.left(), y,
+                        bounds.width(), () -> ClientLobbyTutorialState.request(action));
+                    continue;
+                }
+                var destination = destinations.get(i - tutorialActions.size());
+                var label = Component.translatable(destination.labelKey());
+                var display = destination.id().equals(ClientLobbyDestinationState.selected()) ? Component.literal("> ").append(label) : label;
+                addRenderableWidget(Button.builder(display, ignored -> {
+                    ClientLobbyDestinationState.select(destination.id());
+                    rebuildPages = true;
+                }).bounds(bounds.left(), y, bounds.width(), 20).build());
+            }
+        }
     }
     private Button button(String key, int x, int y, int w, Runnable action) {
         return addRenderableWidget(Button.builder(Component.translatable(key), ignored -> action.run()).bounds(x, y, w, 20).build());
     }
     private void zoom(double factor) {
         var bounds = viewport(); followPlayer = false;
-        transforms.put(pageId, transform().zoom((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0, factor));
+        setTransform(transform().zoom((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0, factor));
     }
     private void locate(boolean center) {
         var position = worldPosition(); var book = book();
@@ -192,12 +264,16 @@ public final class CartographyPanel extends ReferencePanel {
         pageId = id; source.rememberPage(id);
         if (focus != null) {
             var bounds = viewport();
-            transforms.put(id, transform().center(focus, (bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0));
+            setTransform(transform().center(focus, (bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0));
         }
     }
     @Override public void tick() {
         if (!source.available()) { onClose(); return; }
         if (followPlayer) locate(true);
+        if (!destinations.equals(availableDestinations()) || tutorialStatus != availableTutorial()) {
+            if (tutorialStatus != availableTutorial()) destinationOffset = 0;
+            rebuildPages = true;
+        }
         if (backButton != null) backButton.active = !history.isEmpty();
         if (rebuildPages) {
             rebuildPages = false; rebuildWidgets();
@@ -234,7 +310,7 @@ public final class CartographyPanel extends ReferencePanel {
         return false;
     }
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (panning) { transforms.put(pageId, transform().pan(dx, dy)); return true; }
+        if (panning) { setTransform(transform().pan(dx, dy)); return true; }
         return super.mouseDragged(event, dx, dy);
     }
     @Override public boolean mouseReleased(MouseButtonEvent event) {
@@ -242,10 +318,15 @@ public final class CartographyPanel extends ReferencePanel {
         return super.mouseReleased(event);
     }
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (showDestinations && pageBounds().contains(x, y)) {
+            destinationOffset = Math.max(0, destinationOffset - (int) vertical);
+            rebuildWidgets();
+            return true;
+        }
         if (showPages && (embedded && showConnections ? pageBounds() : connectionBounds()).contains(x, y)
                 && (!embedded || showConnections)) { connectionOffset = Math.max(0, connectionOffset - (int) vertical); rebuildWidgets(); return true; }
         if (showPages && pageBounds().contains(x, y)) { pages.scroll(vertical); rebuildWidgets(); return true; }
-        if (page() != null && viewport().contains(x, y)) { followPlayer = false; transforms.put(pageId, transform().zoom(x, y, Math.pow(1.15, vertical))); return true; }
+        if (page() != null && viewport().contains(x, y)) { followPlayer = false; setTransform(transform().zoom(x, y, Math.pow(1.15, vertical))); return true; }
         return super.mouseScrolled(x, y, horizontal, vertical);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
@@ -271,6 +352,12 @@ public final class CartographyPanel extends ReferencePanel {
         graphics.disableScissor();
         super.extractRenderState(graphics, mouseX, mouseY, delta);
         if (showPages && (!embedded || !showConnections)) pages.extract(graphics, font);
+        if (showDestinations && tutorialStatus != Status.UNAVAILABLE) {
+            var sidebar = pageBounds();
+            var status = Component.translatable("veiled.tutorial.status." + tutorialStatus.name().toLowerCase(Locale.ROOT));
+            graphics.text(font, font.plainSubstrByWidth(status.getString(), sidebar.width()),
+                sidebar.left(), sidebar.top() + 6, 0xFFDCCDA7, false);
+        }
         String zoom = Math.round(transform().scale() * 100) + "%";
         int zoomX = paperBounds().right() - 58 - font.width(zoom);
         graphics.text(font, zoom, zoomX, layout.window().top() + 38, 0xFF4C3627, false);

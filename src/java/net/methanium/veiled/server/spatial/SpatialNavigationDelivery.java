@@ -3,6 +3,7 @@ package net.methanium.veiled.server.spatial;
 import java.util.*;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -34,69 +35,66 @@ import net.methanium.veiled.network.receiver.photography.*;
 import net.methanium.veiled.network.receiver.setup.*;
 import net.methanium.veiled.network.receiver.spatial.*;
 import net.methanium.veiled.spatial.SpatialContextView;
+import net.methanium.veiled.server.ServerRuntime;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class SpatialNavigationDelivery {
-    private static final class Delivery {
-        final ServerPlayer player;
-        final long sequence;
-        int next = -1;
-        long retryAfter;
-        NavigationAccessSnapshot access;
-        Delivery(ServerPlayer player, long sequence) { this.player = player; this.sequence = sequence; }
+    private static final class Delivery extends SpatialTransfers.Recipient {
+        NavigationAccessSnapshot desiredAccess;
+        long desiredAccessRevision;
+        long sentAccessRevision;
+        Delivery(ServerPlayer player, long sequence) { super(player, sequence); }
     }
     private final MinecraftServer server;
-    private final PlayerSpatialContexts contexts;
     private final SpatialContextView context;
     private final NavigationTransferData data;
-    private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
+    private final SpatialTransfers<Delivery> deliveries;
     private long accessRevision;
     public SpatialNavigationDelivery(MinecraftServer server, PlayerSpatialContexts contexts, SpatialContextView context, NavigationTransferData data) {
-        this.server = server; this.contexts = contexts; this.context = context; this.data = data;
+        this.server = server; this.context = context; this.data = data;
+        deliveries = new SpatialTransfers<>(server, contexts, context, Delivery::new);
     }
     public void tick(Collection<ServerPlayer> recipients, Function<ServerPlayer, NavigationAccessSnapshot> policy) {
-        var online = new HashSet<UUID>();
-        for (var player : recipients) {
-            if (!player.level().dimension().identifier().toString().equals(context.dimension())) continue;
-            online.add(player.getUUID());
-            long sequence = contexts.attach(player, context).contextSequence();
-            if (data == null) continue;
-            var delivery = deliveries.get(player.getUUID());
-            if (delivery == null || delivery.player != player || delivery.sequence != sequence) {
-                delivery = new Delivery(player, sequence); deliveries.put(player.getUUID(), delivery);
-                ServerPlayNetworking.send(player, new NavigationManifestPayload(context.id().value(), sequence, context.dimension(),
-                    data.graph().revision(), data.hash(), data.length(), data.fragments()));
-            }
-            var access = policy.apply(player);
-            if (!access.equals(delivery.access)) {
-                delivery.access = access;
-                ServerPlayNetworking.send(player, new NavigationAccessPayload(context.id().value(), sequence, data.hash(),
-                    ++accessRevision, access.permitted(), access.blockedPortals()));
-            }
-        }
-        deliveries.keySet().retainAll(online);
+        deliveries.update(recipients, data != null, delivery -> publish(delivery, policy.apply(delivery.player)));
         if (data == null) return;
-        var scheduler = net.methanium.veiled.server.ServerRuntime.get(server).assetSendScheduler();
-        for (var delivery : deliveries.values()) {
+        var scheduler = ServerRuntime.get(server).assetSendScheduler();
+        for (var delivery : deliveries.active()) {
             if (delivery.next < 0 || delivery.next == data.fragments()) continue;
             scheduler.offer(delivery, delivery.player, () -> data.fragmentLength(delivery.next) + 512, () -> {
-                if (deliveries.get(delivery.player.getUUID()) != delivery || !contexts.matches(delivery.player, context.id(), delivery.sequence)) return false;
+                if (!deliveries.canPublish(delivery)) return false;
                 ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(), delivery.sequence,
                     data.hash(), delivery.next, data.fragment(delivery.next)));
                 return ++delivery.next < data.fragments();
             }, data::retain);
         }
     }
+    private void publish(Delivery delivery, NavigationAccessSnapshot access) {
+        if (!access.equals(delivery.desiredAccess)) {
+            delivery.desiredAccess = access;
+            delivery.desiredAccessRevision = ++accessRevision;
+        }
+        if (!deliveries.canPublish(delivery)) return;
+        try {
+            if (!delivery.manifestSent) {
+                ServerPlayNetworking.send(delivery.player, new NavigationManifestPayload(context.id().value(), delivery.sequence,
+                    context.dimension(), data.graph().revision(), data.hash(), data.length(), data.fragments()));
+                delivery.manifestSent = true;
+            }
+            long revision = delivery.desiredAccessRevision;
+            if (delivery.sentAccessRevision != revision) {
+                ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
+                    data.hash(), revision, access.permitted(), access.blockedPortals()));
+                delivery.sentAccessRevision = revision;
+            }
+        } catch (RuntimeException failure) {
+            Veiled.LOGGER.debug("Navigation manifest or access delivery failed", failure);
+        }
+    }
+
     public void request(ServerPlayer player, UUID id, long sequence, String hash) {
-        var delivery = deliveries.get(player.getUUID());
-        if (data == null || delivery == null || delivery.player != player || !context.id().value().equals(id)
-                || !contexts.matches(player, context.id(), sequence) || delivery.sequence != sequence || !data.hash().equals(hash)
-                || server.getTickCount() < delivery.retryAfter || delivery.next >= 0 && delivery.next < data.fragments()) return;
-        delivery.next = 0; delivery.retryAfter = server.getTickCount() + 100L;
+        if (data != null && data.hash().equals(hash)) deliveries.request(player, id, sequence, data.fragments());
     }
-    public void forget(UUID player) {
-        var delivery = deliveries.remove(player);
-        if (delivery != null) net.methanium.veiled.server.ServerRuntime.get(server).assetSendScheduler().cancel(delivery);
-    }
+    public void forget(UUID player) { deliveries.forget(player); }
+    public void forget(ServerPlayer player) { deliveries.forget(player); }
 }

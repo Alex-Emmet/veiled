@@ -37,9 +37,16 @@ public final class PlayerConnectionCoordinator {
     private PlayerConnectionPorts.Match match;
     private PlayerConnectionPorts.Roster roster;
     private PlayerConnectionPorts.Presentation presentation;
+    private LobbyRosterPersistence rosterPersistence;
+    private KnownPlayerDirectory knownPlayers;
+    private final java.util.LinkedHashMap<RosterOperation, RecordedRosterOperation> rosterOperations = new java.util.LinkedHashMap<>();
+    private static final int RETAINED_ROSTER_OPERATIONS = 256;
+    private record RosterOperation(UUID actor, UUID operation) {}
+    private record RecordedRosterOperation(String digest, java.util.concurrent.CompletableFuture<Long> completion) {}
     private PlayerConnectionPorts.Placement placement;
     private PlayerConnectionPorts.Departure departure;
-    final Map<UUID, Long> pendingConnections = new HashMap<>();
+    private record PendingConnection(ServerPlayer player, long due, boolean failureReported) {}
+    final Map<UUID, PendingConnection> pendingConnections = new HashMap<>();
     final Set<UUID> pendingHandDownBroadcasts = new HashSet<>();
 
     PlayerConnectionCoordinator(net.minecraft.server.MinecraftServer server, net.methanium.veiled.game.mechanics.meeting.HandStateService hands) {
@@ -50,6 +57,20 @@ public final class PlayerConnectionCoordinator {
         match = inputs.match(); roster = inputs.roster(); presentation = inputs.presentation();
         placement = inputs.placement(); departure = inputs.departure();
     }
+
+    void bindRosterStorage(LobbyRosterPersistence storage, KnownPlayerDirectory directory) {
+        rosterPersistence = storage;
+        knownPlayers = directory;
+    }
+
+    void closeRosterStorage() {
+        try { knownPlayers.close(); }
+        finally { rosterPersistence.close(); }
+    }
+
+    public boolean rosterSaving() { return rosterPersistence != null && rosterPersistence.blocksStart(); }
+    public boolean rosterUncertain() { return rosterPersistence != null && rosterPersistence.uncertain(); }
+    public long preferenceRevision() { return rosterPersistence.revision(); }
 
     public void toggleHand(UUID playerId, HandState gesture) {
         if (match.session() != null) {
@@ -111,54 +132,118 @@ public final class PlayerConnectionCoordinator {
 
     JoinState waitingJoinState(UUID playerId) { return roster.state(playerId); }
 
-    public void setWaitingJoinState(UUID playerId, String knownName, JoinState state) {
-        match.requireWaiting();
-        boolean online = server.getPlayerList().getPlayer(playerId) != null;
-        boolean before = roster.participates(playerId, online);
-        boolean changed = roster.setState(playerId, knownName, state);
-        boolean after = roster.participates(playerId, online);
-        if (changed) roster.save();
-        if (changed || before != after) roster.markRoleSetupDirty();
+    public java.util.concurrent.CompletableFuture<Long> setWaitingJoinState(UUID playerId, String name, JoinState state) {
+        return submitRosterOperation(playerId, playerId, name, state, UUID.randomUUID(), preferenceRevision(), false);
     }
 
-    public void explicitlyJoin(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES); }
+    public java.util.concurrent.CompletableFuture<Long> setWaitingJoinState(UUID actor, UUID player, String name,
+            JoinState state, UUID operationId, long expectedRevision) {
+        return submitRosterOperation(actor, player, name, state, operationId, expectedRevision, true);
+    }
 
-    public void explicitlyLeave(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.EXPLICIT_NO); }
+    private java.util.concurrent.CompletableFuture<Long> submitRosterOperation(UUID actor, UUID player, String name,
+            JoinState state, UUID operationId, long expectedRevision, boolean requireCurrentRow) {
+        if (!server.isSameThread()) throw new IllegalStateException("Roster mutations require the server thread");
+        var operation = new RosterOperation(actor, operationId);
+        String digest = rosterOperationDigest(actor, player, state, expectedRevision);
+        var recorded = rosterOperations.get(operation);
+        if (recorded != null) {
+            if (!recorded.digest().equals(digest)) throw VeiledOperationException.translated("error.veiled.setup.conflict");
+            return recorded.completion();
+        }
+        match.requireWaiting();
+        if (requireCurrentRow && roster.find(player).isEmpty() && server.getPlayerList().getPlayer(player) == null) {
+            throw new GameRuleException("UNKNOWN_PLAYER");
+        }
+        if (rosterOperations.size() >= RETAINED_ROSTER_OPERATIONS) {
+            var expired = rosterOperations.entrySet().iterator();
+            while (expired.hasNext()) {
+                if (expired.next().getValue().completion().isDone()) {
+                    expired.remove();
+                    break;
+                }
+            }
+            if (rosterOperations.size() >= RETAINED_ROSTER_OPERATIONS) {
+                throw VeiledOperationException.translated("error.veiled.setup.saving");
+            }
+        }
+        var completion = rosterPersistence.submit(player, name, state, operationId, digest, expectedRevision)
+            .thenApply(ignored -> {
+                long revision = preferenceRevision();
+                if (revision != expectedRevision) {
+                    try { roster.markRoleSetupDirty(); }
+                    catch (RuntimeException failure) {
+                        net.methanium.veiled.Veiled.LOGGER.warn("Could not refresh setup after a committed roster change", failure);
+                    }
+                }
+                return revision;
+            });
+        rosterOperations.put(operation, new RecordedRosterOperation(digest, completion));
+        return completion;
+    }
 
-    public void resetJoinState(UUID playerId, String name) { setWaitingJoinState(playerId, name, JoinState.UNDECIDED); }
+    private static String rosterOperationDigest(UUID actor, UUID player, JoinState state, long revision) {
+        try {
+            var hash = java.security.MessageDigest.getInstance("SHA-256");
+            String content = actor + "/" + player + "/" + state.name() + "/" + revision;
+            return java.util.HexFormat.of().formatHex(hash.digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    public java.util.concurrent.CompletableFuture<Long> explicitlyJoin(UUID playerId, String name) {
+        return setWaitingJoinState(playerId, name, JoinState.EXPLICIT_YES);
+    }
+
+    public java.util.concurrent.CompletableFuture<Long> explicitlyLeave(UUID playerId, String name) {
+        return setWaitingJoinState(playerId, name, JoinState.EXPLICIT_NO);
+    }
+
+    public java.util.concurrent.CompletableFuture<Long> resetJoinState(UUID playerId, String name) {
+        return setWaitingJoinState(playerId, name, JoinState.UNDECIDED);
+    }
+
+    public boolean isKnownPlayer(UUID id) {
+        return knownPlayers.name(id).isPresent() || roster.find(id).isPresent() || server.getPlayerList().getPlayer(id) != null;
+    }
+
+    public List<KnownPlayerDirectory.Identity> knownPlayerEntries() {
+        return knownPlayers.entries();
+    }
 
     public List<WaitingRoster.Entry> waitingRosterEntries() { return roster.entries(); }
+    public JoinState participation(UUID player) { return roster.state(player); }
 
     public UUID resolveKnownPlayer(String value) {
         try { return UUID.fromString(value); } catch (IllegalArgumentException ignored) {}
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (player.getGameProfile().name().equalsIgnoreCase(value)) {
-                if (roster.remember(player.getUUID(), player.getGameProfile().name())) roster.save();
-                return player.getUUID();
-            }
+            if (player.getGameProfile().name().equalsIgnoreCase(value)) return player.getUUID();
         }
-        return roster.findByName(value).map(WaitingRoster.Entry::playerId)
+        return knownPlayers.find(value).or(() -> roster.findByName(value).map(WaitingRoster.Entry::playerId))
             .orElseThrow(() -> new GameRuleException("UNKNOWN_PLAYER", java.util.List.of(value)));
     }
 
     public String knownPlayerName(UUID playerId) {
         ServerPlayer online = server.getPlayerList().getPlayer(playerId);
         if (online != null) return online.getGameProfile().name();
-        return roster.find(playerId).map(WaitingRoster.Entry::lastKnownName).orElse(playerId.toString());
+        return knownPlayers.name(playerId).or(() -> roster.find(playerId).map(WaitingRoster.Entry::lastKnownName))
+            .orElse(playerId.toString());
     }
 
     public List<WaitingPlayerStatus> waitingPlayerStatuses() {
         Map<UUID, String> online = onlinePlayerNames();
         java.util.LinkedHashSet<UUID> ids = new java.util.LinkedHashSet<>();
-        roster.entries().forEach(entry -> ids.add(entry.playerId()));
+        roster.entries().stream().filter(entry -> entry.state() == JoinState.EXPLICIT_YES)
+            .forEach(entry -> ids.add(entry.playerId()));
         ids.addAll(online.keySet());
         return ids.stream().map(id -> {
             boolean connected = online.containsKey(id);
             JoinState state = roster.state(id);
-            String name = online.getOrDefault(id, roster.find(id)
-                .map(WaitingRoster.Entry::lastKnownName).orElse(id.toString()));
+            String name = connected ? online.get(id) : knownPlayerName(id);
             return new WaitingPlayerStatus(id, name, state, connected, state.participates(connected) && match.eligibleForNextMatch(id));
-        }).sorted(java.util.Comparator.comparing(WaitingPlayerStatus::name, String.CASE_INSENSITIVE_ORDER)).toList();
+        }).sorted(java.util.Comparator.comparing(WaitingPlayerStatus::name, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(WaitingPlayerStatus::playerId)).toList();
     }
 
     Map<UUID, String> onlinePlayerNames() {
@@ -172,8 +257,7 @@ public final class PlayerConnectionCoordinator {
         var requested = roster.snapshot(onlinePlayerNames());
         var participants = requested.participants().stream().filter(match::eligibleForNextMatch).toList();
         return new WaitingRoster.Snapshot(participants, requested.connectedParticipants().stream().filter(participants::contains)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet()), requested.names().entrySet().stream().filter(entry -> participants.contains(entry.getKey()))
-            .collect(java.util.stream.Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue)));
+            .collect(java.util.stream.Collectors.toUnmodifiableSet()), participants.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(id -> id, this::knownPlayerName)));
     }
 
     public boolean veiledParticipant(ServerPlayer player) {
@@ -218,23 +302,32 @@ public final class PlayerConnectionCoordinator {
             "[LOGIN] Queuing Veiled initialization player={} uuid={} tick={}",
             player.getGameProfile().name(), player.getUUID(), server.getTickCount());
         UUID playerId = player.getUUID();
-        pendingConnections.put(playerId, server.getTickCount() + 1L);
+        pendingConnections.put(playerId, new PendingConnection(player, server.getTickCount() + 1L, false));
     }
 
     void processPendingConnections(long tick) {
+        rosterPersistence.tick(tick);
+        knownPlayers.tick(tick);
         for (var entry : List.copyOf(pendingConnections.entrySet())) {
             UUID playerId = entry.getKey();
-            if (tick < entry.getValue()) continue;
-            pendingConnections.remove(playerId);
-            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
-            if (player == null || player.isRemoved()) continue;
+            var pending = entry.getValue();
+            if (tick < pending.due() || pendingConnections.get(playerId) != pending) continue;
+            ServerPlayer player = pending.player();
+            if (server.getPlayerList().getPlayer(playerId) != player || player.isRemoved()) {
+                pendingConnections.remove(playerId);
+                continue;
+            }
             try {
                 initializeConnectedPlayer(player);
+                if (pendingConnections.get(playerId) == pending) pendingConnections.remove(playerId);
             } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Veiled post-join initialization failed for {} ({})",
-                    player.getGameProfile().name(), player.getUUID(), failure);
-                recoverFailedJoin(player, failure);
+                if (pendingConnections.get(playerId) == pending) {
+                    pendingConnections.put(playerId, new PendingConnection(player, tick + 20, true));
+                }
+                if (!pending.failureReported()) {
+                    net.methanium.veiled.Veiled.LOGGER.warn("Veiled join initialization will retry for {}", playerId, failure);
+                    recoverFailedJoin(player, failure);
+                }
             }
         }
     }
@@ -243,8 +336,11 @@ public final class PlayerConnectionCoordinator {
         UUID playerId = player.getUUID();
         JoinState state = roster.state(playerId);
         boolean before = state.participates(false);
-        boolean identityChanged = roster.remember(playerId, player.getGameProfile().name());
-        if (identityChanged) roster.save();
+        try {
+            knownPlayers.remember(playerId, player.getGameProfile().name());
+        } catch (IllegalArgumentException invalid) {
+            net.methanium.veiled.Veiled.LOGGER.warn("Could not retain advisory name for {}", playerId, invalid);
+        }
         boolean after = state.participates(true);
         if (match.pending() == null && match.session() == null && before != after) roster.markRoleSetupDirty();
         MatchStartupCoordinator.PendingMatchStart pending = match.pending();
@@ -264,14 +360,14 @@ public final class PlayerConnectionCoordinator {
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(waitingPlayerCount()));
         GameSession active = match.session();
         if (!match.mutationsAllowed(active)) {
-            prepareWaitingPlayer(player);
+            placeConnectedWaiting(player);
             match.participantConnected(playerId);
             logPlayerInitialized(player);
             return;
         }
         GamePlayer gamePlayer = active.findPlayer(player.getUUID());
         if (gamePlayer == null) {
-            prepareWaitingPlayer(player);
+            placeConnectedWaiting(player);
             if (placement.installedSources()) placement.automaticObserverConnected(player);
             else player.sendSystemMessage(net.minecraft.network.chat.Component.translatable("command.veiled.observe.available"));
             logPlayerInitialized(player);
@@ -279,6 +375,7 @@ public final class PlayerConnectionCoordinator {
         }
         gamePlayer.setConnected(true);
         try {
+            placement.leaveScene(player);
             active.restoreMatchState(player.getUUID());
             match.reanchorPausedParticipant(player.getUUID());
             placement.activated(playerId, active.matchId().value());
@@ -287,6 +384,11 @@ public final class PlayerConnectionCoordinator {
             throw failure;
         }
         logPlayerInitialized(player);
+    }
+
+    private void placeConnectedWaiting(ServerPlayer player) {
+        if (placement.installedSources()) prepareWaitingPlayer(player);
+        else placement.requestLobby(player);
     }
 
     void logPlayerInitialized(ServerPlayer player) {
@@ -337,7 +439,7 @@ public final class PlayerConnectionCoordinator {
         departure.roomDisconnected(playerId);
         departure.setupDisconnected(playerId);
         match.participantDisconnected(playerId);
-        pendingConnections.remove(playerId);
+        pendingConnections.computeIfPresent(playerId, (id, pending) -> pending.player() == player ? null : pending);
         GameSession active = match.session();
         if (active != null) {
             GamePlayer gamePlayer = active.findPlayer(playerId);
@@ -391,13 +493,10 @@ final class PlayerConnectionPorts {
     interface Roster {
         JoinState state(UUID player);
         boolean participates(UUID player, boolean online);
-        boolean setState(UUID player, String name, JoinState state);
-        boolean remember(UUID player, String name);
         List<WaitingRoster.Entry> entries();
         java.util.Optional<WaitingRoster.Entry> find(UUID player);
         java.util.Optional<WaitingRoster.Entry> findByName(String name);
         WaitingRoster.Snapshot snapshot(java.util.Map<UUID, String> online);
-        void save();
         void markRoleSetupDirty();
     }
     interface Presentation {
@@ -417,6 +516,7 @@ final class PlayerConnectionPorts {
         void waitingPlacementSucceeded(UUID player);
         void publishRoom(ServerPlayer player);
         void activated(UUID player, UUID match);
+        void requestLobby(ServerPlayer player);
         void enterLobby(ServerPlayer player);
         void leaveScene(ServerPlayer player);
         WorldLocation waitingAnchor();
@@ -439,7 +539,7 @@ final class PlayerConnectionPorts {
 
     static Inputs assemble(net.methanium.veiled.server.lifecycle.MatchRuntimeOwner.Access matchAccess,
             net.methanium.veiled.server.lifecycle.MatchRuntimeOwner matchRuntime,
-            WaitingRoster roster, net.methanium.veiled.server.setup.WaitingRosterStore rosterStore,
+            WaitingRoster roster,
             WaitingConfigurationCoordinator configuration, MatchStartupCoordinator startup,
             net.methanium.veiled.server.match.MatchAdministrationServices administration,
             net.methanium.veiled.infrastructure.voice.VoicePolicyService voice,
@@ -452,8 +552,8 @@ final class PlayerConnectionPorts {
             java.util.function.Supplier<WorldLocation> waitingAnchor,
             PrivateMatchObserverPlacement<ServerPlayer> automaticObservers, MapPreviewCoordinator previews,
             net.methanium.veiled.map.runtime.MapEditorWorldController editor,
-            net.methanium.veiled.map.authoring.MapAdministrationService mapAdmin,
-            SetupApplicationService setupApplications, boolean installedSources, Runnable requireWaiting) {
+            SetupApplicationService setupApplications, boolean installedSources, Runnable requireWaiting,
+            java.util.function.Predicate<UUID> eligibility) {
         return new Inputs(new Match() {
             public GameSession session() { return matchAccess.session(); }
             public GameSession requireSession() { return matchAccess.requireSession(); }
@@ -461,20 +561,17 @@ final class PlayerConnectionPorts {
             public boolean mutationsAllowed(GameSession session) { return matchAccess.healthy(session); }
             public MatchStartupCoordinator.PendingMatchStart pending() { return matchRuntime.pending(); }
             public void requireWaiting() { requireWaiting.run(); }
-            public boolean eligibleForNextMatch(UUID player) { return !mapAdmin.hasActiveSession(player) && !previews.hasMapPreview(player); }
+            public boolean eligibleForNextMatch(UUID player) { return eligibility.test(player); }
             public void participantConnected(UUID player) { startup.participantConnected(player); }
             public void participantDisconnected(UUID player) { startup.participantDisconnected(player); }
             public void reanchorPausedParticipant(UUID player) { administration.reanchorPausedParticipant(player); }
         }, new Roster() {
             public JoinState state(UUID player) { return roster.state(player); }
             public boolean participates(UUID player, boolean online) { return roster.participates(player, online); }
-            public boolean setState(UUID player, String name, JoinState state) { return roster.setState(player, name, state); }
-            public boolean remember(UUID player, String name) { return roster.remember(player, name); }
             public List<WaitingRoster.Entry> entries() { return roster.entries(); }
             public java.util.Optional<WaitingRoster.Entry> find(UUID player) { return roster.find(player); }
             public java.util.Optional<WaitingRoster.Entry> findByName(String name) { return roster.findByName(name); }
             public WaitingRoster.Snapshot snapshot(java.util.Map<UUID, String> online) { return roster.snapshot(online); }
-            public void save() { rosterStore.save(roster); }
             public void markRoleSetupDirty() { configuration.markRoleSetupDirty(); }
         }, new Presentation() {
             public void synchronizeVoice(ServerPlayer player) { voice.synchronize(player); }
@@ -493,6 +590,7 @@ final class PlayerConnectionPorts {
             public void publishRoom(ServerPlayer player) { room.publish(player); }
             public void activated(UUID player, UUID match) { room.activated(player, match); }
             public void enterLobby(ServerPlayer player) { scenes.enterLobby(player); }
+            public void requestLobby(ServerPlayer player) { scenes.requestLobby(player); }
             public void leaveScene(ServerPlayer player) { scenes.leave(player); }
             public WorldLocation waitingAnchor() { return waitingAnchor.get(); }
             public void automaticObserverConnected(ServerPlayer player) { automaticObservers.connected(player); }

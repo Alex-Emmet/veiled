@@ -69,7 +69,7 @@ final class RosterCounterClientScenario {
                 var projected = new SetupSnapshotPayload(last.roomEpoch(), nextRevision, room.editorContextRevision(),
                     room.rosterRevision(), last.requestId(), last.revision() + 1, last.matchSetup(), last.rosterSetup(),
                     last.gameSettings(), last.matchPresets(), last.matchPresetLoadFailed());
-                if (!ClientSetupSnapshotState.update(projected)) throw new AssertionError("Setup snapshot was rejected");
+                if (ClientSetupSnapshotState.accept(projected) != ClientSetupSnapshotState.Acceptance.INSTALLED) throw new AssertionError("Setup snapshot was rejected");
                 root.tick();
                 if (snapshotFirst) {
                     check(increment, Phase.WAITING_FOR_ACKNOWLEDGEMENT, false);
@@ -89,7 +89,7 @@ final class RosterCounterClientScenario {
             ClientRoomState.update(previous);
             ClientRoomSession.accept(previous);
             ClientSetupSnapshotState.clear();
-            ClientSetupSnapshotState.update(snapshot);
+            ClientSetupSnapshotState.accept(snapshot);
         }
     }
 

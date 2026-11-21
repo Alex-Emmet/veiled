@@ -18,7 +18,6 @@ import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.PositionAssignment;
-import net.methanium.veiled.position.PositionLockMode;
 import net.methanium.veiled.position.PositionTransition;
 import net.minecraft.world.phys.Vec3;
 
@@ -38,7 +37,7 @@ public final class NavigationService {
     }
 
     public static Request request(PositionAssignment assignment, PositionTransition transition, MatchPhase phase) {
-        if (assignment == null || transition == null || assignment.lockMode() == PositionLockMode.HARD) return null;
+        if (assignment == null || transition == null) return null;
         boolean active = NavigationGuidancePolicy.active(assignment.kind(), phase);
         return active ? new Request(assignment.kind(), assignment.target(), phase, transition.deadlineTick()) : null;
     }

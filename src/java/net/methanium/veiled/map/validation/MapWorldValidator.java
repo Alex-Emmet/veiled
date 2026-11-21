@@ -25,35 +25,36 @@ public final class MapWorldValidator {
     public ValidationReport validate(MapDefinition map, ServerLevel level) {
         List<ValidationIssue> issues = new ArrayList<>();
         boolean lobby = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY;
-        check(level, map.daySpawn(), "daySpawn", issues, lobby);
+
+        check(level, map.daySpawn(), "daySpawn", issues);
         for (var location : map.spatial().locations()) {
-            check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues, true);
+            check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues);
         }
         if (lobby) return new ValidationReport(issues);
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var slot = map.playerSlots().get(i);
-            check(level, slot.house(), "playerSlots[" + i + "].house", issues, false);
-            check(level, slot.meetingSeat(), "playerSlots[" + i + "].meetingSeat", issues, false);
+            check(level, slot.house(), "playerSlots[" + i + "].house", issues);
+            check(level, slot.meetingSeat(), "playerSlots[" + i + "].meetingSeat", issues);
         }
-        for (int i = 0; i < map.executionPositions().size(); i++) check(level, map.executionPositions().get(i), "executionPositions[" + i + "]", issues, false);
+        for (int i = 0; i < map.executionPositions().size(); i++) check(level, map.executionPositions().get(i), "executionPositions[" + i + "]", issues);
         return new ValidationReport(issues);
     }
 
-    private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues, boolean strict) {
+    private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region == null) return;
         if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
             return;
         }
-        String problem = terrainProblem(level, region, strict);
+        String problem = terrainProblem(level, region);
         if (problem != null) {
-            issues.add(new ValidationIssue(strict ? IssueSeverity.ERROR : IssueSeverity.WARNING, "map.world." + problem, path, List.of(),
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world." + problem, path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
         }
     }
 
-    private static String terrainProblem(ServerLevel level, PositionRegion region, boolean strict) {
+    private static String terrainProblem(ServerLevel level, PositionRegion region) {
         double x = region.x(), y = region.y(), z = region.z();
         AABB search = new AABB(x - 0.3, y - 4, z - 0.3, x + 0.3, y + 5, z + 0.3);
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
@@ -78,7 +79,7 @@ public final class MapWorldValidator {
         }
         String problem = "ground_missing";
         for (double height : surfaces) {
-            if (strict && !region.target().contains(x, height, z)) continue;
+            if (!region.target().contains(x, height, z)) continue;
             String candidateProblem = standingProblem(level, x, height, z);
             if (candidateProblem == null) return null;
             if (problem.equals("ground_missing")) problem = candidateProblem;

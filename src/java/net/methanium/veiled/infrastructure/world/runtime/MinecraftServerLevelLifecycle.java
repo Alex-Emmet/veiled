@@ -27,6 +27,7 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     @Override
     public ServerLevel attach(LevelStorageSource.LevelStorageAccess storage, ResourceKey<Level> key, LevelStem stem) {
         requireServerThread();
+        if (key.equals(Level.OVERWORLD)) throw new IllegalStateException("Cannot dynamically attach the primary level");
         if (server.getLevel(key) != null) throw new IllegalStateException("Level already attached: " + key.identifier());
         net.methanium.veiled.Veiled.LOGGER.info("Attaching Veiled runtime level {}", key.identifier());
         ServerLevel level = new ServerLevel(server, net.minecraft.util.Util.backgroundExecutor(), storage,
@@ -56,6 +57,8 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     @Override
     public void unregister(ResourceKey<Level> key, ServerLevel level) {
         requireServerThread();
+        if (key.equals(Level.OVERWORLD) || level.dimension().equals(Level.OVERWORLD) || level == server.overworld())
+            throw new IllegalStateException("Primary level belongs to server lifecycle");
         if (!level.players().isEmpty()) throw new IllegalStateException("Cannot detach level containing players");
         if (server.getLevel(key) != level) throw new IllegalStateException("Level was not registered: " + key.identifier());
         net.methanium.veiled.Veiled.LOGGER.info("Unregistering Veiled runtime level {}", key.identifier());
@@ -74,6 +77,8 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
     @Override
     public void close(ServerLevel level) {
         requireServerThread();
+        if (level.dimension().equals(Level.OVERWORLD) || level == server.overworld())
+            throw new IllegalStateException("Cannot close the server-owned primary level");
         try {
             level.close();
         } catch (java.io.IOException exception) {

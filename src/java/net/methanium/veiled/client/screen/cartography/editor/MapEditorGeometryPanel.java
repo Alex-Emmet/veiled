@@ -107,6 +107,14 @@ final class MapEditorGeometryPanel {
             port.label(summary, x, y);
             y += font.split(summary, 300).size() * font.lineHeight + 6;
         }
+        if (view.playArea() != null) {
+            var contract = net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1;
+            var summary = Component.translatable("screen.veiled.map_editor.boundary_clearance",
+                view.playArea().shape() instanceof net.methanium.veiled.map.model.geometry.CircularPlayArea
+                    ? contract.maxCircleInwardError() : 0, .6);
+            port.label(summary, x, y);
+            y += font.split(summary, 300).size() * font.lineHeight + 6;
+        }
         if (view.verticalBounds() != null) {
             var summary = Component.translatable("hud.veiled.map_editor.vertical_bounds", view.verticalBounds().minY(), view.verticalBounds().maxY());
             port.label(summary, x, y);

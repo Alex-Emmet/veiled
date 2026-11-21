@@ -28,11 +28,10 @@ final class RoomPresenceScreen extends VeiledSubScreen {
         if (room != null && minecraft.player != null) {
             var own = room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
             if (own != null) {
-                ready = addRenderableWidget(Button.builder(Component.translatable(ClientRoomState.readyPending()?"screen.veiled.room.retry_ready":own.ready() ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), ignored ->
-                { ClientRoomState.setReady(!own.ready()); rebuildWidgets(); })
+                ready = addRenderableWidget(Button.builder(Component.translatable(ClientRoomState.readyPending()?"screen.veiled.room.retry_ready":own.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), ignored ->
+                { ClientRoomState.setReady(own.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY); rebuildWidgets(); })
                 .bounds(width / 2 - 70, 22, 140, 20).build());
-                ready.active = own.included() && own.online() && own.waitingVoice()
-                    && room.stage() == net.methanium.veiled.network.view.setup.room.RoomStage.WAITING;
+                ready.active = own.maySetReady();
             }
         }
         addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page = Math.max(0, page - 1); rebuildWidgets(); }).bounds(8, height - 26, 24, 20).build());
@@ -48,9 +47,9 @@ final class RoomPresenceScreen extends VeiledSubScreen {
         for (var p : room.players().stream().skip((long) page * pageSize()).limit(pageSize()).toList()) {
             g.text(font, p.name(), 12, top, 0xFFFFFFFF, false);
             var state = Component.translatable("screen.veiled.room.participation." + p.state().name().toLowerCase(java.util.Locale.ROOT));
-            state.append(" · ").append(Component.translatable("screen.veiled.room.voice." + (!p.online() ? "disconnected" : p.waitingVoice()
+            state.append(" · ").append(Component.translatable("screen.veiled.room.voice." + (!p.online() ? "disconnected" : p.presence() == net.methanium.veiled.network.view.setup.room.LobbyPresence.PRIVATE_WAITING
                 ? ClientVoiceStatusBridge.remoteState(p.playerId()) : "match")));
-            state.append(" · ").append(Component.translatable(p.ready() ? "screen.veiled.room.ready" : "screen.veiled.room.not_ready"));
+            state.append(" · ").append(Component.translatable(p.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.ready" : "screen.veiled.room.not_ready"));
             g.text(font, font.plainSubstrByWidth(state.getString(), width - 24), 12, top + 12, 0xFFAAAAAA, false); top += 36;
         }
     }

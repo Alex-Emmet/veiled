@@ -70,8 +70,8 @@ class VictoryStoryProjectorTest {
         var outcome = new GameOutcome(Team.BAD, claim.ruleId(), "reason");
         var decision = new WinDecision(outcome, claim, List.of(claim), List.of(), List.of());
         var facts = new RecapFactIndex(List.of(
-            new RecordedFact<>(1, context, new SuccessionRecord("scarlet_woman_change", identity(UUID.randomUUID(), 0, "hitman"), hitmanBefore, hitman, null, null, List.of())),
-            new RecordedFact<>(2, context, new SuccessionRecord("scarlet_woman_change", identity(UUID.randomUUID(), 0, "imp"), impBefore, imp, null, null, List.of())),
+            new RecordedFact<>(1, context, new SuccessionRecord(new SuccessionRecord.Ability("scarlet_woman_change"), identity(UUID.randomUUID(), 0, "hitman"), hitmanBefore, hitman, null, null, List.of())),
+            new RecordedFact<>(2, context, new SuccessionRecord(new SuccessionRecord.Ability("scarlet_woman_change"), identity(UUID.randomUUID(), 0, "imp"), impBefore, imp, null, null, List.of())),
             new RecordedFact<>(3, context, new net.methanium.veiled.game.history.outcome.MatchOutcomeRecord(outcome, 2, List.of(
                 new net.methanium.veiled.game.history.role.PlayerFinalState(imp.player(), true,
                     new net.methanium.veiled.game.history.role.RoleSnapshot("imp", Team.BAD, net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR)))))));
@@ -89,8 +89,8 @@ class VictoryStoryProjectorTest {
         var unrelatedBefore = identity(UUID.randomUUID(), 0, "scarlet_woman");
         var unrelated = identity(unrelatedBefore.player(), 1, "imp");
         var facts = new RecapFactIndex(List.of(
-            new RecordedFact<>(1, null, new SuccessionRecord("imp_succession", predecessor, holderBefore, holder, null, null, List.of())),
-            new RecordedFact<>(2, null, new SuccessionRecord("imp_succession", predecessor, unrelatedBefore, unrelated, null, null, List.of()))));
+            new RecordedFact<>(1, null, new SuccessionRecord(new SuccessionRecord.Ability("imp_succession"), predecessor, holderBefore, holder, null, null, List.of())),
+            new RecordedFact<>(2, null, new SuccessionRecord(new SuccessionRecord.Ability("imp_succession"), predecessor, unrelatedBefore, unrelated, null, null, List.of()))));
         var claim = new WinClaim(Team.BAD, WinPriority.STANDARD, "standard_bad_final_three", "reason", holder.player(), "imp");
         var decision = new WinDecision(new GameOutcome(Team.BAD, claim.ruleId(), "reason"), claim, List.of(claim), List.of(), List.of());
 
@@ -114,8 +114,8 @@ class VictoryStoryProjectorTest {
         var decision = new WinDecision(new GameOutcome(Team.BAD, first.ruleId(), "reason"), first,
             List.of(first, second), List.of(), List.of());
         var facts = new RecapFactIndex(List.of(
-            new RecordedFact<>(1, context, new SuccessionRecord("scarlet_woman_change", predecessor, firstBefore, firstAfter, null, null, List.of())),
-            new RecordedFact<>(2, context, new SuccessionRecord("imp_succession", predecessor, secondBefore, secondAfter, null, null, List.of()))));
+            new RecordedFact<>(1, context, new SuccessionRecord(new SuccessionRecord.Ability("scarlet_woman_change"), predecessor, firstBefore, firstAfter, null, null, List.of())),
+            new RecordedFact<>(2, context, new SuccessionRecord(new SuccessionRecord.Ability("imp_succession"), predecessor, secondBefore, secondAfter, null, null, List.of()))));
         var story = new VictoryStoryProjector().project(decision, 3, facts, 2);
         assertEquals(List.of(1L, 2L), story.contributions().stream()
             .filter(event -> event.kind() == ResultContribution.Kind.SUCCESSION).map(ResultContribution::eventId).toList());
@@ -166,8 +166,8 @@ class VictoryStoryProjectorTest {
         var outcome = new GameOutcome(Team.BAD, claim.ruleId(), "reason");
         var decision = new WinDecision(outcome, claim, List.of(claim), List.of(), List.of());
         var facts = new RecapFactIndex(List.of(
-            new RecordedFact<>(1, context, new SuccessionRecord("scarlet_woman_change", original, scarlet, inherited, null, null, List.of())),
-            new RecordedFact<>(2, context, new SuccessionRecord("imp_succession", inherited, nextBefore, next, null, null, List.of())),
+            new RecordedFact<>(1, context, new SuccessionRecord(new SuccessionRecord.Ability("scarlet_woman_change"), original, scarlet, inherited, null, null, List.of())),
+            new RecordedFact<>(2, context, new SuccessionRecord(new SuccessionRecord.Ability("imp_succession"), inherited, nextBefore, next, null, null, List.of())),
             new RecordedFact<>(3, context, new net.methanium.veiled.game.history.role.PairedRoleTransitionRecord(UUID.randomUUID(),
                 "snake_charmer_choose", charmerBefore, charmerAfter, next, formerAfter, List.of())),
             new RecordedFact<>(4, context, new net.methanium.veiled.game.history.life.ExecutionRecord(2, 20, martyr,
