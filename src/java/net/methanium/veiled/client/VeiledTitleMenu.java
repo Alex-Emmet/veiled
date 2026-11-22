@@ -123,6 +123,7 @@ public final class VeiledTitleMenu {
                     case WAITING_ROOM -> "hosting.veiled.local.arrival.waiting_room";
                     case PRIVATE_MATCH -> "hosting.veiled.local.arrival.private_match";
                     case PUBLIC_LOBBY -> "hosting.veiled.local.arrival.public_lobby";
+                    case SERVER_WAITING -> "hosting.veiled.local.arrival.server_waiting";
                 })));
                 button.active = allowed;
             }

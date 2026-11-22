@@ -80,7 +80,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             writeId(buf, v.matchId()); writeId(buf, v.resultMatchId());
             buf.writeBoolean(v.joinCode() != null); if (v.joinCode() != null) buf.writeUtf(v.joinCode(), 4);
             buf.writeVarLong(v.preferenceRevision());
-            buf.writeNullable(v.lobbyStatusKey(), (buffer, key) -> buffer.writeUtf(key, 128));
+            buf.writeNullable(v.lobbyStatus().orElse(null), (buffer, status) -> LobbyStatusViewCodec.write(buf, status));
         }, buf -> {
             UUID epoch = buf.readUUID(); long revision = revision(buf);
             var mode = switch (buf.readUnsignedByte()) {
@@ -119,7 +119,7 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             return new RoomViewPayload(new RoomView(epoch, revision, mode, stage, surface, capabilities, config,
                 editor, roster, rules, players, new RoomStartStatus(ready, issues, unavailableRosterSize),
                 readId(buf), readId(buf), cycle, selection, buf.readBoolean() ? buf.readUtf(4) : null,
-                revision(buf), buf.readNullable(buffer -> buffer.readUtf(128))));
+                revision(buf), java.util.Optional.ofNullable(buf.readNullable(buffer -> LobbyStatusViewCodec.read(buf)))));
         });
 
     private static long revision(RegistryFriendlyByteBuf buf) {

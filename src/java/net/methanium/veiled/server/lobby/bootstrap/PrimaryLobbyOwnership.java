@@ -1,11 +1,10 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
-import com.google.gson.Gson;
-
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
@@ -14,13 +13,33 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.LevelResource;
 
-public record PrimaryLobbyOwnership(UUID ownerId, String purpose) {
+public record PrimaryLobbyOwnership(UUID ownerId, String purpose, Enrollment enrollment, Layout layout,
+        UUID indexId, UUID migrationEpoch) {
+    public enum Enrollment { UNENROLLED, ENROLLED, DECOMMISSIONED }
+    public enum Layout { LEGACY, INDEXED }
     private static final String PURPOSE = "public-lobby";
-    private static final Gson JSON = new Gson();
 
     public PrimaryLobbyOwnership {
         Objects.requireNonNull(ownerId);
-        if (!PURPOSE.equals(purpose)) throw new IllegalArgumentException("Invalid primary save purpose");
+        Objects.requireNonNull(enrollment);
+        Objects.requireNonNull(layout);
+        if (!PURPOSE.equals(purpose) || enrollment == Enrollment.UNENROLLED
+                || (indexId == null) != (migrationEpoch == null)
+                || (layout == Layout.INDEXED) != (indexId != null)) {
+            throw new IllegalArgumentException("Invalid primary save ownership");
+        }
+    }
+
+    PrimaryLobbyOwnership(UUID ownerId, String purpose) {
+        this(ownerId, purpose, Enrollment.ENROLLED, Layout.LEGACY, null, null);
+    }
+
+    PrimaryLobbyOwnership indexed(UUID index, UUID epoch) {
+        return new PrimaryLobbyOwnership(ownerId, purpose, enrollment, Layout.INDEXED, index, epoch);
+    }
+
+    PrimaryLobbyOwnership decommissioned() {
+        return new PrimaryLobbyOwnership(ownerId, purpose, Enrollment.DECOMMISSIONED, layout, indexId, migrationEpoch);
     }
 
     public static void main(String[] args) throws IOException {
@@ -32,24 +51,32 @@ public record PrimaryLobbyOwnership(UUID ownerId, String purpose) {
     }
 
     public static boolean isEnrolled(Path primaryDimension) throws IOException {
+        return enrollment(primaryDimension) == Enrollment.ENROLLED;
+    }
+
+    public static Enrollment enrollment(Path primaryDimension) throws IOException {
         Path root = directory(primaryDimension);
         PrimaryLobbyFiles.checkDirectories(root);
         if (PrimaryLobbyFiles.exists(root.resolve("owner.json"))) {
-            require(primaryDimension);
-            return true;
+            var owner = require(primaryDimension);
+            if (owner.enrollment() == Enrollment.ENROLLED && PrimaryLobbyFiles.exists(PrimaryLobbyOfflineRestore.marker(root))) {
+                throw new IOException("An offline original terrain restore must finish before this save can open");
+            }
+            return owner.enrollment();
         }
         if (PrimaryLobbyFiles.exists(root)) {
             throw new IOException("Primary lobby installation directory has no ownership marker: " + root);
         }
-        return false;
+        return Enrollment.UNENROLLED;
     }
 
     public static PrimaryLobbyOwnership require(Path primaryDimension) throws IOException {
         Path marker = directory(primaryDimension).resolve("owner.json");
-        if (!PrimaryLobbyFiles.exists(marker)) {
-            throw new IOException("Enroll the intended primary save offline before public lobby installation: " + primaryDimension);
+        try {
+            return PrimaryLobbyJournalStore.read(marker, PrimaryLobbyOwnership.class);
+        } catch (NoSuchFileException absent) {
+            throw new PrimaryLobbyInstaller.IdentityException("Enroll the intended primary save offline before public lobby installation: " + primaryDimension, absent);
         }
-        return PrimaryLobbyJournalStore.read(marker, PrimaryLobbyOwnership.class);
     }
 
     public static Path enrollOffline(Path save) throws IOException {
@@ -68,12 +95,16 @@ public record PrimaryLobbyOwnership(UUID ownerId, String purpose) {
                 java.nio.file.LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock()) {
             if (lock == null) throw new IOException("Primary save is open: " + save);
             Path root = directory(primary);
-            if (!isEnrolled(primary)) {
+            var enrollment = enrollment(primary);
+            if (enrollment == Enrollment.DECOMMISSIONED) {
+                throw new IOException("Primary lobby save was decommissioned: " + primary);
+            }
+            if (enrollment == Enrollment.UNENROLLED) {
                 PrimaryLobbyFiles.mkdir(primary);
                 Path staging = Files.createTempDirectory(primary, ".veiled-lobby-enrollment-");
                 try {
-                    PrimaryLobbyFiles.write(staging.resolve("owner.json"),
-                        JSON.toJson(new PrimaryLobbyOwnership(UUID.randomUUID(), PURPOSE)));
+                    PrimaryLobbyJournalStore.write(staging.resolve("owner.json"), PrimaryLobbyOwnership.class,
+                        new PrimaryLobbyOwnership(UUID.randomUUID(), PURPOSE));
                     PrimaryLobbyFiles.move(staging, root);
                 } finally {
                     net.methanium.veiled.infrastructure.world.storage.FileTreeOps.deleteTree(staging);

@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
@@ -8,33 +10,36 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HexFormat;
 
 final class PrimaryLobbyFiles {
     private PrimaryLobbyFiles() {}
 
     static boolean exists(Path path) {
-        return Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+        return !Files.notExists(path, LinkOption.NOFOLLOW_LINKS);
     }
 
     static void checkDirectories(Path path) throws IOException {
         Path parent = path.getParent();
         if (parent != null) checkDirectories(parent);
-        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-                && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Unsafe primary lobby directory " + path);
+        try {
+            if (!Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()) {
+                throw new PrimaryLobbyInstaller.IdentityException("Unsafe primary lobby directory " + path);
+            }
+        } catch (NoSuchFileException absent) {
+            // Staging may create this directory later.
         }
     }
 
     static void checkFile(Path path) throws IOException {
         checkDirectories(path.getParent());
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Unsafe primary lobby file " + path);
+        if (!Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+            throw new PrimaryLobbyInstaller.IdentityException("Unsafe primary lobby file " + path);
         }
     }
 
@@ -53,16 +58,41 @@ final class PrimaryLobbyFiles {
     }
 
     static void write(Path target, String content) throws IOException {
+        write(target, content, name -> {});
+    }
+
+    static void write(Path target, String content, PrimaryLobbyInstaller.Checkpoint checkpoint) throws IOException {
         checkDirectories(target.getParent());
         if (exists(target)) checkFile(target);
-        Path temporary = Files.createTempFile(target.getParent(), ".lobby-", ".tmp");
+        Path slot = MetadataWriteSlots.slot(target);
+        Path temporary = slot == null
+            ? Files.createTempFile(target.getParent(), ".lobby-", ".tmp")
+            : Files.createFile(slot);
         try {
             Files.writeString(temporary, content, StandardOpenOption.WRITE);
             DurableFiles.forceFile(temporary);
+            checkpoint.reached("metadata-" + target.getFileName() + "-staged");
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             DurableFiles.forceDirectory(target.getParent());
+        } catch (IOException failure) {
+            try {
+                checkFile(target);
+                byte[] candidate = content.getBytes(StandardCharsets.UTF_8);
+                try (var input = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!java.util.Arrays.equals(candidate, input.readNBytes(candidate.length + 1))) throw failure;
+                }
+                DurableFiles.forceFile(target);
+                DurableFiles.forceDirectory(target.getParent());
+            } catch (IOException unresolved) {
+                if (failure != unresolved) failure.addSuppressed(unresolved);
+                throw failure;
+            }
         } finally {
-            Files.deleteIfExists(temporary);
+            try {
+                if (slot == null) Files.deleteIfExists(temporary);
+            } catch (IOException cleanup) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not remove staged primary lobby metadata {}", temporary, cleanup);
+            }
         }
     }
 
@@ -71,7 +101,7 @@ final class PrimaryLobbyFiles {
     }
 
     static String digest(byte[] bytes) {
-        return HexFormat.of().formatHex(sha256().digest(bytes));
+        return HexFormat.of().formatHex(PackageHashes.sha256Digest().digest(bytes));
     }
 
     static String treeDigest(Path root) throws IOException {
@@ -93,7 +123,7 @@ final class PrimaryLobbyFiles {
         }
         cancellation.check();
         entries.sort(java.util.Comparator.naturalOrder());
-        var digest = sha256();
+        var digest = PackageHashes.sha256Digest();
         byte[] buffer = new byte[64 * 1024];
         for (Path path : entries) {
             cancellation.check();
@@ -104,7 +134,7 @@ final class PrimaryLobbyFiles {
                 digest.update((byte) 0);
                 continue;
             }
-            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
                 throw new IOException("Unsafe primary lobby snapshot entry " + path);
             }
             digest.update((byte) 1);
@@ -118,13 +148,5 @@ final class PrimaryLobbyFiles {
         }
         cancellation.check();
         return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
     }
 }

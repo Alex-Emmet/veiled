@@ -13,6 +13,8 @@ import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -115,18 +117,34 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public void shutdown() {
+        var outcome = finishShutdown(ShutdownDeadline.after(java.time.Duration.ofMillis(
+            net.methanium.veiled.infrastructure.world.VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS), System::nanoTime));
+        if (!outcome.isSettled()) throw new IllegalStateException(outcome.toString());
+    }
+
+    @Override
+    public void beginShutdown() {
         RuntimeServerThread.require(server);
+        if (stopping) return;
         stopping = true;
         cloner.stop();
-        // Pump Minecraft's task queue so snapshot/attachment continuations can settle before closing I/O.
-        server.managedBlock(() -> cloner.isSettled() && !runtimes.hasSourceSnapshots());
+    }
+
+    @Override
+    public DrainOutcome finishShutdown(ShutdownDeadline deadline) {
+        beginShutdown();
+        if (!deadline.await(server, () -> cloner.isSettled() && !runtimes.hasSourceSnapshots())) {
+            return DrainOutcome.retained("dimension backend", "Runtime clones or source snapshots still own storage");
+        }
         cloner.retryCancelledReleases();
-        if (cloner.hasCancelledReleases()) throw new IllegalStateException("Cancelled runtime cleanup remains pending");
+        if (cloner.hasCancelledReleases()) {
+            return DrainOutcome.retained("dimension backend", "Cancelled runtime cleanup remains pending");
+        }
         var drained = io.drain();
-        server.managedBlock(drained::isDone);
-        // Operation futures already report failures. Draining must not rethrow a settled recovery failure
-        // depending on whether its worker removed it from the pending set before shutdown arrived.
-        drained.handle((ignored, failure) -> null).join();
+        if (!deadline.await(server, drained::isDone)) {
+            return DrainOutcome.retained("dimension backend", "Backend workers still own storage");
+        }
+        return DrainOutcome.settled("dimension backend");
     }
 
     @Override public void tick() { cloner.retryCancelledReleases(); }

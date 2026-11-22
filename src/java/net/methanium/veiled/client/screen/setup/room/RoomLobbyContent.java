@@ -12,7 +12,6 @@ import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.client.setup.ClientSetupOperations;
 import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload;
-import net.methanium.veiled.network.view.setup.room.RoomStage;
 import net.methanium.veiled.network.view.setup.room.RoomView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -63,12 +62,12 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
                 screen.readyControl(ready);
                 ready.active = own.maySetReady();
                 if (!ready.active) ready.setTooltip(Tooltip.create(Component.translatable(
-                    "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage()).readiness())));
+                    "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage(), room.mode()).readiness())));
                 y += 24;
             }
             for (var p : room.players()) {
-                var label = RoomPlayerRows.label(p, room.stage());
-                int labelHeight = RoomPlayerRows.labelHeight(font, p, room.stage(), w);
+                var label = RoomPlayerRows.label(p, room.stage(), room.mode());
+                int labelHeight = RoomPlayerRows.labelHeight(font, p, room.stage(), room.mode(), w);
                 var playerRow = new MultiLineTextWidget(x + 4, y + 2, label, font).setMaxWidth(Math.max(1, w - 8));
                 add.accept(playerRow);
                 playerRow.visible = y >= body.top() && y + labelHeight <= body.bottom();

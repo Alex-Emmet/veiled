@@ -195,6 +195,12 @@ tasks.register("enrollPrimaryLobby", JavaExec) {
 	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOwnership"
 }
 
+tasks.register("primaryLobbyOffline", JavaExec) {
+	group = "administration"
+	description = "Inspects, verifies, decommissions, or restores terrain for a stopped primary lobby save."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOfflineTool"
+}
 tasks.named("check") {
 	dependsOn ":engine:check"
 	dependsOn "verifySourceSizes"

@@ -7,7 +7,7 @@ import net.methanium.veiled.hosting.protocol.HostingProtocol;
 import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
 
 public final class LanListingCodec {
-    private static final int MAGIC = 0x564c414e, VERSION = 1;
+    private static final int MAGIC = 0x564c414e, VERSION = 2;
     public static final int ANNOUNCE = 1, QUERY = 2, REPLY = 3;
     public record Packet(int kind, LanKey key, LanListing listing, int gamePort, int probePort, UUID nonce) {}
     private LanListingCodec() {}
@@ -24,7 +24,7 @@ public final class LanListingCodec {
         out.writeBoolean(r.gameListenerReady()); out.writeBoolean(r.identityGateReady()); out.writeBoolean(r.veiledAdmissionReady());
         out.writeBoolean(r.contentReady()); out.writeBoolean(r.voiceEndpointReady()); out.writeBoolean(r.relayGameReady()); out.writeBoolean(r.relayVoiceReady());
         out.writeInt(value.population().connected()); out.writeInt(value.population().capacity()); out.writeInt(value.population().freeGuestSlots());
-        out.writeByte(switch (value.arrivalHint()) { case WAITING_ROOM -> 1; case PRIVATE_MATCH -> 2; case PUBLIC_LOBBY -> 3; });
+        out.writeByte(switch (value.arrivalHint()) { case WAITING_ROOM -> 1; case PRIVATE_MATCH -> 2; case PUBLIC_LOBBY -> 3; case SERVER_WAITING -> 4; });
         out.writeBoolean(value.acceptingNewConnections());
         if (kind == REPLY) HostingProtocol.uuid(out, nonce);
         if (bytes.size() > LanProtocol.PROBE_BYTES) throw new IOException("LAN listing limit");
@@ -86,6 +86,7 @@ public final class LanListingCodec {
             var population = new LanPopulation(in.readInt(), in.readInt(), in.readInt());
             var arrival = switch (in.readUnsignedByte()) {
                 case 1 -> LanArrivalHint.WAITING_ROOM; case 2 -> LanArrivalHint.PRIVATE_MATCH; case 3 -> LanArrivalHint.PUBLIC_LOBBY;
+                case 4 -> LanArrivalHint.SERVER_WAITING;
                 default -> throw new IOException("Invalid arrival hint");
             };
             boolean accepting = readBoolean(in); UUID nonce = kind == REPLY ? HostingProtocol.uuid(in) : null;

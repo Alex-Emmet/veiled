@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
-public final class LobbyRosterPersistence implements AutoCloseable {
+public final class LobbyRosterPersistence {
     private static final int RETRY_TICKS = 100;
 
     private final MinecraftServer server;
@@ -69,7 +69,7 @@ public final class LobbyRosterPersistence implements AutoCloseable {
         var prior = committed;
         var submission = worker.submit(() -> store.write(prior, candidate));
         if (!submission.admitted()) throw VeiledOperationException.translated("error.veiled.setup.saving");
-        pending = new Pending(candidate, submission.completion());
+        pending = new Pending(candidate, submission.workerFinished().thenCompose(ignored -> submission.completion()));
         return pending.completion;
     }
 
@@ -84,7 +84,7 @@ public final class LobbyRosterPersistence implements AutoCloseable {
         if (current.io == null && !closing && tick >= current.retryAt) {
             var prior = committed;
             var retry = worker.submit(() -> store.reconcile(prior, current.candidate));
-            if (retry.admitted()) current.io = retry.completion();
+            if (retry.admitted()) current.io = retry.workerFinished().thenCompose(ignored -> retry.completion());
             else current.retryAt = tick + RETRY_TICKS;
         }
         if (current.io == null || !current.io.isDone()) return;
@@ -134,11 +134,23 @@ public final class LobbyRosterPersistence implements AutoCloseable {
         if (!server.isSameThread()) throw new IllegalStateException("Roster publication requires the server thread");
     }
 
-    @Override
-    public void close() {
+    private WorldIoExecutor.Submission<Void> closeJob;
+
+    public CompletableFuture<Void> beginClose() {
         requireServerThread();
-        closing = true;
-        worker.drain().join();
+        if (closeJob == null) {
+            closing = true;
+            closeJob = worker.submit(() -> {
+                store.close();
+                return null;
+            });
+            worker.drain();
+        }
+        return closeJob.workerFinished();
+    }
+
+    public void finishClose() {
+        requireServerThread();
         tick(server.getTickCount());
         UnresolvedPreferenceException unresolved = null;
         if (pending != null) {
@@ -146,8 +158,8 @@ public final class LobbyRosterPersistence implements AutoCloseable {
             pending.completion.completeExceptionally(unresolved);
         }
         try {
-            store.close();
-        } catch (java.io.IOException failure) {
+            closeJob.completion().join();
+        } catch (RuntimeException failure) {
             if (unresolved == null) throw new IllegalStateException("Could not release roster storage", failure);
             unresolved.addSuppressed(failure);
         }

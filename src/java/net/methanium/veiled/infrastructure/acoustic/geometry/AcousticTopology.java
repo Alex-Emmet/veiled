@@ -21,6 +21,11 @@ public final class AcousticTopology {
 
     public AcousticTopology(AcousticGrid grid, NightRoomIndex nightRooms,
             List<BlockPos> roomBorders, List<PortalDescriptor> portals) {
+        this(grid, nightRooms, roomBorders, portals, () -> {});
+    }
+
+    AcousticTopology(AcousticGrid grid, NightRoomIndex nightRooms,
+            List<BlockPos> roomBorders, List<PortalDescriptor> portals, Runnable checkpoint) {
         this.grid = Objects.requireNonNull(grid);
         grid.seal();
         this.nightRooms = Objects.requireNonNull(nightRooms);
@@ -28,11 +33,12 @@ public final class AcousticTopology {
         this.portals = List.copyOf(portals);
         var lookup = new HashMap<Long, PortalDescriptor>();
         for (var portal : portals) {
+            checkpoint.run();
             if (lookup.putIfAbsent(portal.position().asLong(), portal) != null)
                 throw new IllegalArgumentException("Duplicate acoustic portal at " + portal.position());
         }
         portalsByPos = Map.copyOf(lookup);
-        publishedGeometry = new PublishedAcousticGeometry(grid, portals);
+        publishedGeometry = new PublishedAcousticGeometry(grid, portals, true, checkpoint);
         navigation = null;
         navigationRequired = false;
         matchTemplateRequired = false;

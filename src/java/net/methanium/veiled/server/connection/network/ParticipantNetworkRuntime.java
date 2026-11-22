@@ -352,8 +352,8 @@ public final class ParticipantNetworkRuntime {
     }
 
     private boolean current(MinecraftServer server, ServerPlayer player, Scope scope) {
-        return player != null && scope != null && scopes.get(scope.playerId) == scope
-            && server.getPlayerList().getPlayer(scope.playerId) == player
+        return player != null && !player.isRemoved() && scope != null && scope.connection.isConnected()
+            && scopes.get(scope.playerId) == scope && server.getPlayerList().getPlayer(scope.playerId) == player
             && ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) player.connection).veiled$connection() == scope.connection;
     }
 }

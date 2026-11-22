@@ -7,6 +7,7 @@ import net.methanium.veiled.server.lobby.LobbyDestinationProvider;
 import net.methanium.veiled.server.audience.MatchAudienceService;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
+import net.methanium.veiled.server.spatial.PlayerSceneTransitionService;
 import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.methanium.veiled.spatial.SpatialContextView;
@@ -28,6 +29,7 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
     private final MinecraftServer server;
     private final Supplier<GameSession> sessions;
     private final LobbyDestinationProvider lobby;
+    private final PlayerSceneTransitionService scenes;
     private final MatchAudienceService observers;
     private final EditorRuntimeRegistry editors;
     // Latched on full-body entry and kept until the meeting ends; travel into the meeting stays unconfined.
@@ -35,10 +37,11 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
     private GameSession latchSession;
 
     public MatchBoundaryProjector(MinecraftServer server, Supplier<GameSession> sessions, LobbyDestinationProvider lobby,
-            MatchAudienceService observers, EditorRuntimeRegistry editors) {
+            PlayerSceneTransitionService scenes, MatchAudienceService observers, EditorRuntimeRegistry editors) {
         this.server = server;
         this.sessions = sessions;
         this.lobby = lobby;
+        this.scenes = scenes;
         this.observers = observers;
         this.editors = editors;
     }
@@ -55,7 +58,7 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         var session = sessions.get();
         if (session == null || !(session.host() instanceof MinecraftMatchHost host)
                 || player.level() != host.runtimeLevel() && override.isEmpty())
-            return lobby.readyLobby().map(runtime -> runtime.boundary(player)).orElse(null);
+            return lobbyProjection(player);
         var map = host.runtimeDefinition();
         if (observers.find(player.getUUID()).filter(entry -> entry.matchId().equals(session.matchId())).isPresent()) {
             var plan = map.playArea() == null ? PlayerMovementPlan.UNRESTRICTED
@@ -63,7 +66,7 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
             return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan);
         }
         if (session.findPlayer(player.getUUID()) == null)
-            return lobby.readyLobby().map(runtime -> runtime.boundary(player)).orElse(null);
+            return lobbyProjection(player);
         if (session != latchSession || session.phase() != MatchPhase.MEETING) {
             meetingLatched.clear();
             latchSession = session;
@@ -78,6 +81,11 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         var room = plan.legacyRoom() == null ? null
             : new net.methanium.veiled.infrastructure.acoustic.geometry.PublishedRoomCollision(host.acoustics().topology(), plan.legacyRoom());
         return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan, room);
+    }
+
+    private SpatialBoundaryService.Projection lobbyProjection(ServerPlayer player) {
+        var ready = lobby.readyLobby().map(runtime -> runtime.boundary(player)).orElse(null);
+        return ready == null ? scenes.recoveryBoundary(player) : ready;
     }
 
     @Override
@@ -101,6 +109,7 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
             if (player != null) players.add(player);
         }
         lobby.readyLobby().ifPresent(runtime -> players.addAll(runtime.occupants()));
+        players.addAll(scenes.recoveryOccupants());
         return List.copyOf(players);
     }
 }

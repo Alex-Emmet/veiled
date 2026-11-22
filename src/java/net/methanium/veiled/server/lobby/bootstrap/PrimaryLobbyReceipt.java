@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
+
 import java.util.Objects;
 import java.util.UUID;
 

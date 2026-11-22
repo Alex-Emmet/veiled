@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -73,7 +74,7 @@ final class HostedMapSelectionService {
             return;
         }
 
-        var admission = ledger.admit(command, this::mayAdmit, room.uncertain == null ? "" : "error.veiled.setup.storage_uncertain");
+        var admission = ledger.admit(command, this::mayAdmit, room.uncertain() ? "error.veiled.setup.storage_uncertain" : "");
         if (admission instanceof SelectionReplayLedger.Reply reply) {
             send(actor, reply.result());
             return;
@@ -135,7 +136,8 @@ final class HostedMapSelectionService {
             configuration.resolveGameConfig(prepared.definition(), config.gameOverrides());
             String digest = PackageHashes.sha256(StrictJson.GSON.toJson(command).getBytes(StandardCharsets.UTF_8));
             next = new HostedRoomStateStore.Snapshot(1, UUID.randomUUID(), command.releaseId(), command.selection(), config,
-                room.snapshot.configRevision() + 1, room.snapshot.selectionRevision() + (command.selection().equals(room.snapshot.selection()) ? 0 : 1),
+                Math.incrementExact(room.snapshot.configRevision()), command.selection().equals(room.snapshot.selection())
+                    ? room.snapshot.selectionRevision() : Math.incrementExact(room.snapshot.selectionRevision()),
                 command.stamp().operation(), digest);
         } catch (IOException | RuntimeException rejected) {
             Veiled.LOGGER.warn("Hosted selection failed", rejected);
@@ -144,9 +146,13 @@ final class HostedMapSelectionService {
         }
 
         job.phase = PackageWorkPhase.COMMITTING;
+        job.prepared = null;
         var commit = room.persist(next, prepared);
         commit.whenComplete((ignored, storageFailure) -> {
-            candidate = null;
+            if (candidate == job) candidate = null;
+            var cause = storageFailure instanceof CompletionException wrapped ? wrapped.getCause() : storageFailure;
+            if (cause instanceof HostedMapService.UnresolvedShutdownException) return;
+
             job.phase = storageFailure == null ? PackageWorkPhase.COMPLETED : PackageWorkPhase.FAILED;
             job.error = storageFailure == null ? "" : "error.veiled.setup.storage_failed";
             complete(job.actor, job.operation, storageFailure == null ? Status.APPLIED : Status.INVALID, job.error);
@@ -178,8 +184,7 @@ final class HostedMapSelectionService {
 
     void cancel(ServerPlayer actor, HostedMapProgressPayload.Cancel request) {
         if (!currentRoom(request.epoch()) || !authorized(actor)) return;
-        if (candidate != null && candidate.jobId.equals(request.jobId()) && !room.busy
-                && room.uncertain == null && candidate.phase != PackageWorkPhase.COMMITTING)
+        if (candidate != null && candidate.jobId.equals(request.jobId()) && !room.blocked() && candidate.phase != PackageWorkPhase.COMMITTING)
             cancelJob(candidate, "error.veiled.setup.selection_cancelled");
         progress.run();
     }
@@ -218,7 +223,7 @@ final class HostedMapSelectionService {
     }
 
     private boolean mayAdmit() {
-        return !closing.getAsBoolean() && !room.busy && room.uncertain == null && capabilities.get().waitingOperational().getAsBoolean();
+        return !closing.getAsBoolean() && !room.blocked() && capabilities.get().waitingOperational().getAsBoolean();
     }
 
     private boolean expected(SelectHostedMapPayload command) {

@@ -2,6 +2,7 @@ package net.methanium.veiled.server.setup;
 
 import com.google.gson.Gson;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.infrastructure.persistence.VersionedJsonEnvelope;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import java.io.IOException;
@@ -12,7 +13,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-public final class KnownPlayerDirectory implements AutoCloseable {
+public final class KnownPlayerDirectory {
     public record Identity(UUID playerId, String name, long lastSeenMillis) {
         public Identity {
             WaitingRoster.validateIdentity(playerId, name);
@@ -22,6 +23,7 @@ public final class KnownPlayerDirectory implements AutoCloseable {
 
     public static final class Store {
         private static final Gson JSON = new Gson();
+        private static final String TYPE = "veiled-known-player-directory";
         private final Path path;
 
         Store(Path path) {
@@ -31,7 +33,9 @@ public final class KnownPlayerDirectory implements AutoCloseable {
         public List<Identity> load() throws IOException {
             if (!LobbyRosterDocumentStore.exists(path)) return List.of();
             try {
-                var document = JSON.fromJson(StrictJson.read(path, 16 * 1024 * 1024), Document.class);
+                var payload = VersionedJsonEnvelope.unwrapOrLegacy(StrictJson.read(path, 16 * 1024 * 1024),
+                    TYPE, java.util.Set.of("identities"));
+                var document = StrictJson.decode(payload, Document.class);
                 if (document.identities().stream().map(Identity::playerId).distinct().count() != document.identities().size()) {
                     throw new IOException("Duplicate known-player identities");
                 }
@@ -46,7 +50,8 @@ public final class KnownPlayerDirectory implements AutoCloseable {
             for (var identity : load()) merged.put(identity.playerId(), identity);
             for (var identity : identities) merged.merge(identity.playerId(), identity,
                 (earlier, latest) -> latest.lastSeenMillis() >= earlier.lastSeenMillis() ? latest : earlier);
-            LobbyRosterDocumentStore.replace(path, JSON.toJson(new Document(List.copyOf(merged.values()))));
+            var payload = JSON.toJsonTree(new Document(List.copyOf(merged.values()))).getAsJsonObject();
+            LobbyRosterDocumentStore.replace(path, VersionedJsonEnvelope.wrap(TYPE, payload).toString());
         }
 
         private record Document(List<Identity> identities) {
@@ -104,13 +109,24 @@ public final class KnownPlayerDirectory implements AutoCloseable {
     private void submit() {
         var snapshot = entries();
         submitted = changed;
-        writing = worker.run(() -> store.write(snapshot));
+        var submittedWrite = worker.<Void>submit(() -> {
+            store.write(snapshot);
+            return null;
+        });
+        writing = submittedWrite.workerFinished().thenCompose(ignored -> submittedWrite.completion());
     }
 
-    @Override
-    public void close() {
-        if (changed != submitted) submit();
-        worker.drain().join();
+    private java.util.concurrent.CompletableFuture<Void> drained;
+
+    public java.util.concurrent.CompletableFuture<Void> beginClose() {
+        if (drained == null) {
+            if (changed != submitted) submit();
+            drained = worker.drain();
+        }
+        return drained;
+    }
+
+    public void finishClose() {
         if (writing != null) {
             try {
                 writing.join();

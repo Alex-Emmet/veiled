@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
+import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
 
 public final class NavigationBytes implements AutoCloseable {
     private byte[] bytes;
@@ -28,6 +29,12 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     public static NavigationBytes read(Path path, NavigationAdmission admission, Runnable evictOptional) throws IOException {
+        return read(path, admission, evictOptional, () -> {});
+    }
+
+    static NavigationBytes read(Path path, NavigationAdmission admission, Runnable evictOptional,
+            Runnable checkpoint) throws IOException {
+        checkpoint.run();
         Buffer buffer = null;
         try {
             try (var file = FileChannel.open(path)) {
@@ -35,7 +42,7 @@ public final class NavigationBytes implements AutoCloseable {
                 if (length > NavigationArtifactCodec.MAX_BYTES)
                     throw new InvalidNavigationArtifactException("Navigation file exceeds size limit");
                 buffer = allocate((int) length, admission, evictOptional);
-                var input = Channels.newInputStream(file);
+                var input = new CancellationInputStream(Channels.newInputStream(file), checkpoint);
                 if (input.readNBytes(buffer.bytes, 0, buffer.bytes.length) != length || input.read() != -1)
                     throw new IOException("Navigation file size changed during read");
             }
@@ -60,13 +67,17 @@ public final class NavigationBytes implements AutoCloseable {
     public int length() { return bytes.length; }
 
     public String hash() {
-        if (hash == null) hash = HexFormat.of().formatHex(digest(bytes, bytes.length));
+        return hash(() -> {});
+    }
+
+    String hash(Runnable checkpoint) {
+        if (hash == null) hash = HexFormat.of().formatHex(digest(bytes, bytes.length, checkpoint));
         return hash;
     }
 
-    boolean checksumMatches() {
+    boolean checksumMatches(Runnable checkpoint) {
         int length = bytes.length - 32;
-        return length > 0 && MessageDigest.isEqual(digest(bytes, length), copy(length, 32));
+        return length > 0 && MessageDigest.isEqual(digest(bytes, length, checkpoint), copy(length, 32));
     }
 
     ByteArrayInputStream payload() {
@@ -88,9 +99,17 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     static byte[] digest(byte[] bytes, int length) {
+        return digest(bytes, length, () -> {});
+    }
+
+    private static byte[] digest(byte[] bytes, int length, Runnable checkpoint) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            digest.update(bytes, 0, length);
+            for (int offset = 0; offset < length; offset += 65536) {
+                checkpoint.run();
+                digest.update(bytes, offset, Math.min(length - offset, 65536));
+            }
+            checkpoint.run();
             return digest.digest();
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);

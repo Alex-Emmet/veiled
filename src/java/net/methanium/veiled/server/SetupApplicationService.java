@@ -194,6 +194,17 @@ public final class SetupApplicationService {
         if (pending != null) return pending.digest().equals(digest) ? pending.completion()
             : java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.INVALID, "error.veiled.setup.operation_reused"));
         if (!this.room.waiting().getAsBoolean()) return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.NOT_WAITING, "error.veiled.setup.unavailable"));
+        var configuration = this.configuration.coordinator();
+        if (configuration.uncertain()) {
+            return java.util.concurrent.CompletableFuture.completedFuture(
+                result(command, Status.INVALID, WaitingConfigurationCommit.STORAGE_UNCERTAIN));
+        }
+        var persisted = configuration.persistedOperation(command.operationId());
+        if (persisted.isPresent()) {
+            return java.util.concurrent.CompletableFuture.completedFuture(persisted.orElseThrow().operationDigest().equals(digest)
+                ? result(command, Status.APPLIED, "")
+                : result(command, Status.INVALID, "error.veiled.setup.operation_reused"));
+        }
         if (!allowRequest(actor.getUUID()))
             return java.util.concurrent.CompletableFuture.completedFuture(result(command, Status.INVALID, "error.veiled.setup.rate_limited"));
         if (command.expectedConfigRevision() != this.configuration.coordinator().waitingConfigRevision()
@@ -206,8 +217,23 @@ public final class SetupApplicationService {
             var completion = new java.util.concurrent.CompletableFuture<SetupApplyResultPayload>();
             inFlight.put(operation, new Pending(digest, completion));
             this.configuration.coordinator().commitWaitingConfig(candidate, command.operationId(), digest).whenComplete((ignored, failure) -> {
+                var cause = failure instanceof java.util.concurrent.CompletionException wrapped ? wrapped.getCause() : failure;
+                if (cause instanceof net.methanium.veiled.server.hosting.map.HostedMapService.UnresolvedShutdownException) {
+                    inFlight.remove(operation);
+                    completion.completeExceptionally(cause);
+                    return;
+                }
+
+                String storageError = cause instanceof VeiledOperationException translated
+                    ? translated.translationKey().orElse("error.veiled.setup.storage_failed")
+                    : "error.veiled.setup.storage_failed";
+                if (configuration.uncertain()) {
+                    inFlight.remove(operation);
+                    completion.complete(result(command, Status.INVALID, WaitingConfigurationCommit.STORAGE_UNCERTAIN));
+                    return;
+                }
                 var terminal = failure == null ? result(command, Status.APPLIED, "")
-                    : result(command, Status.INVALID, "error.veiled.setup.storage_failed");
+                    : result(command, Status.INVALID, storageError);
                 outcomes.put(operation, new Outcome(digest, terminal));
                 while (outcomes.size() > 256) outcomes.remove(outcomes.keySet().iterator().next());
                 inFlight.remove(operation);
@@ -235,6 +261,7 @@ public final class SetupApplicationService {
     }
 
     WaitingConfig candidate(SetupPatch patch) {
+        this.room.connections().requireParticipationEvidence();
         var candidate = this.configuration.coordinator().waitingConfig();
         int count = this.room.connections().waitingParticipants().size();
         if (patch.matchPresetId() != null) {

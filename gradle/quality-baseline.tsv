@@ -199,7 +199,6 @@ clone	693f4181381e44456d13c45e20ea272d80ea161590aa80da4715732f49134104	2	Night t
 clone	69664d8f69538adf5eef5d2dfb4a9630b58b72ca015a4f9f400cdb194ca8133d	2	Editor and publication owners store the same shared lease, configuration and preparation references but own different acquisition, cancellation and temporary-runtime lifetimes.
 clone	69d91fca1a006b0381eb6112251a398a2074b8039491cc69455a73fd392443be	2	Turncoat tests arm the same condition and apply memory before separately checking timing and selected-target victory.
 clone	6a2311eaa90a947af8084c7c6a8a0fb0bf89a8cc7770fc129169823c053b4b1d	2	Reference and indexed traversal intentionally call the same cell policy through different coordinate representations for parity.
-clone	6c10e7d8b54628fbedbc0f72be736e360e6f09b0d9e2b0595eb96d20315f14e8	2	Setup tests use WaitingConfigSnapshot.capture and restoration; their local bindings precede distinct edits and publication assertions.
 clone	6c5887c95ec16e96b4dffea3a4166caf65217185ddcdf9c899992eb4aebdcafc	2	Content tests independently initialize registries and verify distinct role-score sets.
 clone	6c630dc130e1fddbf768826eaf47d391a6ce0e8e7192e8391f8151236b64ff4b	2	Input formatting chooses editable minute or second units while display formatting includes tick counts; identical early checks support different outputs.
 clone	6c9f0056ccdb0f9edaf8c2b8684f68c90275a3b60efb99b0de7a0207ee03eff3	2	Session shutdown and server match cleanup aggregate failures within separate lifecycle owners, keeping the first failure and suppressing later failures.
@@ -390,7 +389,6 @@ clone	cbb560a562ff120a3cfa3fccc229298facd1c8e38ee05d36567c732bad5ea819	2	Each co
 clone	ccbbf2844f8c20a65e4604a2b03d13de3a96da99ce437dad03857277eb4763c3	4	Distinct Mayor cases retain explicit team and no-execution rule assertions.
 clone	cd28754f55819a6f5f8a0f096f40dd1b8304e348429440ce1b341de30622d421	2	Door and trapdoor portal tests independently assert reference face and resulting night-room ownership.
 clone	cda97c858584b99b562b68de3a054f66d63520f791f133ffbf0546f669cdf695	2	Geometry and rules builders each hold their own fields and labels without sharing draft state.
-clone	cdf972fb9e2ed23f246730c954052aaa5a3a93026da8d60fc901ade34a8bf3ce	2	Production persistence commits only changed validated config; the test hook deliberately replaces state without persistence.
 clone	cf9e4b07d7dbeae79511506c06d63848a3fa618d3d29ef7a95748c54823c605e	2	Ravenkeeper cases already use hiddenDeathFixture; the second reveals the target publicly before checking selection.
 clone	cfa97cde5fa10701550eb99f4010155ecfefc5fad9473074fdb6dffbb61e4755	2	Independent early-end vote tests preserve their own deadline, tick and post-expiry assertion so different reopening behavior stays visible.
 clone	cff3ea06cd840e9f1ddc5a8cc0bbbcd6a3da2770600fa80bfc15fe0cba17e58a	2	Two asynchronous field samples each place the current geometry before ticking the runtime.
@@ -518,14 +516,10 @@ clone	8577ad7ce54ac4578de5fd3485abfe72bd21842f3af1759b468b91c9416aa519	2	Directo
 clone	1f10b30173d6ee15856f19a356406eb2b0fbf46066aa7e1f86bd55f53034c351	2	Catalogue publication and archive tests build separate equivalent release payload fixtures.
 clone	2b5b81344a84556c065030f2af28a22a9bffcaec759e35d92da8c0e06f6cb5ac	2	Client request retries and field searches each remove their own stale pending entries.
 clone	2cd343fbf9ea61f259514244234d09fd7817c96b06cf3d988ce61270071981fd	2	Separate execution-origin tests enter the same meeting fixture before setting distinct votes.
-clone	4f7231b7af26db60e3b494b64b281fcdf3adb4d008794f89f4181c2dc8844bcd	2	Release staging and installed bundle verification independently check each traversed entry.
-clone	5c6faccb3cad0e478e602cfb138d843012ae09955cd4694015f7b3db56863b50	3	Filesystem owners check cancellation before touching each traversed entry.
 clone	654a6257216667eb015e38e574dd83b5dabfdf3b53a2c4187a9999b43d3b3b59	3	Relay control tests set up independent connections and vary the reply sequence.
 clone	682237a7efd1f4084b5aa80cc91abeafe1746ff3cb31b5e2f2d867259977b331	2	Roster planning passes the same constraints into distinct synchronous and resumable search paths.
 clone	6b370cfab8bd972795de81883965e08f70cb5d127032331209c36f875e999f9e	2	Coroner domain and morning resolution tests repeat the same conditions across ability modes.
 clone	7770f0fab24dd40098db5c667979fa97ef2d2b1c4d887141605bc19da46f7713	2	The synchronous roster adapter delegates the same planning parameters to the resumable search.
-clone	78b081d5a99f04512d3fcf5f1e322e92ad8a78a940d76f2e14a7d76178a07eff	2	Recovery owners let cancellation propagate before handling verified storage errors.
-clone	9adde1fac373662d0b88412615d92f4ed17b3f4cf9a1382a9c0d134b13119a36	2	Template and lobby verification distinguish cancellation from read failures.
 clone	a81afb5cdaab3bb75ad3db6248613383c4620e679b19307f8ad9b0f665a9d355	2	View publication tests reset their host counters before different operations.
 clone	a89a8771ab2c0a540d96dad695f3ab776d25bfca5880d9a49d341ae48447a279	3	Lookout cursors and the frozen Coroner night scan each return their completed result without repeating work.
 clone	ce50b7944e9eead7b492c4576bb3fe6e759b06dd0d0d2984714d1f65ffbdc283	2	Public and combined match records each enforce immutable lists and required progress.

@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.WorldState;
 
@@ -9,6 +12,8 @@ import java.util.Set;
 public interface DynamicDimensionBackend {
     default void tick() {}
     default void shutdown() {}
+    default void beginShutdown() {}
+    default DrainOutcome finishShutdown(ShutdownDeadline deadline) { return DrainOutcome.settled("dimension backend"); }
     default void cancelClone(String runtimeId) {}
     default DynamicWorldDiagnostics diagnostics() {
         return new DynamicWorldDiagnostics(0, 0, 0, 0, 0, java.util.List.of());

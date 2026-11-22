@@ -33,4 +33,8 @@ public final class HostedServerContexts {
             }
         }
     }
+
+    public static synchronized void releaseIfCurrent(MinecraftServer server, HostedServerContext expected) {
+        if (CONTEXTS.get(server) == expected) release(server);
+    }
 }

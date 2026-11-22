@@ -60,6 +60,8 @@ import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.minecraft.network.chat.Component;
+import net.methanium.veiled.server.connection.network.AdmissionDecision;
+import net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic;
 
 
 public final class SpatialNetworking {
@@ -85,11 +87,17 @@ public final class SpatialNetworking {
     }
 
     public static void registerServer() {
-        ServerPlayNetworking.registerGlobalReceiver(LobbyTutorialActionPayload.TYPE, (payload, context) ->
-            ServerRuntime.get(context.server()).tutorials().request(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(LobbyTutorialActionPayload.TYPE, (payload, context) -> {
+            var traffic = payload.action() == LobbyTutorialActionPayload.Action.REPLAY ? Traffic.READ : Traffic.PRIVATE;
+            if (!admitLobby(context, traffic)) return;
+            var manager = ServerRuntime.get(context.server());
+            manager.tutorials().request(context.player(), payload,
+                () -> manager.participantNetwork().admitFeedback(context.server(), context.player()));
+        });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
             (payload, context) -> ServerRuntime.get(context.server()).spatialAssets().requestLiveCartography(context.player(), payload.contextId(), payload.sequence(), payload.hash()));
         ServerPlayNetworking.registerGlobalReceiver(SelectLobbyDestinationPayload.TYPE, (payload, context) -> {
+            if (!admitLobby(context, Traffic.READ)) return;
             var manager = ServerRuntime.get(context.server());
             var result = manager.lobbyAccess().selectDestination(context.player(), payload);
             String message = switch (result) {
@@ -98,7 +106,19 @@ public final class SpatialNetworking {
                 case UNAVAILABLE -> "message.veiled.lobby.destination_unavailable";
                 case UNKNOWN_LOCATION -> "message.veiled.lobby.destination_unknown";
             };
-            if (message != null) context.player().sendSystemMessage(Component.translatable(message));
+            if (message != null && manager.participantNetwork().admitFeedback(context.server(), context.player())) {
+                context.player().sendSystemMessage(Component.translatable(message));
+            }
         });
+    }
+
+    private static boolean admitLobby(ServerPlayNetworking.Context context, Traffic traffic) {
+        var network = ServerRuntime.get(context.server()).participantNetwork();
+        var decision = network.tryAdmit(context.server(), context.player(), traffic);
+        if (decision instanceof AdmissionDecision.Admitted) return true;
+        if (decision instanceof AdmissionDecision.Deferred && network.admitFeedback(context.server(), context.player())) {
+            context.player().sendSystemMessage(Component.translatable("message.veiled.lobby.request_busy"));
+        }
+        return false;
     }
 }

@@ -39,17 +39,43 @@ Submitted choices are preserved. Passes, Po charges, answered prompts and deferr
 
 ## Operational recovery
 
+### Waiting configuration
+
+`/veiled config save` confirms when the current waiting settings are durable. While the server is waiting, `/veiled config reload` reads and verifies the saved settings. To adopt an external edit to a versioned `waiting.json`, give it a new commit ID and a higher revision.
+
+If a dedicated save reports an uncertain write, use `/veiled config reconcile`. It checks the original attempt against the file on disk. Setup edits and match start resume once it establishes which document is durable. Legacy migration retains the original bytes next to `waiting.json` under a name that includes their SHA-256 digest.
+
 ### Public lobby deployment
 
-Publish a lobby map, close its workspace, then use `/veiled lobby seal <map> <revision> <release>`. Use `/veiled lobby select <release>` to select the release for the next restart. Administrator output from `/veiled lobby status` shows the selected, installed, and ready releases.
+Publish a lobby map, close its workspace, then use `/veiled lobby seal <map> <revision> <release>`. Use `/veiled lobby select <release>` in the authoring world to select the release for the next managed restart. Administrator output from `/veiled lobby status` shows the selected, installed, ready, and last stable releases. A ready scene can admit players while the server observes the stability interval. A replacement that fails before a stable receipt commits leaves the previous fallback available for reassessment on restart.
+
+Administrators can open **Lobby releases** from the lobby status screen to browse, verify, select, and retire releases. Verification checks the sealed artifacts and the current host contract. The selection controls apply at the next restart. `/veiled lobby stability <milliseconds>` sets the observation period for that restart. `/veiled lobby disable` retains the remembered release and `/veiled lobby clear-selection` removes it. Decommission an enrolled save offline before using either command. Check which other saves share the selection file before changing it.
+
+Use `/veiled lobby create <map> <radius>` for a new generated Overworld workspace. Use `/veiled lobby fork <source> <target>` to copy a published lobby, including its geometry and spatial metadata. Selection verifies the runtime template and pins the sealed manifest digest for the next restart.
+
+Use `/veiled lobby inventory rebuild` to refresh release references before pruning in an ordinary integrated save. `/veiled lobby inventory inspect <release>` verifies a sealed release and prints its digest. Retirement takes the release ID, digest, and inventory generation printed by `/veiled lobby inventory`. If a storage command prints an unresolved operation UUID, use the corresponding `reconcile-seal`, `reconcile-selection`, or `inventory reconcile` command with that UUID.
+
+For an invalid inventory row, use `/veiled lobby inventory recovery inspect <incident>` to review its exact filename, SHA-256, and inventory generation. Pass that incident, digest, and generation to `inventory recovery quarantine` to archive its original bytes. The server preserves selected and deployment-retained manifests. If quarantine reports an unresolved operation, use `inventory recovery reconcile <operation>`. To restore a quarantined file, stop the servers that share the release directory, verify the archived SHA-256 against its receipt, then restore the exact bytes to the original vacant path. Rebuild the inventory and verify the source artifacts before selecting the release.
 
 Stop Minecraft before enrolling the target save. From a source checkout, run `./gradlew enrollPrimaryLobby --args="/path/to/save"` with Java 25. The command checks the Minecraft session lock and prints where the first installation will retain the original terrain. Back up the full save separately to retain player data and other world metadata.
 
 Use a save with the standard Overworld generation preset. The installer rejects custom generation definitions and replaces only the Overworld's `region`, `entities`, and `poi` directories. Each managed restart restores those directories from the installed release bundle. Players return to the release's authored spawn.
 
+For a stopped save, use `./gradlew primaryLobbyOffline --args="inspect /path/to/save"` to list deployment records and unclassified paths. The `verify` command checks retained release bundles and original terrain evidence. To decommission a save, first run `decommission-keep-current` with the save path to print its plan digest, then run it again with the digest as the third argument. This leaves the current terrain in place and preserves the global release selection.
+
+If interrupted staging remains after recovery or the deployment index is full, run `./gradlew primaryLobbyOffline --args="inspect-abandoned /path/to/save"`. Review the listed installation and its file digests, then run `quarantine-abandoned` with that plan digest as the third argument. The command archives the reviewed payload and preserves the installation record. For a legacy temporary metadata file, pass its full review digest including the `metadata:` prefix.
+
+The `restore-migration-original` command uses the same review process. It requires a verified first-install descriptor, archives current terrain, and restores the original `region`, `entities`, and `poi` directories. If interrupted, rerun it with the same plan digest. The restore leaves `level.dat`, player data, statistics, and advancements as they were. Use a verified full-save backup to restore those records too.
+
+Upgrade the readers on every intended host before sealing a new release. Sealing now writes release format 3. Format 1 and 2 manifests still load with their original hashes and a legacy content diagnostic. Format 3 lists the terrain and compiled content the host must support. Publish a new release ID for changes to sealed content. Retirement and quarantine reserve the archived IDs.
+
+The selection document still uses schema 1. Template manifests, retirement intents, roster preferences, and known-player names now write version 1 envelopes and accept their previous unwrapped records. Roster recovery can read a legacy prior and an enveloped candidate in the same operation. The primary save keeps the version 1 metadata envelope, with distinct document types for copy plans, metadata quarantine, and bundle repair and collection. Existing deployment readers still recognize the legacy owner, receipt, and journal records. Unrecognized versions require a compatible reader before they can be changed.
+
+Keep a coherent backup of the save and its release and selection storage before upgrading. An older executable must understand every format that a newer executable wrote. For a downgrade across that boundary, stop the server and restore the complete pre-upgrade snapshot.
+
 Public lobby placement and preparation recover independently. If the lobby is preparing, use `/veiled lobby status` to check its state. Once admitted, use `/veiled lobby go <location>` or the map viewer to select guidance.
 
-Use `/veiled lobby tutorial start` from the public lobby, or open the tutorial controls in the map viewer. The lesson saves progress before advancing. Use `resume` after reconnecting, `pause` to keep your checkpoint, `skip` to leave the lesson, or `replay` to show the current objective again. In-progress and paused lessons exclude players from the next match until they finish or skip.
+Use `/veiled lobby tutorial start` from the public lobby, or open the tutorial controls in lobby status or the map viewer. The lesson saves progress before advancing. Use `resume` after reconnecting, `pause` to keep your checkpoint, `skip` to leave the lesson, or `replay` to show the current objective again. In-progress and paused lessons exclude players from the next match until they finish or skip.
 
 ### Participation history
 

@@ -10,6 +10,8 @@
 		"client": ["net.methanium.veiled.client.InventorySweepBarrierClient"],
 		"fabric-gametest": [
             "net.methanium.veiled.server.WaitingInventoryGameTests",
+            "net.methanium.veiled.server.lobby.LobbyAdministrationGameTests",
+            "net.methanium.veiled.network.receiver.spatial.LobbyRequestGameTests",
             "net.methanium.veiled.server.hosting.HostingAdapterGameTests",
             "net.methanium.veiled.map.CartographyEditorGameTests",
             "net.methanium.veiled.server.match.LocatorBarGameTests",
@@ -77,7 +79,7 @@
 			"net.methanium.veiled.infrastructure.world.runtime.RuntimePlayerSaveClientGameTest",
 			"net.methanium.veiled.server.MatchPreparationMessagesClientGameTest",
 			"net.methanium.veiled.infrastructure.world.runtime.AttachedRuntimeLoginClientGameTest",
-			"net.methanium.veiled.server.RuntimeMatchShutdownClientGameTest",
+			"net.methanium.veiled.infrastructure.world.runtime.RuntimeMatchShutdownClientGameTest",
 			"net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest",
 			"net.methanium.veiled.client.editor.MapEditorVisualizationClientGameTest"
 		]

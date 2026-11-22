@@ -1,8 +1,8 @@
 package net.methanium.veiled.server.setup;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import net.methanium.veiled.config.json.ExactIntegers;
+import com.google.gson.JsonObject;
+import java.nio.charset.StandardCharsets;
+import net.methanium.veiled.infrastructure.persistence.VersionedJsonEnvelope;
 import net.methanium.veiled.connection.JoinState;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -22,8 +22,10 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class LobbyRosterDocumentStore implements AutoCloseable {
-    private static final Gson JSON = ExactIntegers.configure(new GsonBuilder()).create();
     private static final int MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
+    private static final String RECOVERY_TYPE = "veiled-lobby-roster-recovery";
+    private static final Set<String> RECOVERY_FIELDS = Set.of("prior", "candidate");
+    private static final int MAX_RECOVERY_BYTES = 2 * MAX_DOCUMENT_BYTES + recoveryDocument(new JsonObject(), new JsonObject()).toString().length() - 4;
 
     public sealed interface WriteResult {
         record Committed(UUID commitId) implements WriteResult {}
@@ -39,6 +41,9 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
             requireNext(prior, candidate);
         }
     }
+
+    private record Snapshot(byte[] bytes, JsonObject wire, LobbyRosterDocument value) {}
+    private record RecoveryDocument(Recovery value, JsonObject prior, JsonObject candidate) {}
 
     public record Opened(LobbyRosterDocumentStore store, LobbyRosterDocument committed,
             KnownPlayerDirectory.Store names, List<KnownPlayerDirectory.Identity> identities) {}
@@ -70,15 +75,16 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
     private Opened openFiles(WaitingRosterStore legacy, KnownPlayerDirectory.Store names) throws IOException {
         if (!exists(file) && !exists(recovery) && !exists(previous)) {
             var entries = legacy.load().entries();
-            var identities = new java.util.LinkedHashMap<UUID, KnownPlayerDirectory.Identity>();
-            for (var entry : names.load()) identities.put(entry.playerId(), entry);
-            for (var entry : entries) identities.putIfAbsent(entry.playerId(),
-                new KnownPlayerDirectory.Identity(entry.playerId(), entry.lastKnownName(), 0));
-            names.write(List.copyOf(identities.values()));
-            names.load();
+            try {
+                var identities = entries.stream().map(entry ->
+                    new KnownPlayerDirectory.Identity(entry.playerId(), entry.lastKnownName(), 0)).toList();
+                if (!identities.isEmpty()) names.write(identities);
+            } catch (IOException unavailable) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not migrate advisory known-player names", unavailable);
+            }
             var migrated = new LobbyRosterDocument(UUID.randomUUID(), 0, UUID.randomUUID(),
                 "0".repeat(64), entries.stream().filter(entry -> entry.state() != JoinState.UNDECIDED).toList());
-            replace(file, JSON.toJson(migrated));
+            replace(file, LobbyRosterDocumentCodec.encode(migrated).toString());
             if (!migrated.equals(load())) throw new IOException("Migrated roster preferences failed validation");
         }
         var current = recover();
@@ -115,17 +121,20 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
     public LobbyRosterDocument recover() throws IOException {
         if (!exists(recovery)) return load();
         var intent = readRecovery();
-        var result = reconcile(intent.prior(), intent.candidate());
+        var result = reconcile(intent.value(), intent);
         if (result instanceof WriteResult.Uncertain uncertain) {
             throw new IOException("Roster preferences require storage repair before startup", uncertain.cause());
         }
-        return result instanceof WriteResult.Committed ? intent.candidate() : intent.prior();
+        return result instanceof WriteResult.Committed ? intent.value().candidate() : intent.value().prior();
     }
 
     public WriteResult write(LobbyRosterDocument prior, LobbyRosterDocument candidate) {
         requireNext(prior, candidate);
+        Snapshot observed;
         try {
-            if (!prior.equals(recover())) {
+            recover();
+            observed = snapshot();
+            if (!prior.equals(observed.value())) {
                 return new WriteResult.Uncertain(new IOException("Unexpected roster preferences before write"));
             }
         } catch (IOException failure) {
@@ -134,10 +143,11 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
         boolean intentEstablished = false;
         Path staging = null;
         try {
-            staging = stage(file, JSON.toJson(candidate));
-            replace(previous, JSON.toJson(prior));
+            var candidateWire = LobbyRosterDocumentCodec.encode(candidate);
+            staging = stage(file, candidateWire.toString().getBytes(StandardCharsets.UTF_8));
+            replace(previous, observed.bytes());
             intentEstablished = true;
-            replace(recovery, JSON.toJson(new Recovery(prior, candidate)));
+            replace(recovery, recoveryDocument(observed.wire(), candidateWire).toString());
             Files.move(staging, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             DurableFiles.forceDirectory(file.getParent());
             clearRecovery();
@@ -151,50 +161,70 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
 
     public WriteResult reconcile(LobbyRosterDocument prior, LobbyRosterDocument candidate) {
         try {
-            if (exists(recovery) && !readRecovery().equals(new Recovery(prior, candidate))) {
+            return reconcile(new Recovery(prior, candidate), exists(recovery) ? readRecovery() : null);
+        } catch (IOException failure) {
+            return new WriteResult.Uncertain(failure);
+        }
+    }
+
+    private WriteResult reconcile(Recovery expected, RecoveryDocument intent) {
+        try {
+            if (intent != null && !intent.value().equals(expected)) {
                 throw new IOException("Roster recovery record differs from accepted operation");
             }
-            var observed = load();
-            if (!observed.equals(candidate) && !observed.equals(prior)) throw new IOException("Unrecognized roster preferences");
+            var observed = snapshot();
+            boolean committed = intent == null ? observed.value().equals(expected.candidate()) : observed.wire().equals(intent.candidate());
+            boolean retained = intent == null ? observed.value().equals(expected.prior()) : observed.wire().equals(intent.prior());
+            if (!committed && !retained) throw new IOException("Unrecognized roster preferences");
+
             DurableFiles.forceFile(file);
             DurableFiles.forceDirectory(file.getParent());
             clearRecovery();
-            return observed.equals(candidate) ? new WriteResult.Committed(candidate.commitId())
-                : new WriteResult.PriorRetained(prior.commitId());
+            return committed ? new WriteResult.Committed(expected.candidate().commitId())
+                : new WriteResult.PriorRetained(expected.prior().commitId());
         } catch (IOException failure) {
             return new WriteResult.Uncertain(failure);
         }
     }
 
     private LobbyRosterDocument load() throws IOException {
-        return decode(StrictJson.read(file, MAX_DOCUMENT_BYTES));
+        return snapshot().value();
     }
 
-    private Recovery readRecovery() throws IOException {
-        var object = StrictJson.read(recovery, 2 * MAX_DOCUMENT_BYTES + 64);
-        if (!object.keySet().equals(Set.of("prior", "candidate"))
-                || !object.get("prior").isJsonObject() || !object.get("candidate").isJsonObject()) {
+    private Snapshot snapshot() throws IOException {
+        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(MAX_DOCUMENT_BYTES + 1);
+            if (bytes.length > MAX_DOCUMENT_BYTES) throw new IOException("Roster document is too large");
+            var wire = StrictJson.parse(bytes);
+            return new Snapshot(bytes, wire, LobbyRosterDocumentCodec.decode(wire));
+        }
+    }
+
+    private RecoveryDocument readRecovery() throws IOException {
+        byte[] bytes = net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore.readBytes(recovery, MAX_RECOVERY_BYTES)
+            .orElseThrow(() -> new IOException("Roster recovery record disappeared"));
+        var source = StrictJson.parse(bytes);
+        var object = VersionedJsonEnvelope.unwrapOrLegacy(source, RECOVERY_TYPE, RECOVERY_FIELDS);
+        if (!object.keySet().equals(RECOVERY_FIELDS) || !object.get("prior").isJsonObject()
+                || !object.get("candidate").isJsonObject()) {
             throw new IOException("Invalid roster recovery record");
         }
+
         try {
-            return new Recovery(decode(object.getAsJsonObject("prior")), decode(object.getAsJsonObject("candidate")));
-        } catch (IllegalArgumentException invalid) {
+            var prior = object.getAsJsonObject("prior");
+            var candidate = object.getAsJsonObject("candidate");
+            return new RecoveryDocument(new Recovery(LobbyRosterDocumentCodec.decode(prior),
+                LobbyRosterDocumentCodec.decode(candidate)), prior, candidate);
+        } catch (RuntimeException invalid) {
             throw new IOException("Invalid roster recovery record", invalid);
         }
     }
 
-    private static LobbyRosterDocument decode(com.google.gson.JsonObject object) throws IOException {
-        if (!object.keySet().equals(Set.of("commitId", "preferenceRevision", "operationId", "operationDigest", "preferences"))) {
-            throw new IOException("Invalid roster preferences fields");
-        }
-        StrictJson.integer(object, "preferenceRevision");
-        try {
-            var document = JSON.fromJson(object, LobbyRosterDocument.class);
-            if (!JSON.toJsonTree(document).equals(object)) throw new IOException("Noncanonical roster preferences");
-            return document;
-        } catch (RuntimeException invalid) {
-            throw new IOException("Invalid roster preferences", invalid);
-        }
+    private static JsonObject recoveryDocument(JsonObject prior, JsonObject candidate) {
+        var payload = new JsonObject();
+        payload.add("prior", prior);
+        payload.add("candidate", candidate);
+        return VersionedJsonEnvelope.wrap(RECOVERY_TYPE, payload);
     }
 
     private void clearRecovery() {
@@ -217,6 +247,10 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
     }
 
     static void replace(Path path, String content) throws IOException {
+        replace(path, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void replace(Path path, byte[] content) throws IOException {
         Path staging = stage(path, content);
         try {
             Files.move(staging, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -226,15 +260,13 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
         }
     }
 
-    private static Path stage(Path path, String content) throws IOException {
+    private static Path stage(Path path, byte[] content) throws IOException {
+        int limit = path.getFileName().toString().endsWith(".recovery") ? MAX_RECOVERY_BYTES : MAX_DOCUMENT_BYTES;
+        if (content.length > limit) throw new IOException("Roster document is too large");
         DurableFiles.createDirectories(path.getParent());
         Path staging = Files.createTempFile(path.getParent(), ".roster-", ".part");
         try {
-            Files.writeString(staging, content);
-            if (Files.size(staging) > (path.getFileName().toString().endsWith(".recovery")
-                    ? 2 * MAX_DOCUMENT_BYTES + 64 : MAX_DOCUMENT_BYTES)) {
-                throw new IOException("Roster document is too large");
-            }
+            Files.write(staging, content);
             DurableFiles.forceFile(staging);
             return staging;
         } catch (IOException failure) {

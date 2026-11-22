@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.runtime;
 
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.authoring.EditorSaveState;
@@ -198,7 +200,8 @@ final class EditorCheckpointPublication {
             && !workspace.hasWorldChanges(worldRevision) && proposed.sameGeometryAs(previous)
             && (kind == MapSaveTransaction.SaveKind.DRAFT || published != null
                 && previous.artifactRevision() == published.artifactRevision()
-                && proposed.sameGeometryAs(published) && worlds.hasCompiledAcoustics(published));
+                && proposed.sameGeometryAs(published) && worlds.hasCompiledAcoustics(published)
+                && revisionCommitter.hasCurrentNavigation(published));
         var definition = proposed.withArtifactRevision(metadataOnly ? previous.artifactRevision() : proposed.revision());
         var request = new MapSaveRequest(id, editor.getUUID(), status.draftRevision(), worldRevision, definition,
             kind, exitAfterSave);
@@ -401,19 +404,21 @@ final class EditorCheckpointPublication {
         }
     }
 
-    void shutdown() {
+    boolean shutdown(ShutdownDeadline deadline) {
         checkpointDirtyWorkspaces();
-        // Publication owns a stable filesystem reader. Drain it before unloading its runtime.
-        for (var recovery : java.util.List.copyOf(pendingRecoveries.values())) server.managedBlock(recovery::isDone);
-        for (var save : java.util.List.copyOf(pendingSaves.values())) {
+        var recoveries = java.util.List.copyOf(pendingRecoveries.values());
+        var saves = java.util.List.copyOf(pendingSaves.values());
+        for (var save : saves) {
             if (save.compilation != null && !save.compilation.isDone()) {
                 worlds.cancelPreparation(save.runtime);
-                save.compilation.cancel(false);
             }
-            server.managedBlock(save.result::isDone);
         }
+        if (!deadline.await(server, () -> recoveries.stream().allMatch(CompletableFuture::isDone)
+                && saves.stream().allMatch(save -> save.result.isDone()))) return false;
+
         for (var save : recoverySaves.values()) cleanup.defer(save.runtime);
         recoverySaves.clear();
+        return true;
     }
 
     boolean saving(RuntimeMap runtime) {

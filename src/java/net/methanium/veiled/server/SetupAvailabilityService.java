@@ -15,6 +15,7 @@ import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.server.lobby.PublicLobbyCoordinator;
+import net.methanium.veiled.server.spatial.PlayerSceneTransitionService;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
@@ -26,6 +27,8 @@ public final class SetupAvailabilityService {
     private final MinecraftServer server;
     private final BooleanSupplier waiting, activeMatch, startingMatch, failedStartCleanup;
     private final PublicLobbyCoordinator publicLobby;
+    private final PlayerSceneTransitionService scenes;
+    private final boolean hosted;
     private final MapAdministrationService mapAdmin;
     private final MapEditorWorldController editorWorlds;
     private final MapPreviewCoordinator previews;
@@ -40,27 +43,35 @@ public final class SetupAvailabilityService {
     private int startCheckTick = Integer.MIN_VALUE;
     private List<ValidationIssue> startIssues = List.of();
     private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map,
-            long roleAssignmentRevision, boolean saving) {}
+            List<String> participationEvidenceIssues, long roleAssignmentRevision, boolean saving, boolean storageUncertain) {}
     private StartCheckInputs startCheckInputs;
 
     SetupAvailabilityService(MinecraftServer server, BooleanSupplier waiting, BooleanSupplier activeMatch,
             BooleanSupplier startingMatch, BooleanSupplier failedStartCleanup, PublicLobbyCoordinator publicLobby,
+            PlayerSceneTransitionService scenes, boolean hosted,
             MapAdministrationService mapAdmin, MapEditorWorldController editorWorlds, MapPreviewCoordinator previews,
             MatchShutdownCoordinator shutdown, WaitingConfigurationCoordinator configuration, MatchMapSourceAccess matchMapSources,
             PlayerConnectionCoordinator connections, NextMatchRoleAdministration nextMatchRoles, MatchStartupCoordinator startup,
             WaitingRoomCoordinator roomPresence, MatchPacketSender send) {
         this.server = server; this.waiting = waiting; this.activeMatch = activeMatch; this.startingMatch = startingMatch;
         this.failedStartCleanup = failedStartCleanup; this.publicLobby = publicLobby; this.mapAdmin = mapAdmin;
+        this.scenes = scenes; this.hosted = hosted;
         this.editorWorlds = editorWorlds; this.previews = previews; this.shutdown = shutdown; this.configuration = configuration;
         this.matchMapSources = matchMapSources; this.connections = connections; this.nextMatchRoles = nextMatchRoles;
         this.startup = startup; this.roomPresence = roomPresence; this.send = send;
     }
 
     public boolean canOpenLobbySetup(ServerPlayer player) {
-        return SetupAuthority.mayEdit(server, player, waiting.getAsBoolean())
-            && player.level() == publicLobby.currentDestination().level()
-            && (!publicLobby.enabled() || publicLobby.readyLobby().filter(runtime -> runtime.contains(player)).isPresent())
-            && !mapAdmin.hasActiveSession(player.getUUID());
+        if (!SetupAuthority.mayEdit(server, player, waiting.getAsBoolean())
+                || mapAdmin.hasActiveSession(player.getUUID())) return false;
+        if (hosted) return player.level() == publicLobby.currentDestination().level();
+        if (previews.hasMapPreview(player.getUUID())) return false;
+
+        return switch (publicLobby.availability().destination()) {
+            case FALLBACK -> scenes.isFallbackWaiting(player);
+            case PUBLIC_LOBBY -> publicLobby.readyLobby().filter(runtime -> runtime.contains(player)).isPresent();
+            case RECOVERY, UNAVAILABLE -> false;
+        };
     }
 
     public void sendSetupSnapshot(ServerPlayer player, UUID requestId) {
@@ -113,7 +124,8 @@ public final class SetupAvailabilityService {
         var config = configuration.waitingConfig();
         var map = config.mapId() == null ? null : matchMapSources.matchMap(config.mapId());
         var inputs = new StartCheckInputs(config, connections.waitingRosterSnapshot(), map,
-            nextMatchRoles.revision(), connections.rosterSaving());
+            connections.participationEvidenceIssues(connections.requestedRosterSnapshot().participants()),
+            nextMatchRoles.revision(), connections.rosterSaving() || configuration.saving(), configuration.uncertain());
         int tick = server.getTickCount();
         if (!inputs.equals(startCheckInputs) || tick - startCheckTick >= 20) {
             var issues = new java.util.ArrayList<>(startup.checkStart().issues());

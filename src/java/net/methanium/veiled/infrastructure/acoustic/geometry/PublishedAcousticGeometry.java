@@ -18,10 +18,15 @@ public final class PublishedAcousticGeometry {
     }
 
     PublishedAcousticGeometry(AcousticGrid grid, List<PortalDescriptor> portals, boolean includeDoorways) {
+        this(grid, portals, includeDoorways, () -> {});
+    }
+
+    PublishedAcousticGeometry(AcousticGrid grid, List<PortalDescriptor> portals, boolean includeDoorways, Runnable checkpoint) {
         this.grid = grid;
         this.includeDoorways = includeDoorways;
         var lookup = new HashMap<Integer, PortalDescriptor>();
         for (var portal : portals) {
+            checkpoint.run();
             int index = grid.index(portal.position());
             if (index < 0 || grid.typeAt(index) != AcousticCellType.PORTAL)
                 throw new IllegalArgumentException("Invalid acoustic portal at " + portal.position());
@@ -69,10 +74,15 @@ public final class PublishedAcousticGeometry {
 
     // Compare partitions, allowing stored IDs to differ from flood-fill numbering.
     public void validateRooms(NightRoomIndex rooms) {
-        var expected = NightRoomIndexBuilder.buildAll(grid, this);
+        validateRooms(rooms, () -> {});
+    }
+
+    void validateRooms(NightRoomIndex rooms, Runnable checkpoint) {
+        var expected = NightRoomIndexBuilder.buildAll(grid, this, checkpoint);
         var forward = new HashMap<Integer, Integer>();
         var reverse = new HashMap<Integer, Integer>();
         for (int i = 0; i < grid.cellCount(); i++) {
+            if ((i & 4095) == 0) checkpoint.run();
             int actual = rooms.roomAtIndex(i);
             int rebuilt = expected.roomAtIndex(i);
             if ((actual == NightRoomIndex.NO_ROOM) != (rebuilt == NightRoomIndex.NO_ROOM))

@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.payload.spatial;
 
+import net.methanium.veiled.map.model.MapIds;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +24,8 @@ public record LobbyDestinationsPayload(UUID contextId, long contextSequence, Str
 
     public LobbyDestinationsPayload {
         Objects.requireNonNull(contextId);
-        if (contextSequence < 0 || metadataRevision < 0 || mapId.isBlank() || mapId.length() > 80)
+        MapIds.require(mapId);
+        if (contextSequence < 0 || metadataRevision < 0)
             throw new IllegalArgumentException("Invalid lobby destination identity");
         destinations = List.copyOf(destinations);
         if (destinations.size() > SpatialMetadata.MAX_ENTRIES) throw new IllegalArgumentException("Too many lobby destinations");
@@ -34,7 +37,7 @@ public record LobbyDestinationsPayload(UUID contextId, long contextSequence, Str
     private static void write(RegistryFriendlyByteBuf buf, LobbyDestinationsPayload value) {
         buf.writeUUID(value.contextId());
         buf.writeVarLong(value.contextSequence());
-        buf.writeUtf(value.mapId(), 80);
+        buf.writeUtf(value.mapId(), MapIds.MAX_LENGTH);
         buf.writeVarLong(value.metadataRevision());
         buf.writeVarInt(value.destinations().size());
         for (var row : value.destinations()) {
@@ -46,7 +49,7 @@ public record LobbyDestinationsPayload(UUID contextId, long contextSequence, Str
     private static LobbyDestinationsPayload read(RegistryFriendlyByteBuf buf) {
         var id = buf.readUUID();
         long sequence = buf.readVarLong();
-        var map = buf.readUtf(80);
+        var map = buf.readUtf(MapIds.MAX_LENGTH);
         long revision = buf.readVarLong();
         var rows = new ArrayList<LobbyDestinationView>();
         for (int count = MapElementCodec.count(buf, SpatialMetadata.MAX_ENTRIES); count > 0; count--)

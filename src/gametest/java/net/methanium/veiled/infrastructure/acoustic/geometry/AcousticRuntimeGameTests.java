@@ -36,6 +36,57 @@ import net.methanium.veiled.infrastructure.voice.VeiledVoiceRouting;
 import net.minecraft.world.phys.Vec3;
 
 public final class AcousticRuntimeGameTests {
+    @GameTest
+    public void lobbyInitializesPortalObstructionAndRevokesVoiceOnRetirement(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var door = helper.absolutePos(new BlockPos(2, 2, 1));
+        var destination = door.east();
+        var topology = openDoorCorridor(level, door.west(), door, destination);
+        var registry = VoiceRoutingRegistry.forServer(level.getServer());
+        var context = net.methanium.veiled.spatial.SpatialContextId.create();
+        var speaker = playerAt(helper, door.west());
+        var listener = playerAt(helper, destination);
+
+        try (var voice = registry.open(context)) {
+            var runtime = AcousticRuntime.forLobby(level, topology, AcousticSearchMode.SYNCHRONOUS_INDEXED,
+                Runnable::run, context, voice.sink());
+            try {
+                helper.assertTrue(runtime.portalState(door).valid(), "Portal state must be initialized before scene admission");
+                runtime.tick(List.of(speaker, listener), AcousticMode.DAY);
+                helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.ALLOW,
+                    "Occupants can hear each other through the initialized open portal");
+
+                var open = level.getBlockState(door);
+                var closed = open.setValue(BlockStateProperties.OPEN, false);
+                runtime.blockChanging(door);
+                level.setBlock(door, closed, 2);
+                runtime.tick(List.of(speaker, listener), AcousticMode.DAY);
+                var expected = net.methanium.veiled.infrastructure.acoustic.runtime.PortalRuntimeState.read(
+                    topology.portalAt(door), closed);
+                helper.assertTrue(runtime.portalState(door).equals(expected),
+                    "The lobby must observe portal obstruction after admission");
+
+                voice.close();
+                helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.DENY,
+                    "Revoking the scene lease must block voice immediately");
+            } finally {
+                runtime.release();
+            }
+        } finally {
+            for (var player : List.of(speaker, listener)) {
+                registry.disconnect(player);
+                player.discard();
+            }
+        }
+        helper.succeed();
+    }
+
+    private static ServerPlayer playerAt(GameTestHelper helper, BlockPos position) {
+        var player = helper.makeMockServerPlayerInLevel();
+        player.setPos(position.getX() + .5, position.getY(), position.getZ() + .5);
+        return player;
+    }
+
     @GameTest(maxTicks = 50000)
     public void chunkUnloadFencesObserverRoutesAndTerminalFields(GameTestHelper helper) {
         var server = helper.getLevel().getServer();

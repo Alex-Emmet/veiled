@@ -6,7 +6,6 @@ import net.methanium.veiled.game.session.error.GameRuleException;
 
 import net.methanium.veiled.server.item.inventory.*;
 
-import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.server.item.*;
@@ -39,6 +38,7 @@ public final class PlayerConnectionCoordinator {
     private PlayerConnectionPorts.Presentation presentation;
     private LobbyRosterPersistence rosterPersistence;
     private KnownPlayerDirectory knownPlayers;
+    private net.methanium.veiled.tutorial.TutorialOrchestrator tutorials;
     private final java.util.LinkedHashMap<RosterOperation, RecordedRosterOperation> rosterOperations = new java.util.LinkedHashMap<>();
     private static final int RETAINED_ROSTER_OPERATIONS = 256;
     private record RosterOperation(UUID actor, UUID operation) {}
@@ -58,15 +58,66 @@ public final class PlayerConnectionCoordinator {
         placement = inputs.placement(); departure = inputs.departure();
     }
 
+    void bindTutorials(net.methanium.veiled.tutorial.TutorialOrchestrator tutorials) {
+        this.tutorials = java.util.Objects.requireNonNull(tutorials);
+        refreshParticipationEvidence(onlinePlayerNames());
+    }
+
+    public WaitingRoster.Snapshot requestedRosterSnapshot() { return roster.snapshot(onlinePlayerNames()); }
+
+    void ensureParticipationEvidence() { refreshParticipationEvidence(onlinePlayerNames()); }
+
+    private void refreshParticipationEvidence(Map<UUID, String> online) {
+        if (tutorials == null) return;
+        var ids = new HashSet<>(online.keySet());
+        roster.entries().stream().filter(entry -> entry.state() == JoinState.EXPLICIT_YES)
+            .forEach(entry -> ids.add(entry.playerId()));
+        if (ids.size() > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER) {
+            tutorials.retainRequested(List.of());
+            return;
+        }
+        tutorials.retainRequested(roster.snapshot(online).participants());
+        online.keySet().forEach(tutorials::connected);
+    }
+
+    List<String> participationEvidenceIssues(List<UUID> participants) {
+        if (tutorials == null) return List.of();
+        return participants.stream().map(tutorials::admissionIssue).filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
+    Map<String, List<String>> affectedTutorialParticipants() {
+        if (tutorials == null) return Map.of();
+        var requested = requestedRosterSnapshot();
+        var affected = new java.util.LinkedHashMap<String, List<String>>();
+        for (var id : requested.participants()) {
+            var code = tutorials.admissionIssue(id);
+            if (code != null) {
+                affected.computeIfAbsent(code, ignored -> new java.util.ArrayList<>())
+                    .add(requested.names().getOrDefault(id, id.toString()));
+            }
+        }
+        return affected;
+    }
+
+    boolean participationEvidenceReady() {
+        return participationEvidenceIssues(requestedRosterSnapshot().participants()).isEmpty();
+    }
+
+    void requireParticipationEvidence() {
+        ensureParticipationEvidence();
+        var issues = participationEvidenceIssues(requestedRosterSnapshot().participants());
+        if (!issues.isEmpty()) throw VeiledOperationException.translated("validation.veiled." + issues.getFirst());
+    }
+
+    private RosterStorageShutdown rosterShutdown;
+
     void bindRosterStorage(LobbyRosterPersistence storage, KnownPlayerDirectory directory) {
         rosterPersistence = storage;
         knownPlayers = directory;
+        rosterShutdown = new RosterStorageShutdown(server, storage, directory);
     }
 
-    void closeRosterStorage() {
-        try { knownPlayers.close(); }
-        finally { rosterPersistence.close(); }
-    }
+    RosterStorageShutdown rosterShutdown() { return rosterShutdown; }
 
     public boolean rosterSaving() { return rosterPersistence != null && rosterPersistence.blocksStart(); }
     public boolean rosterUncertain() { return rosterPersistence != null && rosterPersistence.uncertain(); }
@@ -171,7 +222,10 @@ public final class PlayerConnectionCoordinator {
             .thenApply(ignored -> {
                 long revision = preferenceRevision();
                 if (revision != expectedRevision) {
-                    try { roster.markRoleSetupDirty(); }
+                    try {
+                        ensureParticipationEvidence();
+                        roster.markRoleSetupDirty();
+                    }
                     catch (RuntimeException failure) {
                         net.methanium.veiled.Veiled.LOGGER.warn("Could not refresh setup after a committed roster change", failure);
                     }
@@ -254,7 +308,7 @@ public final class PlayerConnectionCoordinator {
     }
 
     public WaitingRoster.Snapshot waitingRosterSnapshot() {
-        var requested = roster.snapshot(onlinePlayerNames());
+        var requested = requestedRosterSnapshot();
         var participants = requested.participants().stream().filter(match::eligibleForNextMatch).toList();
         return new WaitingRoster.Snapshot(participants, requested.connectedParticipants().stream().filter(participants::contains)
             .collect(java.util.stream.Collectors.toUnmodifiableSet()), participants.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(id -> id, this::knownPlayerName)));
@@ -334,6 +388,7 @@ public final class PlayerConnectionCoordinator {
 
     void initializeConnectedPlayer(ServerPlayer player) {
         UUID playerId = player.getUUID();
+        ensureParticipationEvidence();
         JoinState state = roster.state(playerId);
         boolean before = state.participates(false);
         try {
@@ -436,6 +491,9 @@ public final class PlayerConnectionCoordinator {
 
     void onDisconnectEvent(ServerPlayer player) {
         UUID playerId = player.getUUID();
+        var online = onlinePlayerNames();
+        if (server.getPlayerList().getPlayer(playerId) == player) online.remove(playerId);
+        refreshParticipationEvidence(online);
         departure.roomDisconnected(playerId);
         departure.setupDisconnected(playerId);
         match.participantDisconnected(playerId);

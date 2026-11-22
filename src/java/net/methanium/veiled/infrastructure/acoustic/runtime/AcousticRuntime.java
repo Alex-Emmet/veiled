@@ -26,6 +26,11 @@ import java.util.HashMap;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.UUID;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -51,6 +56,7 @@ public final class AcousticRuntime {
     private boolean routingDirty = true;
     private final net.methanium.veiled.spatial.SpatialContextId contextId;
     private final net.methanium.veiled.server.spatial.VoiceContributionSink routingSink;
+    private final boolean ownsRoutingSink;
     private Map<UUID, Long> sampledMembershipEpochs = Map.of();
     public net.methanium.veiled.spatial.SpatialContextId contextId() { return contextId; }
     public boolean registeredPortal(BlockPos pos) { return topology.portalAt(pos) != null; }
@@ -102,6 +108,30 @@ public final class AcousticRuntime {
     public AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode,
             java.util.concurrent.Executor worker, net.methanium.veiled.spatial.SpatialContextId contextId,
             net.methanium.veiled.server.spatial.VoiceContributionSink routingSink) {
+        this(level, topology, searchMode, worker, contextId, routingSink, true);
+    }
+
+    public static AcousticRuntime forLobby(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode,
+            java.util.concurrent.Executor worker, net.methanium.veiled.spatial.SpatialContextId contextId,
+            net.methanium.veiled.server.spatial.VoiceContributionSink routingSink) {
+        try (var measurement = PerformanceTimer.start(PerformanceStage.LOBBY_ACOUSTIC_BOOTSTRAP)) {
+            var runtime = new AcousticRuntime(level, topology, searchMode, worker, contextId, routingSink, false);
+            PerformanceRegistry.shared.add(PerformanceCounter.LOBBY_ACOUSTIC_MEMBERSHIP_PROBES,
+                runtime.chunkMembership.probes());
+            try {
+                runtime.portals.initializeRequired();
+                return runtime;
+            } catch (RuntimeException failure) {
+                ResourceCleanup.closeAfterFailure(runtime::release, failure);
+                throw failure;
+            }
+        }
+    }
+
+    private AcousticRuntime(ServerLevel level, AcousticTopology topology, AcousticSearchMode searchMode,
+            java.util.concurrent.Executor worker, net.methanium.veiled.spatial.SpatialContextId contextId,
+            net.methanium.veiled.server.spatial.VoiceContributionSink routingSink, boolean ownsRoutingSink) {
+        this.ownsRoutingSink = ownsRoutingSink;
         this.contextId = java.util.Objects.requireNonNull(contextId);
         this.routingSink = java.util.Objects.requireNonNull(routingSink);
         this.level = level;
@@ -217,7 +247,7 @@ public final class AcousticRuntime {
     public void retireRouting() {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Voice retirement requires the server thread");
         if (routingRetired) return;
-        routingSink.close();
+        if (ownsRoutingSink) routingSink.close();
         routingRetired = true;
     }
 

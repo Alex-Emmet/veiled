@@ -6,6 +6,7 @@ import net.methanium.veiled.client.*;
 
 import net.methanium.veiled.network.view.setup.room.RoomView;
 import net.methanium.veiled.network.view.setup.room.ReadyState;
+import net.methanium.veiled.network.view.setup.room.LobbyPresence;
 
 public final class ClientRoomState {
     private static volatile RoomView view;
@@ -34,12 +35,14 @@ public final class ClientRoomState {
                 else if (oldToken.rosterRevision() != newToken.rosterRevision()) readyContextChange = "screen.veiled.room.readiness.roster_changed";
             }
         }
-        if (incoming.lobbyStatusKey() != null && (view == null
-                || !incoming.lobbyStatusKey().equals(view.lobbyStatusKey()))) {
-            net.methanium.veiled.client.hud.ClientUiState.showPopup(
-                net.minecraft.network.chat.Component.translatable(incoming.lobbyStatusKey()), 100);
-        }
+        boolean lobbyChanged = view == null ? incoming.lobbyStatus().isPresent()
+            : !incoming.lobbyStatus().equals(view.lobbyStatus())
+                || incoming.lobbyStatus().isPresent() && (incoming.surface() != view.surface()
+                    || incoming.stage() != view.stage() || !incoming.capabilities().equals(view.capabilities())
+                    || presence(view, viewer) != presence(incoming, viewer));
         view = incoming;
+        if (lobbyChanged)
+            ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LOBBY_STATUS));
         ClientAudienceState.roomUpdated();
         if (codeChanged) {
             net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.referencesChanged();
@@ -89,5 +92,18 @@ public final class ClientRoomState {
             net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
                 "screen.veiled.room.ready_result."+result.status().name().toLowerCase(java.util.Locale.ROOT)),100);
     }
-    public static void clear() { view = null; pendingReady=null; readyFeedback=null; readyContextChange=null; generation++; }
+    private static LobbyPresence presence(RoomView room, java.util.UUID viewer) {
+        if (viewer == null) return null;
+        return room.players().stream().filter(player -> player.playerId().equals(viewer)).findFirst()
+            .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::presence).orElse(null);
+    }
+
+    public static void clear() {
+        view = null;
+        pendingReady = null;
+        readyFeedback = null;
+        readyContextChange = null;
+        ClientLobbyActions.clear();
+        generation++;
+    }
 }

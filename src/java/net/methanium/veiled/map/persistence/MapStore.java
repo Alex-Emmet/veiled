@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.persistence;
 
+import net.methanium.veiled.map.model.MapIds;
+
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
@@ -70,10 +72,11 @@ public final class MapStore {
         }
         if (schema == MapDefinition.CURRENT_SCHEMA && json.has("kind")
                 && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
-            var lobby = GSON.fromJson(json, MapDefinition.class);
-            if (lobby.gameDefaults() == null) throw new com.google.gson.JsonParseException("Missing lobby compatibility configuration");
-            net.methanium.veiled.config.validation.GameConfigValidator.validate(lobby.gameDefaults());
-            return lobby;
+            try {
+                return net.methanium.veiled.server.lobby.codec.LobbyMapV9Reader.editable(json);
+            } catch (IOException invalid) {
+                throw new com.google.gson.JsonParseException("Invalid schema-9 lobby metadata", invalid);
+            }
         }
         if (schema == 3) {
             var config = net.methanium.veiled.config.persistence.LegacyGameConfigMigration.fromTiming(GSON, json.get("gameDefaults"));
@@ -233,7 +236,7 @@ public final class MapStore {
 
     /** Recovery must inspect disk, even if a post-rename failure left the repository cache stale. */
     public List<MapDefinition> persistedDefinitions(String id) throws IOException {
-        if (id == null || !id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
+        MapIds.require(id);
         var definitions = new ArrayList<MapDefinition>();
         for (String filename : List.of("map.json", "draft.json")) {
             Path file = directory.resolve(id).resolve(filename);
@@ -276,13 +279,15 @@ public final class MapStore {
     }
 
     private static void requireDraftStructure(MapDefinition map) {
-        if (map.id() == null || !map.id().matches("[a-z0-9_-]+")
+        if (!MapIds.valid(map.id())
                 || map.schemaVersion() != MapDefinition.CURRENT_SCHEMA
                 || map.worldTemplateId() == null || !map.worldTemplateId().matches("[a-z0-9_-]+")
-                || map.revision() < 1 || map.playArea() == null || map.verticalBounds() == null || map.gameDefaults() == null) {
+                || map.revision() < 1 || map.playArea() == null || map.verticalBounds() == null) {
             throw new IllegalArgumentException("Invalid map draft structure");
         }
-        net.methanium.veiled.config.validation.GameConfigValidator.validate(map.gameDefaults());
+        if (map.kind() == MapKind.MATCH) {
+            net.methanium.veiled.config.validation.GameConfigValidator.validate(map.gameDefaults());
+        }
     }
 
     private void write(MapDefinition map, String filename) throws IOException {

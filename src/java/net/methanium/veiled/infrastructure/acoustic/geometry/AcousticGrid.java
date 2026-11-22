@@ -94,8 +94,16 @@ public final class AcousticGrid {
     }
 
     static AcousticGrid fromOwnedValidated(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells) {
+        return fromOwnedValidated(minX, minY, minZ, sizeX, sizeY, sizeZ, cells, () -> {});
+    }
+
+    static AcousticGrid fromOwnedValidated(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ, byte[] cells,
+            Runnable checkpoint) {
         if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0) throw new IllegalArgumentException("Invalid acoustic dimensions");
-        for (byte cell : cells) if (cell < 0 || cell > 4) throw new IllegalArgumentException("Invalid acoustic cell encoding");
+        for (int i = 0; i < cells.length; i++) {
+            if ((i & 4095) == 0) checkpoint.run();
+            if (cells[i] < 0 || cells[i] > 4) throw new IllegalArgumentException("Invalid acoustic cell encoding");
+        }
         AcousticGrid grid = new AcousticGrid(minX, Math.addExact(minX, sizeX - 1),
             minY, Math.addExact(minY, sizeY - 1), minZ, Math.addExact(minZ, sizeZ - 1), cells);
         grid.seal();

@@ -64,6 +64,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     private List<List<RoleBookSection.Entry>> rolePages = List.of();
     private RoleBookDetailRenderer.Pages detailPages;
     private Button compactAccess;
+    private Button lobbyStatus;
     private boolean embedded;
 
     public void initInBody(int width, int bodyHeight) {
@@ -121,6 +122,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
 
     @Override
     protected void init() {
+        lobbyStatus = null;
         roleLink.clear();
         roleLink.install(this::addWidget);
         bookLayout = embedded ? RoleBookLayout.calculateInBody(width, height) : RoleBookLayout.calculate(width, height);
@@ -186,6 +188,29 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
         compactAccess = addRenderableWidget(Button.builder(Component.translatable("ui.veiled.letters"), ignored ->
             minecraft.gui.setScreen(new ClosedLetterSelectorScreen(shell, this, closedModels(), this::openEnvelope)))
             .bounds(embedded ? Math.max(0, width - 80) : 0, 0, Math.min(width, 80), Math.min(height, 20)).build());
+        if (preview == null && !referenceContext.referenceOnly()) {
+            int buttonWidth = Math.min(104, width / 2);
+            lobbyStatus = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.lobby.status"), ignored ->
+                minecraft.gui.setScreen(net.methanium.veiled.client.screen.RoomScreenAccess.lobbyStatus(shell, this::focusLobbyStatus)))
+                .bounds(embedded ? 0 : width - buttonWidth, 0, buttonWidth, Math.min(height, 20)).build());
+            refreshLobbyStatus();
+        }
+    }
+
+    private void focusLobbyStatus() {
+        if (minecraft.gui.screen() == shell && lobbyStatus != null && lobbyStatus.visible) {
+            shell.setFocused(this);
+            setFocused(lobbyStatus);
+        }
+    }
+
+    private void refreshLobbyStatus() {
+        if (lobbyStatus == null) return;
+        var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+        var player = minecraft.player == null ? null : minecraft.player.getUUID();
+        lobbyStatus.visible = net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.available(room, player);
+        lobbyStatus.active = lobbyStatus.visible;
+        if (!lobbyStatus.visible && getFocused() == lobbyStatus) setFocused(null);
     }
     public boolean lettersVisible() { return !workspace.openModels().isEmpty(); }
 
@@ -492,6 +517,7 @@ public final class BookAndLettersPanel extends ReferencePanel implements LiveVei
     public void refreshFromView() { rebuildWidgets(); }
 
     @Override public void refreshFromView(java.util.Set<net.methanium.veiled.client.session.UiDomain> changes) {
+        if (changes.contains(net.methanium.veiled.client.session.UiDomain.LOBBY_STATUS)) refreshLobbyStatus();
         if (changes.contains(net.methanium.veiled.client.session.UiDomain.CONTEXT) || changes.contains(net.methanium.veiled.client.session.UiDomain.REFERENCE)) {
             rebuildWidgets();
         } else if (changes.contains(net.methanium.veiled.client.session.UiDomain.LETTERS) && preview == null && gameSource.get() != null) {

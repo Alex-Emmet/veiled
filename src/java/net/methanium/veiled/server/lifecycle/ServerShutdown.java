@@ -1,29 +1,46 @@
 package net.methanium.veiled.server.lifecycle;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Supplier;
 
-/** Runs the named shutdown sequence while retaining failures from independent steps. */
 public final class ServerShutdown {
-    public record Steps(Runnable roster, Runnable beginLobby, Runnable cartography, Runnable panorama, Runnable assets,
-            Runnable waitingVoice, Runnable exports, Runnable match, Runnable recaps, Runnable evacuate,
-            Runnable drainTutorial, Runnable drainRoster, Runnable finishLobby, Runnable locator,
-            Runnable voice, Runnable mapStorage, Runnable worlds,
-            Runnable hostedMap, Runnable configuration, Runnable voiceRoutes, Runnable queuedTasks) {}
-    private ServerShutdown() {}
+    public record Report(List<DrainOutcome> outcomes) {
+        public Report { outcomes = List.copyOf(outcomes); }
 
-    public static void run(Steps steps) {
-        RuntimeException aggregate = null;
-        for (var step : List.of(steps.roster(), steps.beginLobby(), steps.cartography(), steps.panorama(), steps.assets(),
-                steps.waitingVoice(), steps.exports(), steps.match(), steps.recaps(), steps.evacuate(),
-                steps.drainTutorial(), steps.drainRoster(), steps.finishLobby(),
-                steps.locator(), steps.voice(), steps.mapStorage(), steps.worlds(), steps.hostedMap(), steps.configuration(),
-                steps.voiceRoutes(), steps.queuedTasks())) {
-            try { step.run(); }
-            catch (RuntimeException failure) {
-                if (aggregate == null) aggregate = new RuntimeException("Veiled cleanup failed");
-                aggregate.addSuppressed(failure);
+        public boolean isSettled() {
+            return outcomes.stream().allMatch(DrainOutcome::isSettled);
+        }
+    }
+
+    private final LinkedHashMap<String, DrainOutcome> outcomes = new LinkedHashMap<>();
+
+    public DrainOutcome run(String resource, Runnable action) {
+        return drain(resource, () -> {
+            action.run();
+            return DrainOutcome.settled(resource);
+        });
+    }
+
+    public DrainOutcome drain(String resource, Supplier<DrainOutcome> action, DrainOutcome... prerequisites) {
+        var previous = outcomes.get(resource);
+        if (previous != null && previous.isSettled()) return previous;
+        DrainOutcome result = null;
+        for (var prerequisite : prerequisites) {
+            if (!prerequisite.isSettled()) {
+                result = DrainOutcome.retained(resource, "Waiting for " + prerequisite.resource());
+                break;
             }
         }
-        if (aggregate != null) throw aggregate;
+        if (result == null) {
+            try { result = action.get(); }
+            catch (RuntimeException failure) { result = DrainOutcome.failed(resource, failure); }
+        }
+        outcomes.put(resource, result);
+        return result;
+    }
+
+    public Report report() {
+        return new Report(List.copyOf(outcomes.values()));
     }
 }

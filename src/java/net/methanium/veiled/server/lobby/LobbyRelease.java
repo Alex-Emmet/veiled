@@ -2,13 +2,25 @@ package net.methanium.veiled.server.lobby;
 
 import java.util.*;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 
 public record LobbyRelease(String releaseId, int format, String movementProfile,
-        MapDefinition definition, List<Artifact> artifacts) {
-    public static final int FORMAT = 1;
+        MapDefinition definition, List<Artifact> artifacts, MapCompatibility compatibility,
+        String primaryAdapterPolicy, LobbyContentRequirements contentRequirements) {
+    public static final int LEGACY_FORMAT = 1;
+    public static final int HOST_FORMAT = 2;
+    public static final int FORMAT = 3;
+
+    public LobbyRelease(String releaseId, int format, String movementProfile,
+            MapDefinition definition, List<Artifact> artifacts) {
+        this(releaseId, format, movementProfile, definition, artifacts, null, null, null);
+    }
+    public static boolean validId(String id) {
+        return id != null && id.matches("[a-z0-9][a-z0-9._-]{0,254}");
+    }
     public record Artifact(String path, long length, String sha256) {
         public Artifact {
             path = PackagePaths.requireCanonical(path);
@@ -17,11 +29,19 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
         }
     }
     public LobbyRelease {
-        if (releaseId == null || !releaseId.matches("[a-z0-9][a-z0-9._-]*") || format != FORMAT
-                || !NavigationGraph.STANDARD_PLAYER.equals(movementProfile)
+        if (!validId(releaseId) || format != LEGACY_FORMAT && format != HOST_FORMAT && format != FORMAT
+                || movementProfile == null || !movementProfile.matches("[a-z0-9][a-z0-9._-]{0,127}")
                 || definition.kind() != MapKind.LOBBY || definition.schemaVersion() != MapDefinition.CURRENT_SCHEMA
                 || definition.revision() <= 0 || definition.artifactRevision() <= 0)
             throw new IllegalArgumentException("Incompatible lobby release");
+        if (format == LEGACY_FORMAT && (compatibility != null || primaryAdapterPolicy != null)
+                || format != LEGACY_FORMAT && (compatibility == null
+                    || !movementProfile.equals(compatibility.movementProfile())
+                    || compatibility.mapSchema() != (format == HOST_FORMAT ? 9 : definition.schemaVersion())
+                    || primaryAdapterPolicy == null || !primaryAdapterPolicy.matches("[a-z0-9][a-z0-9._-]{0,127}"))
+                || (format == FORMAT) != (contentRequirements != null)) {
+            throw new IllegalArgumentException("Invalid lobby release compatibility");
+        }
         artifacts = List.copyOf(artifacts);
         if (artifacts.isEmpty() || new HashSet<>(artifacts.stream().map(artifact -> artifact.path().toLowerCase(Locale.ROOT)).toList()).size() != artifacts.size())
             throw new IllegalArgumentException("Invalid lobby inventory");

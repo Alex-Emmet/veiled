@@ -53,6 +53,15 @@ public final class VeiledHud {
                 label.append("  " + formatTicks(remaining));
             renderText(graphics, label);
         }
+        var client = Minecraft.getInstance();
+        if (observer == null && view == null && client.player != null && client.gui.screen() == null
+                && !ClientMatchLifecycleState.returningToLobby()) {
+            var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+            var player = client.player.getUUID();
+            if (net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.available(room, player)) {
+                renderText(graphics, net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.compact(room, player));
+            }
+        }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
         renderThrowCharge(graphics);
     }

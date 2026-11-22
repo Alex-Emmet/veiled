@@ -4,13 +4,24 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.methanium.veiled.client.session.ClientLobbyDestinationState;
 import net.methanium.veiled.client.session.ClientLobbyTutorialState;
 import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen;
+import net.methanium.veiled.client.screen.book.workspace.BookAndLettersPanel;
+import net.methanium.veiled.client.screen.setup.room.LobbyStatusScreen;
+import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.config.persistence.DedicatedWaitingConfigStore;
+import net.methanium.veiled.connection.JoinState;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
@@ -20,6 +31,7 @@ import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -31,13 +43,15 @@ import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.network.payload.spatial.LobbyTutorialActionPayload.Action;
 import net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload.Status;
+import net.methanium.veiled.network.view.setup.room.LobbyPresence;
+import net.methanium.veiled.network.view.setup.room.LobbyStatusView;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.assembly.ServerStorageServices;
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
-import net.methanium.veiled.server.lobby.PublicLobbyConfig;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOwnership;
+import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.NbtAccounter;
@@ -53,28 +67,50 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
     private static final String RELEASE = "primary-lobby-gametest";
     private static final PositionRegion SPAWN = new PositionRegion(new PositionTarget(
         new PositionAnchor(8.5, 249, 8.5, 35, 6), .1, .2));
+    private static final PositionRegion OUTSIDE_ARRIVAL =
+        new PositionRegion(SPAWN.x() + .5, SPAWN.y(), SPAWN.z(), SPAWN.yaw(), SPAWN.pitch(), .1);
 
     @Override public void runTest(ClientGameTestContext test) {
         Path config = ServerStorageServices.paths(null).worldConfigPath();
+        Path waiting = config.resolveSibling("waiting.json");
+        Path selection = config.resolveSibling("lobby-selection.json");
         String previousStorage = System.getProperty("veiled.storageRoot");
         try {
             byte[] previousConfig = Files.exists(config) ? Files.readAllBytes(config) : null;
+            byte[] previousSelection = Files.exists(selection) ? Files.readAllBytes(selection) : null;
+            byte[] previousWaiting = Files.exists(waiting) ? Files.readAllBytes(waiting) : null;
             Path storage = Files.createTempDirectory("veiled-primary-lobby-test");
             try {
                 System.setProperty("veiled.storageRoot", storage.toString());
+                Files.createDirectories(config.getParent());
+                Files.writeString(config, "publicLobby.enabled=malformed\n");
+                Files.writeString(selection, "{\"schema\":999}");
                 TestWorldSave save = buildSource(test);
+                Files.delete(selection);
                 Path savePath = save.getSaveDirectory();
-                sealLobby(savePath, storage);
+                Files.writeString(config, "publicLobby.enabled=false\n");
+                try (var authoring = save.open()) {
+                    var host = authoring.getServer().computeOnServer(Minecraft263PrimaryLobbyAdapter::captureHostContract);
+                    var content = authoring.getServer().computeOnServer(
+                        net.methanium.veiled.server.lobby.content.HostContentSnapshot::capture);
+                    sealLobby(savePath, storage, host, content);
+                    var selectionWrite = authoring.getServer().computeOnServer(server ->
+                        ServerRuntime.get(server).lobbyReleaseAdministration().selectLobbyRelease(RELEASE));
+                    await(test, selectionWrite);
+                    if (!(selectionWrite.join() instanceof net.methanium.veiled.infrastructure.persistence.DurableWriteResult.Committed<?>)) {
+                        throw new AssertionError("Selecting the sealed release from the authoring world did not commit");
+                    }
+                }
                 resetFirstSpawn(savePath);
                 PrimaryLobbyOwnership.enrollOffline(savePath);
-                PublicLobbyConfig.select(config, RELEASE);
+                UUID playerId;
                 try (var world = save.open()) {
                     test.waitFor(client -> {
                         var context = ClientSpatialState.context();
                         return context != null && context.kind() == SpatialContextKind.PUBLIC_LOBBY
                             && context.mapId().equals(RELEASE);
                     });
-                    var playerId = test.computeOnClient(client -> client.player.getUUID());
+                    playerId = test.computeOnClient(client -> client.player.getUUID());
                     world.getServer().runOnServer(server -> {
                         var bootstrap = PrimaryLobbyBootstrap.find(server);
                         var overworld = server.overworld();
@@ -89,6 +125,11 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                                 || !overworld.getRespawnData().dimension().equals(Level.OVERWORLD)
                                 || !server.getWorldData().overworldData().isInitialized()) {
                             throw new AssertionError("The installed lobby did not govern first spawn");
+                        }
+                        var navigation = runtime.prepared().navigation().graph();
+                        if (navigation.revision() != runtime.release().definition().artifactRevision()
+                                || navigation.nodes().isEmpty()) {
+                            throw new AssertionError("The admitted lobby did not retain its published navigation graph");
                         }
                         var acoustic = runtime.prepared().acoustics();
                         runtime.tick();
@@ -114,60 +155,287 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                     test.waitFor(client -> net.methanium.veiled.client.boundary.ClientBoundaryState.installed().stream()
                         .anyMatch(boundary -> boundary.plan().volumes().stream()
                             .anyMatch(volume -> volume.source().reason() == net.methanium.veiled.position.boundary.BoundaryReason.MAP)));
-                    world.getServer().runOnServer(server -> {
+                    long promotedSequence = world.getServer().computeOnServer(server -> {
                         var manager = ServerRuntime.get(server);
                         var player = server.getPlayerList().getPlayer(playerId);
-                        var plan = manager.boundaries().collisionPlan(player);
+                        long sequence = manager.spatialContexts().current(player).contextSequence();
+                        manager.scenes().requestLobby(player);
+                        var recovery = manager.spatialContexts().current(player);
+                        if (recovery.context().orElseThrow().kind() != SpatialContextKind.LOBBY_RECOVERY
+                                || recovery.contextSequence() <= sequence || manager.boundaries().collisionPlan(player) == null)
+                            throw new AssertionError("Pending lobby return had no synchronous recovery boundary");
+                        var voice = VoiceRoutingRegistry.forServer(server).snapshot().connections().get(player);
+                        if (voice == null || voice.status() != SpatialVoiceSnapshot.Status.TRANSITIONING || voice.contextId() != null)
+                            throw new AssertionError("Recovery attached an acoustic context");
+                        player.move(net.minecraft.world.entity.MoverType.PLAYER, new Vec3(3, 0, 0));
+                        if (!player.horizontalCollision) throw new AssertionError("Recovery did not contain horizontal movement");
+                        manager.scenes().tick();
+                        var ready = manager.spatialContexts().current(player);
+                        if (ready.context().orElseThrow().kind() != SpatialContextKind.PUBLIC_LOBBY
+                                || ready.contextSequence() <= recovery.contextSequence())
+                            throw new AssertionError("Promotion did not install a new ready context");
+                        return ready.contextSequence();
+                    });
+                    world.getServer().runOnServer(server -> {
+                        var player = server.getPlayerList().getPlayer(playerId);
+                        var plan = ServerRuntime.get(server).boundaries().collisionPlan(player);
                         player.move(net.minecraft.world.entity.MoverType.PLAYER, new Vec3(3, 0, 0));
                         if (!player.horizontalCollision || !plan.contains(
                                 net.methanium.veiled.server.spatial.ServerBoundaryCollision.body(player.getBoundingBox())))
                             throw new AssertionError("The primary lobby boundary did not stop a moving occupant");
                         MinecraftPlayerAdapter.teleport(player, server.overworld(), SPAWN);
                     });
-                    test.waitFor(client -> ClientLobbyDestinationState.destinations().stream()
+                    test.waitFor(client -> ClientSpatialState.sequence() == promotedSequence && ClientLobbyDestinationState.destinations().stream()
                         .anyMatch(destination -> destination.id().equals("arrival")));
+                    test.waitFor(client -> ClientLobbyTutorialState.status() == Status.AVAILABLE);
+                    world.getServer().runOnServer(server ->
+                        net.methanium.veiled.network.receiver.spatial.LobbyRequestGameTests.obsoleteScopeCannotMutateInstalledLobby(
+                            server.getPlayerList().getPlayer(playerId)));
                     test.runOnClient(client -> ClientLobbyDestinationState.select("arrival"));
                     test.waitFor(client -> {
                         var target = ClientSpatialState.target();
                         return target != null && target.targetId().equals("arrival");
                     });
                     test.waitFor(client -> ClientLobbyTutorialState.status() == Status.AVAILABLE);
+                    tutorialFromStatus(test);
+                    byte[] configuredSelection = Files.readAllBytes(selection);
+                    world.getServer().runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        try {
+                            manager.lobbyReleaseAdministration().changeSelection(new net.methanium.veiled.server.lobby.selection.LobbySelectionChange.Disable());
+                            throw new AssertionError("An enrolled save admitted deployment disable");
+                        } catch (net.methanium.veiled.server.runtime.VeiledOperationException expected) {
+                            if (!expected.getMessage().contains("offline_decommission_required")) throw expected;
+                        }
+                    });
+                    if (!java.util.Arrays.equals(configuredSelection, Files.readAllBytes(selection))) {
+                        throw new AssertionError("Rejected disable changed the restart configuration");
+                    }
+                    var liveRuntime = world.getServer().computeOnServer(server -> ServerRuntime.get(server).publicLobby().readyLobby().orElseThrow());
+                    var stability = world.getServer().computeOnServer(server -> ServerRuntime.get(server).lobbyReleaseAdministration()
+                        .changeSelection(new net.methanium.veiled.server.lobby.selection.LobbySelectionChange.UpdateStability(45_000)));
+                    await(test, stability);
+                    world.getServer().runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        if (!(stability.join() instanceof net.methanium.veiled.infrastructure.persistence.DurableWriteResult.Committed<?>)
+                                || manager.lobbyReleaseAdministration().nextRestart().stabilityMillis() != 45_000
+                                || manager.publicLobby().readyLobby().orElse(null) != liveRuntime) {
+                            throw new AssertionError("The next-restart stability update changed the live lobby");
+                        }
+                    });
+                    assertEligible(world.getServer().computeOnServer(server -> ServerRuntime.get(server).eligibleForNextMatch(playerId)));
+                    world.getServer().runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        var player = server.getPlayerList().getPlayer(playerId);
+                        manager.tutorials().run(player, Action.START);
+                        manager.scenes().requestLobby(player);
+                    });
+                    test.waitFor(client -> ClientLobbyTutorialState.status() == Status.RESUMABLE);
+                    tutorialAction(test, Action.RESUME, Status.COMPLETED);
+
+                    teleport(world.getServer(), playerId, OUTSIDE_ARRIVAL);
                     tutorialAction(test, Action.START, Status.ACTIVE);
                     world.getServer().runOnServer(server -> {
                         var manager = ServerRuntime.get(server);
                         if (manager.eligibleForNextMatch(playerId)) throw new AssertionError("An active tutorial admitted the player");
-                        manager.scenes().requestLobby(server.getPlayerList().getPlayer(playerId));
                     });
-                    test.waitFor(client -> ClientLobbyTutorialState.status() == Status.RESUMABLE);
-                    tutorialAction(test, Action.RESUME, Status.ACTIVE);
                     tutorialAction(test, Action.PAUSE, Status.PAUSED);
                     world.getServer().runOnServer(server -> {
                         if (ServerRuntime.get(server).eligibleForNextMatch(playerId))
                             throw new AssertionError("A paused tutorial admitted the player");
                     });
-                    tutorialAction(test, Action.RESUME, Status.ACTIVE);
-                    var outside = new PositionRegion(SPAWN.x() + .5, SPAWN.y(), SPAWN.z(), SPAWN.yaw(), SPAWN.pitch(), .1);
-                    world.getServer().runOnServer(server ->
-                        MinecraftPlayerAdapter.teleport(server.getPlayerList().getPlayer(playerId), server.overworld(), outside));
-                    test.waitTicks(3);
-                    world.getServer().runOnServer(server ->
-                        MinecraftPlayerAdapter.teleport(server.getPlayerList().getPlayer(playerId), server.overworld(), SPAWN));
+                    resumeAndAssertStillActive(test, "The introduction advanced while outside the arrival region");
+                    teleport(world.getServer(), playerId, SPAWN);
                     test.waitFor(client -> ClientLobbyTutorialState.status() == Status.COMPLETED);
+                    assertEligible(world.getServer().computeOnServer(server -> ServerRuntime.get(server).eligibleForNextMatch(playerId)));
+
+                    var invalid = UUID.randomUUID();
+                    Files.writeString(storage.resolve("tutorial-progress").resolve(invalid + ".json"), "invalid");
+                    var pendingCheck = world.getServer().computeOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        return manager.connections().setWaitingJoinState(invalid, "InvalidCheckpoint", JoinState.EXPLICIT_YES)
+                            .thenRun(() -> {
+                                if (manager.startup().checkStart().issues().stream().noneMatch(issue -> issue.code().equals("room.tutorial.pending")))
+                                    throw new AssertionError("Startup accepted a reduced roster while the offline checkpoint was pending");
+                                manager.configuration().applyPreset("auto_standard", 7);
+                            });
+                    });
+                    await(test, pendingCheck);
+                    awaitPresetCommit(test, world.getServer(), 7);
+                    for (int i = 0; i < 5; i++) {
+                        await(test, world.getServer().computeOnServer(server -> ServerRuntime.get(server).connections()
+                            .setWaitingJoinState(UUID.randomUUID(), "Reserved_" + UUID.randomUUID(), JoinState.EXPLICIT_YES)));
+                    }
+                    test.waitTicks(20);
+                    test.runOnClient(LobbyStatusClientChecks::longStatusAndRevokedBrowser);
                     world.getServer().runOnServer(server -> {
-                        if (!ServerRuntime.get(server).eligibleForNextMatch(playerId))
-                            throw new AssertionError("The completed tutorial still blocked admission");
+                        var manager = ServerRuntime.get(server);
+                        var check = manager.startup().checkStart();
+                        if (check.players().size() != 6 || check.issues().stream().noneMatch(issue -> issue.code().equals("room.tutorial.invalid")))
+                            throw new AssertionError("Offline checkpoint verification did not admit the valid reservations and block the invalid one");
+                        var roster = manager.configuration().waitingConfig().roster();
+                        if (!roster.automaticallyAdapt() || roster.configuration().publicCounts().total() != 7
+                                || !persistedWaiting(waiting).roster().equals(roster))
+                            throw new AssertionError("Unresolved checkpoint evidence rewrote the automatically adapted preset");
+
+                        var bootstrap = PrimaryLobbyBootstrap.find(server);
+                        var lobby = manager.publicLobby();
+                        var map = lobby.readyLobby().orElseThrow().release().definition();
+                        if (!bootstrap.pins().activelyPinned(map.worldTemplateId(), map.artifactRevision()))
+                            throw new AssertionError("The active primary scene did not pin its retained artifacts");
+
+                        lobby.beginShutdown();
+                        var voice = VoiceRoutingRegistry.forServer(server).snapshot().endpoint(
+                            server.getPlayerList().getPlayer(playerId));
+                        if (lobby.readyLobby().isPresent()
+                                || voice != null && voice.status() == SpatialVoiceSnapshot.Status.ACTIVE) {
+                            throw new AssertionError("Primary scene retirement left admission or voice active");
+                        }
+                        var deadline = net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(
+                            java.time.Duration.ofSeconds(5), System::nanoTime);
+                        if (!lobby.finishShutdown(deadline).isSettled()
+                                || bootstrap.pins().activelyPinned(map.worldTemplateId(), map.artifactRevision())) {
+                            throw new AssertionError("Primary scene drainage retained its active artifact pin");
+                        }
                     });
                 }
+                legacyResume(test, save, storage, playerId);
             } finally {
                 if (previousStorage == null) System.clearProperty("veiled.storageRoot");
                 else System.setProperty("veiled.storageRoot", previousStorage);
                 if (previousConfig == null) Files.deleteIfExists(config);
                 else Files.write(config, previousConfig);
+                if (previousSelection == null) Files.deleteIfExists(selection);
+                else Files.write(selection, previousSelection);
+                if (previousWaiting == null) Files.deleteIfExists(waiting);
+                else Files.write(waiting, previousWaiting);
                 FileTreeOps.deleteTree(storage);
             }
         } catch (IOException failure) {
             throw new IllegalStateException("Could not create the primary lobby test fixture", failure);
         }
+    }
+
+    private static WaitingConfig persistedWaiting(Path path) {
+        try {
+            return new DedicatedWaitingConfigStore(path).open().orElseThrow().value().config();
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+    }
+
+    private static void legacyResume(ClientGameTestContext test, TestWorldSave save, Path storage, UUID playerId) throws IOException {
+        var checkpoint = storage.resolve("tutorial-progress").resolve(playerId + ".json");
+        Files.writeString(checkpoint, """
+            {"playerId":"%s","tutorialId":"lobby-introduction","contentVersion":"1","disposition":"IN_PROGRESS",
+             "completedSteps":[],"checkpointId":"find-arrival"}
+            """.formatted(playerId));
+        try (var world = save.open()) {
+            test.waitFor(client -> ClientLobbyTutorialState.status() == Status.RESUMABLE);
+            teleport(world.getServer(), playerId, SPAWN);
+            resumeAndAssertStillActive(test, "A version 1 checkpoint accepted presence without an entry");
+            teleport(world.getServer(), playerId, OUTSIDE_ARRIVAL);
+            test.waitTicks(3);
+            teleport(world.getServer(), playerId, SPAWN);
+            test.waitFor(client -> ClientLobbyTutorialState.status() == Status.COMPLETED);
+        }
+    }
+
+    private static void teleport(TestServerContext server, UUID playerId, PositionRegion location) {
+        server.runOnServer(value ->
+            MinecraftPlayerAdapter.teleport(value.getPlayerList().getPlayer(playerId), value.overworld(), location));
+    }
+
+    private static void resumeAndAssertStillActive(ClientGameTestContext test, String failureMessage) {
+        tutorialAction(test, Action.RESUME, Status.ACTIVE);
+        test.waitTicks(3);
+        test.runOnClient(client -> {
+            if (ClientLobbyTutorialState.status() != Status.ACTIVE) throw new AssertionError(failureMessage);
+        });
+    }
+
+    private static void assertEligible(boolean eligible) {
+        if (!eligible) throw new AssertionError("The completed tutorial still blocked admission");
+    }
+
+    private static void awaitPresetCommit(ClientGameTestContext test, TestServerContext server, int players) {
+        for (int i = 0; i < 100; i++) {
+            if (server.computeOnServer(value -> ServerRuntime.get(value).configuration().waitingConfig()
+                    .roster().configuration().publicCounts().total() == players)) return;
+            test.waitTicks(1);
+        }
+        throw new AssertionError("Fixture preset did not commit");
+    }
+
+    private static void await(ClientGameTestContext test, CompletableFuture<?> future) {
+        for (int i = 0; i < 100 && !future.isDone(); i++) test.waitTicks(1);
+        if (!future.isDone()) throw new AssertionError("Tutorial fixture work did not settle");
+        future.join();
+    }
+
+    private static void tutorialFromStatus(ClientGameTestContext test) {
+        var screen = test.computeOnClient(client -> {
+            var context = ClientSpatialState.context();
+            var status = new LobbyStatusScreen(client.gui.screen(), () -> {});
+            client.gui.setScreen(status);
+            scrollTo(status, "veiled.tutorial.action.start");
+            var start = visibleButton(status, "veiled.tutorial.action.start");
+            if (start == null) throw new AssertionError("Lobby status did not show tutorial start");
+            int priorY = start.getY();
+            long sequence = ClientSpatialState.sequence();
+            ClientLobbyTutorialState.receive(new net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload(
+                context.id().value(), sequence, Status.WRITING));
+            status.refreshFromView(java.util.Set.of(net.methanium.veiled.client.session.UiDomain.LOBBY_STATUS));
+            if (visibleButton(status, "veiled.tutorial.action.start") != null || client.gui.screen() != status) {
+                throw new AssertionError("The writing projection left tutorial controls active or closed lobby status");
+            }
+
+            ClientLobbyTutorialState.receive(new net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload(
+                context.id().value(), sequence, Status.AVAILABLE));
+            status.refreshFromView(java.util.Set.of(net.methanium.veiled.client.session.UiDomain.LOBBY_STATUS));
+            scrollTo(status, "veiled.tutorial.action.start");
+            start = visibleButton(status, "veiled.tutorial.action.start");
+            if (start == null || Math.abs(start.getY() - priorY) > 24) {
+                throw new AssertionError("Lobby status did not restore tutorial controls near the prior scroll position");
+            }
+            click(status, start);
+            return status;
+        });
+        test.waitFor(client -> ClientLobbyTutorialState.status() == Status.COMPLETED);
+        test.runOnClient(client -> {
+            if (client.gui.screen() != screen) throw new AssertionError("Tutorial completion closed the lobby status screen");
+            scrollTo(screen, "lobby.veiled.browser.title");
+            var browse = visibleButton(screen, "lobby.veiled.browser.title");
+            if (browse == null) throw new AssertionError("Lobby release browser is unavailable to the administrator");
+            click(screen, browse);
+        });
+        test.waitFor(client -> client.gui.screen() instanceof net.methanium.veiled.client.screen.setup.room.LobbyReleaseBrowserScreen browser
+            && browser.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                .map(net.minecraft.client.gui.components.Button.class::cast)
+                .anyMatch(button -> button.visible && button.getMessage().getString().equals(RELEASE)));
+        test.runOnClient(client -> {
+            client.gui.screen().onClose();
+            if (client.gui.screen() != screen) throw new AssertionError("Returning from releases replaced lobby status");
+            screen.onClose();
+        });
+    }
+
+    private static void scrollTo(LobbyStatusScreen screen, String key) {
+        for (int i = 0; i < 32 && visibleButton(screen, key) == null; i++) {
+            if (!screen.mouseScrolled(screen.width / 2.0, 30, 0, -1)) return;
+        }
+    }
+
+    private static net.minecraft.client.gui.components.Button visibleButton(LobbyStatusScreen screen, String key) {
+        var label = net.minecraft.network.chat.Component.translatable(key);
+        return screen.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+            .map(net.minecraft.client.gui.components.Button.class::cast)
+            .filter(button -> button.visible && button.active && button.getMessage().equals(label))
+            .findFirst().orElse(null);
+    }
+
+    private static void click(LobbyStatusScreen screen, net.minecraft.client.gui.components.Button button) {
+        screen.mouseClicked(BookAndLetterClientGameTest.click(button.getX() + 2, button.getY() + 2), false);
     }
 
     private static void tutorialAction(ClientGameTestContext test, Action action, Status expected) {
@@ -177,7 +445,41 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
 
     private static TestWorldSave buildSource(ClientGameTestContext test) {
         try (var source = test.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> settings.setSeed("1")).create()) {
+            test.waitFor(client -> {
+                var room = ClientRoomState.view();
+                return room != null && room.lobbyStatus().stream().anyMatch(view ->
+                    view.destination() == LobbyStatusView.Destination.FALLBACK
+                        && view.tutorialAdmission() == LobbyStatusView.TutorialAdmission.NOT_REQUIRED)
+                    && room.players().stream().anyMatch(row -> row.playerId().equals(client.player.getUUID())
+                        && row.presence() == LobbyPresence.FALLBACK_WAITING && !row.maySetReady());
+            });
+            test.runOnClient(client -> {
+                var menu = client.player.containerMenu;
+                var book = new BookAndLetterScreen<>(menu, client.player);
+                client.gui.setScreen(book);
+                var workspace = book.bookWorkspaceToken();
+                var panel = book.children().stream().filter(BookAndLettersPanel.class::isInstance)
+                    .map(BookAndLettersPanel.class::cast).findFirst().orElseThrow();
+                var title = net.minecraft.network.chat.Component.translatable("screen.veiled.lobby.status");
+                var control = panel.children().stream().filter(net.minecraft.client.gui.components.Button.class::isInstance)
+                    .map(net.minecraft.client.gui.components.Button.class::cast)
+                    .filter(button -> button.visible && button.getMessage().equals(title)).findFirst().orElseThrow();
+                book.mouseClicked(BookAndLetterClientGameTest.click(control.getX() + 2, control.getY() + 2), false);
+                if (!(client.gui.screen() instanceof LobbyStatusScreen status))
+                    throw new AssertionError("The waiting book could not open persistent lobby status");
+                status.onClose();
+                if (client.gui.screen() != book || !book.bookWorkspaceToken().equals(workspace) || client.player.containerMenu != menu)
+                    throw new AssertionError("Closing status replaced the book, its workspace or its menu");
+                if (!(book.getFocused() instanceof BookAndLettersPanel focused)
+                        || !(focused.getFocused() instanceof net.minecraft.client.gui.components.Button button)
+                        || !button.getMessage().equals(title))
+                    throw new AssertionError("Closing status lost the book's lobby status focus");
+                book.onClose();
+            });
             source.getServer().runOnServer(server -> {
+                var player = server.getPlayerList().getPlayers().getFirst();
+                if (!ServerRuntime.get(server).scenes().isFallbackWaiting(player))
+                    throw new AssertionError("Fallback placement was not retained");
                 var level = server.overworld();
                 for (var pos : BlockPos.betweenClosed(4, 248, 4, 12, 248, 12))
                     level.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
@@ -187,7 +489,8 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static void sealLobby(Path save, Path storage) throws IOException {
+    private static void sealLobby(Path save, Path storage, net.methanium.veiled.server.lobby.PrimaryLobbyHostContract host,
+            net.methanium.veiled.server.lobby.content.HostContentSnapshot content) throws IOException {
         Path worldRoot = storage.resolve("worlds");
         Path dimension = storage.resolve("source-dimension");
         Files.createDirectories(dimension.resolve("region"));
@@ -208,7 +511,8 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
             new CircularPlayArea(8, 8, 2), new VerticalPlayBounds(248, 251), SPAWN, List.of(), List.of(),
             GameConfigs.standard(), 1, null, null, 1, MapKind.LOBBY,
             new SpatialMetadata(List.of(new NamedLocation("arrival", "veiled.tutorial.status.active", SPAWN)), List.of()));
-        new LobbyReleaseStore(storage.resolve("lobby-releases"), worldRoot, templates, acoustics, new SpatialArtifactPins()).seal(RELEASE, map);
+        new LobbyReleaseStore(storage.resolve("lobby-releases"), worldRoot, templates, acoustics, new SpatialArtifactPins())
+            .seal(RELEASE, map, host, content);
     }
 
     private static void resetFirstSpawn(Path save) throws IOException {

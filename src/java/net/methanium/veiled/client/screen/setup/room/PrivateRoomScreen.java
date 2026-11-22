@@ -514,7 +514,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         int width = Math.max(1, layout.body().width() - 16);
         for (int i = 0; i < room.players().size(); i++) {
             var player = room.players().get(i);
-            int next = top + RoomPlayerRows.rowHeight(font, player, room.stage(), width);
+            int next = top + RoomPlayerRows.rowHeight(font, player, room.stage(), room.mode(), width);
             if (scroll.offset() < next || i + 1 == room.players().size()) {
                 state.lobbyAnchor = new RoomUiState.Anchor(player.playerId().toString(), scroll.offset() - top);
                 return;
@@ -533,7 +533,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
                 scroll.scrollTo(top + anchor.offsetInRow(), Integer.MAX_VALUE, layout.body().height());
                 return;
             }
-            top += RoomPlayerRows.rowHeight(font, player, room.stage(), width);
+            top += RoomPlayerRows.rowHeight(font, player, room.stage(), room.mode(), width);
         }
     }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) {

@@ -2,6 +2,7 @@ package net.methanium.veiled.server.assembly;
 
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.hosting.HostedServerContext;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 import net.minecraft.server.MinecraftServer;
 
 public final class GameManagerAssembly {
@@ -14,8 +15,9 @@ public final class GameManagerAssembly {
             var storage = StorageServices.create(server, context, rollback);
             var mapStorage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
             var storageOwner = rollback.own(() -> { if (mapStorage.busy()) return false; mapStorage.close(); return true; });
-            var hostedMaps = context == null ? null : new net.methanium.veiled.server.hosting.map.HostedMapService(server, context, storage.waiting(), rollback);
-            if (hostedMaps != null) rollback.own(() -> { hostedMaps.close(); return true; });
+            var hostedMaps = context == null ? null : new net.methanium.veiled.server.hosting.map.HostedMapService(server, context, storage::loadLegacyWaiting, rollback);
+            if (hostedMaps != null) rollback.own(() -> hostedMaps
+                .finishShutdown(new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
             var world = WorldServices.create(server, context, storage, mapStorage, rollback);
             var editor = EditorServices.create(server, storage.maps());
             var runtime = new net.methanium.veiled.server.lifecycle.MatchRuntimeOwner(server);

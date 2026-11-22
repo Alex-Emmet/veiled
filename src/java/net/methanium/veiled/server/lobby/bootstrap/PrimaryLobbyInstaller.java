@@ -1,22 +1,28 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
+
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
-import net.methanium.veiled.infrastructure.world.runtime.DimensionSnapshotCopier;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
-import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
+import net.methanium.veiled.server.lobby.LobbyArtifactIntegrityException;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
+import net.methanium.veiled.server.lobby.PrimaryLobbyHostContract;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -38,13 +44,18 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         T run(PrimaryLobbyOwnership owner) throws IOException;
     }
 
-    private final Path primary, worldRoot, root, bundles;
-    private final LobbyReleaseStore releases;
+    private final Path primary, worldRoot, root;
+    private final RetainedLobbyBundleStore bundles;
+    private final LobbyBundleCollection bundleCollection;
+    private final PrimaryLobbyCandidates candidates;
+    private final PrimaryLobbyRetention retention;
     private final SpatialArtifactPins pins;
     private final PrimaryLobbyJournalStore store;
     private final Checkpoint checkpoint;
-    private final Set<LobbyReleaseIdentity> retained = new HashSet<>();
-    private final ArrayList<AutoCloseable> receiptPins = new ArrayList<>();
+    private static final String RETENTION_OWNER = "primary-lobby-installer";
+    private volatile Set<LobbyReleaseIdentity> retained = Set.of();
+    private volatile boolean retentionComplete;
+    private PrimaryLobbyCandidates.Preparation preparation;
 
     public PrimaryLobbyInstaller(Path primaryDimension, LobbyReleaseStore releases, Path worldRoot, SpatialArtifactPins pins) {
         this(primaryDimension, releases, worldRoot, pins, name -> {});
@@ -55,11 +66,13 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         this.primary = primaryDimension.toAbsolutePath().normalize();
         this.worldRoot = worldRoot.toAbsolutePath().normalize();
         this.root = PrimaryLobbyOwnership.directory(primary);
-        this.bundles = root.resolve("bundles");
-        this.releases = releases;
-        this.store = new PrimaryLobbyJournalStore(root);
+        this.bundles = new RetainedLobbyBundleStore(root, this.worldRoot, pins, checkpoint);
+        this.candidates = new PrimaryLobbyCandidates(bundles, releases, pins);
+        this.bundleCollection = new LobbyBundleCollection(root, bundles, pins, checkpoint);
+        this.store = new PrimaryLobbyJournalStore(root, checkpoint);
         this.pins = pins;
         this.checkpoint = checkpoint;
+        this.retention = new PrimaryLobbyRetention(root, store, bundles, checkpoint);
     }
 
     public void recover() throws IOException {
@@ -71,6 +84,7 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         if (!PrimaryLobbyOwnership.isEnrolled(primary)) return;
         exclusively(owner -> {
             recover(owner, cancellation);
+            closePreparation();
             return null;
         });
     }
@@ -80,62 +94,111 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
     }
 
     PreparedPrimaryLobbyInstallation stage(String selectedReleaseId, IoCancellation cancellation) throws IOException {
+        return stageResolved(resolveCandidate(selectedReleaseId, Optional.empty(), null, cancellation), cancellation);
+    }
+
+    PrimaryLobbyCandidates.Resolved resolveCandidate(String selected, Optional<LobbyReleaseIdentity> pinned,
+            PrimaryLobbyHostContract host, IoCancellation cancellation) throws IOException {
+        return resolveCandidate(selected, pinned, host, null, cancellation);
+    }
+
+    PrimaryLobbyCandidates.Resolved resolveCandidate(String selected, Optional<LobbyReleaseIdentity> pinned,
+            PrimaryLobbyHostContract host, HostContentSnapshot content, IoCancellation cancellation) throws IOException {
         cancellation.check();
         return exclusively(owner -> {
-            recover(owner, cancellation);
-            cancellation.check();
+            if (preparation != null) throw new IdentityException("A primary lobby preparation already owns the bundle");
             if (primary.startsWith(worldRoot) || worldRoot.startsWith(primary)) {
                 throw new IOException("Primary lobby source and save overlap");
             }
-            var previous = receipt(owner, store.installed());
-            var bundle = selectBundle(selectedReleaseId, previous, owner, cancellation);
-            var identity = bundle.identity();
-            var candidate = new PrimaryLobbyReceipt(owner.ownerId(), UUID.randomUUID(), identity,
-                PrimaryLobbyReceipt.DIMENSION, identity.releaseManifestSha256());
-            var map = bundle.release().definition();
-            var variant = bundle.templates().matchVariants().require(map.worldTemplateId(), map.artifactRevision());
-            var directories = new ArrayList<DirectoryProgress>();
-            for (String name : DIRECTORIES) {
-                directories.add(new DirectoryProgress(name, PrimaryLobbyFiles.treeDigest(primary.resolve(name), cancellation),
-                    null, Step.UNTOUCHED));
-            }
-            var journal = new Journal(candidate, previous, Phase.PREPARING, directories);
-            cancellation.check();
-            store.journal(journal);
-            checkpoint.reached("preparing");
-            cancellation.check();
-            Path staging = staging(journal);
-            PrimaryLobbyFiles.mkdir(staging);
-            try (var ignored = bundle.retain()) {
-                new DimensionSnapshotCopier().copyDimension(variant.dimension(), staging, cancellation::requested);
-            } catch (IOException | RuntimeException failure) {
-                throw failure;
-            } catch (Exception failure) {
-                throw new IOException("Could not release primary lobby source", failure);
-            }
-            for (var directory : directories) {
-                Path source = variant.dimension().resolve(directory.name());
-                Path copy = staging.resolve(directory.name());
-                String expected = PrimaryLobbyFiles.treeDigest(source, cancellation);
-                if (expected == null) {
-                    PrimaryLobbyFiles.mkdir(copy);
-                    try (var files = Files.list(copy)) {
-                        if (files.findAny().isPresent()) throw new IOException("Expected empty staged directory " + copy);
-                    }
-                }
-                String actual = PrimaryLobbyFiles.treeDigest(copy, cancellation);
-                if (expected != null && !expected.equals(actual)) {
-                    throw new IOException("Staged primary lobby snapshot mismatch " + copy);
-                }
-                journal = journal.directory(directory.staged(actual));
-            }
-            DurableFiles.forceTree(staging, cancellation);
-            store.journal(journal.phase(Phase.STAGED));
-            checkpoint.reached("staged");
-            cancellation.check();
-            return new PreparedPrimaryLobbyInstallation(selectedReleaseId,
-                new InstalledLobby(candidate, bundle.release(), bundle), variant.stemSourceId());
+            recover(owner, cancellation);
+            var index = store.index(owner);
+            if (!index.hasCapacityForInstallation()) throw PrimaryLobbyCapacityException.report(root, index, cancellation);
+
+            preparation = candidates.resolve(owner.ownerId(), selected, pinned, host, content, fallback(owner), cancellation);
+            return preparation.resolved();
         });
+    }
+
+    PreparedPrimaryLobbyInstallation stageResolved(PrimaryLobbyCandidates.Resolved resolved,
+            IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        return exclusively(owner -> {
+            final var index = store.index(owner);
+            if (index.activeInstallationId() != null) throw new IdentityException("Unsettled primary lobby transaction");
+            cancellation.check();
+            if (!index.hasCapacityForInstallation()) throw PrimaryLobbyCapacityException.report(root, index, cancellation);
+            if (preparation == null || preparation.resolved() != resolved
+                    || !preparation.claim().bundle().identity().equals(resolved.identity())) {
+                throw new IdentityException("Primary lobby preparation no longer owns the assessed bundle");
+            }
+            var accepted = preparation;
+            try {
+                return stageCopy(owner, resolved, cancellation);
+            } catch (CandidateContentRejected unusable) {
+                recover(owner, cancellation);
+                closePreparation();
+                if (accepted.fallback()) throw unusable;
+
+                preparation = candidates.fallback(owner.ownerId(), resolved.selection(), accepted.host(), accepted.content(),
+                    fallback(owner), unusable, cancellation);
+                return stageCopy(owner, preparation.resolved(), cancellation);
+            }
+        });
+    }
+
+    private List<PrimaryLobbyReceipt> fallback(PrimaryLobbyOwnership owner) throws IOException {
+        var stable = stable(owner);
+        if (stable != null) return List.of(stable.installation());
+
+        var legacy = receipt(owner, store.lastReady());
+        return legacy == null ? List.of() : List.of(legacy);
+    }
+
+    private PreparedPrimaryLobbyInstallation stageCopy(PrimaryLobbyOwnership owner, PrimaryLobbyCandidates.Resolved resolved,
+            IoCancellation cancellation) throws IOException {
+        var previous = receipt(owner, store.installed());
+        var identity = resolved.identity();
+        var bundle = resolved.bundle();
+        var candidate = new PrimaryLobbyReceipt(owner.ownerId(), UUID.randomUUID(), identity,
+            PrimaryLobbyReceipt.DIMENSION, identity.releaseManifestSha256());
+        String stem;
+        try {
+            stem = bundle.runtimeStem();
+        } catch (NoSuchFileException | LobbyArtifactIntegrityException invalid) {
+            throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                "Cannot read the assessed lobby template stem", invalid);
+        }
+        if (!resolved.stem().equals(stem)) {
+            throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                "Primary lobby template stem changed after assessment", null);
+        }
+        var directories = new ArrayList<DirectoryProgress>();
+        for (String name : DIRECTORIES) {
+            directories.add(new DirectoryProgress(name, PrimaryLobbyFiles.treeDigest(primary.resolve(name), cancellation),
+                null, Step.UNTOUCHED));
+        }
+        var journal = new Journal(candidate, previous, Phase.PREPARING, directories);
+        cancellation.check();
+        var copyPlan = LobbyCopyPlan.terrain(owner.ownerId(), journal.id(), bundle, bundle.terrain(), cancellation);
+        copyPlan.requireSpace(root);
+        store.begin(journal, checkpoint);
+        LobbyCopyPlanStore.write(transaction(journal).resolve("staging-plan.json"), copyPlan, cancellation);
+        checkpoint.reached("preparing");
+        cancellation.check();
+        Path staging = staging(journal);
+        copyPlan.copy(staging, bundle.terrain(), cancellation);
+        checkpoint.reached("after-staging-copy");
+        copyPlan.requireComplete(staging, cancellation);
+        for (var directory : directories) {
+            String copied = PrimaryLobbyFiles.treeDigest(staging.resolve(directory.name()), cancellation);
+            journal = journal.directory(directory.staged(copied));
+        }
+        DurableFiles.forceTree(staging, cancellation);
+        store.journal(journal.phase(Phase.STAGED));
+        checkpoint.reached("staged");
+        cancellation.check();
+        return new PreparedPrimaryLobbyInstallation(resolved.selection(),
+            new InstalledLobby(candidate, bundle.release(), bundle), stem);
     }
 
     public InstalledLobby commit(PreparedPrimaryLobbyInstallation prepared) throws IOException {
@@ -185,10 +248,12 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             checkpoint.reached("before-receipt");
             store.installed(journal.candidate());
             checkpoint.reached("after-receipt");
-            store.journal(journal.phase(Phase.COMMITTED));
+            journal = journal.phase(Phase.COMMITTED);
+            store.journal(journal);
             checkpoint.reached("committed");
-            if (!journal.candidate().equals(store.installed())) throw new IOException("Primary lobby commit receipt mismatch");
+            store.clearActive(owner, journal);
             pinReceipts(owner, journal.candidate());
+            closePreparation();
             cancellation.check();
             return prepared.candidate();
         });
@@ -198,50 +263,90 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         return commit(stage(selectedReleaseId));
     }
 
-    public void markReady(InstalledLobby installed) throws IOException {
-        exclusively(owner -> {
-            var journal = journal(owner);
-            var receipt = receipt(owner, store.installed());
-            if (journal == null || journal.phase() != Phase.COMMITTED
-                    || !journal.candidate().equals(receipt) || !installed.receipt().equals(receipt)) {
-                throw new IOException("Cannot mark a different primary lobby installation ready");
+    public static final class IdentityException extends IOException {
+        IdentityException(String message) { super(message); }
+        IdentityException(String message, Throwable cause) { super(message, cause); }
+    }
+
+    public record StablePromotion(PrimaryLobbyReceipt receipt, IOException cleanupFailure) {}
+
+    StablePromotion markStable(StableLobbyWriteIntent intent) throws IOException {
+        return exclusively(owner -> {
+            var current = receipt(owner, store.installed());
+            var candidate = intent.candidate();
+            if (store.index(owner).activeInstallationId() != null || !candidate.installation().equals(current)) {
+                throw new IdentityException("Cannot mark a different primary lobby installation stable");
             }
-            store.lastReady(receipt);
-            pinReceipts(owner, receipt);
-            cleanupCommitted(journal, receipt);
-            return null;
+            var prior = stable(owner);
+            if (candidate.equals(prior)) {
+                store.forceLastStable();
+            } else {
+                if (!Objects.equals(prior, intent.expected())) throw new IdentityException("Stable lobby receipt changed before promotion");
+                checkpoint.reached("before-stable-receipt");
+                store.lastStable(candidate);
+            }
+            try {
+                retention.reclaim(owner, current, new IoCancellation());
+                pinReceipts(owner, current);
+                bundleCollection.reclaim(owner.ownerId(), retained, new IoCancellation());
+                return new StablePromotion(current, null);
+            } catch (IOException cleanupFailure) {
+                retentionComplete = false;
+                pins.unreadable(RETENTION_OWNER);
+                return new StablePromotion(current, cleanupFailure);
+            }
         });
     }
 
-    private void recover(PrimaryLobbyOwnership owner, IoCancellation cancellation) throws IOException {
+    Set<LobbyReleaseIdentity> retainedReleases() { return retained; }
+    boolean retentionComplete() { return retentionComplete; }
+
+    StableLobbyReceipt lastStable() throws IOException {
+        return exclusively(this::stable);
+    }
+
+    private StableLobbyReceipt stable(PrimaryLobbyOwnership owner) throws IOException {
+        var stable = store.lastStable();
+        if (stable != null) receipt(owner, stable.installation());
+        return stable;
+    }
+
+    void recover(PrimaryLobbyOwnership owner, IoCancellation cancellation) throws IOException {
+        recover(owner, cancellation, true);
+    }
+
+    void recover(PrimaryLobbyOwnership owner, IoCancellation cancellation, boolean reclaim) throws IOException {
         cancellation.check();
         Journal journal = journal(owner);
         PrimaryLobbyReceipt installed = receipt(owner, store.installed());
-        VerifiedLobbyBundle.clearStaging(bundles);
-        cancellation.check();
-        if (journal == null) {
-            if (installed != null) throw new IOException("Primary lobby receipt has no transaction journal");
-        } else if (journal.phase() == Phase.COMMITTED) {
-            if (!journal.candidate().equals(installed)) throw new IOException("Committed primary lobby receipt mismatch");
-            PrimaryLobbyReceipt ready;
-            try {
-                ready = receipt(owner, store.lastReady());
-                if (journal.candidate().equals(ready)) store.forceLastReady();
-            } catch (IOException failure) {
-                pins.unreadable();
-                ready = null;
+        var lastStable = stable(owner);
+        var index = store.index(owner);
+        boolean installedRecognized = installed == null;
+        boolean stableRecognized = lastStable == null;
+        for (UUID id : index.knownInstallationIds()) {
+            var progress = store.transaction(owner, id).progress();
+            if (!id.equals(index.activeInstallationId()) && !progress.terminal()) {
+                throw new IdentityException("Inactive primary lobby transaction is unfinished");
             }
-            cleanupCommitted(journal, ready);
-        } else if (journal.phase() == Phase.ROLLED_BACK) {
-            if (!Objects.equals(journal.previous(), installed)) throw new IOException("Rolled back primary lobby receipt mismatch");
-            cleanTransaction(journal);
-        } else if (journal.phase() == Phase.PREPARING || journal.phase() == Phase.STAGED) {
+            installedRecognized |= progress.candidate().equals(installed) || Objects.equals(progress.previous(), installed);
+            stableRecognized |= lastStable != null && progress.phase() == Phase.COMMITTED
+                && progress.candidate().equals(lastStable.installation());
+        }
+        if (!installedRecognized || !stableRecognized) {
+            throw new IdentityException("Primary lobby receipt has no matching indexed transaction");
+        }
+        new PrimaryLobbyLegacyMetadata(root, store).recover(owner, null, cancellation);
+        bundles.recover(owner.ownerId(), cancellation);
+        new PrimaryLobbyAbandoned(root, store).recover(owner, cancellation);
+        cancellation.check();
+        if (journal != null && journal.terminal()) {
+            store.clearActive(owner, journal);
+        } else if (journal != null && (journal.phase() == Phase.PREPARING || journal.phase() == Phase.STAGED)) {
             if (!Objects.equals(journal.previous(), installed)) throw new IOException("Unexpected receipt before primary lobby cutover");
             verifyOriginals(journal, cancellation);
             removeProbe(journal);
-            store.journal(journal.phase(Phase.ROLLED_BACK));
-            cleanTransaction(journal);
-        } else {
+            finishRollback(owner, journal);
+        } else if (journal != null) {
             if (!Objects.equals(journal.previous(), installed)
                     && (!journal.candidate().equals(installed)
                         || journal.directories().stream().anyMatch(directory -> directory.step() != Step.INSTALLED))) {
@@ -260,11 +365,41 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
             DurableFiles.forceDirectory(backup(journal));
             DurableFiles.forceDirectory(discarded);
             store.installed(journal.previous());
-            store.journal(journal.phase(Phase.ROLLED_BACK));
-            cleanTransaction(journal);
+            finishRollback(owner, journal);
             installed = journal.previous();
         }
+        IOException incompleteCleanup = null;
+        if (reclaim) {
+            try {
+                retention.reclaimInterrupted(owner, cancellation);
+                if (lastStable != null) {
+                    store.forceLastStable();
+                    retention.reclaim(owner, lastStable.installation(), cancellation);
+                }
+            } catch (IOException failure) {
+                incompleteCleanup = failure;
+                net.methanium.veiled.Veiled.LOGGER.warn("Primary lobby cleanup is pending", failure);
+            }
+        }
         pinReceipts(owner, installed);
+        if (reclaim && incompleteCleanup == null) {
+            try {
+                bundleCollection.reclaim(owner.ownerId(), retained, cancellation);
+            } catch (IOException failure) {
+                incompleteCleanup = failure;
+                net.methanium.veiled.Veiled.LOGGER.warn("Retained lobby bundle collection is pending", failure);
+            }
+        }
+        if (incompleteCleanup != null) {
+            retentionComplete = false;
+            pins.unreadable(RETENTION_OWNER);
+        }
+    }
+
+    private void finishRollback(PrimaryLobbyOwnership owner, Journal journal) throws IOException {
+        var rolledBack = journal.phase(Phase.ROLLED_BACK);
+        store.journal(rolledBack);
+        store.clearActive(owner, rolledBack);
     }
 
     private void rollbackDirectory(Journal journal, DirectoryProgress directory, Path discarded,
@@ -361,63 +496,6 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         return next;
     }
 
-    private VerifiedLobbyBundle selectBundle(String selected, PrimaryLobbyReceipt previous,
-            PrimaryLobbyOwnership owner, IoCancellation cancellation) throws IOException {
-        try {
-            var manifest = releases.readManifest(selected, cancellation);
-            var release = LobbyReleaseStore.decodeManifest(selected, manifest);
-            var map = release.definition();
-            try (var ignored = pins.pin(map.worldTemplateId(), map.artifactRevision())) {
-                releases.verify(release, cancellation);
-                return VerifiedLobbyBundle.build(bundles, worldRoot, manifest, release, pins, cancellation);
-            }
-        } catch (CancellationException cancelled) {
-            throw cancelled;
-        } catch (Exception unavailable) {
-            cancellation.check();
-            var candidates = new java.util.LinkedHashSet<PrimaryLobbyReceipt>();
-            if (previous != null) candidates.add(previous);
-            try {
-                var ready = receipt(owner, store.lastReady());
-                if (ready != null) candidates.add(ready);
-            } catch (IOException failure) {
-                pins.unreadable();
-                unavailable.addSuppressed(failure);
-            }
-            for (var candidate : candidates) {
-                cancellation.check();
-                try {
-                    var retainedBundle = VerifiedLobbyBundle.open(bundles.resolve(candidate.verifiedBundleId()), candidate.identity(), pins, cancellation);
-                    net.methanium.veiled.Veiled.LOGGER.warn(
-                        "Selected lobby release {} could not be verified; reinstalling {} with retained bundle {}",
-                        selected, candidate.identity().releaseId(), candidate.verifiedBundleId(), unavailable);
-                    return retainedBundle;
-                } catch (CancellationException cancelled) {
-                    throw cancelled;
-                } catch (IOException | RuntimeException retainedFailure) {
-                    unavailable.addSuppressed(retainedFailure);
-                }
-            }
-            throw new IOException("No verified primary lobby bundle is available for selection " + selected, unavailable);
-        }
-    }
-
-    private void cleanupCommitted(Journal journal, PrimaryLobbyReceipt ready) throws IOException {
-        if (journal.candidate().equals(ready)) {
-            checkpoint.reached("cleanup-ready-backup");
-            cleanTransaction(journal);
-        }
-    }
-
-    private void cleanTransaction(Journal journal) throws IOException {
-        Path path = transaction(journal);
-        PrimaryLobbyFiles.checkDirectories(path);
-        if (PrimaryLobbyFiles.exists(path)) {
-            FileTreeOps.deleteTree(path);
-            DurableFiles.forceDirectory(path.getParent());
-        }
-    }
-
     private Path transaction(Journal journal) {
         return root.resolve("transactions").resolve(journal.id().toString());
     }
@@ -438,53 +516,67 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
 
     private PrimaryLobbyReceipt receipt(PrimaryLobbyOwnership owner, PrimaryLobbyReceipt receipt) throws IOException {
         if (receipt != null && !owner.ownerId().equals(receipt.saveOwnerId())) {
-            throw new IOException("Primary lobby metadata belongs to a different save owner");
+            throw new IdentityException("Primary lobby metadata belongs to a different save owner");
         }
         return receipt;
     }
 
-    private void pinReceipts(PrimaryLobbyOwnership owner, PrimaryLobbyReceipt installed) {
-        pin(installed);
-        try {
-            pin(receipt(owner, store.lastReady()));
-        } catch (IOException failure) {
-            pins.unreadable();
-            net.methanium.veiled.Veiled.LOGGER.error("Primary lobby last-ready receipt is unreadable; artifact pruning is blocked", failure);
+    private void pinReceipts(PrimaryLobbyOwnership owner, PrimaryLobbyReceipt installed) throws IOException {
+        var roots = new HashSet<LobbyReleaseIdentity>();
+        retain(roots, installed);
+        var stable = stable(owner);
+        retain(roots, stable == null ? receipt(owner, store.lastReady()) : stable.installation());
+        for (UUID id : store.index(owner).knownInstallationIds()) {
+            var record = store.transaction(owner, id);
+            if (record.cleanupState() != PrimaryLobbyTransactionRecord.CleanupState.CLEANUP_COMPLETE) {
+                retain(roots, record.progress().candidate());
+                retain(roots, record.progress().previous());
+            }
         }
+        var artifacts = new HashSet<SpatialArtifactPins.ArtifactKey>();
+        for (var root : roots) artifacts.add(new SpatialArtifactPins.ArtifactKey(root.templateId(), root.artifactRevision()));
+        pins.retain(RETENTION_OWNER, artifacts, true);
+        retained = Set.copyOf(roots);
+        retentionComplete = true;
     }
 
-    private void pin(PrimaryLobbyReceipt receipt) {
-        if (receipt != null && retained.add(receipt.identity())) {
-            var identity = receipt.identity();
-            receiptPins.add(pins.pin(identity.templateId(), identity.artifactRevision()));
-        }
+    private static void retain(Set<LobbyReleaseIdentity> roots, PrimaryLobbyReceipt receipt) {
+        if (receipt != null) roots.add(receipt.identity());
     }
 
     @Override
     public synchronized void close() {
-        try {
-            for (var pin : receiptPins) pin.close();
-        } catch (Exception failure) {
-            throw new IllegalStateException("Could not release primary lobby receipt retention", failure);
-        } finally {
-            receiptPins.clear();
-            retained.clear();
-        }
+        closePreparation();
+        pins.retain(RETENTION_OWNER, Set.of(), true);
+        retained = Set.of();
+        retentionComplete = false;
+    }
+
+    private void closePreparation() {
+        if (preparation == null) return;
+
+        preparation.claim().close();
+        preparation = null;
     }
 
     private synchronized <T> T exclusively(Operation<T> operation) throws IOException {
-        var owner = PrimaryLobbyOwnership.require(primary);
         Path lockPath = root.resolve("installer.lock");
+        PrimaryLobbyOwnership.require(primary);
         if (PrimaryLobbyFiles.exists(lockPath)) PrimaryLobbyFiles.checkFile(lockPath);
         try (var channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock()) {
             if (lock == null) throw new IOException("Primary lobby installer is already active");
-            return operation.run(owner);
+            var owner = PrimaryLobbyOwnership.require(primary);
+            if (owner.enrollment() != PrimaryLobbyOwnership.Enrollment.ENROLLED) {
+                throw new IdentityException("Primary lobby save is decommissioned");
+            }
+            return operation.run(store.migrate(owner));
         } catch (OverlappingFileLockException failure) {
             throw new IOException("Primary lobby installer is already active", failure);
         } catch (CancellationException cancelled) {
             throw cancelled;
         } catch (IOException | RuntimeException failure) {
+            retentionComplete = false;
             pins.unreadable();
             throw failure;
         }

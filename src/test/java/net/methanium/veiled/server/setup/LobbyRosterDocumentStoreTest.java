@@ -54,45 +54,84 @@ class LobbyRosterDocumentStoreTest {
     }
 
     @Test
-    void restartRecognizesExactPriorAndCandidateAndRefusesUnrelatedContents() throws IOException {
+    void atomicWriteRetainsPreviousSnapshot() throws IOException {
+        var opened = LobbyRosterDocumentStore.open(new WaitingRosterStore(temporary.resolve("roster.json")));
+        try (var store = opened.store()) {
+            var candidate = next(opened.committed(), "Alice");
+            String legacy = "\n" + new Gson().toJson(opened.committed()) + "\n";
+            Files.writeString(temporary.resolve("roster-preferences.json"), legacy);
+            assertEquals(new LobbyRosterDocumentStore.WriteResult.Committed(candidate.commitId()), store.write(opened.committed(), candidate));
+            assertEquals(candidate, store.recover());
+            assertEquals(legacy, Files.readString(temporary.resolve("roster-preferences.json.previous")));
+            assertEquals(candidate.operationDigest(), store.recover().operationDigest());
+
+            UUID player = candidate.preferences().getFirst().playerId();
+            opened.names().write(List.of(new KnownPlayerDirectory.Identity(player, "Renamed", 10)));
+            opened.names().write(List.of(new KnownPlayerDirectory.Identity(player, "Older", 9)));
+            assertEquals("Renamed", opened.names().load().getFirst().name());
+            assertEquals(candidate, store.recover());
+        }
+    }
+
+    @Test
+    void restartRecognizesLegacyRecovery() throws IOException {
+        assertRecoveryRecognizesExactDocuments(false);
+    }
+
+    @Test
+    void restartRecognizesMixedWireRecoveryAndRefusesFutureVersions() throws IOException {
+        assertRecoveryRecognizesExactDocuments(true);
+    }
+
+    private void assertRecoveryRecognizesExactDocuments(boolean versioned) throws IOException {
         var legacy = new WaitingRosterStore(temporary.resolve("roster.json"));
         var opened = LobbyRosterDocumentStore.open(legacy);
         var prior = opened.committed();
         var candidate = next(prior, "Alice");
         var gson = new Gson();
-        var file = temporary.resolve("roster-preferences.json");
+        var priorWire = gson.toJsonTree(prior).getAsJsonObject();
+        var candidateWire = versioned ? LobbyRosterDocumentCodec.encode(candidate) : gson.toJsonTree(candidate).getAsJsonObject();
         var recovery = temporary.resolve("roster-preferences.json.recovery");
-        var intent = new LobbyRosterDocumentStore.Recovery(prior, candidate);
+        var main = temporary.resolve("roster-preferences.json");
+        var payload = new com.google.gson.JsonObject();
+        payload.add("prior", priorWire);
+        payload.add("candidate", candidateWire);
+        var intent = versioned
+            ? net.methanium.veiled.infrastructure.persistence.VersionedJsonEnvelope.wrap("veiled-lobby-roster-recovery", payload)
+            : payload;
         try (var store = opened.store()) {
-            Files.writeString(recovery, gson.toJson(intent));
+            Files.writeString(main, priorWire.toString());
+            Files.writeString(recovery, intent.toString());
             assertEquals(prior, store.recover());
             assertFalse(Files.exists(recovery));
         }
 
-        Files.writeString(recovery, gson.toJson(intent));
-        Files.writeString(file, gson.toJson(candidate));
+        Files.writeString(main, candidateWire.toString());
+        Files.writeString(recovery, intent.toString());
         var restarted = LobbyRosterDocumentStore.open(legacy);
         try (var store = restarted.store()) {
             assertEquals(candidate, restarted.committed());
             assertFalse(Files.exists(recovery));
         }
 
-        Files.writeString(recovery, gson.toJson(intent));
-        Files.writeString(file, gson.toJson(new LobbyRosterDocument(candidate.commitId(), candidate.preferenceRevision(),
-            candidate.operationId(), candidate.operationDigest(), List.of())));
-        assertThrows(IOException.class, () -> LobbyRosterDocumentStore.open(legacy));
-        assertEquals(gson.toJson(intent), Files.readString(recovery));
+        var foreign = new LobbyRosterDocument(candidate.commitId(), candidate.preferenceRevision(),
+            candidate.operationId(), candidate.operationDigest(), List.of());
+        var foreignWire = versioned ? LobbyRosterDocumentCodec.encode(foreign) : gson.toJsonTree(foreign).getAsJsonObject();
+        Files.writeString(main, foreignWire.toString());
+        assertUnreadableDocumentRetained(legacy, recovery, intent.toString());
+        if (!versioned) return;
+
+        intent.addProperty("formatVersion", 2);
+        assertUnreadableDocumentRetained(legacy, recovery, intent.toString());
+        Files.delete(recovery);
+        candidateWire.addProperty("formatVersion", 2);
+        assertUnreadableDocumentRetained(legacy, main, candidateWire.toString());
     }
 
-    @Test
-    void atomicWriteRetainsPreviousSnapshot() throws IOException {
-        var opened = LobbyRosterDocumentStore.open(new WaitingRosterStore(temporary.resolve("roster.json")));
-        try (var store = opened.store()) {
-            var candidate = next(opened.committed(), "Alice");
-            assertEquals(new LobbyRosterDocumentStore.WriteResult.Committed(candidate.commitId()), store.write(opened.committed(), candidate));
-            assertEquals(candidate, store.recover());
-            assertTrue(Files.isRegularFile(temporary.resolve("roster-preferences.json.previous")));
-        }
+    private static void assertUnreadableDocumentRetained(WaitingRosterStore legacy, Path file, String content) throws IOException {
+        Files.writeString(file, content);
+        assertThrows(IOException.class, () -> LobbyRosterDocumentStore.open(legacy));
+        assertEquals(content, Files.readString(file));
     }
 
     private static LobbyRosterDocument next(LobbyRosterDocument prior, String name) {

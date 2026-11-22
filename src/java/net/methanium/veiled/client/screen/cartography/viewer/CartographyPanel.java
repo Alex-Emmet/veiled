@@ -17,7 +17,6 @@ import net.methanium.veiled.client.session.*;
 
 import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.methanium.veiled.network.view.LobbyDestinationView;
-import net.methanium.veiled.network.payload.spatial.LobbyTutorialActionPayload.Action;
 import net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload.Status;
 
 import com.mojang.blaze3d.platform.InputConstants;
@@ -47,6 +46,7 @@ public final class CartographyPanel extends ReferencePanel {
     private CartographyViewerLayout layout;
     private int connectionOffset;
     private List<LobbyDestinationView> destinations = List.of();
+    private String selectedDestination;
     private Status tutorialStatus = Status.UNAVAILABLE;
     private boolean showDestinations;
     private int destinationOffset;
@@ -141,6 +141,7 @@ public final class CartographyPanel extends ReferencePanel {
         boolean multiplePages = book().pages().size() > 1;
         showPages &= multiplePages;
         destinations = availableDestinations();
+        selectedDestination = ClientLobbyDestinationState.selected();
         tutorialStatus = availableTutorial();
         boolean hasDestinations = !destinations.isEmpty() || tutorialStatus != Status.UNAVAILABLE;
         showDestinations &= hasDestinations;
@@ -212,13 +213,7 @@ public final class CartographyPanel extends ReferencePanel {
         }
         if (showDestinations) {
             var bounds = pageBounds();
-            var tutorialActions = switch (tutorialStatus) {
-                case AVAILABLE, COMPLETED, SKIPPED -> List.of(Action.START);
-                case ACTIVE -> List.of(Action.REPLAY, Action.PAUSE, Action.SKIP);
-                case RESUMABLE, PAUSED -> List.of(Action.RESUME, Action.SKIP);
-                case UNSUPPORTED -> List.of(Action.SKIP);
-                case UNAVAILABLE, WRITING -> List.<Action>of();
-            };
+            var tutorialActions = ClientLobbyTutorialState.availableActions(tutorialStatus);
             int header = tutorialStatus == Status.UNAVAILABLE ? 0 : 22;
             int visible = Math.max(0, (bounds.height() - header) / 22);
             int count = destinations.size() + tutorialActions.size();
@@ -234,10 +229,7 @@ public final class CartographyPanel extends ReferencePanel {
                 var destination = destinations.get(i - tutorialActions.size());
                 var label = Component.translatable(destination.labelKey());
                 var display = destination.id().equals(ClientLobbyDestinationState.selected()) ? Component.literal("> ").append(label) : label;
-                addRenderableWidget(Button.builder(display, ignored -> {
-                    ClientLobbyDestinationState.select(destination.id());
-                    rebuildPages = true;
-                }).bounds(bounds.left(), y, bounds.width(), 20).build());
+                addRenderableWidget(Button.builder(display, ignored -> ClientLobbyDestinationState.select(destination.id())).bounds(bounds.left(), y, bounds.width(), 20).build());
             }
         }
     }
@@ -270,7 +262,8 @@ public final class CartographyPanel extends ReferencePanel {
     @Override public void tick() {
         if (!source.available()) { onClose(); return; }
         if (followPlayer) locate(true);
-        if (!destinations.equals(availableDestinations()) || tutorialStatus != availableTutorial()) {
+        if (!destinations.equals(availableDestinations()) || tutorialStatus != availableTutorial()
+                || !java.util.Objects.equals(selectedDestination, ClientLobbyDestinationState.selected())) {
             if (tutorialStatus != availableTutorial()) destinationOffset = 0;
             rebuildPages = true;
         }

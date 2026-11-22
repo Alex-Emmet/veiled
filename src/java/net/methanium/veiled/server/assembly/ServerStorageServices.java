@@ -1,9 +1,10 @@
 package net.methanium.veiled.server.assembly;
 
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import net.methanium.veiled.server.setup.*;
 
 import java.nio.file.Path;
-import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
@@ -37,6 +38,15 @@ public final class ServerStorageServices {
         var fabric = net.fabricmc.loader.api.FabricLoader.getInstance();
         Path gameDir = fabric.getGameDir().toAbsolutePath().normalize();
         Path configDir = fabric.getConfigDir().toAbsolutePath().normalize();
+        return paths(context, gameDir, configDir);
+    }
+
+    public static Paths standalonePaths(Path workingDirectory) {
+        Path gameDir = workingDirectory.toAbsolutePath().normalize();
+        return paths(null, gameDir, gameDir.resolve("config"));
+    }
+
+    private static Paths paths(HostedServerContext context, Path gameDir, Path configDir) {
         String configuredStorage = System.getProperty("veiled.storageRoot");
         Path storageRoot = configuredStorage == null || configuredStorage.isBlank()
             ? null : Path.of(configuredStorage).toAbsolutePath().normalize();
@@ -53,10 +63,6 @@ public final class ServerStorageServices {
         Path uploads = (context == null ? (storageRoot == null ? gameDir : storageRoot) : context.storage().profileRoot())
             .resolve("media/panorama-uploads");
         return new Paths(gameDir, configDir, storageRoot, mapsDir, transactionsDir, worldRoot, worldConfig, runtime, uploads);
-    }
-
-    public static ConfigStore configStore(HostedServerContext context) {
-        return context == null ? ConfigStore.defaultStore() : new ConfigStore(context.storage().profileRoot().resolve("waiting.json"));
     }
 
     public static WaitingRosterStore rosterStore(HostedServerContext context) {
@@ -98,11 +104,13 @@ public final class ServerStorageServices {
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
             stores.templates(), paths.runtimeDir());
         var transferred = new java.util.concurrent.atomic.AtomicBoolean();
-        rollback.own(() -> { if (!transferred.get()) backend.shutdown(); return true; });
+        rollback.own(() -> transferred.get() || backend.finishShutdown(
+            new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
         var bootstrap = PrimaryLobbyBootstrap.find(server);
         var host = bootstrap == null ? new MinecraftWorldHost(server, backend, config, stores.acoustics())
             : new MinecraftWorldHost(server, backend, config, stores.acoustics(), bootstrap.installed(), bootstrap.pins());
-        rollback.own(() -> { host.shutdown(); return true; });
+        rollback.own(() -> host.finishShutdown(
+            new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
         transferred.set(true);
         return host;
     }

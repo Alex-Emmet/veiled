@@ -3,10 +3,14 @@ package net.methanium.veiled.infrastructure.world.preparation;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-
+import java.util.function.IntConsumer;
+import net.methanium.veiled.debug.performance.PerformanceGauge;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.validation.TerrainProbe;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
@@ -73,6 +77,12 @@ public final class WorldPreparationService {
     }
     private ChunkPreparationHandle loadChunks(ServerLevel level, java.util.List<Long> requiredChunks,
             java.util.function.Function<ChunkPos, CompletableFuture<?>> request, java.util.function.LongConsumer onChunkReady) {
+        return loadChunks(level, requiredChunks, request, onChunkReady, ignored -> {});
+    }
+
+    private ChunkPreparationHandle loadChunks(ServerLevel level, java.util.List<Long> requiredChunks,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request, java.util.function.LongConsumer onChunkReady,
+            IntConsumer outstandingChanged) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Chunk preparation requires server thread");
         Set<Long> added = new HashSet<>();
         var completed = new java.util.concurrent.atomic.AtomicInteger();
@@ -91,8 +101,9 @@ public final class WorldPreparationService {
                         throw new IllegalStateException("Could not prepare map chunk " + pos + ": " + chunk.getError());
                     }
                 });
-            }, completed::incrementAndGet, onChunkReady);
+            }, completed::incrementAndGet, onChunkReady, outstandingChanged);
         queue.future().whenComplete((ignored, failure) -> {
+            outstandingChanged.accept(0);
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordWall(
                 net.methanium.veiled.debug.performance.PerformanceStage.CHUNK_PREPARE, System.nanoTime() - started);
             if (failure != null) {
@@ -128,6 +139,42 @@ public final class WorldPreparationService {
         return loadChunks(level, matchChunks(map));
     }
     public ChunkPreparationHandle prepareRequiredChunks(ServerLevel level, Set<Long> chunks) { return loadChunks(level, chunks); }
+
+    LobbyChunkPlan planLobbyChunks(MapDefinition map, AcousticTopology topology) {
+        var validation = new HashSet<>(TerrainProbe.validationChunks(map.daySpawn()));
+        for (var location : map.spatial().locations()) {
+            validation.addAll(TerrainProbe.validationChunks(location.target()));
+        }
+
+        var residency = new HashSet<>(TerrainProbe.standingChunks(map.daySpawn()));
+        for (var portal : topology.portals()) {
+            var position = portal.position();
+            residency.add(ChunkPos.pack(position.getX() >> 4, position.getZ() >> 4));
+        }
+
+        return new LobbyChunkPlan(validation, residency, () -> {
+            Set<Long> background = new HashSet<>();
+            addPlayArea(background, map.playArea());
+            return background;
+        });
+    }
+
+    LobbyChunkPreparation prepareLobby(ServerLevel level, LobbyChunkPlan plan) {
+        return prepareLobby(level, plan, pos -> level.getChunkSource().addTicketAndLoadWithRadius(
+            preparationTicket, pos, PREPARATION_TICKET_RADIUS));
+    }
+
+    LobbyChunkPreparation prepareLobby(ServerLevel level, LobbyChunkPlan plan,
+            java.util.function.Function<ChunkPos, CompletableFuture<?>> request) {
+        long started = System.nanoTime();
+        String metricOwner = java.util.UUID.randomUUID().toString();
+        IntConsumer outstanding = count -> PerformanceRegistry.shared.gauge(PerformanceGauge.LOBBY_CHUNK_LOADS,
+            metricOwner, count);
+        var required = loadChunks(level, plan.beforeAdmission().stream().sorted().toList(), request,
+            ignored -> {}, outstanding);
+        return new LobbyChunkPreparation(plan, required,
+            () -> loadChunks(level, plan.background().stream().sorted().toList(), request, ignored -> {}, outstanding), started);
+    }
 
     public ChunkPreparationHandle prepareMatch(ServerLevel level, MapDefinition map) {
         return loadChunks(level, planMatchChunks(map).ordered(), pos -> level.getChunkSource().addTicketAndLoadWithRadius(

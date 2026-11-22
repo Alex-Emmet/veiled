@@ -122,9 +122,18 @@ final class PackagePreparationService {
         content.shutdown();
     }
     void shutdownNow() { content.shutdownNow(); }
-    void awaitTermination() throws InterruptedException { content.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS); }
-    void closePrepared(InstalledPackageRegistry.Lease source, InstalledPackageRegistry.Lease uncertainSource) {
-        for (var job : jobs) if (job.prepared != null && job.prepared != source && job.prepared != uncertainSource) job.prepared.close();
+    boolean stopped() { return content.isTerminated(); }
+    void closePrepared() {
+        for (var job : jobs) {
+            var prepared = job.prepared;
+            job.prepared = null;
+            if (prepared == null) continue;
+            try {
+                prepared.close();
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not release prepared room package", failure);
+            }
+        }
         jobs.clear();
     }
 }

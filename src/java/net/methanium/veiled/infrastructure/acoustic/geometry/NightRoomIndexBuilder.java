@@ -71,11 +71,15 @@ public final class NightRoomIndexBuilder {
     }
 
     public static NightRoomIndex buildAll(AcousticGrid grid, PublishedAcousticGeometry geometry) {
+        return buildAll(grid, geometry, () -> {});
+    }
+
+    static NightRoomIndex buildAll(AcousticGrid grid, PublishedAcousticGeometry geometry, Runnable checkpoint) {
         var builder = new NightRoomIndexBuilder(grid, geometry);
         while (!builder.complete()) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Room build cancelled");
-            if (builder.queue.isEmpty()) builder.findNextSeed();
-            else builder.expandOne();
+            checkpoint.run();
+            builder.step(4096);
         }
         return builder.finish();
     }

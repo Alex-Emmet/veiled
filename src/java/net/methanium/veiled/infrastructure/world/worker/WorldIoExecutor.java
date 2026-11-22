@@ -32,6 +32,7 @@ public final class WorldIoExecutor implements AutoCloseable {
         boolean admitted();
         CompletableFuture<T> completion();
         CompletableFuture<Void> workerFinished();
+        CompletableFuture<Void> cleanupFinished();
         void cancel();
         @Override default void close() { cancel(); }
     }
@@ -62,7 +63,8 @@ public final class WorldIoExecutor implements AutoCloseable {
             }
         }
         if (rejection != null) {
-            work.state.set(2); work.result.completeExceptionally(rejection); work.finished.complete(null);
+            work.result.completeExceptionally(rejection);
+            work.finish();
         }
         return work;
     }
@@ -75,6 +77,8 @@ public final class WorldIoExecutor implements AutoCloseable {
         private final java.util.concurrent.atomic.AtomicBoolean cancellation = new java.util.concurrent.atomic.AtomicBoolean();
         private final CompletableFuture<T> result = new CompletableFuture<>();
         private final CompletableFuture<Void> finished = new CompletableFuture<>();
+        private final CompletableFuture<Void> cleanup = new CompletableFuture<>();
+        private Throwable discardFailure;
         private volatile boolean admitted;
         Work(Callable<T> operation, Runnable cancelResources, java.util.function.Consumer<T> discardResult) {
             this.operation = operation;
@@ -84,6 +88,7 @@ public final class WorldIoExecutor implements AutoCloseable {
         @Override public boolean admitted() { return admitted; }
         @Override public CompletableFuture<T> completion() { return result; }
         @Override public CompletableFuture<Void> workerFinished() { return finished; }
+        @Override public CompletableFuture<Void> cleanupFinished() { return cleanup.copy(); }
         @Override public void cancel() {
             if (!admitted || finished.isDone() || !cancellation.compareAndSet(false, true)) return;
             boolean queued = state.compareAndSet(0, 2);
@@ -97,14 +102,19 @@ public final class WorldIoExecutor implements AutoCloseable {
         }
         private void finish() {
             state.set(3);
-            synchronized (WorldIoExecutor.this) { pending.remove(this); }
+            if (discardFailure == null) cleanup.complete(null);
+            else cleanup.completeExceptionally(discardFailure);
             finished.complete(null);
+            synchronized (WorldIoExecutor.this) { pending.remove(this); }
         }
         @Override public void run() {
             try {
                 if (state.compareAndSet(0, 1)) {
                     var value = operation.call();
-                    if (!result.complete(value) && discardResult != null) discardResult.accept(value);
+                    if (!result.complete(value) && discardResult != null) {
+                        try { discardResult.accept(value); }
+                        catch (Throwable failure) { discardFailure = failure; }
+                    }
                 }
             }
             catch (Throwable failure) { result.completeExceptionally(failure); }
@@ -141,6 +151,11 @@ public final class WorldIoExecutor implements AutoCloseable {
         accepting = false;
         executor.shutdown();
         return CompletableFuture.allOf(pending.stream().map(work -> work.finished).toArray(CompletableFuture[]::new));
+    }
+
+    synchronized CompletableFuture<Void> workersApartFrom(CancellableSubmission<?> detached) {
+        return CompletableFuture.allOf(pending.stream().filter(work -> work != detached)
+            .map(work -> work.finished).toArray(CompletableFuture[]::new));
     }
 
     /** Emergency shutdown settles queued futures too, rather than leaving callers waiting forever. */

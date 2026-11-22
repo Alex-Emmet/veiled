@@ -106,7 +106,8 @@ public final class WorldConfigStore {
                 net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.valueOf(values.getProperty("navigationPublicationMode", "REQUIRED")),
                 net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.valueOf(values.getProperty("acousticSearchMode", "SYNCHRONOUS_INDEXED")),
                 Integer.parseInt(values.getProperty("geometryCacheSections", "1024")),
-                Long.parseLong(values.getProperty("artifactRetentionBytes", "0")));
+                Long.parseLong(values.getProperty("artifactRetentionBytes", "0")),
+                Long.parseLong(values.getProperty("shutdownBudgetMillis", Long.toString(VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS))));
         } catch (IOException | NumberFormatException exception) {
             throw new IllegalStateException("Could not load Veiled world configuration at " + path, exception);
         }

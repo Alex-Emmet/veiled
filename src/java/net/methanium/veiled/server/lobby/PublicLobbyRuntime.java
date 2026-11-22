@@ -9,7 +9,6 @@ import net.methanium.veiled.position.boundary.BoundarySnapshot;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.server.spatial.ServerBoundaryCollision;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
-import net.methanium.veiled.server.spatial.VoiceContributionLease;
 import net.methanium.veiled.server.spatial.LobbyDestinationDelivery;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.methanium.veiled.spatial.SpatialContextView;
@@ -19,20 +18,15 @@ import net.minecraft.server.level.ServerPlayer;
 public final class PublicLobbyRuntime {
     private final PreparedSpatialRuntime prepared;
     private final LobbyRelease release;
-    private final VoiceContributionLease voice;
-    private final AutoCloseable pin;
     private final Map<UUID, ServerPlayer> occupants = new HashMap<>();
     private final net.methanium.veiled.server.spatial.SpatialNavigationDelivery navigation;
     private final net.methanium.veiled.server.spatial.LiveCartographyDelivery cartography;
     private final LobbyDestinationDelivery destinations;
     private final SpatialContextView context;
     private final PlayerMovementPlan movement;
-    public PublicLobbyRuntime(PreparedSpatialRuntime prepared, LobbyRelease release, VoiceContributionLease voice, AutoCloseable pin) {
-        this(prepared, release, voice, pin, SpatialContextKind.PUBLIC_LOBBY);
-    }
-    public PublicLobbyRuntime(PreparedSpatialRuntime prepared, LobbyRelease release, VoiceContributionLease voice, AutoCloseable pin,
-            SpatialContextKind kind) {
-        this.prepared = prepared; this.release = release; this.voice = voice; this.pin = pin;
+    public PublicLobbyRuntime(PreparedSpatialRuntime prepared, LobbyRelease release, SpatialContextKind kind) {
+        this.prepared = prepared;
+        this.release = release;
         var map = release.definition();
         var server = prepared.world().level().getServer();
         var contexts = ServerRuntime.get(server).spatialContexts();
@@ -107,6 +101,4 @@ public final class PublicLobbyRuntime {
         cartography.tick(occupants.values());
         occupants.values().forEach(destinations::publish);
     }
-    public void revoke() { voice.close(); }
-    public void released() throws Exception { pin.close(); }
 }

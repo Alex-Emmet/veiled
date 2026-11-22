@@ -7,6 +7,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.SignBlock;
@@ -15,8 +16,7 @@ import net.minecraft.world.phys.AABB;
 
 public final class MapWorldValidator {
     public static void requireSafeStanding(ServerLevel level, PositionRegion position) {
-        var body = new AABB(position.x() - .3, position.y() + .01, position.z() - .3,
-            position.x() + .3, position.y() + 1.8, position.z() + .3);
+        var body = TerrainProbe.standingBody(position.x(), position.y(), position.z());
         String problem = standingProblem(level, position.x(), position.y(), position.z());
         if (problem != null || !level.noCollision(body) || level.noCollision(body.move(0, -.11, 0)))
             throw new IllegalArgumentException("Unsafe spawn at " + position.x() + "," + position.y() + "," + position.z()
@@ -56,10 +56,9 @@ public final class MapWorldValidator {
 
     private static String terrainProblem(ServerLevel level, PositionRegion region) {
         double x = region.x(), y = region.y(), z = region.z();
-        AABB search = new AABB(x - 0.3, y - 4, z - 0.3, x + 0.3, y + 5, z + 0.3);
-        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
-                BlockPos.containing(search.maxX, search.maxY, search.maxZ))) {
-            if (!level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return "chunk_unloaded";
+        AABB search = TerrainProbe.terrainSearch(region);
+        for (long chunk : TerrainProbe.terrainSearchChunks(search)) {
+            if (!level.getChunkSource().hasChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk))) return "chunk_unloaded";
         }
         var surfaces = new java.util.TreeSet<Double>(java.util.Comparator
             .<Double>comparingDouble(height -> Math.abs(height - y)).thenComparingDouble(height -> height));
@@ -89,7 +88,7 @@ public final class MapWorldValidator {
 
     private static String standingProblem(ServerLevel level, double x, double y, double z) {
         if (y < level.getMinY() || y + 1.8 >= level.getMaxY()) return "height";
-        AABB body = new AABB(x - 0.3, y + 0.01, z - 0.3, x + 0.3, y + 1.8, z + 0.3);
+        AABB body = TerrainProbe.standingBody(x, y, z);
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, y - 0.1, body.minZ),
                 BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
             BlockState state = level.getBlockState(pos);

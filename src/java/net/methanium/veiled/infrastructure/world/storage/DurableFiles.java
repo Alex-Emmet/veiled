@@ -28,6 +28,12 @@ public final class DurableFiles {
         try (var channel = FileChannel.open(path, StandardOpenOption.READ)) { channel.force(true); }
     }
 
+    public static void forceFileMove(Path present, Path absent) throws IOException {
+        forceFile(present);
+        forceDirectory(present.getParent());
+        forceDirectory(absent.getParent());
+    }
+
     public static void replace(Path temporary, Path target) throws IOException {
         forceFile(temporary);
         try {

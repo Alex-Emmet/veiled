@@ -10,7 +10,8 @@ public final class WaitingAccess {
     private final MatchRuntimeOwner runtime;
     private final MatchRuntimeOwner.Access match;
     private final BooleanSupplier stopping;
-    private BooleanSupplier saving;
+    private BooleanSupplier blocked;
+    private BooleanSupplier storageUncertain;
     private final Supplier<String> failedRuntime;
 
     public WaitingAccess(MatchRuntimeOwner runtime, MatchRuntimeOwner.Access match, BooleanSupplier stopping,
@@ -19,13 +20,15 @@ public final class WaitingAccess {
         this.stopping = Objects.requireNonNull(stopping);
         this.failedRuntime = Objects.requireNonNull(failedRuntime);
     }
-    public void bindSaving(BooleanSupplier saving) {
-        if (this.saving != null) throw new IllegalStateException("Waiting access already bound");
-        this.saving = Objects.requireNonNull(saving);
+    public void bindSaving(BooleanSupplier blocked, BooleanSupplier storageUncertain) {
+        if (this.blocked != null) throw new IllegalStateException("Waiting access already bound");
+        this.blocked = Objects.requireNonNull(blocked);
+        this.storageUncertain = Objects.requireNonNull(storageUncertain);
     }
     public boolean waiting() { return !stopping.getAsBoolean() && match.waiting(); }
     public void require() {
-        if (saving.getAsBoolean()) throw VeiledOperationException.translated("error.veiled.setup.saving");
+        if (storageUncertain.getAsBoolean()) throw VeiledOperationException.translated("error.veiled.config.storage_uncertain");
+        if (blocked.getAsBoolean()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         requireState();
     }
     public void requireState() {

@@ -1,7 +1,8 @@
 package net.methanium.veiled.server.lobby;
 
-public record LobbyStatus(Lifecycle lifecycle, String selectedRelease, String installedRelease,
-        String readyRelease, LobbyPreparationStage stage, long generation) {
+public record LobbyStatus(Lifecycle lifecycle, String installedRelease,
+        String readyRelease, String stableRelease, PublicLobbyCoordinator.Stability stability,
+        LobbyPreparationStage stage, long generation) {
     public enum Lifecycle {
         DISABLED, PREPARING, READY, CLEANING, RETRY_WAIT, RECOVERY_REQUIRED, STOPPING, STOPPED
     }

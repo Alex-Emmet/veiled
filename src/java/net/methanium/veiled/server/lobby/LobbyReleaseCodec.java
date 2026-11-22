@@ -1,0 +1,87 @@
+package net.methanium.veiled.server.lobby;
+
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.server.lobby.codec.DecodedLobbyRelease;
+import net.methanium.veiled.server.lobby.codec.LobbyReleaseV1Reader;
+import net.methanium.veiled.server.lobby.codec.LobbyReleaseV2Reader;
+import net.methanium.veiled.server.lobby.codec.LobbyReleaseV3Codec;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+
+public final class LobbyReleaseCodec {
+    public static final int MAX_BYTES = 16 * 1024 * 1024;
+
+    private LobbyReleaseCodec() {}
+
+    public static sealed class InvalidManifest extends IOException permits RepublishingRequired {
+        InvalidManifest(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    public static final class RepublishingRequired extends InvalidManifest {
+        public RepublishingRequired(String message) {
+            super(message + ". Republish the lobby with supported artifacts.", null);
+        }
+    }
+
+    public static final class Document {
+        private final byte[] bytes;
+        private final DecodedLobbyRelease decoded;
+        private final LobbyReleaseIdentity identity;
+
+        private Document(byte[] bytes, DecodedLobbyRelease decoded) {
+            this.bytes = bytes;
+            this.decoded = decoded;
+            var release = decoded.runtime();
+            var map = release.definition();
+            var digest = HexFormat.of().formatHex(PackageHashes.sha256Digest().digest(bytes));
+            identity = new LobbyReleaseIdentity(release.releaseId(), map.worldTemplateId(), map.revision(),
+                map.artifactRevision(), digest);
+        }
+
+        public byte[] bytes() { return bytes.clone(); }
+        public LobbyRelease release() { return decoded.runtime(); }
+        public LobbyReleaseIdentity identity() { return identity; }
+    }
+
+    public static Document decode(String expectedId, byte[] input) throws IOException {
+        if (input.length > MAX_BYTES) throw new InvalidManifest("Lobby release metadata is too large", null);
+        byte[] bytes = input.clone();
+        try {
+            var object = StrictJson.parse(bytes);
+            long format = StrictJson.integer(object, "format");
+            if (format != (int) format) throw new RepublishingRequired("Unsupported lobby release format " + format);
+            var decoded = switch ((int) format) {
+                case LobbyRelease.LEGACY_FORMAT -> LobbyReleaseV1Reader.read(expectedId, object);
+                case LobbyRelease.HOST_FORMAT -> LobbyReleaseV2Reader.read(expectedId, object);
+                case LobbyRelease.FORMAT -> LobbyReleaseV3Codec.read(expectedId, object);
+                default -> throw new RepublishingRequired("Unsupported lobby release format " + format);
+            };
+            return new Document(bytes, decoded);
+        } catch (InvalidManifest failure) {
+            throw failure;
+        } catch (IOException | RuntimeException failure) {
+            throw new InvalidManifest("Invalid lobby release metadata: " + failure.getMessage(), failure);
+        }
+    }
+
+    static byte[] encode(LobbyRelease release) {
+        return LobbyReleaseV3Codec.write(release);
+    }
+
+    static boolean sameSealedContent(Document stored, Document requested) {
+        return stored.decoded.sealedContent().equals(requested.decoded.sealedContent())
+            && byPath(stored.release().artifacts()).equals(byPath(requested.release().artifacts()));
+    }
+
+    private static HashMap<String, LobbyRelease.Artifact> byPath(List<LobbyRelease.Artifact> artifacts) {
+        var byPath = new HashMap<String, LobbyRelease.Artifact>();
+        for (var artifact : artifacts) byPath.put(artifact.path(), artifact);
+        return byPath;
+    }
+}

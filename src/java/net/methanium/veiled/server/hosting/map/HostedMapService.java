@@ -1,36 +1,34 @@
 package net.methanium.veiled.server.hosting.map;
-import net.methanium.veiled.server.WaitingConfigurationCoordinator;
-
-import net.methanium.veiled.config.model.GameConfigOverrides;
-import net.methanium.veiled.config.model.WaitingConfig;
-
-import net.methanium.veiled.hosting.catalogue.CatalogueException;
-import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
-import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
-import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
-import net.methanium.veiled.hosting.catalogue.json.StrictJson;
-import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
-
-import net.methanium.veiled.server.runtime.*;
-import net.methanium.veiled.server.presentation.MatchPacketSender;
-import net.methanium.veiled.server.setup.*;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.server.hosting.HostedBootstrapResolver;
+import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
+import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
-import net.minecraft.server.level.ServerPlayer;
-import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
-import net.methanium.veiled.hosting.HostCompatibility;
-import net.methanium.veiled.hosting.catalogue.*;
-import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.server.WaitingConfigurationCoordinator;
 import net.methanium.veiled.server.hosting.HostedRoomStateStore;
 import net.methanium.veiled.server.hosting.HostedServerContext;
-import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.presentation.MatchPacketSender;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.minecraft.server.level.ServerPlayer;
 
 /** Server-thread selection ownership, with serialized off-thread validation and snapshot writes. */
 public final class HostedMapService implements AutoCloseable {
+    public static final class UnresolvedShutdownException extends IOException {
+        UnresolvedShutdownException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     public record Capabilities(java.util.function.Supplier<UUID> roomEpoch,
             java.util.function.BooleanSupplier waitingOperational,
             WaitingConfigurationCoordinator configuration, MatchPacketSender packets) {}
@@ -42,16 +40,17 @@ public final class HostedMapService implements AutoCloseable {
     private final PackagePreparationService preparation;
     private final HostedMapSelectionService selection;
     private boolean closing;
-    private CompletableFuture<Void> contentStopped;
+    private boolean closed;
     private CompletableFuture<Void> storageDrained;
     private final net.methanium.veiled.server.hosting.map.HostedMapProgressPublisher progress;
 
-    public HostedMapService(net.minecraft.server.MinecraftServer server, HostedServerContext context, WaitingConfig legacy,
+    public HostedMapService(net.minecraft.server.MinecraftServer server, HostedServerContext context,
+            HostedBootstrapResolver.LegacyWaiting legacy,
             net.methanium.veiled.server.assembly.AssemblyRollback rollback) {
         this.room = new RoomCommitCoordinator(new HostedRoomStateStore(context.storage().profileRoot().resolve("room.json")),
             snapshot -> capabilities.configuration().adoptHostedSnapshot(snapshot), this::publishCommittedSelection,
             this::markUncertain,
-            () -> closing);
+            () -> closing, server::isSameThread);
         var storageRollback = rollback.own(() -> room.storage.drain().isDone());
         this.server = server;
         this.progress = new net.methanium.veiled.server.hosting.map.HostedMapProgressPublisher(server);
@@ -60,14 +59,16 @@ public final class HostedMapService implements AutoCloseable {
         preparation = new PackagePreparationService(server, packages, context.storage().installedPackages());
         selection = new HostedMapSelectionService(server, room, preparation, () -> capabilities, () -> closing, this::publishProgress);
         var initial = context.source();
-        var restore = room.storage.supply(() -> net.methanium.veiled.server.hosting.HostedBootstrapResolver.resolve(context, legacy));
+        var bootstrap = room.storage.submit(() -> HostedBootstrapResolver.resolve(context, legacy));
+        var restore = bootstrap.workerFinished().thenCompose(ignored -> bootstrap.completion());
         server.managedBlock(restore::isDone);
         try {
             room.snapshot = restore.join();
             if(!initial.selection().equals(room.snapshot.selection()) || !initial.release().releaseId().equals(room.snapshot.releaseId()))
                 throw new java.util.concurrent.CompletionException(new net.methanium.veiled.server.hosting.HostedBootstrapResolver.IntentMismatchException());
-            room.source = initial.retain();
-            rollback.own(() -> { room.source.close(); return true; });
+            var retained = initial.retain();
+            room.source = retained;
+            rollback.own(() -> { retained.close(); return true; });
             rollback.prioritize(storageRollback);
             // Bootstrap ownership ends here. Match and room sources now retain their own pins.
             initial.close();
@@ -86,7 +87,7 @@ public final class HostedMapService implements AutoCloseable {
 
     public void bind(Capabilities capabilities) {
         if (this.capabilities != null) throw new IllegalStateException("Hosted map service already bound");
-        this.capabilities = java.util.Objects.requireNonNull(capabilities);
+        this.capabilities = Objects.requireNonNull(capabilities);
     }
     public void start() { publishCommittedSelection(); }
 
@@ -97,7 +98,7 @@ public final class HostedMapService implements AutoCloseable {
 
     public InstalledPackageRegistry.Lease source() { return room.source; }
     public HostedRoomStateStore.Snapshot snapshot() { return room.snapshot; }
-    public boolean blocked() { return room.busy || room.uncertain != null; }
+    public boolean blocked() { return room.blocked(); }
     public boolean startBlocked() { return blocked() || selection.candidate != null; }
 
     public void discover(ServerPlayer actor, SelectionLedgerPayload.Discover request) { selection.discover(actor, request); }
@@ -124,20 +125,16 @@ public final class HostedMapService implements AutoCloseable {
     public CompletableFuture<Void> commit(WaitingConfig config, UUID operation, String digest) {
         if (blocked()) throw VeiledOperationException.translated("error.veiled.setup.saving");
         var next = new HostedRoomStateStore.Snapshot(1, UUID.randomUUID(), room.snapshot.releaseId(), room.snapshot.selection(), config,
-            room.snapshot.configRevision() + 1, room.snapshot.selectionRevision(), operation, digest);
-        return persist(next, null);
+            Math.incrementExact(room.snapshot.configRevision()), room.snapshot.selectionRevision(), operation, digest);
+        return room.persist(next, null);
     }
 
     public CompletableFuture<Void> verifySnapshot() {
         return room.verifySnapshot();
     }
 
-    private CompletableFuture<Void> persist(HostedRoomStateStore.Snapshot next, InstalledPackageRegistry.Lease candidate) {
-        return room.persist(next, candidate);
-    }
-
     public void tickPersistence() {
-        selection.pruneScopes();
+        if (capabilities != null && !closing) selection.pruneScopes();
         room.tickPersistence();
     }
 
@@ -146,29 +143,42 @@ public final class HostedMapService implements AutoCloseable {
             capabilities.roomEpoch().get(),room.snapshot.selectionRevision(),room.source.release().releaseId(),room.source.release().displayName(),room.source.selection()));
     }
 
+    public void beginShutdown() {
+        if (closing) return;
+
+        closing = true;
+        selection.close();
+        preparation.shutdown();
+    }
+
+    public DrainOutcome finishShutdown(ShutdownDeadline deadline) {
+        String resource = "hosted room storage";
+        if (closed) return DrainOutcome.settled(resource);
+
+        beginShutdown();
+        if (!deadline.await(server, preparation::stopped))
+            return DrainOutcome.retained(resource, "Package preparation is still stopping");
+        try {
+            if (storageDrained == null) {
+                if (!deadline.await(server, room::workerFinished))
+                    return DrainOutcome.retained(resource, "Room persistence is still running");
+                storageDrained = room.drain();
+            }
+            if (!deadline.await(server, () -> storageDrained.isDone() && room.workerFinished()))
+                return DrainOutcome.retained(resource, "Room storage worker is still running");
+
+            storageDrained.join();
+            room.finishShutdown();
+            preparation.closePrepared();
+            closed = true;
+            return DrainOutcome.settled(resource);
+        } catch (RuntimeException failure) {
+            return DrainOutcome.failed(resource, failure);
+        }
+    }
+
     @Override public void close() {
-        if (!closing) {
-            closing = true;
-            selection.close();
-            preparation.shutdown();
-            contentStopped = room.storage.supply(() -> {
-                preparation.awaitTermination();
-                return null;
-            });
-        }
-        server.managedBlock(contentStopped::isDone);
-        contentStopped.join();
-        if (storageDrained == null) storageDrained = room.storage.drain();
-        server.managedBlock(storageDrained::isDone);
-        storageDrained.join();
-        tickPersistence();
-        preparation.closePrepared(room.source, room.uncertainSource);
-        if (room.uncertain != null) {
-            var result = room.store.reconcile(room.uncertain);
-            if (result instanceof HostedRoomStateStore.WriteResult.Uncertain failed)
-                net.methanium.veiled.Veiled.LOGGER.error("Room snapshot requires recovery on next startup", failed.cause());
-        }
-        if (room.uncertainSource != null) room.uncertainSource.close();
-        if (room.source != null) room.source.close();
+        var outcome = finishShutdown(ShutdownDeadline.after(Duration.ofSeconds(30), System::nanoTime));
+        if (!outcome.isSettled()) throw new IllegalStateException(outcome.resource() + ": " + outcome.diagnostics());
     }
 }

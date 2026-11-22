@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.codec.common;
 
+import net.methanium.veiled.map.model.MapIds;
+
 import net.methanium.veiled.network.*;
 import net.methanium.veiled.network.codec.cartography.*;
 import net.methanium.veiled.network.codec.common.*;
@@ -40,14 +42,33 @@ public final class SpatialCodecs {
         buf.writeVarLong(update.contextSequence()); buf.writeBoolean(update.context().isPresent());
         if (update.context().isEmpty()) return;
         var view = update.context().get();
-        buf.writeUUID(view.id().value()); buf.writeEnum(view.kind()); buf.writeUtf(view.dimension(), 256);
-        buf.writeUtf(view.mapId(), 80); buf.writeVarLong(view.metadataRevision()); buf.writeVarLong(view.artifactRevision());
+        buf.writeUUID(view.id().value());
+        buf.writeByte(switch (view.kind()) {
+            case PUBLIC_LOBBY -> 0;
+            case MATCH -> 1;
+            case EDITOR -> 2;
+            case PREVIEW -> 3;
+            case LOBBY_RECOVERY -> 4;
+        });
+        buf.writeUtf(view.dimension(), 256);
+        buf.writeUtf(view.mapId(), MapIds.MAX_LENGTH); buf.writeVarLong(view.metadataRevision()); buf.writeVarLong(view.artifactRevision());
     }
     public static SpatialContextUpdate context(RegistryFriendlyByteBuf buf) {
         long sequence = buf.readVarLong();
         return new SpatialContextUpdate(sequence, buf.readBoolean() ? Optional.of(new SpatialContextView(
-            new SpatialContextId(buf.readUUID()), buf.readEnum(SpatialContextKind.class), buf.readUtf(256), buf.readUtf(80),
+            new SpatialContextId(buf.readUUID()), contextKind(buf), buf.readUtf(256), buf.readUtf(MapIds.MAX_LENGTH),
             buf.readVarLong(), buf.readVarLong())) : Optional.empty());
+    }
+
+    private static SpatialContextKind contextKind(RegistryFriendlyByteBuf buf) {
+        return switch (buf.readUnsignedByte()) {
+            case 0 -> SpatialContextKind.PUBLIC_LOBBY;
+            case 1 -> SpatialContextKind.MATCH;
+            case 2 -> SpatialContextKind.EDITOR;
+            case 3 -> SpatialContextKind.PREVIEW;
+            case 4 -> SpatialContextKind.LOBBY_RECOVERY;
+            default -> throw new io.netty.handler.codec.DecoderException("Unknown spatial context kind");
+        };
     }
     public static void target(RegistryFriendlyByteBuf buf, PositionTarget target) {
         var anchor = target.anchor();

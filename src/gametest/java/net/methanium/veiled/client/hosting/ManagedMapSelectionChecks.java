@@ -2,10 +2,15 @@ package net.methanium.veiled.client.hosting;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -16,6 +21,7 @@ import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.map.packageio.PackageInUseException;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload.Result;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
@@ -43,7 +49,7 @@ final class ManagedMapSelectionChecks {
     private final AtomicLong clock = new AtomicLong();
     private final ArrayDeque<CustomPacketPayload> outgoing = new ArrayDeque<>();
     private final ArrayDeque<CustomPacketPayload> received = new ArrayDeque<>();
-    private final CompletableFuture<Result> firstTerminal = new CompletableFuture<>();
+    private final AtomicReference<CompletableFuture<Result>> terminalReceipt = new AtomicReference<>(new CompletableFuture<>());
     private final ClientHostedMapSelection selection = new ClientHostedMapSelection(outgoing::add, clock::get);
     private GameManager manager;
     private HostedMapService maps;
@@ -68,7 +74,7 @@ final class ManagedMapSelectionChecks {
             normalDelivery = delivery.get();
             delivery.set((player, payload) -> {
                 if (payload instanceof Result result) {
-                    if (result.kind() == Result.Kind.TERMINAL) firstTerminal.complete(result);
+                    if (result.kind() == Result.Kind.TERMINAL) terminalReceipt.get().complete(result);
                     received.add(payload);
                 } else if (payload instanceof SelectionLedgerPayload.Discovered || payload instanceof SelectionLedgerPayload.RefreshResult) {
                     received.add(payload);
@@ -81,6 +87,7 @@ final class ManagedMapSelectionChecks {
         try {
             lostSelectionReceipt();
             lostRefreshReceiptAndInterveningEdit();
+            lostPriorRetainedReceipt();
             uncertainCommitAcrossReconnect();
         } finally {
             onServer(() -> delivery.set(normalDelivery));
@@ -95,7 +102,7 @@ final class ManagedMapSelectionChecks {
         context.runOnClient(client -> selection.receive(scope));
         var command = takeOutgoing(SelectHostedMapPayload.class);
         onServer(() -> require(select(currentPlayer(), command).kind() == Result.Kind.IN_PROGRESS, "Selection was not admitted"));
-        var lost = await(firstTerminal);
+        var lost = await(terminalReceipt.get());
         require(lost.terminal().status() == SetupApplyResultPayload.Status.APPLIED, "Initial selection failed");
         onServer(() -> require(received.remove() == lost, "An unexpected response preceded the lost receipt"));
 
@@ -171,6 +178,77 @@ final class ManagedMapSelectionChecks {
         context.waitFor(client -> ClientSetupSnapshotState.revisionsCurrent());
     }
 
+    private void lostPriorRetainedReceipt() {
+        var terminal = new CompletableFuture<Result>();
+        terminalReceipt.set(terminal);
+        var prior = onServer(maps::snapshot);
+        var priorLease = onServer(maps::source);
+        var path = (Path) read(read(room, "store"), "path");
+        var retained = path.resolveSibling("room.gametest-prior.json");
+        var storageGate = new CompletableFuture<Void>();
+        onServer(() -> ((WorldIoExecutor) read(room, "storage")).run(storageGate::join));
+
+        try {
+            var command = submitAwaitingCommit();
+            var pending = onServer(() -> read(room, "pendingPersist"));
+            var lease = (InstalledPackageRegistry.Lease) read(pending, "candidate");
+            var originalIo = (CompletableFuture<?>) read(pending, "io");
+            var cleanupFailed = new AtomicBoolean();
+            onServer(() -> {
+                var retainedPin = read(lease, "pin");
+                var packagePin = (AutoCloseable) read(retainedPin, "pin");
+                write(retainedPin, "pin", (AutoCloseable) () -> {
+                    packagePin.close();
+                    cleanupFailed.set(true);
+                    throw new IOException("Selection cleanup fixture");
+                });
+            });
+
+            Files.move(path, retained, StandardCopyOption.ATOMIC_MOVE);
+            storageGate.complete(null);
+            require(await(originalIo) instanceof HostedRoomStateStore.WriteResult.Unresolved, "Missing main was treated as a retained prior");
+            Files.move(retained, path, StandardCopyOption.ATOMIC_MOVE);
+
+            onServer(() -> {
+                maps.tickPersistence();
+                require(maps.startBlocked(), "Unresolved selection allowed match start");
+                requirePinned(lease);
+                write(pending, "retryAt", System.nanoTime());
+            });
+            var lost = await(terminal);
+            onServer(() -> {
+                require(received.remove() == lost, "An unexpected response preceded the lost failure receipt");
+                require(!maps.startBlocked(), "Proven prior retention kept match start blocked");
+            });
+            require(lost.terminal().status() == SetupApplyResultPayload.Status.INVALID
+                && lost.terminal().configRevision() == prior.configRevision()
+                && lost.terminal().errorKey().equals("error.veiled.setup.storage_failed"),
+                "Prior retention did not preserve the previous setup revision");
+            retry();
+            var repeated = takeOutgoing(SelectHostedMapPayload.class);
+            require(repeated == command, "Lost failure receipt changed the selection command");
+            var replay = onServer(() -> select(currentPlayer(), repeated));
+            require(replay.equals(lost), "The prior-retained failure did not replay");
+            onServer(() -> {
+                require(maps.snapshot().equals(prior) && maps.source() == priorLease, "Prior retention changed the active source");
+                requirePinned(priorLease);
+                requireClosed(lease);
+                require(cleanupFailed.get(), "The prior-retained receipt did not exercise failed lease cleanup");
+            });
+            context.runOnClient(client -> selection.receive(replay));
+            context.waitFor(client -> !selection.busy() && ClientSetupSnapshotState.revisionsCurrent());
+        } catch (IOException failure) {
+            throw new AssertionError(failure);
+        } finally {
+            storageGate.complete(null);
+            try {
+                if (Files.exists(retained)) Files.move(retained, path, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException failure) {
+                throw new AssertionError(failure);
+            }
+        }
+    }
+
     private void uncertainCommitAcrossReconnect() {
         var storageGate = new CompletableFuture<Void>();
         onServer(() -> {
@@ -179,27 +257,24 @@ final class ManagedMapSelectionChecks {
         });
 
         try {
-            submit(false);
-            var command = takeOutgoing(SelectHostedMapPayload.class);
-            onServer(() -> require(select(currentPlayer(), command).kind() == Result.Kind.IN_PROGRESS, "Second selection was not admitted"));
-            context.waitFor(client -> {
-                var progress = ClientHostedMapProgress.view();
-                return progress != null && progress.phase() == PackageWorkPhase.COMMITTING;
-            });
+            var command = submitAwaitingCommit();
             var job = context.computeOnClient(client -> ClientHostedMapProgress.view().jobId());
             require(!job.equals(command.stamp().operation()) && !job.equals(command.stamp().scope()), "Public progress exposed private replay identity");
             var pending = onServer(() -> read(room, "pendingPersist"));
             var lease = (InstalledPackageRegistry.Lease) read(pending, "candidate");
-            var snapshot = (HostedRoomStateStore.Snapshot) read(pending, "next");
+            var priorLease = (InstalledPackageRegistry.Lease) read(pending, "priorSource");
+            var attempt = (HostedRoomStateStore.WriteAttempt) read(pending, "attempt");
+            var snapshot = attempt.candidate();
             var originalIo = (CompletableFuture<?>) read(pending, "io");
 
             onServer(() -> {
-                write(pending, "io", CompletableFuture.completedFuture(new HostedRoomStateStore.WriteResult.Uncertain(
-                    snapshot.commitId(), new IOException("Selection reconciliation fixture"))));
+                write(pending, "io", CompletableFuture.completedFuture(new HostedRoomStateStore.WriteResult.Unresolved(
+                    attempt.identity(), new IOException("Selection reconciliation fixture"))));
                 maps.tickPersistence();
-                write(pending, "retryAt", Long.MAX_VALUE);
-                require(read(room, "uncertainSource") == lease, "Uncertainty discarded the pending package lease");
-                lease.root();
+                write(pending, "retryAt", System.nanoTime() + TimeUnit.DAYS.toNanos(1));
+                require(read(room, "pendingPersist") == pending, "Uncertainty discarded the accepted attempt");
+                requirePinned(lease);
+                requirePinned(priorLease);
 
                 var actor = currentPlayer();
                 var duplicate = select(actor, command);
@@ -237,16 +312,29 @@ final class ManagedMapSelectionChecks {
 
             storageGate.complete(null);
             await(originalIo);
-            onServer(() -> write(pending, "retryAt", Long.MIN_VALUE));
+            onServer(() -> write(pending, "retryAt", System.nanoTime()));
             context.waitFor(client -> ClientSetupSnapshotState.revisionsCurrent()
                 && ClientRoomState.view().configRevision() == snapshot.configRevision());
             onServer(() -> {
                 require(maps.snapshot().equals(snapshot) && maps.source() == lease, "Reconciliation did not adopt the disconnected commit and its lease");
+                requirePinned(lease);
+                requireClosed(priorLease);
                 require(received.isEmpty(), "Reconciliation delivered an old receipt after scope retirement");
             });
         } finally {
             storageGate.complete(null);
         }
+    }
+
+    private SelectHostedMapPayload submitAwaitingCommit() {
+        submit(false);
+        var command = takeOutgoing(SelectHostedMapPayload.class);
+        onServer(() -> require(select(currentPlayer(), command).kind() == Result.Kind.IN_PROGRESS, "Selection was not admitted"));
+        context.waitFor(client -> {
+            var progress = ClientHostedMapProgress.view();
+            return progress != null && progress.phase() == PackageWorkPhase.COMMITTING;
+        });
+        return command;
     }
 
     private void submit(boolean clearOverrides) {
@@ -288,6 +376,28 @@ final class ManagedMapSelectionChecks {
     private <T> T await(CompletableFuture<T> future) {
         context.waitFor(client -> future.isDone());
         return future.join();
+    }
+
+    private static void requirePinned(InstalledPackageRegistry.Lease lease) {
+        lease.root();
+        var packages = new InstalledPackageRegistry(PrivateHosting.packageRoot());
+        try {
+            packages.remove(lease.selection().archiveSha256());
+        } catch (PackageInUseException pinned) {
+            return;
+        } catch (IOException failure) {
+            throw new AssertionError(failure);
+        }
+        throw new AssertionError("The selected package could be removed while its source was active");
+    }
+
+    private static void requireClosed(InstalledPackageRegistry.Lease lease) {
+        try {
+            lease.root();
+        } catch (IllegalStateException closed) {
+            return;
+        }
+        throw new AssertionError("The settled candidate still held its package lease");
     }
 
     private static int ledgerCapacity() {

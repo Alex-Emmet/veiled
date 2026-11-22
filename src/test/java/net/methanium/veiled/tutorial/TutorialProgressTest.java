@@ -21,7 +21,7 @@ final class TutorialProgressTest {
         var store = new TutorialProgressStore(path);
         store.save(paused);
 
-        var recovered = new TutorialProgressStore(path).load().get(player);
+        var recovered = assertInstanceOf(TutorialLoadResult.Loaded.class, new TutorialProgressStore(path).load(player)).progress();
         assertEquals(paused, recovered);
         assertTrue(recovered.disposition().blocksAdmission());
         assertNull(TutorialLessonRegistry.resolve(recovered.tutorialId(), recovered.contentVersion()));
@@ -29,8 +29,25 @@ final class TutorialProgressTest {
         var skipped = new TutorialProgress(player, recovered.tutorialId(), recovered.contentVersion(),
             TutorialProgress.Disposition.SKIPPED, recovered.completedSteps(), recovered.checkpointId());
         store.save(skipped);
-        assertEquals(skipped, new TutorialProgressStore(path).load().get(player));
+        assertEquals(new TutorialLoadResult.Loaded(skipped), new TutorialProgressStore(path).load(player));
         assertFalse(skipped.disposition().blocksAdmission());
+    }
+
+    @Test
+    void keepsBothIntroductionVersionsAndTheirArrivalPolicies() {
+        var introduction = TutorialLessonRegistry.INTRODUCTION;
+        var legacy = TutorialLessonRegistry.resolve(introduction.id(), "1");
+
+        assertSame(introduction, TutorialLessonRegistry.resolve(introduction.id(), "2"));
+        assertNull(TutorialLessonRegistry.resolve(introduction.id(), "3"));
+
+        var currentRequirement = introduction.steps().getFirst().requirement();
+        var legacyRequirement = legacy.steps().getFirst().requirement();
+        assertTrue(currentRequirement.satisfied(true, true, true));
+        assertFalse(currentRequirement.satisfied(false, false, true));
+        assertFalse(legacyRequirement.satisfied(true, true, true));
+        assertFalse(legacyRequirement.satisfied(true, true, false));
+        assertTrue(legacyRequirement.satisfied(false, true, false));
     }
 
     @Test

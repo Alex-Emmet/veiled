@@ -23,6 +23,9 @@ import net.methanium.veiled.config.model.GameConfigResolver;
 import net.methanium.veiled.config.validation.GameConfigValidator;
 import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.config.persistence.DedicatedWaitingConfigStore;
+import net.methanium.veiled.config.persistence.WaitingConfigurationDocument;
+import net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore.Snapshot;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
@@ -83,11 +86,12 @@ public final class WaitingConfigurationCoordinator {
     void disconnected(UUID player) { publication.disconnected(player); }
     private List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> previousParticipants = List.of();
     private int previousParticipantCount = -1;
-    WaitingConfigurationCoordinator(net.methanium.veiled.config.persistence.ConfigStore store,
-            Runnable requireWaiting, net.minecraft.server.MinecraftServer server, HostedMapService hostedMaps) {
+    WaitingConfigurationCoordinator(DedicatedWaitingConfigStore store, Runnable requireWaiting, Runnable requireWaitingState,
+            net.minecraft.server.MinecraftServer server, HostedMapService hostedMaps) {
         this.hostedMaps = hostedMaps;
-        this.commit = new WaitingConfigurationCommit(() -> store, requireWaiting,
-            this::validateWaitingConfiguration, this::gameSettingsChanged, condition -> server.managedBlock(condition),
+        this.commit = new WaitingConfigurationCommit(store, requireWaiting, requireWaitingState,
+            this::validateWaitingConfiguration, this::validatePersistedWaitingConfiguration, this::gameSettingsChanged,
+            server::managedBlock,
             hostedMaps == null ? null : new WaitingConfigurationCommit.HostedCommit() {
                 public java.util.concurrent.CompletableFuture<Void> commit(WaitingConfig candidate, UUID operation, String digest) {
                     return hostedMaps.commit(candidate, operation, digest);
@@ -115,7 +119,17 @@ public final class WaitingConfigurationCoordinator {
             public long editorRevision() { return WaitingConfigurationCoordinator.this.room.presence().editorRevision(); }
             public long rosterRevision() { return WaitingConfigurationCoordinator.this.room.presence().rosterRevision(); }
             public AdministrationAvailability administrationAvailability() { return WaitingConfigurationCoordinator.this.room.availability().administrationAvailability(null); }
-            public List<ValidationIssue> startIssues() { return WaitingConfigurationCoordinator.this.room.availability().startAssessment(); }
+            public List<ValidationIssue> startIssues() {
+                var room = WaitingConfigurationCoordinator.this.room;
+                var issues = room.availability().startAssessment();
+                if (issues.stream().noneMatch(issue -> issue.code().startsWith("room.tutorial."))) return issues;
+                var affected = room.connections().affectedTutorialParticipants();
+                return issues.stream().map(issue -> {
+                    var names = affected.get(issue.code());
+                    return names == null ? issue : new ValidationIssue(issue.severity(), issue.code() + ".named",
+                        issue.path(), names);
+                }).toList();
+            }
         }, commit::config, commit::revision, this::validateWaitingConfiguration, this::resolveGameConfig);
         this.publication = new SetupPublicationScheduler(new SetupPublicationScheduler.Access() {
             public long tick() { return WaitingConfigurationCoordinator.this.room.server().getTickCount(); }
@@ -146,7 +160,7 @@ public final class WaitingConfigurationCoordinator {
         if (!this.room.waiting().getAsBoolean()) return;
         long revisionBefore = projection.gameSettingsRevision();
         var participants = this.room.connections().waitingPlayerStatuses();
-        if (!participants.equals(previousParticipants)) {
+        if (!participants.equals(previousParticipants) && this.room.connections().participationEvidenceReady()) {
             int count = (int) participants.stream().filter(net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus::included).count();
             onParticipantCountChanged(previousParticipantCount, count);
             previousParticipants = participants;
@@ -192,15 +206,29 @@ public final class WaitingConfigurationCoordinator {
     }
 
     long waitingConfigRevision() { return commit.revision(); }
-    void initializeWaitingConfig(WaitingConfig config, long revision) { commit.initialize(config, revision); }
+    void initializeWaitingConfig(java.util.Optional<Snapshot<WaitingConfigurationDocument>> dedicated) {
+        if (hostedMaps != null) {
+            var snapshot = hostedMaps.snapshot();
+            validatePersistedWaitingConfiguration(snapshot.config());
+            commit.initializeHosted(snapshot.config(), snapshot.configRevision());
+        } else {
+            dedicated.ifPresent(snapshot -> validatePersistedWaitingConfiguration(snapshot.value().config()));
+            commit.initialize(dedicated);
+        }
+    }
+
+    java.util.Optional<WaitingConfigurationDocument> persistedOperation(UUID operationId) {
+        return commit.persistedOperation(operationId);
+    }
+
     public void adoptHostedSnapshot(net.methanium.veiled.server.hosting.HostedRoomStateStore.Snapshot snapshot) {
-        commit.adopt(snapshot.config(), snapshot.configRevision());
+        commit.adoptHosted(snapshot.config(), snapshot.configRevision());
     }
 
     java.util.concurrent.CompletableFuture<Void> commitWaitingConfig(WaitingConfig candidate) {
         var completion = commitWaitingConfig(candidate, null, null);
         completion.whenComplete((ignored, failure) -> {
-            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Waiting configuration write failed; the previous configuration remains active", failure);
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Waiting configuration write failed", failure);
         });
         return completion;
     }
@@ -210,9 +238,19 @@ public final class WaitingConfigurationCoordinator {
     }
 
     boolean saving() { return commit.saving(); }
+    boolean blocked() { return commit.blocked(); }
+    boolean uncertain() { return commit.uncertain(); }
     void tickPersistence() { commit.tick(); }
     void closeStorage() { commit.close(); }
+
+    java.util.concurrent.CompletableFuture<Void> beginStorageShutdown() { return commit.beginClose(); }
+
+    void finishStorageShutdown() { commit.tick(); }
     void replaceWaitingConfigForTest(WaitingConfig candidate) { commit.replaceForTest(candidate); }
+
+    void restoreWaitingConfigForTest(WaitingConfig candidate, java.util.Optional<Snapshot<WaitingConfigurationDocument>> persisted) {
+        commit.restoreForTest(candidate, persisted);
+    }
 
     RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
         return this.content.validator().validate(configuration, playerCount);
@@ -358,12 +396,16 @@ public final class WaitingConfigurationCoordinator {
         commitRoster(roster);
     }
 
-    public void applyPreset(String id) { applyPreset(id, this.room.connections().waitingParticipants().size()); }
+    public void applyPreset(String id) {
+        this.room.connections().requireParticipationEvidence();
+        applyPreset(id, this.room.connections().waitingParticipants().size());
+    }
 
     public void applyMatchPreset(String id) { applyMatchPreset(this.content.presets().require(id)); }
 
     void applyMatchPreset(net.methanium.veiled.config.presets.MatchPreset preset) {
         this.room.requireWaiting().run();
+        this.room.connections().requireParticipationEvidence();
         var roster = this.content.editor().applyPreset(preset.rosterPresetId(), this.room.connections().waitingParticipants().size());
         String mapId = preset.mapId() == null ? waitingConfig().mapId() : preset.mapId();
         if (mapId != null && this.room.editors().hasActiveSessionFor(mapId))
@@ -373,7 +415,7 @@ public final class WaitingConfigurationCoordinator {
     }
 
     void onParticipantCountChanged(int previousCount, int newCount) {
-        if (previousCount == newCount) return;
+        if (previousCount == newCount || !this.room.connections().participationEvidenceReady()) return;
         if (saving() || hostedMaps != null && hostedMaps.blocked()) { rosterAdaptationPending = true; return; }
         adaptRoster(newCount);
     }
@@ -385,11 +427,13 @@ public final class WaitingConfigurationCoordinator {
         if (preset != null && preset.supports(newCount)) commitRoster(this.content.editor().applyPreset(preset.id(), newCount));
     }
 
-    public void reloadConfig() {
-        commit.reload().thenRun(this.content.presets()::reload);
+    public java.util.concurrent.CompletableFuture<Void> reloadConfig() {
+        return commit.reload().thenRun(this.content.presets()::reload);
     }
 
-    public void saveConfig() { commit.save(); }
+    public java.util.concurrent.CompletableFuture<Void> saveConfig() { return commit.save(); }
+
+    public java.util.concurrent.CompletableFuture<Void> reconcileConfig() { return commit.reconcile(); }
 
     public boolean hasRolesToEnable() {
         return this.content.catalog().roles().keySet().stream().anyMatch(role -> !configuredRoleIds().contains(role));
@@ -424,7 +468,7 @@ public final class WaitingConfigurationCoordinator {
 
     void publishPendingConfiguration(long tick) {
         if (!this.room.waiting().getAsBoolean()) return;
-        if (rosterAdaptationPending && !saving() && (hostedMaps == null || !hostedMaps.blocked())) {
+        if (rosterAdaptationPending && this.room.connections().participationEvidenceReady() && !blocked() && (hostedMaps == null || !hostedMaps.blocked())) {
             rosterAdaptationPending = false;
             adaptRoster(this.room.connections().waitingParticipants().size());
         }

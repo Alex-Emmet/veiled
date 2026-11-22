@@ -11,6 +11,7 @@ import net.minecraft.core.Direction;
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
     public static final int FORMAT_VERSION = 10;
+    public static final String SEMANTICS = "acoustic-topology-v1";
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
@@ -48,37 +49,47 @@ public final class AcousticTopologyCodec {
     }
 
     public static AcousticTopology read(InputStream input) throws IOException {
+        return read(input, () -> {});
+    }
+
+    public static AcousticTopology read(InputStream input, Runnable checkpoint) throws IOException {
         var data = new DataInputStream(new BufferedInputStream(input));
-        if (!MAGIC.equals(data.readUTF())) throw new IOException("Incorrect acoustic artifact magic");
-        int version = data.readInt();
-        if (version != FORMAT_VERSION)
-            throw new IOException("Unsupported acoustic artifact version. Reopen and publish the map to rebuild its acoustics.");
-        boolean navigationRequired = data.readBoolean();
-        boolean matchTemplateRequired = data.readBoolean();
         try {
+            checkpoint.run();
+            if (!MAGIC.equals(data.readUTF())) throw new InvalidAcousticArtifactException("Incorrect acoustic artifact magic");
+            int version = data.readInt();
+            if (version != FORMAT_VERSION)
+                throw new InvalidAcousticArtifactException("Unsupported acoustic artifact version. Reopen and publish the map to rebuild its acoustics.");
+            boolean navigationRequired = data.readBoolean();
+            boolean matchTemplateRequired = data.readBoolean();
             int minX = data.readInt(), minY = data.readInt(), minZ = data.readInt();
             int sizeX = data.readInt(), sizeY = data.readInt(), sizeZ = data.readInt();
-            if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0) throw new IOException("Invalid acoustic bounds");
+            if (sizeX <= 0 || sizeY <= 0 || sizeZ <= 0) throw new InvalidAcousticArtifactException("Invalid acoustic bounds");
             int count = Math.multiplyExact(Math.multiplyExact(sizeX, sizeY), sizeZ);
-            if (count > MAX_CELLS) throw new IOException("Acoustic artifact exceeds maximum decoded cell count");
-            if (data.readInt() != count) throw new IOException("Acoustic cell count mismatch");
+            if (count > MAX_CELLS) throw new InvalidAcousticArtifactException("Acoustic artifact exceeds maximum decoded cell count");
+            if (data.readInt() != count) throw new InvalidAcousticArtifactException("Acoustic cell count mismatch");
             // Read incrementally so a truncated file cannot allocate its claimed volume up front.
             byte[] cells = data.readNBytes(count);
             if (cells.length != count) throw new EOFException("Truncated acoustic cells");
-            var grid = AcousticGrid.fromOwnedValidated(minX, minY, minZ, sizeX, sizeY, sizeZ, cells);
-            if (data.readInt() != count) throw new IOException("Acoustic room count mismatch");
+            var grid = AcousticGrid.fromOwnedValidated(minX, minY, minZ, sizeX, sizeY, sizeZ, cells, checkpoint);
+            if (data.readInt() != count) throw new InvalidAcousticArtifactException("Acoustic room count mismatch");
             int[] rooms = new int[count];
-            for (int i = 0; i < count; i++) rooms[i] = data.readInt();
+            for (int i = 0; i < count; i++) {
+                if ((i & 4095) == 0) checkpoint.run();
+                rooms[i] = data.readInt();
+            }
             int borderCount = readLength(data, count);
             var borders = new ArrayList<BlockPos>();
             for (int i = 0; i < borderCount; i++) {
+                if ((i & 4095) == 0) checkpoint.run();
                 var border = BlockPos.of(data.readLong());
-                if (grid.typeAt(border) != AcousticCellType.ROOM_BORDER) throw new IOException("Invalid acoustic border");
+                if (grid.typeAt(border) != AcousticCellType.ROOM_BORDER) throw new InvalidAcousticArtifactException("Invalid acoustic border");
                 borders.add(border);
             }
             int portalCount = readLength(data, count);
             var portals = new ArrayList<PortalDescriptor>();
             for (int i = 0; i < portalCount; i++) {
+                if ((i & 4095) == 0) checkpoint.run();
                 var pos = BlockPos.of(data.readLong());
                 var kind = PortalKind.valueOf(data.readUTF());
                 var face = Direction.valueOf(data.readUTF());
@@ -87,28 +98,29 @@ public final class AcousticTopologyCodec {
                 var classification = PortalDescriptor.Classification.valueOf(data.readUTF());
                 String physicalFaceName = data.readUTF();
                 Direction physicalFace = physicalFaceName.isEmpty() ? null : Direction.valueOf(physicalFaceName);
-                if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new IOException("Invalid acoustic portal");
+                if (grid.typeAt(pos) != AcousticCellType.PORTAL) throw new InvalidAcousticArtifactException("Invalid acoustic portal");
                 portals.add(new PortalDescriptor(pos, kind, face, medium, half.isEmpty() ? null
                     : net.minecraft.world.level.block.state.properties.DoubleBlockHalf.valueOf(half), classification, physicalFace));
             }
-            var topology = new AcousticTopology(grid, NightRoomIndex.fromOwnedValidated(grid, rooms), borders, portals);
+            var topology = new AcousticTopology(grid, NightRoomIndex.fromOwnedValidated(grid, rooms, checkpoint), borders, portals, checkpoint);
             for (int i = 0; i < count; i++) {
+                if ((i & 4095) == 0) checkpoint.run();
                 if (grid.typeAt(i) == AcousticCellType.PORTAL
                         && topology.portalAt(new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i))) == null)
-                    throw new IOException("Missing acoustic portal geometry");
+                    throw new InvalidAcousticArtifactException("Missing acoustic portal geometry");
             }
-            topology.publishedGeometry().validateRooms(topology.nightRooms());
+            topology.publishedGeometry().validateRooms(topology.nightRooms(), checkpoint);
             if (navigationRequired) topology = topology.requiringNavigation();
-            if (data.read() != -1) throw new IOException("Trailing acoustic data");
+            if (data.read() != -1) throw new InvalidAcousticArtifactException("Trailing acoustic data");
             return matchTemplateRequired ? topology.requiringMatchTemplate() : topology;
-        } catch (IllegalArgumentException | ArithmeticException failure) {
-            throw new IOException("Invalid acoustic topology", failure);
+        } catch (EOFException | UTFDataFormatException | IllegalArgumentException | ArithmeticException failure) {
+            throw new InvalidAcousticArtifactException("Invalid acoustic topology", failure);
         }
     }
 
     private static int readLength(DataInputStream data, int maximum) throws IOException {
         int length = data.readInt();
-        if (length < 0 || length > maximum) throw new IOException("Invalid acoustic array length");
+        if (length < 0 || length > maximum) throw new InvalidAcousticArtifactException("Invalid acoustic array length");
         return length;
     }
 }

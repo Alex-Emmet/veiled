@@ -15,6 +15,12 @@ public final class RoomScreenAccess {
         return DiagnosticWorkload.OTHER;
     }
     public static Screen issues(Screen parent) { return new SetupIssuesScreen(parent); }
+    public static Screen lobbyStatus(Screen parent) {
+        return lobbyStatus(parent, () -> {});
+    }
+    public static Screen lobbyStatus(Screen parent, Runnable returned) {
+        return new net.methanium.veiled.client.screen.setup.room.LobbyStatusScreen(parent, returned);
+    }
     public static Screen preview(Screen parent, SetupPreviewProtocol.Result preview) { return new SetupPublicRulesPreviewScreen(parent, preview); }
     public static Screen preview(Screen parent, PublicReferenceDocument document) { return new SetupPublicRulesPreviewScreen(parent, document); }
 }

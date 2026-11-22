@@ -16,14 +16,11 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.view.setup.roster.RosterSetupView;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import net.methanium.veiled.server.presentation.MatchPacketSender;
 import net.minecraft.server.MinecraftServer;
 import java.util.*;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.network.codec.cartography.*;
 import net.methanium.veiled.network.codec.common.*;
 import net.methanium.veiled.network.codec.gameplay.*;
@@ -60,8 +57,7 @@ public final class SetupApplicationGameTests {
         server.getPlayerList().op(new net.minecraft.server.players.NameAndId(actor.getGameProfile()),
             Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), Optional.empty());
         var previous = manager.configuration().waitingConfig();
-        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
-        byte[] original = Files.exists(path) ? Files.readAllBytes(path) : null;
+        var saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager);
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
             long before = manager.configuration.waitingConfigRevision();
@@ -78,7 +74,7 @@ public final class SetupApplicationGameTests {
             helper.assertTrue(result.status() == Status.APPLIED, "Candidate was not applied");
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "Batch must commit exactly once");
             var committed = manager.configuration().waitingConfig();
-            helper.assertTrue(committed.equals(manager.configStore.loadWaiting()), "Committed state was not persisted");
+            helper.assertTrue(committed.equals(SetupPersistenceTestFixture.persistedWaiting()), "Committed state was not persisted");
             helper.assertTrue(result.equals(await(manager, manager.setupApplications().apply(actor, command))), "Retry must return its original acknowledgment before checking revisions");
             helper.assertTrue(manager.configuration.waitingConfigRevision() == before + 1, "Retry committed twice");
             var reused = new ApplySetupPayload(command.roomEpoch(), command.operationId(), command.expectedConfigRevision(),
@@ -169,8 +165,7 @@ public final class SetupApplicationGameTests {
             helper.assertTrue(rejectedStart.status() != Status.APPLIED && rejectedStart.equals(manager.setupApplications().start(actor, start)),
                 "Rejected start retry changed its acknowledgment");
         } finally {
-            manager.configuration.replaceWaitingConfigForTest(previous);
-            if (original == null) Files.deleteIfExists(path); else Files.write(path, original);
+            saved.restore(manager);
             server.getPlayerList().deop(new net.minecraft.server.players.NameAndId(actor.getGameProfile()));
             server.getPlayerList().remove(actor); server.getPlayerList().remove(guest);
         }
@@ -183,11 +178,9 @@ public final class SetupApplicationGameTests {
         var actor = ObserverTestMatch.player(manager, "SetupProjection");
         var identity = new net.minecraft.server.players.NameAndId(actor.getGameProfile());
         server.getPlayerList().op(identity, Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), Optional.empty());
-        var previous = manager.configuration.waitingConfig();
         var existing = manager.connections().waitingPlayerStatuses();
         var players = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
-        var path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
-        byte[] original = Files.exists(path) ? Files.readAllBytes(path) : null;
+        var saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager);
         String id = "setup_projection_" + UUID.randomUUID().toString().replace("-", "");
         var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
         var slots = players.stream().map(player -> new PlayerSlot(origin, origin)).toList();
@@ -247,10 +240,9 @@ public final class SetupApplicationGameTests {
                 "Preview split the Goon family");
             checkUnavailableProjections(helper, manager, actor, roster, invalidId);
         } finally {
-            manager.configuration.replaceWaitingConfigForTest(previous);
+            saved.restore(manager);
             for (var player : players) manager.waitingRoster.setState(player, "ProjectionProbe", JoinState.UNDECIDED);
             for (var row : existing) manager.waitingRoster.setState(row.playerId(), row.name(), row.state());
-            if (original == null) Files.deleteIfExists(path); else Files.write(path, original);
             manager.maps().delete(id);
             manager.maps().installDeleted(invalidId);
             server.getPlayerList().deop(identity);
@@ -328,8 +320,7 @@ public final class SetupApplicationGameTests {
         private final GameManager manager;
         private final WaitingConfig previous;
         private final MatchPacketSender sender;
-        private final Path path;
-        private final byte[] stored;
+        private final SetupPersistenceTestFixture.WaitingSnapshot saved;
         private final String map;
         private final AtomicReference<SetupApplyResultPayload> first = new AtomicReference<>();
         private final AtomicReference<SetupApplyResultPayload> replay = new AtomicReference<>();
@@ -338,8 +329,7 @@ public final class SetupApplicationGameTests {
             manager = ServerRuntime.get(server);
             previous = manager.configuration.waitingConfig();
             sender = manager.packetSender.get();
-            path = FabricLoader.getInstance().getConfigDir().resolve("veiled/waiting.json");
-            try { stored = Files.exists(path) ? Files.readAllBytes(path) : null; }
+            try { saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager); }
             catch (java.io.IOException failure) { throw new AssertionError(failure); }
 
             map = "setup_client_" + UUID.randomUUID().toString().replace("-", "");
@@ -372,10 +362,8 @@ public final class SetupApplicationGameTests {
 
         public void restore() {
             manager.packetSender.set(sender);
-            manager.configuration.replaceWaitingConfigForTest(previous);
-            try {
-                if (stored == null) Files.deleteIfExists(path); else Files.write(path, stored);
-            } catch (java.io.IOException failure) { throw new AssertionError(failure); }
+            try { saved.restore(manager); }
+            catch (java.io.IOException failure) { throw new AssertionError(failure); }
             manager.maps().delete(map);
         }
     }

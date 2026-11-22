@@ -104,6 +104,8 @@ final class EditorAcousticInspections {
         }
     }
 
+    boolean shutdownSettled() { return inspections.isEmpty(); }
+
     void cancelAll() {
         for (var handle : List.copyOf(inspectionLoads.values())) handle.cancel();
     }

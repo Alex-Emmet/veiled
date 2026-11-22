@@ -5,7 +5,6 @@ import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.client.setup.ClientRoomState;
-import net.methanium.veiled.infrastructure.voice.ClientVoiceStatusBridge;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -27,11 +26,10 @@ final class RoomPresenceScreen extends VeiledSubScreen {
         var room = ClientRoomState.view();
         if (room != null && minecraft.player != null) {
             var own = room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
-            if (own != null) {
+            if (own != null && own.maySetReady()) {
                 ready = addRenderableWidget(Button.builder(Component.translatable(ClientRoomState.readyPending()?"screen.veiled.room.retry_ready":own.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), ignored ->
                 { ClientRoomState.setReady(own.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY); rebuildWidgets(); })
                 .bounds(width / 2 - 70, 22, 140, 20).build());
-                ready.active = own.maySetReady();
             }
         }
         addRenderableWidget(Button.builder(Component.literal("<"), ignored -> { page = Math.max(0, page - 1); rebuildWidgets(); }).bounds(8, height - 26, 24, 20).build());
@@ -45,12 +43,11 @@ final class RoomPresenceScreen extends VeiledSubScreen {
         page = Math.min(page, Math.max(0, (room.players().size() - 1) / pageSize()));
         int top = 50;
         for (var p : room.players().stream().skip((long) page * pageSize()).limit(pageSize()).toList()) {
-            g.text(font, p.name(), 12, top, 0xFFFFFFFF, false);
-            var state = Component.translatable("screen.veiled.room.participation." + p.state().name().toLowerCase(java.util.Locale.ROOT));
-            state.append(" · ").append(Component.translatable("screen.veiled.room.voice." + (!p.online() ? "disconnected" : p.presence() == net.methanium.veiled.network.view.setup.room.LobbyPresence.PRIVATE_WAITING
-                ? ClientVoiceStatusBridge.remoteState(p.playerId()) : "match")));
-            state.append(" · ").append(Component.translatable(p.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.ready" : "screen.veiled.room.not_ready"));
-            g.text(font, font.plainSubstrByWidth(state.getString(), width - 24), 12, top + 12, 0xFFAAAAAA, false); top += 36;
+            var lines = font.split(RoomPlayerRows.label(p, room.stage(), room.mode()), Math.max(1, width - 24));
+            for (int i = 0; i < Math.min(3, lines.size()); i++) {
+                g.text(font, lines.get(i), 12, top + i * (font.lineHeight + 2), 0xFFFFFFFF, false);
+            }
+            top += 36;
         }
     }
 }

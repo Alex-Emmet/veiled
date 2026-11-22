@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.authoring;
 
+import net.methanium.veiled.map.model.MapIds;
+
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.authoring.capture.CartographyBlockColorSampler;
@@ -409,7 +411,7 @@ public final class MapEditorService {
     }
 
     private static void requireValidId(String id) {
-        if (id == null || !id.matches("[a-z0-9_-]+")) {
+        if (!MapIds.valid(id)) {
             throw VeiledOperationException.translated("error.veiled.map.id_invalid", id);
         }
     }

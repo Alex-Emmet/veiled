@@ -44,17 +44,27 @@ public final class NavigationGraphValidator {
         if ((index & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
     }
 
+    static void checkInterrupted(int index, Runnable checkpoint) {
+        if ((index & 255) == 0) checkpoint.run();
+        checkInterrupted(index);
+    }
+
     private static boolean finite(Vec3 point) {
         return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z)
             && Math.abs(point.x) <= 30_000_000 && Math.abs(point.z) <= 30_000_000 && Math.abs(point.y) <= 4096;
     }
 
     public static void validateDestinations(NavigationGraph graph, List<net.methanium.veiled.map.model.position.PositionRegion> destinations) {
+        validateDestinations(graph, destinations, () -> {});
+    }
+
+    public static void validateDestinations(NavigationGraph graph, List<net.methanium.veiled.map.model.position.PositionRegion> destinations,
+            Runnable checkpoint) {
         var required = destinations.stream().filter(java.util.Objects::nonNull).toList();
         if (required.isEmpty()) return;
         int start = -1;
         for (var node : graph.nodes()) {
-            checkInterrupted(node.id());
+            checkInterrupted(node.id(), checkpoint);
             if (contains(required.getFirst(), node.position())) {
                 start = node.id();
                 break;
@@ -62,7 +72,7 @@ public final class NavigationGraphValidator {
         }
         if (start < 0) throw destinationFailure("origin_invalid", required.getFirst());
 
-        var reverse = NavigationReverseIndex.build(graph);
+        var reverse = NavigationReverseIndex.build(graph, checkpoint);
         var forward = new java.util.BitSet(graph.nodes().size());
         var backward = new java.util.BitSet(graph.nodes().size());
         var queue = new int[graph.nodes().size()];
@@ -70,7 +80,7 @@ public final class NavigationGraphValidator {
         forward.set(start);
         queue[0] = start;
         for (int head = 0; head < count; head++) {
-            checkInterrupted(head);
+            checkInterrupted(head, checkpoint);
             for (var edge : graph.adjacency().get(queue[head])) {
                 if (!forward.get(edge.to())) {
                     forward.set(edge.to());
@@ -88,7 +98,7 @@ public final class NavigationGraphValidator {
         for (int head = 0; head < count; head++) {
             int node = queue[head];
             for (int i = offsets[node]; i < offsets[node + 1]; i++) {
-                checkInterrupted(visited++);
+                checkInterrupted(visited++, checkpoint);
                 int predecessor = predecessors[i];
                 if (!backward.get(predecessor)) {
                     backward.set(predecessor);
@@ -100,7 +110,7 @@ public final class NavigationGraphValidator {
         for (var target : required) {
             boolean reachable = false;
             for (var node : graph.nodes()) {
-                checkInterrupted(node.id());
+                checkInterrupted(node.id(), checkpoint);
                 if (forward.get(node.id()) && backward.get(node.id()) && contains(target, node.position())) {
                     reachable = true;
                     break;

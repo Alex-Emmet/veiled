@@ -1,5 +1,9 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -419,8 +423,9 @@ public final class MatchShutdownCoordinator {
     public int pendingDetachedCleanupCount() { return pendingDetachedCleanups.size(); }
     public boolean waitingPublicationPending() { return waitingPublicationPending; }
 
-    void shutdown() {
+    DrainOutcome shutdown(ShutdownDeadline deadline) {
         RuntimeException failure = null;
+        boolean editorSettled = false;
         try {
             stopGame();
             if (ports.runtime().session() != null) finishSession(ports.runtime().session());
@@ -436,7 +441,7 @@ public final class MatchShutdownCoordinator {
             failure = appendFailure(failure, exception);
         }
         try {
-            ports.worlds().shutdownEditors();
+            editorSettled = ports.worlds().shutdownEditors(deadline);
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
@@ -450,9 +455,13 @@ public final class MatchShutdownCoordinator {
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
+        boolean detachedSettled = true;
         for (var pending : List.copyOf(pendingDetachedCleanups.values())) {
             var completion = pending.cleanup.start();
-            ports.runtime().await(completion);
+            if (!ports.runtime().await(completion, deadline)) {
+                detachedSettled = false;
+                continue;
+            }
             var artifactFailure = pending.cleanup.poll();
             if (pending.cleanup.complete()) pendingDetachedCleanups.remove(pending.cleanup.matchId());
             else {
@@ -463,6 +472,11 @@ public final class MatchShutdownCoordinator {
             }
         }
         if (failure != null) throw failure;
+        if (!editorSettled || !detachedSettled) {
+            return DrainOutcome.retained("match and editor storage",
+                !editorSettled ? "Editor opening or checkpoints remain pending" : "Detached match writes remain pending");
+        }
+        return DrainOutcome.settled("match and editor storage");
     }
 
     void cleanupFailedStartOnShutdown() {
@@ -496,7 +510,7 @@ final class MatchShutdownPorts {
         void advancePending(long tick);
         void retire(ActiveMatch active);
         long tick();
-        void await(CompletableFuture<?> completion);
+        boolean await(CompletableFuture<?> completion, ShutdownDeadline deadline);
     }
     interface Worlds {
         void evacuate(MatchId match);
@@ -505,7 +519,7 @@ final class MatchShutdownPorts {
         boolean cleanupPending();
         int retryEditors();
         int retryPreviews();
-        void shutdownEditors();
+        boolean shutdownEditors(ShutdownDeadline deadline);
         void clearPreviews();
     }
     interface Presentation {
@@ -540,7 +554,9 @@ final class MatchShutdownPorts {
             public void advancePending(long tick) { startup.finishPendingMatchStart(tick); }
             public void retire(ActiveMatch active) { runtime.retire(runtime.retirementReceipt(active)); }
             public long tick() { return server.getTickCount(); }
-            public void await(CompletableFuture<?> completion) { server.managedBlock(completion::isDone); }
+            public boolean await(CompletableFuture<?> completion, ShutdownDeadline deadline) {
+                return deadline.await(server, completion::isDone);
+            }
         }, new Worlds() {
             public void evacuate(MatchId match) { observers.evacuateMatch(match); }
             public void restoreLocator(RuntimeMap runtime) { locator.restore(runtime.level()); }
@@ -548,7 +564,7 @@ final class MatchShutdownPorts {
             public boolean cleanupPending() { return editor.hasDeferredCleanup() || !previews.deferredPreviewCleanup.isEmpty(); }
             public int retryEditors() { return editor.retryDeferredCleanup(); }
             public int retryPreviews() { return previews.retryDeferredPreviews(); }
-            public void shutdownEditors() { editor.shutdown(); }
+            public boolean shutdownEditors(ShutdownDeadline deadline) { return editor.shutdown(deadline); }
             public void clearPreviews() { previews.clearMapPreviews(); }
         }, new Presentation() {
             public void releasePause(GameSession session) {

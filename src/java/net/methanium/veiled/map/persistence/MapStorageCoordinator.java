@@ -7,6 +7,7 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 public final class MapStorageCoordinator implements AutoCloseable {
     private final WorldIoExecutor io = new WorldIoExecutor("Veiled-Map-Storage", 32);
     private final java.util.Set<Reservation> active = new java.util.HashSet<>();
+    private boolean acceptingReservations = true;
     private boolean closed;
     private final java.util.Set<CompletableFuture<?>> operations = new java.util.HashSet<>();
     public final class Reservation implements AutoCloseable {
@@ -35,7 +36,7 @@ public final class MapStorageCoordinator implements AutoCloseable {
         return active.stream().anyMatch(owner -> owner.keys.isEmpty() || owner.keys.stream().anyMatch(keys::contains));
     }
     private Reservation reserveKeys(java.util.Set<String> keys) {
-        if (closed || active.stream().anyMatch(owner -> keys.isEmpty() || owner.keys.isEmpty()
+        if (!acceptingReservations || active.stream().anyMatch(owner -> keys.isEmpty() || owner.keys.isEmpty()
                 || owner.keys.stream().anyMatch(keys::contains))) throw new IllegalStateException("Map storage is busy");
         var reservation = new Reservation(keys); active.add(reservation); return reservation;
     }
@@ -55,7 +56,12 @@ public final class MapStorageCoordinator implements AutoCloseable {
         owned.whenComplete((ignored, failure) -> { synchronized (this) { operations.remove(owned); } });
         return owned.copy();
     }
+    public synchronized void beginShutdown() {
+        acceptingReservations = false;
+    }
+
     public synchronized CompletableFuture<Void> drain() {
+        beginShutdown();
         closed = true;
         var pending = new java.util.ArrayList<CompletableFuture<?>>();
         pending.add(io.drain());

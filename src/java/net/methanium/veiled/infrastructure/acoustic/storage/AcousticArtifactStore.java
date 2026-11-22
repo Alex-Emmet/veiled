@@ -1,6 +1,9 @@
 package net.methanium.veiled.infrastructure.acoustic.storage;
 
 import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
+import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
 
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
 
@@ -39,13 +42,19 @@ public final class AcousticArtifactStore {
 
     public AcousticTopology load(String templateId, long revision) {
         try {
-            if (Files.size(path(templateId, revision)) > 512L * 1024 * 1024)
-                throw new IOException("Acoustic artifact exceeds maximum encoded size");
-        } catch (IOException failure) { throw new IllegalStateException("Cannot read acoustic artifact", failure); }
-        try (var input = Files.newInputStream(path(templateId, revision))) {
-            return AcousticTopologyCodec.read(input);
+            return load(templateId, revision, new IoCancellation());
         } catch (IOException failure) {
             throw new IllegalStateException("Could not load acoustics " + templateId + "@" + revision + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    public AcousticTopology load(String templateId, long revision, IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        Path source = path(templateId, revision);
+        if (Files.size(source) > 512L * 1024 * 1024)
+            throw new InvalidAcousticArtifactException("Acoustic artifact exceeds maximum encoded size");
+        try (var input = new CancellationInputStream(Files.newInputStream(source), cancellation::check)) {
+            return AcousticTopologyCodec.read(input, cancellation::check);
         }
     }
 

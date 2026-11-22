@@ -10,7 +10,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class NavigationArtifactCodec {
+    private static final int MAGIC = 0x564e4731;
     public static final int FORMAT_VERSION = 3;
+    public static final String SEMANTICS = "navigation-movement-v1";
     public static final int MAX_BYTES = 64 * 1024 * 1024;
     private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
     public record DecodePolicy(long nodes, long edges, long passagePoints, long portalReferences, long work, long inflatedBytes) {
@@ -32,7 +34,7 @@ public final class NavigationArtifactCodec {
     public static byte[] encode(NavigationGraph graph) throws IOException {
         var bytes = new EncodedOutput();
         try (var output = new DataOutputStream(limitedOutput(new GZIPOutputStream(limitedOutput(bytes, MAX_BYTES - 32)), MAX_DECODED_BYTES))) {
-            output.writeInt(0x564e4731); output.writeInt(FORMAT_VERSION); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
+            output.writeInt(MAGIC); output.writeInt(FORMAT_VERSION); output.writeLong(graph.revision()); output.writeUTF(graph.movementProfile());
             output.writeInt(graph.portals().size());
             for (var portal : graph.portals()) output.writeLong(portal.asLong());
             output.writeInt(graph.nodes().size());
@@ -54,15 +56,22 @@ public final class NavigationArtifactCodec {
     // The returned lease owns the encoded storage on success. The caller owns it on failure.
     public static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAdmission admission,
             DecodePolicy policy, Runnable evictOptional) throws IOException {
+        return decode(encoded, prepared, admission, policy, evictOptional, () -> {});
+    }
+
+    static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAdmission admission,
+            DecodePolicy policy, Runnable evictOptional, Runnable checkpoint) throws IOException {
         try (var decoder = admission.reserve(DECODER, 1, null)) {
-            var shape = preflight(encoded, policy);
+            var shape = preflight(encoded, policy, checkpoint);
             var retained = admission.reserve(GRAPH, shape.graphUnits() + (prepared ? shape.indexUnits() : 0), evictOptional);
             boolean transferred = false;
             try (var scratch = admission.reserveTemporary(shape.builderUnits(prepared))) {
-                var decoded = parse(encoded, policy, true);
+                var decoded = parse(encoded, policy, true, checkpoint);
                 if (!shape.equals(decoded.shape())) throw new InvalidNavigationArtifactException("Navigation shape changed during decode");
                 var indexes = prepared ? PreparedNavigationGraph.build(decoded.graph()) : null;
                 if (indexes != null) retained.reduceTo(shape.graphUnits() + indexes.indexShape().units());
+                encoded.hash(checkpoint);
+                checkInterrupted(checkpoint);
                 var lease = new LoadedNavigationArtifact(decoded.graph(), indexes, shape, encoded, admission, retained);
                 transferred = true;
                 return lease;
@@ -79,17 +88,31 @@ public final class NavigationArtifactCodec {
     }
 
     public static NavigationShape preflight(NavigationBytes encoded, DecodePolicy policy) throws IOException {
-        checkInterrupted();
-        if (!encoded.checksumMatches()) throw new InvalidNavigationArtifactException("Navigation checksum mismatch");
-        return parse(encoded, policy, false).shape();
+        return preflight(encoded, policy, () -> {});
+    }
+
+    private static NavigationShape preflight(NavigationBytes encoded, DecodePolicy policy, Runnable checkpoint) throws IOException {
+        checkInterrupted(checkpoint);
+        if (!encoded.checksumMatches(checkpoint)) throw new InvalidNavigationArtifactException("Navigation checksum mismatch");
+        return parse(encoded, policy, false, checkpoint).shape();
+    }
+
+    static boolean hasCurrentHeader(InputStream compressed) throws IOException {
+        try (var input = new DataInputStream(new GZIPInputStream(compressed))) {
+            return hasCurrentHeader(input);
+        }
+    }
+
+    private static boolean hasCurrentHeader(DataInputStream input) throws IOException {
+        return input.readInt() == MAGIC && input.readInt() == FORMAT_VERSION;
     }
 
     private record Parsed(NavigationShape shape, NavigationGraph graph) {}
 
-    private static Parsed parse(NavigationBytes encoded, DecodePolicy policy, boolean materialize) throws IOException {
-        try (var limited = new InflatedInput(encoded, policy.inflatedBytes());
+    private static Parsed parse(NavigationBytes encoded, DecodePolicy policy, boolean materialize, Runnable checkpoint) throws IOException {
+        try (var limited = new InflatedInput(encoded, policy.inflatedBytes(), checkpoint);
              var input = new DataInputStream(new BufferedInputStream(limited))) {
-            if (input.readInt() != 0x564e4731 || input.readInt() != FORMAT_VERSION)
+            if (!hasCurrentHeader(input))
                 throw new InvalidNavigationArtifactException("Unsupported navigation format");
             long revision = input.readLong();
             String profile = input.readUTF();
@@ -100,7 +123,7 @@ public final class NavigationArtifactCodec {
             long work = addWithin(0, portalCount, policy.work(), "parse work");
             var portals = materialize ? new ArrayList<BlockPos>(portalCount) : null;
             for (int i = 0; i < portalCount; i++) {
-                if ((i & 255) == 0) checkInterrupted();
+                if ((i & 255) == 0) checkInterrupted(checkpoint);
                 long position = input.readLong();
                 if (materialize) portals.add(BlockPos.of(position));
             }
@@ -110,7 +133,7 @@ public final class NavigationArtifactCodec {
             work = addWithin(work, nodeCount * 2L, policy.work(), "parse work");
             var nodes = materialize ? new ArrayList<NavigationNode>(nodeCount) : null;
             for (int i = 0; i < nodeCount; i++) {
-                if ((i & 255) == 0) checkInterrupted();
+                if ((i & 255) == 0) checkInterrupted(checkpoint);
                 var kind = NavigationNodeKind.fromId(input.readUnsignedByte());
                 var point = readPoint(input, materialize);
                 if (materialize) nodes.add(new NavigationNode(i, point, kind));
@@ -119,7 +142,7 @@ public final class NavigationArtifactCodec {
             var adjacency = materialize ? new ArrayList<List<NavigationEdge>>(nodeCount) : null;
             long edgeTotal = 0, pointTotal = 0, referenceTotal = 0, rows = 0, portalLists = 0;
             for (int i = 0; i < nodeCount; i++) {
-                checkInterrupted();
+                checkInterrupted(checkpoint);
                 int edgeCount = count(input.readInt(), (int) Math.min(256, NavigationGraphValidator.MAX_EDGES - edgeTotal));
                 edgeTotal = addWithin(edgeTotal, edgeCount, policy.edges(), "edges");
                 work = addWithin(work, edgeCount, policy.work(), "parse work");
@@ -167,9 +190,9 @@ public final class NavigationArtifactCodec {
         }
     }
 
-    static long addWithin(long used, long addition, long limit, String field) throws NavigationCapacityException {
+    static long addWithin(long used, long addition, long limit, String field) throws InvalidNavigationArtifactException {
         if (used < 0 || addition < 0 || used > limit || addition > limit - used)
-            throw new NavigationCapacityException("Navigation exceeds " + field + " limit");
+            throw new InvalidNavigationArtifactException("Navigation exceeds the supported " + field + " limit");
         return used + addition;
     }
 
@@ -189,21 +212,25 @@ public final class NavigationArtifactCodec {
         return materialize ? new Vec3(x, y, z) : null;
     }
 
-    private static void checkInterrupted() throws InterruptedIOException {
+    private static void checkInterrupted(Runnable checkpoint) throws InterruptedIOException {
+        checkpoint.run();
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Navigation decode interrupted");
     }
 
     private static final class InflatedInput extends FilterInputStream {
         private final long limit;
         private long consumed;
+        private final Runnable checkpoint;
 
-        InflatedInput(NavigationBytes encoded, long limit) throws IOException {
+        InflatedInput(NavigationBytes encoded, long limit, Runnable checkpoint) throws IOException {
             super(new GZIPInputStream(encoded.payload()));
+            this.checkpoint = checkpoint;
             this.limit = limit;
         }
 
         @Override
         public int read() throws IOException {
+            checkInterrupted(checkpoint);
             int value = in.read();
             if (value != -1) consumed = addWithin(consumed, 1, limit, "inflated bytes");
             return value;
@@ -214,6 +241,7 @@ public final class NavigationArtifactCodec {
             Objects.checkFromIndexSize(offset, count, target.length);
             if (count == 0) return 0;
             if (consumed == limit) return read();
+            checkInterrupted(checkpoint);
             int read = in.read(target, offset, (int) Math.min(count, limit - consumed));
             if (read > 0) consumed += read;
             return read;

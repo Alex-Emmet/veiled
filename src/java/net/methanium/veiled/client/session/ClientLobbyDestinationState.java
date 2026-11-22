@@ -10,7 +10,6 @@ import net.methanium.veiled.spatial.SpatialContextKind;
 
 public final class ClientLobbyDestinationState {
     private static LobbyDestinationsPayload projection;
-    private static String selected;
 
     private ClientLobbyDestinationState() {}
 
@@ -18,7 +17,11 @@ public final class ClientLobbyDestinationState {
         return projection == null ? List.of() : projection.destinations();
     }
 
-    public static String selected() { return selected; }
+    public static String selected() {
+        var target = ClientSpatialState.target();
+        if (projection == null || target == null || !target.contextId().value().equals(projection.contextId())) return null;
+        return destinations().stream().anyMatch(row -> row.id().equals(target.targetId())) ? target.targetId() : null;
+    }
 
     public static void receive(LobbyDestinationsPayload next) {
         if (!ClientSpatialState.matches(new SpatialContextId(next.contextId()), next.contextSequence())) return;
@@ -26,19 +29,16 @@ public final class ClientLobbyDestinationState {
         if (context.kind() != SpatialContextKind.PUBLIC_LOBBY || !context.mapId().equals(next.mapId())
                 || context.metadataRevision() != next.metadataRevision()) return;
         projection = next;
-        if (selected != null && destinations().stream().noneMatch(row -> row.id().equals(selected))) selected = null;
     }
 
     public static void select(String id) {
-        if (projection == null || destinations().stream().noneMatch(row -> row.id().equals(id))
+        if (id.equals(selected()) || projection == null || destinations().stream().noneMatch(row -> row.id().equals(id))
                 || !ClientPlayNetworking.canSend(SelectLobbyDestinationPayload.TYPE)) return;
         ClientPlayNetworking.send(new SelectLobbyDestinationPayload(projection.contextId(), projection.contextSequence(),
             projection.metadataRevision(), id));
-        selected = id;
     }
 
     static void clear() {
         projection = null;
-        selected = null;
     }
 }

@@ -36,6 +36,8 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        net.methanium.veiled.client.setup.ClientLobbyActions.register();
+        net.methanium.veiled.client.screen.setup.room.LobbyReleaseBrowserScreen.register();
         net.methanium.veiled.client.network.ClientGameplayOutbox.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.spatial.VoiceMixPayload.TYPE,

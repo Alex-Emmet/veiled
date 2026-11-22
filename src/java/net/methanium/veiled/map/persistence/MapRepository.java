@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.persistence;
 
+import net.methanium.veiled.map.model.MapIds;
+
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.publication.MapCompatibilityAnalyzer;
@@ -85,7 +87,7 @@ public final class MapRepository {
     }
 
     private static boolean structurallyEditable(MapDefinition map) {
-        return map != null && map.id() != null && map.id().matches("[a-z0-9_-]+")
+        return map != null && MapIds.valid(map.id())
             && map.displayName() != null && map.worldTemplateId() != null
             && map.worldTemplateId().matches("[a-z0-9_-]+") && map.playArea() != null
             && map.verticalBounds() != null && map.gameDefaults() != null && map.revision() >= 1

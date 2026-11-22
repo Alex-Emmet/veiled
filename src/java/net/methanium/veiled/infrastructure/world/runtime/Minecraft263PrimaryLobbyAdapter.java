@@ -1,7 +1,9 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import java.util.List;
+import net.methanium.veiled.hosting.HostCompatibility;
+import net.methanium.veiled.server.lobby.PrimaryLobbyHostContract;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
-import net.methanium.veiled.server.lobby.bootstrap.PreparedPrimaryLobbyInstallation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
@@ -19,25 +21,35 @@ import net.minecraft.world.level.storage.LevelData;
 public final class Minecraft263PrimaryLobbyAdapter {
     private Minecraft263PrimaryLobbyAdapter() {}
 
-    public static void validateBeforeOpen(MinecraftServer server, PreparedPrimaryLobbyInstallation staged) {
+    public static final String CONTRACT = "minecraft263-primary-overworld-v1";
+
+    public static PrimaryLobbyHostContract captureHostContract(MinecraftServer server) {
+        if (!server.isSameThread()) {
+            throw new IllegalStateException("Capture primary lobby compatibility on the server thread");
+        }
+        validateGenerationResources(server.getResourceManager());
+        var type = validatePrimaryGeneration(server).type().value();
+        String stem = LevelStem.OVERWORLD.identifier().toString();
+        return new PrimaryLobbyHostContract(CONTRACT, HostCompatibility.current(List.of(stem)),
+            stem, type.minY(), type.height());
+    }
+
+    public static LevelStem validatePrimaryGeneration(MinecraftServer server) {
         var stem = server.registryAccess().lookupOrThrow(Registries.LEVEL_STEM).getValue(LevelStem.OVERWORLD);
-        var bounds = staged.release().definition().verticalBounds();
-        var spawn = staged.release().definition().daySpawn();
-        if (!LevelStem.OVERWORLD.identifier().toString().equals(staged.stemSourceId()) || stem == null
-                || !stem.type().is(BuiltinDimensionTypes.OVERWORLD) || server.getWorldData().isDebugWorld()
+        if (stem == null || !stem.type().is(BuiltinDimensionTypes.OVERWORLD) || server.getWorldData().isDebugWorld()
                 || !(stem.generator() instanceof NoiseBasedChunkGenerator generator)
                 || !generator.stable(NoiseGeneratorSettings.OVERWORLD)
                 || !(generator.getBiomeSource() instanceof MultiNoiseBiomeSource biomes)
                 || !biomes.stable(MultiNoiseBiomeSourceParameterLists.OVERWORLD)) {
             throw new IllegalStateException("Primary lobby requires the vanilla Overworld generation preset and datapack");
         }
+
         var type = stem.type().value();
         if (type.minY() != -64 || type.height() != 384 || type.logicalHeight() != 384
-                || type.hasCeiling() || !type.hasSkyLight() || type.hasFixedTime() || type.coordinateScale() != 1.0
-                || bounds.minY() < type.minY() || bounds.maxY() >= type.minY() + type.height()
-                || !bounds.contains(spawn)) {
+                || type.hasCeiling() || !type.hasSkyLight() || type.hasFixedTime() || type.coordinateScale() != 1.0) {
             throw new IllegalStateException("Lobby height or dimension properties do not match the primary Overworld");
         }
+        return stem;
     }
 
     public static void validateGenerationResources(ResourceManager resources) {

@@ -156,7 +156,7 @@ class NavigationGraphTest {
             assertEquals(expected.passagePoints(), preflight.passagePoints());
             assertEquals(expected.portalReferences(), preflight.portalReferences());
             var limited = new NavigationArtifactCodec.DecodePolicy(3, 1, 1, 2, 12, preflight.inflatedBytes());
-            assertThrows(NavigationCapacityException.class, () ->
+            assertThrows(InvalidNavigationArtifactException.class, () ->
                 NavigationArtifactCodec.decode(encoded, true, admission, limited, null));
             assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
 

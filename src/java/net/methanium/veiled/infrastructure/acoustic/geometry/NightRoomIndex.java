@@ -28,11 +28,14 @@ public final class NightRoomIndex {
     }
 
     static NightRoomIndex fromRooms(AcousticGrid grid, int[] rooms) {
-        return fromOwnedValidated(grid, rooms.clone());
+        return fromOwnedValidated(grid, rooms.clone(), () -> {});
     }
-    static NightRoomIndex fromOwnedValidated(AcousticGrid grid, int[] rooms) {
+    static NightRoomIndex fromOwnedValidated(AcousticGrid grid, int[] rooms, Runnable checkpoint) {
         if (rooms.length != grid.cellCount()) throw new IllegalArgumentException("Room array size mismatch");
-        for (int room : rooms) if (room < NO_ROOM || room >= rooms.length) throw new IllegalArgumentException("Invalid night room ID");
+        for (int i = 0; i < rooms.length; i++) {
+            if ((i & 4095) == 0) checkpoint.run();
+            if (rooms[i] < NO_ROOM || rooms[i] >= rooms.length) throw new IllegalArgumentException("Invalid night room ID");
+        }
         return new NightRoomIndex(grid, rooms);
     }
 }

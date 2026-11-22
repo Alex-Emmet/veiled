@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MapStorageCoordinatorTest {
+    @Test
+    void shutdownStopsNewReservationsWhileAdmittedTransactionsFinish() throws Exception {
+        try (var storage = new MapStorageCoordinator()) {
+            try (var reservation = storage.reserve("lobby", "lobby")) {
+                storage.beginShutdown();
+                assertThrows(IllegalStateException.class, () -> storage.reserve("another", "another"));
+                assertEquals(1, storage.submit(reservation, () -> 1).get(2, TimeUnit.SECONDS));
+                assertTrue(storage.busy());
+            }
+            assertFalse(storage.busy());
+            storage.drain().get(2, TimeUnit.SECONDS);
+        }
+    }
+
     @Test void callerCancellationCannotReleaseWorkerOrRepositoryReservation() throws Exception {
         var storage = new MapStorageCoordinator();
         var started = new CountDownLatch(1); var release = new CountDownLatch(1);

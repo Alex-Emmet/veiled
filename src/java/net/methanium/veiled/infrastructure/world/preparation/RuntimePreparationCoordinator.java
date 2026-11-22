@@ -11,10 +11,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.LongSupplier;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
-import net.methanium.veiled.server.lobby.LobbyPreparationStage;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
@@ -24,11 +26,10 @@ import net.minecraft.server.MinecraftServer;
 
 final class RuntimePreparationCoordinator {
     private static final class State {
-        OwnedSpatialPreparation spatial;
+        LobbyPreparationJob spatial;
         ChunkPreparationHandle preparation;
         MatchChunkPreparation match;
         MatchChunkPreparation prefetch;
-        ChunkPreparationHandle residency;
         RoomBorderCleanupJob cleanup;
         java.util.function.Consumer<MatchPreparationProgress> progress;
     }
@@ -40,7 +41,18 @@ final class RuntimePreparationCoordinator {
     private final VeiledWorldConfig config;
     private final WorldIoExecutor geometryTasks;
     private final WorldIoExecutor artifactIo;
-    private final Map<String, AcousticRuntime> spatialAcoustics = new HashMap<>();
+    record SpatialRuntime(AcousticRuntime acoustic, LobbyChunkPreparation.Active chunks) {
+        void release() {
+            try {
+                acoustic.release();
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(chunks, failure);
+                throw failure;
+            }
+            chunks.close();
+        }
+    }
+    private final Map<String, SpatialRuntime> spatialRuntimes = new HashMap<>();
     private final java.util.concurrent.ExecutorService acousticRuntimeWorkers;
 
     RuntimePreparationCoordinator(MinecraftServer server, WorldPreparationService preparation, RuntimeArtifactResidency artifacts,
@@ -53,96 +65,63 @@ final class RuntimePreparationCoordinator {
     private WorldLease requireLease(RuntimeMap runtime, WorldPurpose purpose) { return leases.apply(runtime, purpose); }
     private State state(RuntimeMap runtime) { return states.computeIfAbsent(runtime.runtimeId(), ignored -> new State()); }
     private void prune(String id, State state) {
-        if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null && state.residency == null
+        if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null
                 && state.cleanup == null && state.progress == null) states.remove(id, state);
     }
     CompletableFuture<PreparedSpatialRuntime> prepareSpatialWorld(RuntimeMap runtime, LobbyRelease release,
             SpatialContextId contextId, VoiceContributionSink sink) {
-        return prepareSpatialWorld(runtime, release, null, contextId, sink).result();
+        return prepareSpatialWorld(runtime, release, null, contextId, sink, System::nanoTime).result();
     }
 
     OwnedSpatialPreparation prepareSpatialWorld(RuntimeMap runtime, LobbyRelease release, InstalledLobby installed,
-            SpatialContextId contextId, VoiceContributionSink sink) {
+            SpatialContextId contextId, VoiceContributionSink sink, LongSupplier clock) {
         var purpose = runtime.purpose();
         requireLease(runtime, purpose);
         if (!runtime.definition().equals(release.definition())) throw new IllegalArgumentException("Lobby release definition mismatch");
         var owned = state(runtime);
-        if (owned.spatial != null || owned.preparation != null || owned.residency != null
-                || spatialAcoustics.containsKey(runtime.runtimeId()))
+        if (owned.spatial != null || owned.preparation != null || spatialRuntimes.containsKey(runtime.runtimeId()))
             throw new IllegalStateException("Spatial preparation already owned");
-        var attempt = new OwnedSpatialPreparation(() -> {
-            if (states.get(runtime.runtimeId()) != owned) return;
-            cancelPreparationTickets(runtime);
-            releaseLobbyResidency(runtime);
-        });
-        owned.spatial = attempt;
-        try {
-            var read = artifactResidency.lobbyRead(release, installed);
-            var work = artifactIo.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-                PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), () -> {}, RuntimeArtifactResidency.LoadedArtifacts::close);
-            attempt.trackWorker(work);
-            work.workerFinished().thenCompose(ignored -> work.completion()).thenComposeAsync(data -> {
-                RuntimeArtifactResidency.LoadedArtifacts loaded;
-                try {
-                    requireLease(runtime, purpose);
-                    attempt.advance(LobbyPreparationStage.LOADING_CHUNKS);
-                    loaded = artifactResidency.retainLobby(runtime, data, installed);
-                } catch (RuntimeException | Error failure) {
-                    data.close();
-                    throw failure;
-                }
-                var handle = preparation.prepareAcousticAreaAsync(runtime.level(), runtime.definition());
-                var chunks = registerPreparation(runtime, purpose, handle);
-                return chunks.thenComposeAsync(ignored -> {
-                    requirePreparation(runtime, purpose, owned, handle);
-                    var report = new net.methanium.veiled.map.validation.MapWorldValidator().validate(runtime.definition(), runtime.level());
-                    if (!report.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(report.issues());
-                    net.methanium.veiled.map.validation.MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
-                    var residentChunks = new java.util.HashSet<Long>();
-                    var spawn = runtime.definition().daySpawn();
-                    residentChunks.add(net.minecraft.world.level.ChunkPos.pack(net.minecraft.util.Mth.floor(spawn.x()) >> 4,
-                        net.minecraft.util.Mth.floor(spawn.z()) >> 4));
-                    for (var portal : loaded.topology().portals()) {
-                        residentChunks.add(net.minecraft.world.level.ChunkPos.pack(portal.position().getX() >> 4,
-                            portal.position().getZ() >> 4));
-                    }
-                    var residency = preparation.prepareRequiredChunks(runtime.level(), residentChunks);
-                    owned.residency = residency;
-                    return residency.future().thenApplyAsync(ready -> {
-                        requirePreparation(runtime, purpose, owned, handle);
-                        attempt.advance(LobbyPreparationStage.ATTACHING_SCENE);
-                        var acoustic = new AcousticRuntime(runtime.level(), loaded.topology(), config.acousticSearchMode(),
-                            acousticRuntimeWorkers, contextId, sink);
-                        spatialAcoustics.put(runtime.runtimeId(), acoustic);
-                        return new PreparedSpatialRuntime(runtime, acoustic, loaded.navigation(), runtime.definition().spatial());
-                    }, server);
-                }, server);
-            }, server).whenCompleteAsync((prepared, failure) -> {
-                if (failure != null && states.get(runtime.runtimeId()) == owned)
-                    artifactResidency.releaseRuntime(runtime.runtimeId());
-                attempt.complete(prepared, failure);
-            }, server);
-        } catch (RuntimeException failure) {
-            attempt.complete(null, failure);
-        }
-        return attempt;
+
+        var cancellation = new IoCancellation();
+        var read = artifactResidency.lobbyRead(release, installed, cancellation);
+        var work = artifactIo.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
+            PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), cancellation::request, RuntimeArtifactResidency.LoadedArtifacts::close);
+        var mailbox = new OwnerResultMailbox<>(work, RuntimeArtifactResidency.LoadedArtifacts::close);
+        owned.spatial = new LobbyPreparationJob(runtime, installed, contextId, sink, cancellation, mailbox, clock);
+        return owned.spatial.handle();
     }
 
     void releaseSpatialAcoustics(String runtimeId) {
-        var acoustic = spatialAcoustics.get(runtimeId);
-        if (acoustic == null) return;
-        acoustic.release();
-        spatialAcoustics.remove(runtimeId, acoustic);
+        var runtime = spatialRuntimes.get(runtimeId);
+        if (runtime == null) return;
+        runtime.release();
+        spatialRuntimes.remove(runtimeId, runtime);
     }
 
     void retireSpatialPreparation(RuntimeMap runtime, boolean awaitSettlement) {
         var owned = states.get(runtime.runtimeId());
         if (owned == null || owned.spatial == null) return;
-        var attempt = owned.spatial;
-        if (awaitSettlement && (!attempt.workersFinished().isDone() || !attempt.settled().isDone()))
+        var attempt = owned.spatial.handle();
+        if (awaitSettlement && (!attempt.workersFinished().isDone() || !attempt.settled().isDone()
+                || !attempt.artifactCleanup().isDone()))
             throw new IllegalStateException("Primary lobby preparation is still settling");
+        if (awaitSettlement) attempt.artifactCleanup().join();
         owned.spatial = null;
         prune(runtime.runtimeId(), owned);
+    }
+
+    record DetachedPrimaryPreparation(CompletableFuture<Void> cleanup,
+            java.util.function.Supplier<CompletableFuture<Void>> otherWorkers) {}
+
+    DetachedPrimaryPreparation detachPrimaryLobbyPreparation(RuntimeMap runtime) {
+        var owned = states.get(runtime.runtimeId());
+        if (owned == null || owned.spatial == null) return null;
+        var spatial = owned.spatial;
+        var attempt = spatial.handle();
+        attempt.cancel();
+        owned.spatial = null;
+        prune(runtime.runtimeId(), owned);
+        return new DetachedPrimaryPreparation(attempt.artifactCleanup(), spatial.otherArtifactWorkers(artifactIo));
     }
 
     CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime,
@@ -277,7 +256,7 @@ final class RuntimePreparationCoordinator {
     }
     void cancelPreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
-        if (owned != null && owned.spatial != null) owned.spatial.cancel();
+        if (owned != null && owned.spatial != null) owned.spatial.handle().cancel();
         else cancelPreparationTickets(runtime);
     }
 
@@ -287,10 +266,6 @@ final class RuntimePreparationCoordinator {
         if (owned.cleanup != null) { owned.cleanup.cancel(); owned.cleanup = null; }
         owned.progress = null;
         releasePreparation(runtime);
-    }
-    void releaseLobbyResidency(RuntimeMap runtime) {
-        var owned = states.get(runtime.runtimeId());
-        if (owned != null && owned.residency != null) { owned.residency.cancel(); owned.residency = null; prune(runtime.runtimeId(), owned); }
     }
     CompletableFuture<Void> prepareTemplate(RuntimeMap runtime, net.methanium.veiled.map.model.MapDefinition definition,
             net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, java.util.function.Supplier<CompletableFuture<Void>> publish) {
@@ -314,20 +289,42 @@ final class RuntimePreparationCoordinator {
             throw new java.util.concurrent.CancellationException("Preparation was released");
     }
     int count() { return states.values().stream().mapToInt(s -> (s.preparation == null ? 0 : 1) + (s.match == null ? 0 : 1) + (s.prefetch == null ? 0 : 1)).sum(); }
-    void shutdown() {
+    void beginShutdown() {
+        spatialRuntimes.values().forEach(runtime -> runtime.chunks().cancelBackground());
         for (var owned : java.util.List.copyOf(states.values())) {
-            if (owned.spatial != null) owned.spatial.cancel();
+            if (owned.spatial != null) owned.spatial.handle().cancel();
             if (owned.preparation != null) owned.preparation.cancel();
             if (owned.match != null) owned.match.cancel();
             if (owned.prefetch != null) owned.prefetch.cancel();
-            if (owned.residency != null) owned.residency.cancel();
             if (owned.cleanup != null) owned.cleanup.cancel();
         }
+    }
+
+    boolean shutdownSettled() {
+        return states.values().stream().map(owned -> owned.spatial).filter(java.util.Objects::nonNull)
+            .map(LobbyPreparationJob::handle).allMatch(owned -> owned.settled().isDone()
+                && owned.workersFinished().isDone() && owned.artifactCleanup().isDone());
+    }
+
+    void finishShutdown() {
         states.clear();
     }
+
     void tick() {
+        spatialRuntimes.forEach((runtimeId, runtime) -> runtime.chunks().tick(runtimeId));
         for (var entry : java.util.List.copyOf(states.entrySet())) {
             var owned = entry.getValue();
+            var spatial = owned.spatial;
+            if (spatial != null && !spatial.handle().terminal()) {
+                try {
+                    var runtime = spatial.runtime();
+                    requireLease(runtime, runtime.purpose());
+                    spatial.tick(preparation, artifactResidency, config.acousticSearchMode(), acousticRuntimeWorkers, spatialRuntimes);
+                } catch (RuntimeException failure) {
+                    spatial.handle().fail(failure);
+                    spatial.handle().cancel();
+                }
+            }
             var cleanup = owned.cleanup;
             if (cleanup != null) {
                 cleanup.step(config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());

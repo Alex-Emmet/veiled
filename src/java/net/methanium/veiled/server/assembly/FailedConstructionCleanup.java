@@ -25,6 +25,10 @@ public final class FailedConstructionCleanup {
             "Failed construction cleanup remains owned after the server shutdown drain");
     }
 
+    public static boolean settled(MinecraftServer server) {
+        return !PENDING.containsKey(server);
+    }
+
     public static synchronized void advance(MinecraftServer server) {
         var chains = PENDING.get(server);
         if (chains == null) return;

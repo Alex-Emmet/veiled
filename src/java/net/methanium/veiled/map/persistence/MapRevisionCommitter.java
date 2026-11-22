@@ -96,6 +96,10 @@ public final class MapRevisionCommitter {
         return commitAsync(MapSaveTransaction.SaveKind.DRAFT, runtime, definition, null, mapCommit, progress);
     }
 
+    public boolean hasCurrentNavigation(MapDefinition definition) {
+        return acoustics.navigationArtifacts().hasCurrentFormat(definition.worldTemplateId(), definition.artifactRevision());
+    }
+
     public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitMetadataAsync(MapDefinition definition,
             MapSaveTransaction.SaveKind kind, MetadataCommit mapCommit) {
         return commitMetadataAsync(definition, kind, mapCommit, net.methanium.veiled.map.publication.PublicationProgress.NONE);

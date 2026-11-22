@@ -72,7 +72,7 @@ public final class MapPreviewCoordinator {
         var pin = compiled ? inputs.worlds().artifactPins().pin(map.worldTemplateId(), map.artifactRevision()) : null;
         var voice = compiled ? net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(inputs.server()).open(context) : null;
         var release = compiled ? inputs.worlds().submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ,
-            () -> inputs.releases().snapshot("preview-" + context.value(), map))
+            () -> inputs.releases().previewSnapshot("preview-" + context.value(), map))
             : CompletableFuture.<net.methanium.veiled.server.lobby.LobbyRelease>completedFuture(null);
         pending.ready = release.thenComposeAsync(verified -> inputs.worlds().createPreviewWorldAsync(map, playerId), inputs.server()).thenComposeAsync(runtime -> {
             pending.runtime = runtime;
@@ -81,7 +81,7 @@ public final class MapPreviewCoordinator {
                 previewVoices.put(runtime.runtimeId(), voice);
                 return inputs.worlds().prepareCompiledPreview(runtime, release.join(), context, voice.sink()).thenAcceptAsync(prepared -> {
                     compiledPreviews.put(runtime.runtimeId(), new net.methanium.veiled.server.lobby.PublicLobbyRuntime(prepared,
-                        release.join(), voice, pin, net.methanium.veiled.spatial.SpatialContextKind.PREVIEW));
+                        release.join(), net.methanium.veiled.spatial.SpatialContextKind.PREVIEW));
                 }, inputs.server());
             }
             return cancelledPreviews.contains(playerId) ? CompletableFuture.completedFuture(null)

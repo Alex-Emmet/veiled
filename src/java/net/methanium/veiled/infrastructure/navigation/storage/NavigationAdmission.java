@@ -31,8 +31,14 @@ public final class NavigationAdmission {
     }
 
     Reservation reserve(Kind kind, long amount, Runnable evictOptional) throws NavigationCapacityException {
+        if (amount < 0) throw new IllegalArgumentException("Negative navigation reservation");
+        String resource = kind.name().toLowerCase(java.util.Locale.ROOT);
+        if (amount > limits[kind.ordinal()])
+            throw new NavigationCapacityException(NavigationCapacityException.Reason.EXCEEDS_LIMIT,
+                "Navigation " + resource + " request exceeds the configured capacity");
+
         var reserved = tryReserve(kind, amount);
-        if (reserved == null && (kind == Kind.ENCODED || kind == Kind.GRAPH) && amount <= limits[kind.ordinal()]) {
+        if (reserved == null && (kind == Kind.ENCODED || kind == Kind.GRAPH)) {
             if (evictOptional != null) evictOptional.run();
             reserved = tryReserve(kind, amount);
             if (reserved == null) {
@@ -43,7 +49,9 @@ public final class NavigationAdmission {
                 }
             }
         }
-        if (reserved == null) throw new NavigationCapacityException("Navigation " + kind.name().toLowerCase(java.util.Locale.ROOT) + " capacity unavailable");
+        if (reserved == null)
+            throw new NavigationCapacityException(NavigationCapacityException.Reason.BUSY,
+                "Navigation " + resource + " capacity is currently occupied");
         return reserved;
     }
 

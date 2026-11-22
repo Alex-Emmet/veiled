@@ -11,6 +11,9 @@ import net.methanium.veiled.infrastructure.world.WorldLease;
 import net.methanium.veiled.infrastructure.world.WorldLifecycleOwnership;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
@@ -104,13 +107,14 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
-    public OwnedSpatialPreparation prepareInstalledLobby(RuntimeMap runtime, InstalledLobby installed, VoiceContributionSink sink) {
+    public OwnedSpatialPreparation prepareInstalledLobby(RuntimeMap runtime, InstalledLobby installed, VoiceContributionSink sink,
+            java.util.function.LongSupplier clock) {
         requireInstallation(installed);
         var lease = leases.require(runtime, WorldPurpose.LOBBY);
         if (lease.ownership() != WorldLifecycleOwnership.SERVER_PRIMARY)
             throw new IllegalArgumentException("Installed preparation requires a primary lobby binding");
         return preparations.prepareSpatialWorld(runtime, installedPrimary.release(), installedPrimary,
-            new SpatialContextId(lease.owner()), sink);
+            new SpatialContextId(lease.owner()), sink, clock);
     }
 
     private void requireInstallation(InstalledLobby installed) {
@@ -210,25 +214,85 @@ public final class MinecraftWorldHost implements WorldHost {
     }
 
     @Override
+    public long shutdownBudgetMillis() {
+        return config.shutdownBudgetMillis();
+    }
+
+    @Override
     public void shutdown() {
-        var drained = artifactIo.drain();
-        server.managedBlock(drained::isDone);
-        drained.handle((ignored, failure) -> null).join();
+        var deadline = ShutdownDeadline.after(java.time.Duration.ofMillis(shutdownBudgetMillis()), System::nanoTime);
+        var outcome = finishShutdown(deadline);
+        if (!outcome.isSettled()) throw new IllegalStateException(outcome.toString());
+    }
+
+    private CompletableFuture<Void> artifactDrain;
+    private CompletableFuture<Void> geometryDrain;
+    private boolean shutdownSettled;
+    private java.util.function.Supplier<CompletableFuture<Void>> otherArtifactWorkers;
+
+    @Override
+    public DetachedStorageDrain detachPrimaryLobbyForShutdown(RuntimeMap runtime, AutoCloseable pin) {
+        if (!server.isSameThread()) throw new IllegalStateException("Primary lobby detachment requires the server thread");
+        var lease = leases.require(runtime, WorldPurpose.LOBBY);
+        if (lease.ownership() != WorldLifecycleOwnership.SERVER_PRIMARY)
+            throw new IllegalArgumentException("Detachment requires the primary lobby binding");
+
+        preparations.cancelPreparation(runtime);
+        preparations.releaseSpatialAcoustics(lease.id());
+        artifactResidency.releaseRuntime(lease.id());
+        var detached = preparations.detachPrimaryLobbyPreparation(runtime);
+        leases.remove(lease);
+
+        CompletableFuture<Void> cleanup = CompletableFuture.completedFuture(null);
+        if (detached != null) {
+            otherArtifactWorkers = detached.otherWorkers();
+            cleanup = detached.cleanup();
+        }
+        return DetachedStorageDrain.releaseAfter("primary lobby artifacts", cleanup, pin);
+    }
+
+    @Override
+    public void beginShutdown() {
+        if (artifactDrain != null) return;
         matches.cancelAll();
         for (String runtimeId : java.util.List.copyOf(lobbyCreations.values())) backend.cancelClone(runtimeId);
-        preparations.shutdown();
+        preparations.beginShutdown();
+        inspections.cancelAll();
+        for (WorldLease lease : leases.values()) acoustics.invalidateRuntime(lease.id());
+        backend.beginShutdown();
+        artifactDrain = artifactIo.drain();
+        geometryDrain = geometryTasks.drain();
+        acousticRuntimeWorkers.shutdown();
+    }
+
+    @Override
+    public DrainOutcome finishShutdown(ShutdownDeadline deadline) {
+        if (shutdownSettled) return DrainOutcome.settled("world host");
+        beginShutdown();
+        var remainingArtifacts = otherArtifactWorkers == null ? artifactDrain : otherArtifactWorkers.get();
+        if (!deadline.await(server, () -> remainingArtifacts.isDone() && geometryDrain.isDone()
+                && acousticWorkers.isTerminated() && acousticRuntimeWorkers.isTerminated()
+                && preparations.shutdownSettled() && inspections.shutdownSettled())) {
+            return DrainOutcome.retained("world host", "Preparation, artifact, geometry, or acoustic workers still own runtime resources");
+        }
+
+        var backendOutcome = backend.finishShutdown(deadline);
+        if (!backendOutcome.isSettled()) return backendOutcome;
+        if (otherArtifactWorkers != null && leases.values().stream()
+                .anyMatch(lease -> lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME)) {
+            return DrainOutcome.retained("world host", "A disposable runtime still requires server-thread cleanup");
+        }
+
         for (WorldLease lease : leases.values()) {
-            acoustics.invalidateRuntime(lease.id());
             preparations.releaseSpatialAcoustics(lease.id());
             if (lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME) AcousticRuntime.release(lease.level());
         }
-        inspections.cancelAll();
-        geometryTasks.drain().handle((ignored, failure) -> null).join();
+        preparations.finishShutdown();
         artifactResidency.clear();
-        backend.shutdown();
         for (String id : java.util.List.copyOf(matchSources.keySet())) matches.releaseSource(id);
-        geometryTasks.terminate();
-        acousticRuntimeWorkers.shutdownNow();
+        otherArtifactWorkers = null;
+        shutdownSettled = true;
+        return DrainOutcome.settled("world host");
     }
 
     @Override
@@ -487,7 +551,6 @@ public final class MinecraftWorldHost implements WorldHost {
         }
         cancelPreparation(runtimeMap);
         preparations.retireSpatialPreparation(runtimeMap, !disposable);
-        preparations.releaseLobbyResidency(runtimeMap);
         preparations.releaseSpatialAcoustics(lease.id());
         artifactResidency.releaseRuntime(lease.id());
         matches.releaseSource(lease.id());

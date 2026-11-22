@@ -1,5 +1,8 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.map.model.MapIds;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+
 import net.methanium.veiled.server.runtime.*;
 
 import java.util.Map;
@@ -114,6 +117,7 @@ public final class MapOperationsCoordinator {
     }
 
     void requireUnusedMapId(String id) {
+        if (!MapIds.valid(id)) throw VeiledOperationException.translated("error.veiled.map.id_invalid", id);
         ports.context().requireEditable();
         boolean deletionPending = ports.storage().deletions().loadAll().stream()
             .anyMatch(transaction -> transaction.mapId().equals(id) || transaction.templateId().equals(id));

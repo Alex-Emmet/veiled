@@ -2,10 +2,6 @@ package net.methanium.veiled.server;
 
 import java.util.UUID;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
-import net.methanium.veiled.game.content.ContentCatalog;
-import net.methanium.veiled.game.content.role.roster.search.RosterAllocator;
-import net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator;
-import net.methanium.veiled.server.admin.NextMatchRoleAdministration;
 import net.methanium.veiled.server.setup.WaitingRoster;
 
 import net.methanium.veiled.game.session.error.GameRuleException;
@@ -457,15 +453,18 @@ public final class MatchStartupCoordinator {
 
     public GameStartCheck checkStart() {
         if (runtime.matches().active() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
-        WaitingRoster.Snapshot roster = ports.roster().snapshot();
-        List<UUID> participants = roster.participants();
+        WaitingRoster.Snapshot requested = ports.roster().requestedSnapshot();
         List<ValidationIssue> issues = new ArrayList<>();
         int roomSize = ports.roster().roomSize();
         if (roomSize > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "room.roster.overflow", "players",
                 List.of(Integer.toString(roomSize))));
-            return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
+            return new GameStartCheck(requested.participants(), requested.connectedParticipants(), requested.names(), issues);
         }
+        ports.roster().ensureParticipationEvidence();
+        ports.roster().participationEvidenceIssues(requested.participants()).forEach(code -> issues.add(error(code, "players")));
+        WaitingRoster.Snapshot roster = ports.roster().snapshot();
+        List<UUID> participants = roster.participants();
         for (UUID participant : participants) {
             if (!roster.connectedParticipants().contains(participant)) issues.add(new ValidationIssue(
                 IssueSeverity.WARNING, "player.roster.offline_explicit", "players",
@@ -473,7 +472,11 @@ public final class MatchStartupCoordinator {
         }
         if (runtime.shutdown().hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
         if (runtime.matches().pending() != null) issues.add(error("game.start.pending", "runtime"));
-        if (ports.setup().saving()) issues.add(error("game.setup.saving", "config"));
+        if (ports.setup().configuration().uncertain()) {
+            issues.add(error("game.setup.storage_uncertain", "config"));
+        } else if (ports.setup().saving()) {
+            issues.add(error("game.setup.saving", "config"));
+        }
         if (ports.workspaces().previewPending()) issues.add(error("map.preview.pending", "runtime"));
         if (ports.workspaces().previewActive()) issues.add(error("map.preview.active", "runtime"));
         if (ports.workspaces().previewCleanup()) issues.add(error("map.preview.cleanup", "runtime"));
@@ -558,72 +561,5 @@ public final class MatchStartupCoordinator {
 
     static ValidationIssue error(String code, String path) {
         return new ValidationIssue(IssueSeverity.ERROR, code, path);
-    }
-}
-
-final class MatchStartupPorts {
-    interface Setup {
-        WaitingConfigurationCoordinator configuration();
-        boolean storageBusy();
-        boolean saving();
-    }
-    interface Roster {
-        void resetHands();
-        int roomSize();
-        WaitingRoster.Snapshot snapshot();
-        NextMatchRoleAdministration roles();
-        RosterAllocator allocator();
-        ContentCatalog content();
-        RoleSynergyValidator synergy();
-    }
-    interface Workspaces {
-        boolean previewPending();
-        boolean previewActive();
-        boolean previewCleanup();
-        boolean editorActive();
-        boolean editorRegistered();
-        boolean editorCleanup();
-        boolean editorPreparing();
-    }
-    interface Output {
-        PerformanceRegistry performance();
-        void ended(UUID match);
-    }
-    record Ports(Setup setup, Roster roster, Workspaces workspaces, Output output) {}
-
-    private MatchStartupPorts() {}
-    static Ports assemble(WaitingConfigurationCoordinator configuration,
-            net.methanium.veiled.map.persistence.MapStorageCoordinator storage,
-            net.methanium.veiled.server.hosting.map.HostedMapService hostedMaps,
-            PlayerConnectionCoordinator connections, NextMatchRoleAdministration roles, RosterAllocator allocator,
-            ContentCatalog content, RoleSynergyValidator synergy, MapPreviewCoordinator previews,
-            net.methanium.veiled.map.authoring.MapAdministrationService mapAdmin,
-            net.methanium.veiled.map.runtime.MapEditorWorldController editorWorlds,
-            net.methanium.veiled.server.runtime.RuntimeDiagnostics diagnostics,
-            net.methanium.veiled.server.presentation.MatchClientLifecyclePublisher lifecycle) {
-        return new Ports(new Setup() {
-            public WaitingConfigurationCoordinator configuration() { return configuration; }
-            public boolean storageBusy() { return storage.busy(); }
-            public boolean saving() { return connections.rosterSaving() || configuration.saving() || hostedMaps != null && hostedMaps.startBlocked(); }
-        }, new Roster() {
-            public void resetHands() { connections.resetHands(); }
-            public int roomSize() { return connections.waitingPlayerStatuses().size(); }
-            public WaitingRoster.Snapshot snapshot() { return connections.waitingRosterSnapshot(); }
-            public NextMatchRoleAdministration roles() { return roles; }
-            public RosterAllocator allocator() { return allocator; }
-            public ContentCatalog content() { return content; }
-            public RoleSynergyValidator synergy() { return synergy; }
-        }, new Workspaces() {
-            public boolean previewPending() { return !previews.pendingPreviews.isEmpty(); }
-            public boolean previewActive() { return !previews.mapPreviews.isEmpty(); }
-            public boolean previewCleanup() { return !previews.deferredPreviewCleanup.isEmpty(); }
-            public boolean editorActive() { return mapAdmin.hasActiveSessions(); }
-            public boolean editorRegistered() { return editorWorlds.hasRegisteredRuntimes(); }
-            public boolean editorCleanup() { return editorWorlds.hasDeferredCleanup(); }
-            public boolean editorPreparing() { return editorWorlds.hasPendingPreparation(); }
-        }, new Output() {
-            public PerformanceRegistry performance() { return diagnostics.performance(); }
-            public void ended(UUID match) { lifecycle.recordEndedMatch(match); }
-        });
     }
 }

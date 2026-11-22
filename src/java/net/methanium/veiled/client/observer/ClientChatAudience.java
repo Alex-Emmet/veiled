@@ -47,7 +47,8 @@ public final class ClientChatAudience {
         var context = ClientSpatialState.context();
         boolean matchContext = context != null && context.kind() == SpatialContextKind.MATCH;
         var level = Minecraft.getInstance().level;
-        return ClientAudienceState.observing() && !ClientAudienceState.inObservedMatch()
+        return context != null && context.kind() == SpatialContextKind.LOBBY_RECOVERY
+            || ClientAudienceState.observing() && !ClientAudienceState.inObservedMatch()
             || matchContext && (level == null || !context.dimension().equals(level.dimension().identifier().toString()))
             || ClientMatchLifecycleState.returningToLobby()
                 && (matchContext || ClientAudienceState.inMatchDimension() || ClientAudienceState.observing());

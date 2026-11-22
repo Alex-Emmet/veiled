@@ -27,15 +27,23 @@ public final class PreparedChunkLease {
 
     public void release() {
         if (released) return;
+        retainOnly(Set.of());
+        released = true;
+    }
+
+    void retainOnly(Set<Long> retained) {
         if (!level.getServer().isSameThread()) {
             throw new IllegalStateException("Chunk preparation lease must be released on the server thread");
         }
+
         var owned = chunks.iterator();
         while (owned.hasNext()) {
-            releaseTicket.accept(owned.next());
+            long chunk = owned.next();
+            if (retained.contains(chunk)) continue;
+
+            releaseTicket.accept(chunk);
             owned.remove();
             releasedChunks++;
         }
-        released = true;
     }
 }

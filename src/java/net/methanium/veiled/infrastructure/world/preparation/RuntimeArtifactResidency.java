@@ -66,20 +66,23 @@ final class RuntimeArtifactResidency {
     int loadCount() { return loads.size(); }
 
     Callable<LoadedArtifacts> lobbyRead(net.methanium.veiled.server.lobby.LobbyRelease release,
-            net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
+            net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) {
         var store = installed == null ? acousticArtifacts : installed.assets().acoustics();
         var root = installed == null ? acousticArtifacts.worldRoot() : installed.assets().worldRoot();
         return () -> {
-            net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, release);
+            cancellation.check();
+            net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, release, cancellation);
             var map = release.definition();
             net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
-            var topology = store.load(map.worldTemplateId(), map.artifactRevision());
-            var artifact = store.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision());
+            var topology = store.load(map.worldTemplateId(), map.artifactRevision(), cancellation);
+            var artifact = store.navigationArtifacts().loadArtifact(map.worldTemplateId(), map.artifactRevision(), cancellation);
             try {
-                artifact.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
+                artifact.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(map), cancellation::check);
+                cancellation.check();
                 return new LoadedArtifacts(topology, artifact, new NavigationTransferData(artifact), true);
             } catch (Throwable failure) {
-                artifact.close();
+                net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(artifact, failure);
                 throw failure;
             }
         };

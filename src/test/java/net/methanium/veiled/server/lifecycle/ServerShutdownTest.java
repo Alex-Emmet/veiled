@@ -1,0 +1,57 @@
+package net.methanium.veiled.server.lifecycle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+class ServerShutdownTest {
+    @Test
+    void progressesRetainedActionsWithoutRepeatingSettledActions() {
+        var shutdown = new ServerShutdown();
+        var admissions = new AtomicInteger();
+        var drains = new AtomicInteger();
+        for (int pass = 0; pass < 3; pass++) {
+            var admission = shutdown.run("admission", admissions::incrementAndGet);
+            shutdown.drain("storage", () -> drains.incrementAndGet() == 1
+                ? DrainOutcome.retained("storage", "Worker still running")
+                : DrainOutcome.settled("storage"), admission);
+        }
+
+        assertEquals(1, admissions.get());
+        assertEquals(2, drains.get());
+        assertTrue(shutdown.report().isSettled());
+    }
+
+    @Test
+    void retainedOwnersGateDependentReleaseAndIndependentCleanupContinues() {
+        var cleanup = new ServerShutdown();
+        var clock = new AtomicLong();
+        var deadline = ShutdownDeadline.after(Duration.ofNanos(10), clock::get);
+
+        clock.set(9);
+        assertFalse(deadline.expired());
+        var tutorial = cleanup.drain("tutorial storage", () -> DrainOutcome.settled("tutorial storage"));
+        clock.incrementAndGet();
+        assertTrue(deadline.expired());
+        var lobby = cleanup.drain("lobby", () -> {
+            assertFalse(deadline.await(null, () -> false));
+            return DrainOutcome.retained("lobby", "writer pending");
+        });
+        var worlds = cleanup.drain("world host", () -> fail("World release ran despite retained lobby"), tutorial, lobby);
+        var installer = cleanup.drain("installer", () -> fail("Installer release ran despite retained worlds"), worlds);
+        var voice = cleanup.run("voice", () -> {});
+        var lan = cleanup.run("LAN advertisement", () -> {});
+
+        assertEquals(DrainOutcome.State.RETAINED_PENDING, worlds.state());
+        assertEquals(DrainOutcome.State.RETAINED_PENDING, installer.state());
+        assertTrue(voice.isSettled());
+        assertTrue(lan.isSettled());
+        assertFalse(cleanup.report().isSettled());
+    }
+}

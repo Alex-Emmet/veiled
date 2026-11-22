@@ -3,32 +3,36 @@ package net.methanium.veiled.server.lobby;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.publication.MapValidationService;
 
+import net.methanium.veiled.infrastructure.persistence.DurableWriteResult;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.map.spatial.SpatialDestinations;
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.infrastructure.world.*;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
+import net.methanium.veiled.server.lobby.content.PublicationContentScanner;
 
 public final class LobbyReleaseStore {
+    public enum InventoryStartup { SCAN, DEFER, IGNORE }
+
     private final Path directory, worldRoot;
     private final WorldTemplateStore templates;
     private final AcousticArtifactStore acoustics;
-    private final SpatialArtifactPins pins;
-    private static final com.google.gson.Gson JSON = MapJson.create();
+    private final LobbyReleaseInventory inventory;
+    private final LobbySealOperations seals;
 
     public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
             AcousticArtifactStore acoustics, SpatialArtifactPins pins) {
@@ -37,36 +41,96 @@ public final class LobbyReleaseStore {
 
     public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
             AcousticArtifactStore acoustics, SpatialArtifactPins pins, IoCancellation cancellation) {
+        this(directory, worldRoot, templates, acoustics, pins, cancellation, InventoryStartup.SCAN);
+    }
+
+    public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
+            AcousticArtifactStore acoustics, SpatialArtifactPins pins, boolean scanInventory) {
+        this(directory, worldRoot, templates, acoustics, pins, scanInventory ? InventoryStartup.SCAN : InventoryStartup.IGNORE);
+    }
+
+    public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
+            AcousticArtifactStore acoustics, SpatialArtifactPins pins, InventoryStartup startup) {
+        this(directory, worldRoot, templates, acoustics, pins, new IoCancellation(), startup);
+    }
+
+    private LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
+            AcousticArtifactStore acoustics, SpatialArtifactPins pins, IoCancellation cancellation, InventoryStartup startup) {
         cancellation.check();
-        this.directory = directory;
+        this.directory = directory.toAbsolutePath().normalize();
         this.worldRoot = worldRoot.toAbsolutePath().normalize();
-        this.templates = templates; this.acoustics = acoustics; this.pins = pins;
-        try {
-            if (Files.isDirectory(directory)) try (var files = Files.list(directory)) {
-                var entries = files.iterator();
-                while (entries.hasNext()) {
-                    cancellation.check();
-                    var file = entries.next();
-                    if (!file.toString().endsWith(".json")) continue;
-                    String id = file.getFileName().toString().replaceFirst("\\.json$", "");
-                    var release = decodeManifest(id, readManifest(id, cancellation));
-                    pins.pin(release.definition().worldTemplateId(), release.definition().artifactRevision());
-                }
-            }
-        } catch (java.util.concurrent.CancellationException cancelled) {
-            throw cancelled;
-        } catch (IOException | RuntimeException failure) {
-            pins.unreadable();
-            net.methanium.veiled.Veiled.LOGGER.error("Lobby release inventory is unreadable; pruning and deletion are blocked", failure);
+        this.templates = templates;
+        this.acoustics = acoustics;
+        inventory = new LobbyReleaseInventory(this, this.directory, pins);
+        seals = new LobbySealOperations(this, pins);
+        switch (startup) {
+            case SCAN -> inventory.rebuild(cancellation);
+            case DEFER -> inventory.defer();
+            case IGNORE -> {}
         }
     }
 
-    private Path path(String id) {
-        if (id == null || !id.matches("[a-z0-9][a-z0-9._-]*")) throw new IllegalArgumentException("Invalid lobby release ID");
+    Path path(String id) {
+        if (!LobbyRelease.validId(id)) throw new IllegalArgumentException("Invalid lobby release ID");
         return directory.resolve(id + ".json");
     }
+
+    void requireDirectory() throws IOException {
+        if (!directory.toRealPath().equals(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid lobby release directory: " + directory);
+        }
+    }
+
+    @FunctionalInterface
+    public interface IoOperation<T> {
+        T run() throws IOException;
+    }
+
+    synchronized <T> T writeLocked(IoOperation<T> operation) throws IOException {
+        Path ancestor = directory;
+        while (ancestor != null && Files.notExists(ancestor, LinkOption.NOFOLLOW_LINKS)) ancestor = ancestor.getParent();
+        if (ancestor == null || !ancestor.toRealPath().equals(ancestor)) {
+            throw new IOException("Lobby release directory has an invalid ancestor: " + directory);
+        }
+        DurableFiles.createDirectories(directory);
+        requireDirectory();
+        T value = null;
+        boolean completed = false;
+        try (var channel = FileChannel.open(directory.resolve(".release.lock"), StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock()) {
+            if (lock == null) throw new IOException("Lobby release directory is busy");
+            value = operation.run();
+            completed = true;
+        } catch (OverlappingFileLockException busy) {
+            throw new IOException("Lobby release directory is busy", busy);
+        } catch (IOException failure) {
+            if (!completed) throw failure;
+            net.methanium.veiled.Veiled.LOGGER.warn("Could not close the lobby release directory lock", failure);
+        }
+        return value;
+    }
+
+    public <T> T withCurrentDocument(LobbyReleaseCodec.Document expected, IoOperation<T> operation) throws IOException {
+        return writeLocked(() -> {
+            var current = readDocument(expected.release().releaseId());
+            if (!current.identity().equals(expected.identity())) throw new LobbyArtifactIntegrityException("Lobby release manifest changed");
+            return operation.run();
+        });
+    }
+
+    public LobbyReleaseInventory inventory() { return inventory; }
+    LobbySealOperations seals() { return seals; }
+
     public LobbyRelease read(String id) throws IOException {
-        return decodeManifest(id, readManifest(id));
+        return readDocument(id).release();
+    }
+
+    public LobbyReleaseCodec.Document readDocument(String id) throws IOException {
+        return readDocument(id, new IoCancellation());
+    }
+
+    public LobbyReleaseCodec.Document readDocument(String id, IoCancellation cancellation) throws IOException {
+        return LobbyReleaseCodec.decode(id, readManifest(id, cancellation));
     }
 
     public byte[] readManifest(String id) throws IOException {
@@ -74,57 +138,71 @@ public final class LobbyReleaseStore {
     }
 
     public byte[] readManifest(String id, IoCancellation cancellation) throws IOException {
+        requireDirectory();
         return readManifestFile(path(id), cancellation);
     }
 
     public static byte[] readManifestFile(Path file, IoCancellation cancellation) throws IOException {
         cancellation.check();
-        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            var bytes = new java.io.ByteArrayOutputStream();
-            byte[] buffer = new byte[64 * 1024];
-            for (int count; (count = input.read(buffer)) != -1;) {
-                cancellation.check();
-                if (bytes.size() + count > 16 * 1024 * 1024) throw new IOException("Lobby release metadata is too large");
-                bytes.write(buffer, 0, count);
+        var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile() || attributes.size() > LobbyReleaseCodec.MAX_BYTES) {
+            throw new LobbyReleaseCodec.InvalidManifest("Invalid lobby release manifest: " + file, null);
+        }
+        try (var input = new CancellationInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), cancellation::check)) {
+            byte[] bytes = input.readNBytes(LobbyReleaseCodec.MAX_BYTES + 1);
+            if (bytes.length > LobbyReleaseCodec.MAX_BYTES) {
+                throw new LobbyReleaseCodec.InvalidManifest("Lobby release metadata is too large", null);
             }
-            cancellation.check();
-            return bytes.toByteArray();
+            return bytes;
         }
     }
 
     public static LobbyRelease decodeManifest(String id, byte[] bytes) throws IOException {
-        if (bytes.length > 16 * 1024 * 1024) throw new IOException("Lobby release metadata is too large");
-        try {
-            var manifest = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-                .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
-            var release = JSON.fromJson(manifest, LobbyRelease.class);
-            if (release == null || !release.releaseId().equals(id)) throw new IOException("Lobby release identity mismatch");
-            return release;
-        } catch (RuntimeException failure) {
-            throw new IOException("Invalid lobby release metadata", failure);
-        }
+        return LobbyReleaseCodec.decode(id, bytes).release();
     }
 
-    public LobbyRelease seal(String id, MapDefinition definition) throws IOException {
-        path(id);
-        var release = snapshot(id, definition);
-        DurableFiles.createDirectories(directory);
-        var staged = directory.resolve(id + ".staged-" + UUID.randomUUID());
-        try {
-            Files.writeString(staged, JSON.toJson(release), StandardOpenOption.CREATE_NEW);
-            DurableFiles.forceFile(staged);
-            Files.createLink(path(id), staged);
-            pins.pin(definition.worldTemplateId(), definition.artifactRevision());
-            DurableFiles.forceDirectory(directory);
-        } finally { Files.deleteIfExists(staged); }
-        return release;
+    public LobbyRelease seal(String id, MapDefinition definition, PrimaryLobbyHostContract host,
+            HostContentSnapshot content) throws IOException {
+        var result = seals.publish(UUID.randomUUID(), seals.prepare(id, definition, host, content));
+        return switch (result) {
+            case DurableWriteResult.Committed<LobbyReleaseCodec.Document> committed -> committed.value().release();
+            case DurableWriteResult.NotCommitted<LobbyReleaseCodec.Document> rejected -> throw rejected.cause();
+            case DurableWriteResult.Unresolved<LobbyReleaseCodec.Document> uncertain -> throw uncertain.cause();
+        };
     }
 
-    public LobbyRelease snapshot(String id, MapDefinition definition) throws IOException {
-        if (definition.kind() != MapKind.LOBBY) throw new IllegalArgumentException("Lobby map required");
+    public LobbyRelease previewSnapshot(String id, MapDefinition definition) throws IOException {
         var cancellation = new IoCancellation();
         verifyDefinition(definition, cancellation);
-        return new LobbyRelease(id, LobbyRelease.FORMAT, NavigationGraph.STANDARD_PLAYER, definition, inventory(definition, cancellation));
+        return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
+            inventory(definition, cancellation));
+    }
+
+    LobbyRelease snapshot(String id, MapDefinition definition, PrimaryLobbyHostContract host,
+            HostContentSnapshot content) throws IOException {
+        Objects.requireNonNull(host);
+        Objects.requireNonNull(content);
+        var cancellation = new IoCancellation();
+        verifyDefinition(definition, cancellation);
+        var artifacts = inventory(definition, cancellation);
+        var authoring = templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision());
+        var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
+        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime);
+        return new LobbyRelease(id, LobbyRelease.FORMAT, NavigationGraph.STANDARD_PLAYER, definition, artifacts,
+            host.mapCompatibility(), host.adapterContract(), requirements);
+    }
+
+    public String runtimeStem(LobbyRelease release) throws IOException {
+        var map = release.definition();
+        var stem = templates.matchVariants().revisionPath(map.worldTemplateId(), map.artifactRevision()).resolve("stem");
+        verifySourcePath(stem);
+        try (var input = Files.newInputStream(stem, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(257);
+            if (bytes.length > 256) throw new LobbyArtifactIntegrityException("Lobby runtime stem identifier is too long");
+            var id = java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().strip();
+            if (!id.matches("[a-z0-9_.-]+:[a-z0-9/._-]+")) throw new LobbyArtifactIntegrityException("Invalid lobby runtime stem identifier");
+            return id;
+        }
     }
 
     public void verify(LobbyRelease release) throws IOException {
@@ -134,7 +212,7 @@ public final class LobbyReleaseStore {
     public void verify(LobbyRelease release, IoCancellation cancellation) throws IOException {
         verifyDefinition(release.definition(), cancellation);
         if (!inventoryByPath(inventory(release.definition(), cancellation)).equals(inventoryByPath(release.artifacts())))
-            throw new IOException("Lobby release artifact inventory or digest mismatch");
+            throw new LobbyArtifactIntegrityException("Lobby release artifact inventory or digest mismatch");
     }
 
     private static Map<String, LobbyRelease.Artifact> inventoryByPath(List<LobbyRelease.Artifact> artifacts) {
@@ -145,24 +223,42 @@ public final class LobbyReleaseStore {
         cancellation.check();
         var report = new MapValidationService().validateDefinition(map);
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA || map.kind() != MapKind.LOBBY
-                || !report.valid()) throw new IOException("Invalid lobby definition: " + report.issues());
-        net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
+                || !report.valid()) throw new LobbyArtifactIntegrityException("Invalid lobby definition: " + report.issues());
+        try {
+            net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
+        } catch (IOException invalid) {
+            throw new LobbyArtifactIntegrityException(invalid.getMessage(), invalid);
+        }
         String template = map.worldTemplateId(); long revision = map.artifactRevision();
         for (var store : List.of(templates, templates.matchVariants())) {
-            var validation = store.validate(template, revision, true, cancellation);
-            if (!validation.valid()) throw new IOException(validation.reason());
+            var root = store.revisionPath(template, revision).toAbsolutePath().normalize();
+            verifySourcePath(root.resolve("manifest.json"));
+            verifySourcePath(root.resolve("stem"));
+            TemplateManifest.validate(root, template, revision, true, cancellation);
         }
-        cancellation.check();
-        var topology = acoustics.load(template, revision);
+        verifySourcePath(acoustics.path(template, revision));
+        verifySourcePath(acoustics.navigationArtifacts().path(template, revision));
+        var topology = acoustics.load(template, revision, cancellation);
         cancellation.check();
         if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()
                 || !new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator().validate(map, topology).valid())
-            throw new IOException("Lobby compiled capabilities are invalid");
-        try (var graph = acoustics.navigationArtifacts().loadArtifact(template, revision)) {
-            cancellation.check();
-            graph.validateDestinations(SpatialDestinations.required(map));
+            throw new LobbyArtifactIntegrityException("Lobby compiled capabilities are invalid");
+        try (var graph = acoustics.navigationArtifacts().loadArtifact(template, revision, cancellation)) {
+            try {
+                graph.validateDestinations(SpatialDestinations.required(map), cancellation::check);
+            } catch (net.methanium.veiled.server.runtime.VeiledOperationException invalid) {
+                throw new LobbyArtifactIntegrityException("Lobby navigation destinations are invalid", invalid);
+            }
         }
         cancellation.check();
+    }
+
+    private void verifySourcePath(Path path) throws IOException {
+        Path file = path.toAbsolutePath().normalize();
+        if (!file.startsWith(worldRoot) || !file.equals(file.toRealPath())
+                || !Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+            throw new LobbyArtifactIntegrityException("Invalid lobby artifact path: " + path);
+        }
     }
 
     private List<LobbyRelease.Artifact> inventory(MapDefinition map, IoCancellation cancellation) throws IOException {
@@ -172,8 +268,8 @@ public final class LobbyReleaseStore {
             try (var paths = Files.walk(revision)) {
                 var entries = paths.iterator();
                 while (entries.hasNext()) {
-                    cancellation.check();
                     var path = entries.next();
+                    cancellation.check();
                     if (Files.isSymbolicLink(path)) throw new IOException("Symbolic link in lobby artifacts");
                     if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) files.add(path);
                 }
@@ -206,14 +302,14 @@ public final class LobbyReleaseStore {
             var path = PackagePaths.resolve(canonical, artifact.path()).normalize();
             if (!path.startsWith(canonical) || !path.toRealPath().equals(path)
                     || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != artifact.length()
-                    || !digest(path, cancellation).equals(artifact.sha256())) throw new IOException("Lobby artifact mismatch: " + artifact.path());
+                    || !digest(path, cancellation).equals(artifact.sha256())) throw new LobbyArtifactIntegrityException("Lobby artifact mismatch: " + artifact.path());
         }
     }
 
     private static String digest(Path file, IoCancellation cancellation) throws IOException {
         try {
             var hash = java.security.MessageDigest.getInstance("SHA-256");
-            try (var input = Files.newInputStream(file)) {
+            try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
                 byte[] buffer = new byte[65536];
                 for (int count; (count = input.read(buffer)) != -1;) {
                     cancellation.check();

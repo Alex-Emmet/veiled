@@ -34,6 +34,23 @@ final class SelectionReplayLedgerTest {
         assertEquals(Kind.OPERATION_REUSED, kind(ledger, changed));
     }
 
+    @Test void priorRetainedFailureReplaysWithTheUnchangedRevisionAndReleasesRefresh() {
+        var command = command(ledger, UUID.randomUUID(), false);
+        var ticket = admit(ledger, command);
+        var refresh = new Refresh(room, scope, ledger.epoch(), UUID.randomUUID());
+        assertEquals(Status.BUSY, ledger.refresh(refresh, true).status());
+
+        var priorRetained = new SetupApplyResultPayload(room, command.stamp().operation(),
+            SetupApplyResultPayload.Status.INVALID, command.expectedConfigRevision(), "error.veiled.setup.storage_failed");
+        var recorded = ticket.complete(priorRetained);
+        var replay = assertInstanceOf(SelectionReplayLedger.Reply.class,
+            ledger.admit(command, () -> fail("Terminal replay checked fresh admission"), "")).result();
+
+        assertSame(recorded, replay);
+        assertEquals(priorRetained, replay.terminal());
+        assertEquals(Status.REFRESHED, ledger.refresh(refresh, true).status());
+    }
+
     @Test void pendingEntriesReserveCapacityAndPreventRefresh() {
         var pending = command(ledger, UUID.randomUUID(), false);
         var ticket = admit(ledger, pending);

@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.runtime;
 
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.server.runtime.*;
 
@@ -156,9 +158,17 @@ public final class MapEditorWorldController {
         requireNoPending(editor, mapId);
         maps.requireCanCreate(editor, mapId);
         UUID workspaceId = UUID.randomUUID();
-        var source = new net.methanium.veiled.infrastructure.world.WorldSource.ExistingLevel(worlds.recoveryLocation().level().dimension().identifier().toString());
+        var source = new net.methanium.veiled.infrastructure.world.WorldSource.Generated(
+            net.minecraft.world.level.dimension.LevelStem.OVERWORLD.identifier().toString());
         queue(editor, mapId, worlds.createNewEditorWorldAsync(mapId, workspaceId, radius, source),
             runtime -> initializeNewEditor(editor, mapId, runtime, workspaceId, MapKind.LOBBY));
+    }
+
+    public void forkLobby(ServerPlayer editor, String sourceId, String targetId) {
+        if (repository.require(sourceId).kind() != MapKind.LOBBY) {
+            throw new IllegalArgumentException("A published lobby is required");
+        }
+        cloneMap(editor, sourceId, targetId);
     }
 
     public void create(ServerPlayer editor, String mapId, double radius, net.methanium.veiled.infrastructure.world.WorldSource source) {
@@ -378,7 +388,7 @@ public final class MapEditorWorldController {
     public boolean hasDeferredCleanup() { return cleanup.hasDeferredCleanup(); }
     public int retryDeferredCleanup() { return cleanup.retryDeferredCleanup(); }
 
-    public void shutdown() {
+    public boolean shutdown(ShutdownDeadline deadline) {
         for (var entry : runtimes.snapshot().entrySet()) {
             var status = maps.status(entry.getKey());
             if (status != null && status.dirty()) {
@@ -386,15 +396,18 @@ public final class MapEditorWorldController {
                     entry.getKey(), status.definition().id());
             }
         }
-        checkpoints.shutdown();
-        for (PendingEditor work : java.util.List.copyOf(pending.values())) {
-            work.cancelled = true;
-            server.managedBlock(work.created::isDone);
+        var opening = java.util.List.copyOf(pending.values());
+        for (var work : opening) work.cancelled = true;
+        if (!checkpoints.shutdown(deadline)) return false;
+
+        for (var work : opening) {
+            if (!deadline.await(server, work.created::isDone)) return false;
             nextTick.runScheduled(server);
-            server.managedBlock(work.ready::isDone);
+            if (!deadline.await(server, work.ready::isDone)) return false;
         }
         tick();
         cleanup.shutdown();
+        return true;
     }
 
 

@@ -91,14 +91,20 @@ public final class PublishedAcousticsGameTests {
                          helper.assertTrue(editor.level().getBlockState(marker).is(net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER), "Editor markers must remain intact");
                          if (lobby) {
                              var releases = new net.methanium.veiled.server.lobby.LobbyReleaseStore(root.resolve("releases"), root, templates, artifacts, host.artifactPins());
+                             var lobbyHost = new net.methanium.veiled.server.lobby.PrimaryLobbyHostContract(
+                                 net.methanium.veiled.infrastructure.world.runtime.Minecraft263PrimaryLobbyAdapter.CONTRACT,
+                                 net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld")),
+                                 "minecraft:overworld", -64, 384);
+                             var content = net.methanium.veiled.server.lobby.content.HostContentSnapshot.capture(server);
                              return host.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE,
                                  () -> {
-                                     var sealed = releases.seal("candidate", map);
+                                     var sealed = releases.seal("candidate", map, lobbyHost, content);
                                      if (!releases.read("candidate").equals(sealed)) throw new AssertionError("Release did not retain its exact embedded definition");
-                                     try {
-                                         releases.seal("candidate", map);
-                                         throw new AssertionError("A sealed release ID was replaced");
-                                     } catch (java.nio.file.FileAlreadyExistsException expected) {}
+                                     var before = releases.readDocument("candidate").identity();
+                                     releases.seal("candidate", map, lobbyHost, content);
+                                     if (!releases.readDocument("candidate").identity().equals(before)) {
+                                         throw new AssertionError("An equivalent seal changed the manifest identity");
+                                     }
                                      var navigation = artifacts.navigationArtifacts().path(id, 1);
                                      var bytes = java.nio.file.Files.readAllBytes(navigation);
                                      try {

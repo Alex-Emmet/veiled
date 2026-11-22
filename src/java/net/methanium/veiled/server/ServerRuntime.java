@@ -11,6 +11,7 @@ import java.util.Map;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
@@ -74,12 +75,18 @@ public final class ServerRuntime {
                 }
             }
         });
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+            var manager = MANAGERS.get(destination.getServer());
+            if (manager != null) manager.scenes().changedLevel(player);
+        });
+
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
             if (manager == null) return;
             boolean restricted = manager.connections().restrictedPlayer(newPlayer);
             boolean managedScene = manager.spatialContexts().hasAttachment(oldPlayer)
                 || manager.scenes().hasPendingPlacement(oldPlayer)
+                || manager.scenes().ownsFallbackPlacement(oldPlayer)
                 || manager.previews().owns(oldPlayer)
                 || manager.publicLobby().readyLobby().map(lobby -> lobby.ownsOccupant(oldPlayer)).orElse(false);
             if (!restricted && !managedScene && !manager.spatialContexts().hasConnection(oldPlayer)) return;
@@ -177,26 +184,26 @@ public final class ServerRuntime {
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.release(server);
+            var manager = MANAGERS.get(server);
+            FailedConstructionCleanup.advance(server);
+            boolean constructionSettled = FailedConstructionCleanup.settled(server);
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
             net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
             net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
             var diagnostics = DIAGNOSTICS.remove(server);
             if (diagnostics != null) diagnostics.close();
             try {
-            net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
-            net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
-            net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
-            net.methanium.veiled.server.hosting.HostedServerContexts.release(server);
-            GameManager removed = MANAGERS.remove(server);
-            tickStarted.remove(server);
-            if (removed != null && removed.matchRuntime.active() != null
-                    && removed.matchRuntime.active().portalStates() != null)
-                removed.matchRuntime.active().portalStates().release();
-            if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
-                net.methanium.veiled.Veiled.LOGGER.info(
-                    "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());
-                net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
-            }
+                net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
+                net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
+                net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
+                if (constructionSettled) settleStoppedServer(server, manager);
+                tickStarted.remove(server);
+                if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
+                    net.methanium.veiled.Veiled.LOGGER.info(
+                        "[MEM] server-stopped managerRemoved={} remainingManagers={}", MANAGERS.get(server) != manager, MANAGERS.size());
+                    net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
+                }
             } finally {
                 telemetryEvent("server.stopped");
                 net.methanium.veiled.telemetry.TelemetryHub.unregisterThread(Thread.currentThread());
@@ -224,6 +231,30 @@ public final class ServerRuntime {
                 if (diagnostics != null) diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.STORAGE_CLOSE, failure);
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Veiled cleanup failed while the server was stopping", failure);
+            }
+        });
+    }
+
+    private static void settleStoppedServer(MinecraftServer server, GameManager manager) {
+        var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+        java.util.concurrent.CompletableFuture<Void> settled;
+        try {
+            settled = manager == null
+                ? net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
+                    server, java.util.concurrent.CompletableFuture.completedFuture(null))
+                : manager.finishShutdown().settled();
+        } catch (RuntimeException failure) {
+            settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
+        }
+        settled.whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
+                return;
+            }
+            synchronized (MANAGERS) {
+                if (MANAGERS.get(server) != manager) return;
+                net.methanium.veiled.server.hosting.HostedServerContexts.releaseIfCurrent(server, context);
+                MANAGERS.remove(server, manager);
             }
         });
     }

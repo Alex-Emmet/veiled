@@ -1,16 +1,111 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
+import net.methanium.veiled.infrastructure.acoustic.geometry.RuntimeAcousticGeometry;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.spatial.NamedLocation;
+import net.methanium.veiled.map.spatial.SpatialMetadata;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 
 public final class ChunkPreparationGameTests {
+    @GameTest
+    public void lobbyPlansTerrainAcrossEdgesAndKeepsPortalChunksResident(GameTestHelper helper) {
+        var preparation = new WorldPreparationService(1);
+        var spawn = new PositionRegion(15.5, 80, 8.5, 0, 0, 1);
+        var target = new PositionRegion(8.5, 80, 31.9, 0, 0, 1);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "coverage", "Coverage", "coverage",
+            new CircularPlayArea(20, 20, 40), new VerticalPlayBounds(75, 90), spawn, List.of(), List.of(),
+            GameConfigs.standard(), 1, null, null, 1, MapKind.LOBBY,
+            new SpatialMetadata(List.of(new NamedLocation("edge", "test.edge", target)), List.of()));
+        var portal = new BlockPos(40, 80, 8);
+        var grid = new AcousticGrid(0, 47, 80, 80, 0, 31);
+        var base = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of());
+        var topology = RuntimeAcousticGeometry.refresh(base, base, Set.of(portal),
+            ignored -> Blocks.OAK_TRAPDOOR.defaultBlockState());
+
+        var plan = preparation.planLobbyChunks(map, topology);
+        helper.assertTrue(plan.validation().containsAll(Set.of(ChunkPos.pack(0, 1), ChunkPos.pack(0, 2))),
+            "Named location must validate both sides of the seam");
+        helper.assertTrue(plan.residency().containsAll(Set.of(ChunkPos.pack(0, 0), ChunkPos.pack(1, 0))),
+            "Standing collision queries extend past the spawn's containing chunk");
+        helper.assertTrue(plan.residency().contains(ChunkPos.pack(2, 0)), "The distant portal chunk must stay resident");
+        helper.assertTrue(java.util.Collections.disjoint(plan.beforeAdmission(), plan.background()),
+            "Background work must exclude required chunks");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void lobbyAdmitsWithBlockedBackgroundAndRuntimeClosesTransferredTickets(GameTestHelper helper) {
+        var preparation = new WorldPreparationService(1);
+        var level = helper.getLevel();
+        var plan = new LobbyChunkPlan(Set.of(1L), Set.of(2L), () -> Set.of(3L));
+        var requests = new HashMap<Long, CompletableFuture<Object>>();
+        var chunks = preparation.prepareLobby(level, plan, pos ->
+            requests.computeIfAbsent(ChunkPos.pack(pos.x(), pos.z()), ignored -> new CompletableFuture<>()));
+        requests.get(1L).complete(null);
+
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(requests.containsKey(2L), "Residency request must follow validation");
+            helper.assertFalse(chunks.requiredReady().isDone(), "Pending residency must prevent admission");
+            requests.get(2L).complete(null);
+        }).thenWaitUntil(() -> {
+            helper.assertTrue(chunks.requiredReady().isDone(), "Await required chunk completion");
+            var active = chunks.transferToRuntime();
+            chunks.close();
+            helper.assertTrue(preparation.ticketOwnerCount(level) == 1, "Transfer keeps only residency");
+            active.tick("lobby-game-test");
+            helper.assertTrue(requests.containsKey(3L), "Active runtime must start optional prefetch");
+            helper.assertFalse(active.backgroundSettled().isDone(), "Blocked background has its own pending future");
+            helper.assertTrue(chunks.requiredReady().isDone(), "Blocked background cannot unset required readiness");
+
+            active.close();
+            requests.get(3L).complete(null);
+            helper.assertTrue(active.backgroundSettled().isCompletedExceptionally(), "Runtime must own background cancellation");
+            helper.assertTrue(preparation.ticketOwnerCount(level) == 0, "Runtime close must release all ticket ownership");
+        }).thenSucceed();
+    }
+
+    @GameTest
+    public void lobbyRequiredFailureAndPreTransferCancellationReleaseAllTickets(GameTestHelper helper) {
+        var preparation = new WorldPreparationService(1);
+        var level = helper.getLevel();
+        var plan = new LobbyChunkPlan(Set.of(1L), Set.of(), () -> {
+            throw new AssertionError("A failed or cancelled lobby cannot start background work");
+        });
+        var failure = new CompletableFuture<Object>();
+        var failed = preparation.prepareLobby(level, plan, ignored -> failure);
+        failure.completeExceptionally(new IllegalStateException("Required terrain unavailable"));
+
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(failed.requiredReady().isCompletedExceptionally(), "Required load failure must prevent readiness");
+            failed.close();
+            helper.assertTrue(preparation.ticketOwnerCount(level) == 0, "Failed required chunk must release its ticket");
+
+            var open = new CompletableFuture<Object>();
+            var cancelled = preparation.prepareLobby(level, plan, ignored -> open);
+            cancelled.close();
+            open.complete(null);
+            helper.assertTrue(cancelled.requiredReady().isCompletedExceptionally(), "Cancellation must fence late required loads");
+            helper.assertTrue(preparation.ticketOwnerCount(level) == 0, "Pre-transfer cancellation must release all tickets");
+        }).thenSucceed();
+    }
+
     @GameTest
     public void activationRetainsBackgroundOwnershipAndShutdownStopsLateCallbacks(GameTestHelper helper) {
         var preparation = new WorldPreparationService(1);

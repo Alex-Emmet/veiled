@@ -2,6 +2,7 @@ package net.methanium.veiled.tutorial;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.position.PositionTarget;
@@ -12,10 +13,19 @@ import net.methanium.veiled.map.spatial.TriggerVolume;
 public final class TutorialLessonRegistry {
     private TutorialLessonRegistry() {}
 
-    record EnterRegion(String id) {
-        EnterRegion { SpatialMetadata.requireId(id); }
+    enum ArrivalPolicy { ENTER_AFTER_START, ALREADY_INSIDE_OR_ENTER }
+
+    record EnterRegion(String id, ArrivalPolicy policy) {
+        EnterRegion {
+            SpatialMetadata.requireId(id);
+            Objects.requireNonNull(policy);
+        }
 
         boolean accepts(EnteredRegion evidence) { return id.equals(evidence.id()); }
+
+        boolean satisfied(boolean wasInside, boolean isInside, boolean firstObservation) {
+            return isInside && (!wasInside || firstObservation && policy == ArrivalPolicy.ALREADY_INSIDE_OR_ENTER);
+        }
     }
 
     record EnteredRegion(String id) {}
@@ -61,11 +71,21 @@ public final class TutorialLessonRegistry {
     }
 
     private static final String ARRIVAL = "tutorial-arrival";
-    static final Lesson INTRODUCTION = new Lesson("lobby-introduction", "1", List.of(
-        new Step("find-arrival", "veiled.tutorial.find_arrival", new EnterRegion(ARRIVAL))));
+    private static final Lesson LEGACY_INTRODUCTION = introduction("1", ArrivalPolicy.ENTER_AFTER_START);
+    static final Lesson INTRODUCTION = introduction("2", ArrivalPolicy.ALREADY_INSIDE_OR_ENTER);
+    private record LessonKey(String id, String version) {}
+
+    private static final Map<LessonKey, Lesson> LESSONS = Map.of(
+        new LessonKey(LEGACY_INTRODUCTION.id(), LEGACY_INTRODUCTION.version()), LEGACY_INTRODUCTION,
+        new LessonKey(INTRODUCTION.id(), INTRODUCTION.version()), INTRODUCTION);
+
+    private static Lesson introduction(String version, ArrivalPolicy policy) {
+        return new Lesson("lobby-introduction", version, List.of(
+            new Step("find-arrival", "veiled.tutorial.find_arrival", new EnterRegion(ARRIVAL, policy))));
+    }
 
     static Lesson resolve(String id, String version) {
-        return INTRODUCTION.id().equals(id) && INTRODUCTION.version().equals(version) ? INTRODUCTION : null;
+        return LESSONS.get(new LessonKey(id, version));
     }
 
     static Region region(MapDefinition map, EnterRegion requirement) {
@@ -80,7 +100,9 @@ public final class TutorialLessonRegistry {
 
     public static void validate(MapDefinition map) throws IOException {
         try {
-            for (Step step : INTRODUCTION.steps()) region(map, step.requirement());
+            for (Lesson lesson : LESSONS.values()) {
+                for (Step step : lesson.steps()) region(map, step.requirement());
+            }
         } catch (IllegalArgumentException failure) {
             throw new IOException("Invalid lobby tutorial geometry", failure);
         }

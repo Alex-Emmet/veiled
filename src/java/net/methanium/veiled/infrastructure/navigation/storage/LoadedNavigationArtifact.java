@@ -48,9 +48,15 @@ public final class LoadedNavigationArtifact implements AutoCloseable {
 
     public void validateDestinations(java.util.List<net.methanium.veiled.map.model.position.PositionRegion> destinations)
             throws NavigationCapacityException {
+        validateDestinations(destinations, () -> {});
+    }
+
+    public void validateDestinations(java.util.List<net.methanium.veiled.map.model.position.PositionRegion> destinations,
+            Runnable checkpoint) throws NavigationCapacityException {
+        checkpoint.run();
         if (destinations.isEmpty()) return;
         try (var scratch = owner.admission.reserveTemporary(shape().destinationUnits())) {
-            net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(graph(), destinations);
+            net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(graph(), destinations, checkpoint);
         }
     }
 

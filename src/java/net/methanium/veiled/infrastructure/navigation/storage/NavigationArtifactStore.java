@@ -9,6 +9,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
 import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 import java.nio.file.*;
 import java.io.IOException;
@@ -33,10 +34,26 @@ public final class NavigationArtifactStore {
         }
     }
     public boolean hasRevisions(String template) { return !revisions(template).isEmpty(); }
+    public boolean hasCurrentFormat(String template, long revision) {
+        try (var input = Files.newInputStream(path(template, revision))) {
+            return NavigationArtifactCodec.hasCurrentHeader(input);
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
     public LoadedNavigationArtifact loadArtifact(String template, long revision) throws IOException {
+        return loadArtifact(template, revision, () -> {});
+    }
+
+    public LoadedNavigationArtifact loadArtifact(String template, long revision, IoCancellation cancellation) throws IOException {
+        return loadArtifact(template, revision, cancellation::check);
+    }
+
+    private LoadedNavigationArtifact loadArtifact(String template, long revision, Runnable checkpoint) throws IOException {
         var admission = NavigationAdmission.SERVER;
-        try (var encoded = NavigationBytes.read(path(template, revision), admission, null)) {
-            var artifact = NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null);
+        try (var encoded = NavigationBytes.read(path(template, revision), admission, null, checkpoint)) {
+            var artifact = NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null, checkpoint);
             if (artifact.graph().revision() != revision) {
                 artifact.close();
                 throw new InvalidNavigationArtifactException("Navigation revision mismatch");

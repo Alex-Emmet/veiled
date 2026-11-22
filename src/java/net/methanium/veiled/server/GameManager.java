@@ -6,7 +6,13 @@ import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureExcepti
 import net.methanium.veiled.server.hosting.map.HostedMapService;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
 
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ServerShutdownCompletion;
 import net.methanium.veiled.server.lifecycle.MatchRuntimeOwner;
+import net.methanium.veiled.server.lifecycle.ServerShutdown;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap;
 import net.methanium.veiled.server.match.MatchPortalOperations;
 
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
@@ -32,9 +38,9 @@ import net.methanium.veiled.server.observer.ObserverCoordinator;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.config.model.WaitingRosterConfigurationEditor;
-import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchId;
 import net.methanium.veiled.game.content.ContentCatalog;
@@ -106,7 +112,6 @@ public final class GameManager {
     private final net.methanium.veiled.server.item.physical.MatchThrowService itemThrows;
     VoicePolicyService voice;
     WaitingRosterStore waitingRosterStore;
-    ConfigStore configStore;
     private final net.methanium.veiled.server.hosting.HostedServerContext hostedContext;
     HostedMapService hostedMaps;
     private net.methanium.veiled.map.persistence.PanoramaStore panoramas;
@@ -251,7 +256,7 @@ public final class GameManager {
             new net.methanium.veiled.server.match.MatchBoundaryProjector(server, () -> {
                 if (matches.active() != null) return matches.active().session();
                 return matches.pending() == null ? null : matches.pending().session();
-            }, worldOwners.publicLobby(), matchOwners.observers(), worldOwners.editorRuntimes()));
+            }, worldOwners.publicLobby(), worldOwners.scenes(), matchOwners.observers(), worldOwners.editorRuntimes()));
         this.matchAccess = matchOwners.matchAccess();
         this.startup = matchOwners.startup();
         this.matchPortals = matchOwners.matchPortals();
@@ -281,7 +286,6 @@ public final class GameManager {
         this.automaticObservers = roomOwners.automaticObservers();
         this.waitingRoster = roomOwners.waitingRoster();
         this.waitingRosterStore = roomOwners.waitingRosterStore();
-        this.configStore = roomOwners.configStore();
         this.hostedMaps = roomOwners.hostedMaps();
         this.content = roomOwners.content();
         this.rosterAllocator = roomOwners.rosterAllocator();
@@ -402,42 +406,121 @@ public final class GameManager {
     void runNextTickTasks() { nextTick.runScheduled(server); }
 
 
+    private ServerShutdown shutdownOwner;
+    private ShutdownDeadline shutdownDeadline;
+    private ServerShutdownCompletion shutdownCompletion;
+    private CompletableFuture<Void> configurationDrain;
+    private DetachedStorageDrain detachedLobby;
+
+    boolean shutdownSettled() {
+        return shutdownCompletion != null && shutdownCompletion.isSettled();
+    }
+
     public void shutdown() {
-        lanListing.clear();
-        stopping.set(true);
-        participantNetwork.clear();
-        net.methanium.veiled.server.lifecycle.ServerShutdown.run(new net.methanium.veiled.server.lifecycle.ServerShutdown.Steps(
-            rosterAllocator::close,
-            () -> {
-                scenes.stopTransfers();
-                tutorials.beginShutdown();
-                publicLobby.beginShutdown();
-            },
-            publishedCartography::close,
-            panoramaService::close,
-            assetSendScheduler::close,
-            waitingVoice::close,
-            packageExports::terminate,
-            shutdown::shutdown,
-            recaps::close,
-            scenes::evacuateRuntimes,
-            tutorials::drain,
-            connections::closeRosterStorage,
-            publicLobby::finishShutdown,
-            locatorPolicy::restore,
-            voice::shutdown,
-            () -> { server.managedBlock(() -> !mapStorage.busy()); mapStorage.close(); },
-            worldHost::shutdown,
-            () -> { if (hostedMaps != null) hostedMaps.close(); },
-            configuration::closeStorage,
-            () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server),
-            () -> {
-                int discarded = nextTick.clear(server);
-                if (discarded != 0) {
-                    net.methanium.veiled.Veiled.LOGGER.warn(
-                        "Discarded {} Veiled next-tick task(s) during server shutdown", discarded);
-                }
-            }));
+        advanceShutdown(false);
+    }
+
+    ServerShutdownCompletion finishShutdown() {
+        if (shutdownCompletion == null) {
+            var dependencies = advanceShutdown(true);
+            shutdownCompletion = new ServerShutdownCompletion(PrimaryLobbyBootstrap.releaseAfter(server, dependencies));
+        }
+        return shutdownCompletion;
+    }
+
+    private CompletableFuture<Void> advanceShutdown(boolean finalPass) {
+        if (!server.isSameThread()) throw new IllegalStateException("Shutdown requires the server thread");
+        if (shutdownOwner == null) {
+            stopping.set(true);
+            shutdownDeadline = ShutdownDeadline.after(java.time.Duration.ofMillis(worldHost.shutdownBudgetMillis()), System::nanoTime);
+            shutdownOwner = new ServerShutdown();
+        }
+        var deadline = shutdownDeadline;
+        var cleanup = shutdownOwner;
+        var bootstrap = PrimaryLobbyBootstrap.find(server);
+
+        cleanup.run("LAN listing", lanListing::clear);
+        cleanup.run("participant network", participantNetwork::clear);
+        cleanup.run("roster allocator", rosterAllocator::close);
+        var sceneAdmission = cleanup.run("scene admission", scenes::stopTransfers);
+        var tutorialAdmission = cleanup.run("tutorial admission", tutorials::beginShutdown);
+        var rosterAdmission = cleanup.run("roster admission", connections.rosterShutdown()::begin);
+        var lobbyAdmission = cleanup.run("public lobby admission", publicLobby::beginShutdown);
+        if (bootstrap != null) cleanup.run("installer admission", bootstrap::beginShutdown);
+        var hostedAdmission = cleanup.run("hosted map admission", () -> {
+            if (hostedMaps != null) hostedMaps.beginShutdown();
+        });
+        cleanup.run("published cartography", publishedCartography::close);
+        cleanup.run("panorama", panoramaService::close);
+        cleanup.run("asset sends", assetSendScheduler::close);
+        cleanup.run("waiting voice", waitingVoice::close);
+        cleanup.run("package exports", packageExports::terminate);
+        cleanup.run("recaps", recaps::close);
+        var match = cleanup.drain("match and editor storage", () -> shutdown.shutdown(deadline));
+        var evacuation = cleanup.run("runtime evacuation", scenes::evacuateRuntimes);
+        var mapAdmission = cleanup.run("map storage admission", mapStorage::beginShutdown);
+        var configurationAdmission = cleanup.run("waiting configuration admission",
+            () -> configurationDrain = configuration.beginStorageShutdown());
+
+        var tutorial = cleanup.drain("tutorial storage", () -> tutorials.drain(deadline), tutorialAdmission);
+        var roster = cleanup.drain("roster storage", () -> connections.rosterShutdown().finish(deadline), rosterAdmission);
+        var lobby = cleanup.drain("public lobby", () -> {
+            var outcome = publicLobby.finishShutdown(deadline);
+            if (!outcome.isSettled() && (finalPass || deadline.expired())) {
+                detachedLobby = publicLobby.detachShutdown();
+                return DrainOutcome.settled("public lobby owner thread");
+            }
+            return outcome;
+        }, lobbyAdmission);
+        var maps = cleanup.drain("map storage", () -> {
+            if (!deadline.await(server, () -> !mapStorage.busy())) {
+                return DrainOutcome.retained("map storage", "Map reservations still own storage");
+            }
+            var mapDrain = mapStorage.drain();
+            if (!deadline.await(server, mapDrain::isDone)) {
+                return DrainOutcome.retained("map storage", "Map workers still own storage");
+            }
+            mapDrain.join();
+            return DrainOutcome.settled("map storage");
+        }, lobby, match, evacuation, mapAdmission);
+        var worldAdmission = cleanup.drain("world host admission", () -> {
+            worldHost.beginShutdown();
+            return DrainOutcome.settled("world host admission");
+        }, maps);
+        var hosted = cleanup.drain("hosted map storage", () -> hostedMaps == null
+            ? DrainOutcome.settled("hosted map storage") : hostedMaps.finishShutdown(deadline), hostedAdmission);
+        var waiting = cleanup.drain("waiting configuration storage", () -> {
+            if (!deadline.await(server, configurationDrain::isDone)) {
+                return DrainOutcome.retained("waiting configuration storage", "Waiting configuration writes still own storage");
+            }
+            configurationDrain.join();
+            configuration.finishStorageShutdown();
+            return DrainOutcome.settled("waiting configuration storage");
+        }, configurationAdmission);
+        var worlds = cleanup.drain("world host", () -> worldHost.finishShutdown(deadline), worldAdmission, lobby, match, evacuation, maps, hosted);
+        if (bootstrap != null && detachedLobby == null) {
+            var prerequisites = cleanup.drain("primary save dependencies", () -> DrainOutcome.settled("primary save dependencies"),
+                tutorial, roster, lobby, maps, waiting, worlds, sceneAdmission);
+            cleanup.drain("primary lobby installer", () -> bootstrap.finishShutdown(server, deadline, prerequisites));
+        }
+
+        cleanup.run("locator policy", locatorPolicy::restore);
+        cleanup.run("voice policy", voice::shutdown);
+        cleanup.run("voice routes", () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server));
+        if (cleanup.report().isSettled()) cleanup.run("next-tick tasks", () -> nextTick.clear(server));
+
+        var retained = List.of(tutorial, roster, lobby, maps, hosted, waiting, worlds, sceneAdmission).stream()
+            .filter(outcome -> !outcome.isSettled()).toList();
+        var report = cleanup.report();
+        var detached = detachedLobby == null ? List.<DrainOutcome>of() : List.of(detachedLobby.current());
+        if (report.isSettled() && detached.stream().allMatch(DrainOutcome::isSettled))
+            Veiled.LOGGER.info("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
+        else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
+        if (!retained.isEmpty()) return CompletableFuture.failedFuture(
+            new IllegalStateException("Server shutdown still requires its owner thread: " + retained));
+        if (finalPass && matchRuntime.active() != null && matchRuntime.active().portalStates() != null)
+            matchRuntime.active().portalStates().release();
+        return detachedLobby == null ? CompletableFuture.completedFuture(null) : detachedLobby.settled();
     }
 
     public void declineAutomaticObservation(ServerPlayer player) { automaticObservers.decline(player); }

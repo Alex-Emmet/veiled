@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.world;
 
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.server.connection.*;
@@ -23,6 +26,9 @@ public interface WorldHost extends net.methanium.veiled.infrastructure.world.api
     default WorldLocation waitingAnchor() { return lobby(); }
     default void tick() {}
     default void shutdown() {}
+    default long shutdownBudgetMillis() { return VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS; }
+    default void beginShutdown() {}
+    default DrainOutcome finishShutdown(ShutdownDeadline deadline) { return DrainOutcome.settled("world host"); }
     void invalidateEditorGeometry();
     CompletableFuture<net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology> inspectEditorAcoustics(
             RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey key);
