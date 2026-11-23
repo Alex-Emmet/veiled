@@ -11,8 +11,7 @@ import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.content.core.abilities.information.BellkeeperInformationDomains;
 import net.methanium.veiled.game.content.core.abilities.information.CoreInformationDomains;
-import net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters;
-import net.methanium.veiled.game.content.core.roles.policies.InstigatorLeadership;
+import net.methanium.veiled.game.content.role.transition.AbsentGoodRoleReservations;
 import net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys;
 
 import net.methanium.veiled.game.content.core.abilities.information.JugglerInformation;
@@ -52,9 +51,8 @@ final class CoreInformationAbilities {
 
     static void startInformation() {
         AbilityBuilders.startInfo("instigator_safe_claims", (context, intent, effects) -> {
-            if (!InstigatorLeadership.isStartingLeader(context.session(), intent.actorId())) return true;
-            var claims = context.session().absentGoodRoles().reserveSafeClaims(
-                CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, context.player(intent.actorId()).role().definition());
+            var entitlement = AbsentGoodRoleReservations.startingPrimary(intent.actorId());
+            var claims = context.session().absentGoodRoles().requireBundle(entitlement).roleIds();
             effects.knowledge(new KnowledgeGrant(intent.actorId(), new KnowledgeEntry(
                 ObservationType.ROLE_ABSENT, InformationSubject.none(),
                 InformationValue.roles(claims), "instigator_safe_claims", 0,

@@ -1,7 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
 import net.methanium.veiled.infrastructure.navigation.graph.*;
-import static net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission.Kind.*;
+import static net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting.Kind.*;
 
 import java.io.*;
 import java.util.*;
@@ -54,36 +54,35 @@ public final class NavigationArtifactCodec {
         return bytes.toByteArray();
     }
     // The returned lease owns the encoded storage on success. The caller owns it on failure.
-    public static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAdmission admission,
-            DecodePolicy policy, Runnable evictOptional) throws IOException {
-        return decode(encoded, prepared, admission, policy, evictOptional, () -> {});
+    public static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAccounting accounting,
+            DecodePolicy policy) throws IOException {
+        return decode(encoded, prepared, accounting, policy, () -> {});
     }
 
-    static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAdmission admission,
-            DecodePolicy policy, Runnable evictOptional, Runnable checkpoint) throws IOException {
-        try (var decoder = admission.reserve(DECODER, 1, null)) {
-            var shape = preflight(encoded, policy, checkpoint);
-            var retained = admission.reserve(GRAPH, shape.graphUnits() + (prepared ? shape.indexUnits() : 0), evictOptional);
-            boolean transferred = false;
-            try (var scratch = admission.reserveTemporary(shape.builderUnits(prepared))) {
-                var decoded = parse(encoded, policy, true, checkpoint);
-                if (!shape.equals(decoded.shape())) throw new InvalidNavigationArtifactException("Navigation shape changed during decode");
-                var indexes = prepared ? PreparedNavigationGraph.build(decoded.graph()) : null;
-                if (indexes != null) retained.reduceTo(shape.graphUnits() + indexes.indexShape().units());
-                encoded.hash(checkpoint);
-                checkInterrupted(checkpoint);
-                var lease = new LoadedNavigationArtifact(decoded.graph(), indexes, shape, encoded, admission, retained);
-                transferred = true;
-                return lease;
-            } finally {
-                if (!transferred) retained.close();
-            }
+    public static LoadedNavigationArtifact decode(NavigationBytes encoded, boolean prepared, NavigationAccounting accounting,
+            DecodePolicy policy, Runnable checkpoint) throws IOException {
+        var shape = preflight(encoded, policy, checkpoint);
+        var retained = accounting.retain(GRAPH_UNITS, shape.graphUnits() + (prepared ? shape.indexUnits() : 0));
+        boolean transferred = false;
+        try (var scratch = accounting.retain(TEMPORARY_UNITS, shape.builderUnits(prepared))) {
+            var decoded = parse(encoded, policy, true, checkpoint);
+            if (!shape.equals(decoded.shape())) throw new InvalidNavigationArtifactException("Navigation shape changed during decode");
+            var indexes = prepared ? PreparedNavigationGraph.build(decoded.graph(), checkpoint) : null;
+            if (indexes != null) retained.reduceTo(shape.graphUnits() + indexes.indexShape().units());
+            encoded.hash(checkpoint);
+            checkInterrupted(checkpoint);
+            var lease = new LoadedNavigationArtifact(decoded.graph(), indexes, shape, encoded, accounting, retained);
+            transferred = true;
+            return lease;
+        } finally {
+            if (!transferred) retained.close();
         }
     }
 
     public static LoadedNavigationArtifact decode(byte[] bytes) throws IOException {
-        try (var encoded = NavigationBytes.copyOf(bytes, NavigationAdmission.SERVER, null)) {
-            return decode(encoded, false, NavigationAdmission.SERVER, DEFAULT_POLICY, null);
+        var accounting = new NavigationAccounting();
+        try (var encoded = NavigationBytes.copyOf(bytes, accounting)) {
+            return decode(encoded, false, accounting, DEFAULT_POLICY);
         }
     }
 
@@ -184,7 +183,7 @@ public final class NavigationArtifactCodec {
             if (input.read() != -1) throw new InvalidNavigationArtifactException("Trailing navigation data");
             var shape = new NavigationShape(nodeCount, edgeTotal, pointTotal, referenceTotal, portalCount,
                 nodeCount, rows, portalLists, limited.consumed);
-            return new Parsed(shape, materialize ? new NavigationGraph(revision, profile, nodes, adjacency, portals) : null);
+            return new Parsed(shape, materialize ? new NavigationGraph(revision, profile, nodes, adjacency, portals, checkpoint) : null);
         } catch (EOFException | UTFDataFormatException | ZipException | IllegalArgumentException failure) {
             throw new InvalidNavigationArtifactException("Invalid navigation graph", failure);
         }

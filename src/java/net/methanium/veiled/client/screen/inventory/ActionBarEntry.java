@@ -60,6 +60,9 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
     @Override public String presentationId() { return prompt.presentationId(); }
     @Override public TargetSpec targetSpec() { return prompt.targetSpec(); }
     @Override public ActionBarVisualState visualState() {
+        if (prompt.progress() != null
+                && prompt.progress().state() != net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.AWAITING_INPUT)
+            return ActionBarVisualState.SELECTED;
         return prompt.choiceRequirement() == ChoiceRequirement.REQUIRED
             ? ActionBarVisualState.BLOCKING_PROMPT : ActionBarVisualState.UNRESOLVED;
     }

@@ -71,7 +71,8 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
     List<BlockPos> doors(Vec3 from, List<Vec3> passage) {
         var bounds = new AABB(from, from);
         for (var point : passage) bounds = bounds.minmax(new AABB(point, point));
-        bounds = bounds.inflate(.3, 0, .3).expandTowards(0, 1.8, 0);
+        double radius = WalkabilityEvaluator.STANDARD_BODY_WIDTH / 2;
+        bounds = bounds.inflate(radius, 0, radius).expandTowards(0, WalkabilityEvaluator.STANDARD_BODY_HEIGHT, 0);
         var result = new ArrayList<BlockPos>();
         for (var pos : positions(bounds, 0)) if (cell(pos).door() || cell(pos).trapdoor()
                 && geometry.getBlockState(pos).is(BlockTags.WOODEN_TRAPDOORS)) result.add(pos.immutable());

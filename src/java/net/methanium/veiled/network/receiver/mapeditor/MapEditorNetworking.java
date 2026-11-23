@@ -100,10 +100,9 @@ public final class MapEditorNetworking {
                     if (previousOperation != null) {
                         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
-                        if (!previousOperation.accepted()) {
-                            manager.mapAdmin().publishWorkspaceChanged(manager.mapAdmin().workspaceFor(player.getUUID()));
+                        manager.mapAdmin().resendView(player.getUUID(), payload.sessionId());
+                        if (!previousOperation.accepted())
                             sendFailure(player, "map_editor_action", "MAP_EDITOR_STALE_ACTION");
-                        }
                         return;
                     }
                     operation = switch (payload.action()) {

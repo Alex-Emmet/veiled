@@ -211,10 +211,10 @@ class AdminInterventionTest {
         var player = session.players().getFirst();
         var acquisitions = session.roleAcquisitions();
         var plan = acquisitions.prepare(player.id(), session.content().role("imp"), TeamPolicy.ROLE_DEFAULT);
-        assertFalse(plan.reservations().isEmpty());
+        assertFalse(plan.reservations().assignments().isEmpty());
         assertTrue(acquisitions.current(plan));
 
-        session.absentGoodRoles().commitAll(plan.reservations());
+        session.absentGoodRoles().commit(plan.reservations());
 
         assertStaleAcquisition(acquisitions, plan);
         assertEquals("monk", player.role().definition().id());
@@ -255,8 +255,7 @@ class AdminInterventionTest {
     @Test void lunaticAcquisitionInstallsInertAbilitiesAndAnObserverBinding() {
         var session = TestSessionFactory.createConfiguredRoles(TestSessionFactory.fastConfig().build(),
             java.util.Set.of("lunatic"), "monk", "imp", "saint");
-        session.absentGoodRoles().reserveSafeClaims(net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT,
-            session.content().role("imp"));
+        session.absentGoodRoles().initialize();
         SessionTestAccess.beginFreeDay(session, 0);
         var player = session.players().getFirst();
         assertTrue(session.adminRoles().set(player.id(), "lunatic", TeamPolicy.ROLE_DEFAULT, administrator, "test").changed());

@@ -17,6 +17,7 @@ import net.methanium.veiled.map.cartography.serialization.MapHotspotActionAdapte
 import net.methanium.veiled.map.cartography.serialization.PixelTileAdapter;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathPoint;
 
 import java.io.IOException;
 
@@ -39,6 +40,17 @@ public final class MapJson {
                         throw new JsonParseException("Invalid panorama reference", invalid);
                     }
                 })
+            .registerTypeAdapter(PathPoint.class, (JsonDeserializer<PathPoint>) (json, type, context) -> {
+                var point = json.getAsJsonObject();
+                for (String coordinate : java.util.List.of("x", "y", "z")) {
+                    if (!point.has(coordinate) || !point.get(coordinate).isJsonPrimitive()
+                            || !point.getAsJsonPrimitive(coordinate).isNumber()) {
+                        throw new JsonParseException("Missing or invalid path coordinate " + coordinate);
+                    }
+                }
+                return new PathPoint(context.deserialize(point.get("id"), java.util.UUID.class),
+                    point.get("x").getAsDouble(), point.get("y").getAsDouble(), point.get("z").getAsDouble());
+            })
             .registerTypeAdapter(PlayArea.class, new PlayAreaAdapter())
             .registerTypeAdapter(PixelTile.class, new PixelTileAdapter())
             .registerTypeAdapter(MapPoint.class, (JsonDeserializer<MapPoint>) (json, type, context) -> {

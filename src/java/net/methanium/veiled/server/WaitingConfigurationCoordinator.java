@@ -221,8 +221,16 @@ public final class WaitingConfigurationCoordinator {
         return commit.persistedOperation(operationId);
     }
 
+    private long invalidatedHostedRevision = Long.MIN_VALUE;
+
     public void adoptHostedSnapshot(net.methanium.veiled.server.hosting.HostedRoomStateStore.Snapshot snapshot) {
         commit.adoptHosted(snapshot.config(), snapshot.configRevision());
+    }
+
+    public void invalidateHostedSnapshot(long revision) {
+        if (invalidatedHostedRevision == revision) return;
+        gameSettingsChanged();
+        invalidatedHostedRevision = revision;
     }
 
     java.util.concurrent.CompletableFuture<Void> commitWaitingConfig(WaitingConfig candidate) {

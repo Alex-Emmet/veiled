@@ -10,7 +10,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationCapacityException;
 import net.methanium.veiled.map.validation.MapCompilationException;
 
 public final class LobbyPreparationFailurePolicy {
@@ -23,10 +22,6 @@ public final class LobbyPreparationFailurePolicy {
         if (cause instanceof CancellationException) {
             return new Decision(cancellationExpected ? LobbyFailureDisposition.CANCELLED
                 : LobbyFailureDisposition.RETRY, cause);
-        }
-        if (cause instanceof NavigationCapacityException capacity) {
-            return new Decision(capacity.reason() == NavigationCapacityException.Reason.BUSY
-                ? LobbyFailureDisposition.RETRY : LobbyFailureDisposition.RECOVERY_REQUIRED, cause);
         }
         if (cause instanceof InvalidNavigationArtifactException
                 || cause instanceof InvalidAcousticArtifactException

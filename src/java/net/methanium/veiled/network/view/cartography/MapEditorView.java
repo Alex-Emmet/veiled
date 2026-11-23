@@ -14,6 +14,7 @@ import net.methanium.veiled.network.view.recap.*;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 
 public record MapEditorView(UUID sessionId, long draftRevision, long viewRevision,
         String mapId, String displayName, String levelId, MapEditorAreaView playArea,
@@ -25,72 +26,32 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         net.methanium.veiled.map.model.MapKind kind, net.methanium.veiled.map.spatial.SpatialMetadata spatial,
         net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama,
         net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence evidence,
-        net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress) {
-    public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName, String levelId,
-            MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
-            List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
-            MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults,
-            List<String> editorNames, boolean saving, String undoAuthor, CartographyEditorSummary cartography,
-            net.methanium.veiled.map.model.MapKind kind, net.methanium.veiled.map.spatial.SpatialMetadata spatial,
-            net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama) {
-        this(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn, slots,
-            executionPositions, issues, meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames, saving, undoAuthor,
-            cartography, kind, spatial, panorama, net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null);
-    }
-    public MapEditorView(UUID sessionId,long draftRevision,long viewRevision,String mapId,String displayName,String levelId,
-            MapEditorAreaView playArea,MapEditorVerticalBoundsView verticalBounds,MapEditorRegionView daySpawn,List<MapEditorSlotView> slots,
-            List<MapEditorRegionView> executionPositions,List<MapEditorIssueView> issues,MapEditorRegionView meetingArea,boolean dirty,
-            boolean canUndo,boolean canRedo,Map<String,String> gameDefaults,List<String> editorNames,boolean saving,String undoAuthor,
-            CartographyEditorSummary cartography,net.methanium.veiled.map.model.MapKind kind,net.methanium.veiled.map.spatial.SpatialMetadata spatial) {
-        this(sessionId,draftRevision,viewRevision,mapId,displayName,levelId,playArea,verticalBounds,daySpawn,slots,executionPositions,issues,
-            meetingArea,dirty,canUndo,canRedo,gameDefaults,editorNames,saving,undoAuthor,cartography,kind,spatial,null);
-    }
-    public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName,
-            String levelId, MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
-            List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
-            MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults,
-            List<String> editorNames, boolean saving, String undoAuthor, CartographyEditorSummary cartography) {
-        this(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
-            slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames, saving, undoAuthor,
-            cartography, net.methanium.veiled.map.model.MapKind.MATCH, net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY);
-    }
-    public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName,
-            String levelId, MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
-            List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
-            MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults,
-            List<String> editorNames, boolean saving, String undoAuthor) {
-        this(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
-            slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames, saving,
-            undoAuthor, CartographyEditorSummary.unavailable());
-    }
-    public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String displayName,
-            String levelId, MapEditorAreaView playArea, MapEditorVerticalBoundsView verticalBounds, MapEditorRegionView daySpawn,
-            List<MapEditorSlotView> slots, List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
-            MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo, Map<String, String> gameDefaults) {
-        this(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
-            slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, gameDefaults, List.of(), false, "");
-    }
+        net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress,
+        PathNetworkDefinition paths) {
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
             MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo) {
-        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, null, daySpawn, slots,
-            executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of());
+        this(sessionId, revision, revision, mapId, levelId, playArea, daySpawn, slots,
+            executionPositions, issues, meetingArea, dirty, canUndo, canRedo);
     }
 
     public MapEditorView(UUID sessionId, long draftRevision, long viewRevision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
             MapEditorRegionView meetingArea, boolean dirty, boolean canUndo, boolean canRedo) {
-        this(sessionId, draftRevision, viewRevision, mapId, mapId, levelId, playArea, null, daySpawn,
-            slots, executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of());
+        this(sessionId, draftRevision, viewRevision, mapId, mapId, levelId, playArea, null, daySpawn, slots,
+            executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of(), List.of(), false, "",
+            CartographyEditorSummary.unavailable(), net.methanium.veiled.map.model.MapKind.MATCH,
+            net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
+            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, PathNetworkDefinition.EMPTY);
     }
 
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues) {
-        this(sessionId, revision, revision, mapId, mapId, levelId, playArea, null, daySpawn, slots,
-            executionPositions, issues, null, false, false, false, Map.of());
+        this(sessionId, revision, mapId, levelId, playArea, daySpawn, slots,
+            executionPositions, issues, null, false, false, false);
     }
 
     public MapEditorView issuePage(java.util.UUID report, int offset) { return issuePage(report, offset, "", "", "", java.util.List.of()); }
@@ -115,7 +76,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
             evidence.positionalGeneration(), report, start, filtered.size(), errors, issues.size() - errors, ambiguous);
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
             slots, executionPositions, filtered.subList(start, end), meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames,
-            saving, undoAuthor, cartography, kind, spatial, panorama, pageEvidence, saveProgress);
+            saving, undoAuthor, cartography, kind, spatial, panorama, pageEvidence, saveProgress, paths);
     }
 
     private Object issueIdentity(int index) {
@@ -132,5 +93,6 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         gameDefaults = Map.copyOf(gameDefaults);
         editorNames = List.copyOf(editorNames);
         java.util.Objects.requireNonNull(evidence);
+        java.util.Objects.requireNonNull(paths);
     }
 }

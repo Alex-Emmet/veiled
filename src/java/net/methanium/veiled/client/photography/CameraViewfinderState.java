@@ -80,6 +80,7 @@ public final class CameraViewfinderState {
     }
 
     public static boolean shutter(Minecraft client) {
+        if (net.methanium.veiled.client.editor.navigation.PathEditorInput.suppressesAttack(client)) return false;
         if (controller == null || !isAiming(client)) return false;
         if (controller.exposurePending()) {
             if (controller.pendingExposureId() != null) {

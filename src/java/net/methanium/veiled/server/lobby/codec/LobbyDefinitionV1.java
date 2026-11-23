@@ -10,6 +10,7 @@ import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 
 import java.util.List;
 import java.util.Objects;
@@ -39,8 +40,12 @@ public record LobbyDefinitionV1(int schema, String id, String displayName, Strin
     }
 
     public MapDefinition runtimeProjection() {
+        return runtimeProjection(PathNetworkDefinition.EMPTY);
+    }
+
+    MapDefinition runtimeProjection(PathNetworkDefinition paths) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
             verticalBounds, spawn, List.of(), List.of(), GameConfigs.standard(), metadataRevision, null,
-            cartography, artifactRevision, MapKind.LOBBY, spatial, panorama);
+            cartography, artifactRevision, MapKind.LOBBY, spatial, panorama, paths);
     }
 }

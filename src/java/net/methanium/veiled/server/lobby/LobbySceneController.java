@@ -5,7 +5,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongSupplier;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationCapacityException;
 import net.methanium.veiled.infrastructure.world.api.LobbyWorlds;
 import net.methanium.veiled.infrastructure.world.preparation.OwnedSpatialPreparation;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
@@ -185,9 +184,6 @@ final class LobbySceneController {
         var reason = attempt != null && attempt.preparation != null
                 && attempt.preparation.stage() == LobbyPreparationStage.VERIFYING_ARTIFACTS
             ? FailureReason.ARTIFACT_VERIFICATION : FailureReason.PREPARATION;
-        if (cause instanceof NavigationCapacityException capacity)
-            reason = capacity.reason() == NavigationCapacityException.Reason.BUSY
-                ? FailureReason.CAPACITY_BUSY : FailureReason.CAPACITY_LIMIT;
         if (!message.equals(failure)) {
             operationalDiagnostic = new Diagnostic(reason, UUID.randomUUID());
             Veiled.LOGGER.warn("Primary lobby scene failed, incident {}", operationalDiagnostic.incidentId(), cause);

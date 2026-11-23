@@ -1,11 +1,14 @@
 package net.methanium.veiled.map.persistence;
 
+import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.model.MapIds;
 
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.server.lobby.codec.LobbyMapV9Reader;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.publication.MapValidationService;
 
@@ -70,14 +73,15 @@ public final class MapStore {
             json.addProperty("kind", MapKind.MATCH.name());
             json.add("spatial", GSON.toJsonTree(net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY));
         }
-        if (schema == MapDefinition.CURRENT_SCHEMA && json.has("kind")
+        if (schema >= MapDefinition.HISTORICAL_SCHEMA && json.has("kind")
                 && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
             try {
-                return net.methanium.veiled.server.lobby.codec.LobbyMapV9Reader.editable(json);
+                return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeCurrentLobby(json);
             } catch (IOException invalid) {
-                throw new com.google.gson.JsonParseException("Invalid schema-9 lobby metadata", invalid);
+                throw new com.google.gson.JsonParseException("Invalid lobby metadata", invalid);
             }
         }
+        if (schema < MapDefinition.CURRENT_SCHEMA) json.add("paths", GSON.toJsonTree(PathNetworkDefinition.EMPTY));
         if (schema == 3) {
             var config = net.methanium.veiled.config.persistence.LegacyGameConfigMigration.fromTiming(GSON, json.get("gameDefaults"));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
@@ -421,15 +425,38 @@ public final class MapStore {
         }
     }
 
+    public static MapDefinition decodeInstalled(JsonObject json) throws IOException {
+        long schema = StrictJson.integer(json, "schemaVersion");
+        if (!MapDefinition.supportsInstalledSchema(schema) || StrictJson.integer(json, "artifactRevision") <= 0) {
+            throw new IOException("Unsupported installed map metadata");
+        }
+        if (json.has("kind") && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
+            return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeCurrentLobby(json);
+        }
+        if (schema == MapDefinition.HISTORICAL_SCHEMA) {
+            json = json.deepCopy();
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+            json.add("paths", GSON.toJsonTree(PathNetworkDefinition.EMPTY));
+        }
+        return GSON.fromJson(json, MapDefinition.class);
+    }
+
+    private static MapDefinition decodeCurrentLobby(JsonObject json) throws IOException {
+        var common = json.deepCopy();
+        var paths = GSON.fromJson(common.remove("paths"), PathNetworkDefinition.class);
+        if (paths == null) throw new IOException("Missing lobby paths");
+        common.addProperty("schemaVersion", MapDefinition.HISTORICAL_SCHEMA);
+        var base = LobbyMapV9Reader.editable(common);
+        var draft = MapDraft.from(base);
+        draft.setPaths(paths);
+        return draft.build(base.revision()).withArtifactRevision(base.artifactRevision());
+    }
+
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {
         Path mapFile = mapDirectory.resolve(filename);
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
         JsonObject json = net.methanium.veiled.hosting.catalogue.json.StrictJson.read(mapFile, 32 * 1024 * 1024);
-        if (readOnly && (net.methanium.veiled.hosting.catalogue.json.StrictJson.integer(json, "schemaVersion") != MapDefinition.CURRENT_SCHEMA
-                || net.methanium.veiled.hosting.catalogue.json.StrictJson.integer(json, "artifactRevision") <= 0)) {
-            throw new IOException("Installed metadata requires migration");
-        }
-        MapDefinition map = readOnly ? GSON.fromJson(json, MapDefinition.class) : migrate(json);
+        MapDefinition map = readOnly ? decodeInstalled(json) : migrate(json);
         String directoryId = mapDirectory.getFileName().toString();
         if (!directoryId.equals(map.id())) throw new IllegalArgumentException(
             "Map ID '" + map.id() + "' does not match directory '" + directoryId + "'");

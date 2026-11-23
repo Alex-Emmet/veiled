@@ -22,18 +22,18 @@ public final class SpatialAssetRequests {
         this.session = session; this.lobbyCartography = lobbyCartography;
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash) {
+    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, long page) {
         if (!spatialContexts.matches(player, new net.methanium.veiled.spatial.SpatialContextId(context), sequence)) return;
-        if (previews.requestNavigation(player, context, sequence, hash)) return;
+        if (previews.requestNavigation(player, context, sequence, hash, page)) return;
         var lobby = publicLobby.readyLobby().orElse(null);
         if (lobby != null && lobby.prepared().acoustics().contextId().value().equals(context)) {
-            lobby.requestNavigation(player, context, sequence, hash);
+            lobby.requestNavigation(player, context, sequence, hash, page);
             return;
         }
         var active = session.get();
         if (active != null && active.findPlayer(player.getUUID()) != null
                  && active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host)
-            host.requestNavigationGraph(player, context, sequence, hash);
+            host.requestNavigationGraph(player, context, sequence, hash, page);
     }
     public void requestCartography(UUID player, UUID match, String hash) {
         lobbyCartography.request(player, match, hash);

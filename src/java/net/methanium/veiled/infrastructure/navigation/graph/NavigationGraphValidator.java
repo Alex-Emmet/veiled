@@ -17,13 +17,13 @@ public final class NavigationGraphValidator {
     public static final int MAX_EDGES = 12_000_000;
     private NavigationGraphValidator() {}
     static void validate(long revision, String profile, List<NavigationNode> nodes,
-            List<List<NavigationEdge>> adjacency, List<BlockPos> portals) {
+            List<List<NavigationEdge>> adjacency, List<BlockPos> portals, Runnable checkpoint) {
         if (revision < 0 || !NavigationGraph.STANDARD_PLAYER.equals(profile) || nodes.size() > MAX_NODES
                 || adjacency.size() != nodes.size() || portals.size() > 65536)
             throw new IllegalArgumentException("Invalid navigation graph header");
         long edges = 0;
         for (int i = 0; i < nodes.size(); i++) {
-            checkInterrupted(i);
+            checkInterrupted(i, checkpoint);
             if (nodes.get(i).id() != i || !finite(nodes.get(i).position())) throw new IllegalArgumentException("Invalid navigation node");
             if (adjacency.get(i).size() > 256) throw new IllegalArgumentException("Navigation node has too many edges");
             for (var edge : adjacency.get(i)) {
@@ -124,7 +124,7 @@ public final class NavigationGraphValidator {
         return target.target().contains(point.x, point.y, point.z);
     }
 
-    private static net.methanium.veiled.map.validation.MapCompilationException destinationFailure(String code,
+    public static net.methanium.veiled.map.validation.MapCompilationException destinationFailure(String code,
             net.methanium.veiled.map.model.position.PositionRegion target) {
         return new net.methanium.veiled.map.validation.MapCompilationException(
             new net.methanium.veiled.map.validation.ValidationIssue(

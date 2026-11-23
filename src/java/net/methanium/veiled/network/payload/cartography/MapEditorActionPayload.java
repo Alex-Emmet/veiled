@@ -41,6 +41,7 @@ import net.methanium.veiled.network.receiver.photography.*;
 import net.methanium.veiled.network.receiver.setup.*;
 import net.methanium.veiled.network.receiver.spatial.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
@@ -49,7 +50,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
     public MapEditorActionPayload(UUID sessionId, long revision, MapEditorAction action) {
         this(sessionId, revision, UUID.randomUUID(), action);
     }
-    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action_v2"));
+    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, MapEditorActionPayload> CODEC =
         StreamCodec.of(MapEditorActionPayload::write, MapEditorActionPayload::read);
 
@@ -63,7 +64,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         ADD_MAP_HOTSPOT, REPLACE_MAP_HOTSPOT, REMOVE_MAP_HOTSPOT, SET_PAGE_WORLD_REGIONS, COPY_MAP_DRAWING, CAPTURE_MAP_CORNER, ADD_RECIPROCAL_MAP_HOTSPOT, SET_PAGE_DIMENSIONS,
         START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA, MOVE_MAP_PAGE, DUPLICATE_MAP_PAGE, SET_MAP_PALETTE,
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
-        PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE
+        PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE,
+        CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -124,6 +126,26 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.SetPageWorldRegions value -> { buffer.writeEnum(Kind.SET_PAGE_WORLD_REGIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); MapWorldRegionCodec.write(buffer, value.regions()); }
             case MapEditorAction.CopyMapDrawing value -> { buffer.writeEnum(Kind.COPY_MAP_DRAWING); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.sourcePageId(), ID_LENGTH); }
             case MapEditorAction.CaptureMapCorner value -> { buffer.writeEnum(Kind.CAPTURE_MAP_CORNER); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.regionId(), ID_LENGTH); buffer.writeBoolean(value.first()); buffer.writeInt(value.priority()); buffer.writeUtf(value.name(), NAME_LENGTH); }
+            case MapEditorAction.CreatePathPoint value -> {
+                buffer.writeEnum(Kind.CREATE_PATH_POINT);
+                buffer.writeUUID(value.pointId());
+                Vec3.STREAM_CODEC.encode(buffer, new Vec3(value.x(), value.y(), value.z()));
+            }
+            case MapEditorAction.ConnectPathPoints value -> {
+                buffer.writeEnum(Kind.CONNECT_PATH_POINTS);
+                buffer.writeUUID(value.linkId());
+                buffer.writeUUID(value.fromId());
+                buffer.writeUUID(value.toId());
+                PathNetworkViewCodec.writeDirection(buffer, value.direction());
+            }
+            case MapEditorAction.DeletePathPoint value -> {
+                buffer.writeEnum(Kind.DELETE_PATH_POINT);
+                buffer.writeUUID(value.pointId());
+            }
+            case MapEditorAction.DeletePathLink value -> {
+                buffer.writeEnum(Kind.DELETE_PATH_LINK);
+                buffer.writeUUID(value.linkId());
+            }
             case MapEditorAction.Place action -> { buffer.writeEnum(Kind.PLACE); EditorTargetCodec.write(buffer, action.target()); }
             case MapEditorAction.Clear action -> { buffer.writeEnum(Kind.CLEAR); EditorTargetCodec.write(buffer, action.target()); }
             case MapEditorAction.SetPlayAreaRadius action -> { buffer.writeEnum(Kind.SET_PLAY_AREA_RADIUS); buffer.writeDouble(action.radius()); }
@@ -241,6 +263,15 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case REMOVE_EXECUTION -> new MapEditorAction.RemoveExecution(buffer.readVarInt());
             case SAVE -> new MapEditorAction.Save();
             case SAVE_DRAFT -> new MapEditorAction.SaveDraft();
+            case CREATE_PATH_POINT -> {
+                var id = buffer.readUUID();
+                var feet = Vec3.STREAM_CODEC.decode(buffer);
+                yield new MapEditorAction.CreatePathPoint(id, feet.x(), feet.y(), feet.z());
+            }
+            case CONNECT_PATH_POINTS -> new MapEditorAction.ConnectPathPoints(
+                buffer.readUUID(), buffer.readUUID(), buffer.readUUID(), PathNetworkViewCodec.readDirection(buffer));
+            case DELETE_PATH_POINT -> new MapEditorAction.DeletePathPoint(buffer.readUUID());
+            case DELETE_PATH_LINK -> new MapEditorAction.DeletePathLink(buffer.readUUID());
             case RECOVER_SAVE -> new MapEditorAction.RecoverSave();
             case SAVE_AND_EXIT -> new MapEditorAction.SaveAndExit();
             case CANCEL -> new MapEditorAction.Cancel();

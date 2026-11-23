@@ -1,5 +1,7 @@
 package net.methanium.veiled.map.persistence;
 
+import net.methanium.veiled.map.model.MapDefinition;
+
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
 public final class MapSaveRecovery {
@@ -150,9 +152,12 @@ public final class MapSaveRecovery {
         return local == null ? global : global + "\n" + local;
     }
 
-    private void validateNavigation(String template, long revision) {
-        try (var artifact = acoustics.navigationArtifacts().loadArtifact(template, revision)) {
-            // Loading verifies the artifact and its revision.
+    private void validateNavigation(MapDefinition definition) {
+        String template = definition.worldTemplateId();
+        long revision = definition.artifactRevision();
+        try {
+            acoustics.navigationArtifacts().validate(template, revision,
+                net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput.from(definition), () -> {});
         } catch (java.io.IOException failure) {
             throw new IllegalStateException("Could not verify navigation " + template + "@" + revision, failure);
         }
@@ -226,7 +231,7 @@ public final class MapSaveRecovery {
         }
         if (committed) {
             if (transaction.requirements().navigationRequired()) {
-                validateNavigation(transaction.templateId(), artifactRevision);
+                validateNavigation(transaction.targetDefinition());
             }
             if (transaction.requirements().matchTemplateRequired()) {
                 var match = templates.matchVariants().validate(transaction.templateId(), artifactRevision, true);
@@ -240,7 +245,8 @@ public final class MapSaveRecovery {
             if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED) {
                 try {
                     var topology = acoustics.load(transaction.templateId(), artifactRevision);
-                    if (topology.requiresNavigation()) validateNavigation(transaction.templateId(), artifactRevision);
+                    if (!transaction.requirements().navigationRequired()
+                            && (topology.requiresNavigation() || !transaction.targetDefinition().paths().points().isEmpty())) validateNavigation(transaction.targetDefinition());
                     if (topology.requiresMatchTemplate()
                             && !templates.matchVariants().validate(transaction.templateId(), artifactRevision, true).valid())
                         throw new IllegalStateException("Missing or invalid committed match template");

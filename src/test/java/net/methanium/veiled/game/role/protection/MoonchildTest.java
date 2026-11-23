@@ -54,39 +54,23 @@ class MoonchildTest {
     }
 
     @Test
-    void choiceRecordsPublicAction() {
-        GameSession session = session();
-        GamePlayer moonchild = session.players().getFirst();
-        GamePlayer target = session.players().get(1);
-        moonchild.setRole(new RoleInstance(RoleRegistry.get("moonchild")));
-        target.setRole(new RoleInstance(goodRole()));
-        moonchild.abilities().add(new AbilityInstance(AbilityRegistry.get("moonchild_choice")));
-        moonchild.markDead();
-        var ability = moonchild.abilities().getFirst();
-        var death = new GameEvent.PlayerDied(new DeathRecord(
-            moonchild.id(), DeathCause.ABILITY, 1, MatchPhase.MORNING, List.of()));
-        UUID promptId = UUID.randomUUID();
-        session.prompts().openBatch(List.of(
-            new PendingAbilityPrompt(promptId, moonchild.id(), ability.instanceId(), death,
-                TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100),
-            new PendingAbilityPrompt(UUID.randomUUID(), moonchild.id(), ability.instanceId(), death,
-                TargetSpec.player(true, false), PromptVisibility.PUBLIC, 100)
-        ));
+    void committedDayChoiceRecordsPublicAction() {
+        var session = net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport.session("moonchild", "monk", "imp", "chef");
+        net.methanium.veiled.game.session.state.SessionTestAccess.beginFreeDay(session, 0);
+        var moonchild = session.players().getFirst();
+        var target = session.players().get(1);
+        session.executePlayer(moonchild.id());
+        var choice = session.choices().pending().getFirst();
+        session.answerPrompt(moonchild.id(), choice.id(), new AbilityTarget.PlayerTarget(target.id()));
 
-        session.prompts().answer(moonchild.id(), promptId, new AbilityTarget.PlayerTarget(target.id()));
-        var secondPrompt = session.prompts().pending().stream()
-            .filter(prompt -> !prompt.promptId().equals(promptId)).findFirst().orElseThrow();
-        session.prompts().answer(moonchild.id(), secondPrompt.promptId(), new AbilityTarget.PlayerTarget(target.id()));
-        assertFalse(session.prompts().hasPending());
-
-        assertEquals(2, session.ledger().publicActions().size());
-        assertEquals("moonchild_choice", session.ledger().publicActions().getFirst().abilityId());
-        var selected = (AbilityTarget.PlayerTarget) session.ledger().publicActions().getFirst().target();
-        assertEquals(target.id(), selected.playerId());
+        assertEquals(1, session.ledger().publicActions().size());
+        var action = session.ledger().publicActions().getFirst();
+        assertEquals("moonchild_choice", action.abilityId());
+        assertEquals(new AbilityTarget.PlayerTarget(target.id()), action.target());
+        assertTrue(target.alive());
 
         var view = new PlayerViewService().build(session, target.id());
-        var publicAction = view.publicActions().getFirst();
-        assertEquals(ActionPresentationRegistry.MOONCHILD_CHOICE, publicAction.presentationId());
+        assertEquals(ActionPresentationRegistry.MOONCHILD_CHOICE, view.publicActions().getFirst().presentationId());
     }
 
     @Test

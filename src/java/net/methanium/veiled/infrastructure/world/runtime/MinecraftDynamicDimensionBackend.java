@@ -116,6 +116,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
+    public boolean advanceDeleteWorld(String id) {
+        return runtimes.advanceDeleteWorld(id);
+    }
+
+    @Override
     public void shutdown() {
         var outcome = finishShutdown(ShutdownDeadline.after(java.time.Duration.ofMillis(
             net.methanium.veiled.infrastructure.world.VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS), System::nanoTime));

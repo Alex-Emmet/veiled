@@ -1,36 +1,24 @@
 package net.methanium.veiled.server.lobby;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationCapacityException;
+import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import org.junit.jupiter.api.Test;
 
 class LobbyPreparationFailurePolicyTest {
     @Test
-    void retriesTemporaryCapacityContentionButRejectsOversizedArtifacts() throws Exception {
-        var admission = new NavigationAdmission(2, 2, 2, 1);
-        try (var occupied = NavigationBytes.allocate(2, admission, null)) {
-            var busy = assertThrows(NavigationCapacityException.class, () -> NavigationBytes.allocate(1, admission, null));
-            assertEquals(NavigationCapacityException.Reason.BUSY, busy.reason());
-            assertEquals(LobbyFailureDisposition.RETRY, LobbyPreparationFailurePolicy.classify(busy, false).disposition());
-        }
-        try (var available = NavigationBytes.allocate(1, admission, null)) {
-            assertNotNull(available);
-        }
-        var oversized = assertThrows(NavigationCapacityException.class, () -> NavigationBytes.allocate(3, admission, null));
-        assertEquals(NavigationCapacityException.Reason.EXCEEDS_LIMIT, oversized.reason());
+    void retriesBusyWorkersButRejectsInvalidArtifacts() {
+        var busy = new java.util.concurrent.RejectedExecutionException("Artifact queue is full");
+        assertEquals(LobbyFailureDisposition.RETRY, LobbyPreparationFailurePolicy.classify(busy, false).disposition());
+        var invalid = new InvalidNavigationArtifactException("Navigation artifact exceeds its format bounds");
         assertEquals(LobbyFailureDisposition.RECOVERY_REQUIRED,
-            LobbyPreparationFailurePolicy.classify(oversized, false).disposition());
+            LobbyPreparationFailurePolicy.classify(invalid, false).disposition());
     }
 
     @Test

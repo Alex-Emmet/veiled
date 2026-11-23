@@ -6,11 +6,15 @@ import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
+import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathLink;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
@@ -93,13 +97,18 @@ final class ManagedHostingFixture {
                     net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER), 18);
                 var seat = new PositionRegion(spawn.x(), spawn.y(), spawn.z(), 0, 0, .25);
                 var meeting = new PositionRegion(spawn.x(), spawn.y(), spawn.z(), 0, 0, 1);
-                var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+                var draft = MapDraft.from(new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
                     new CircularPlayArea(spawn.x(), spawn.z(), 3),
                     new VerticalPlayBounds((int) Math.floor(spawn.y()) - 3, (int) Math.floor(spawn.y()) + 5),
-                    publicSpawn, List.of(new PlayerSlot(house, seat)), List.of(seat), GameConfigs.standard(), 1, meeting);
+                    publicSpawn, List.of(new PlayerSlot(house, seat)), List.of(seat), GameConfigs.standard(), 1, meeting));
+                var roadStart = new PathPoint(new UUID(0, 1), publicSpawn.x(), publicSpawn.y(), publicSpawn.z());
+                var roadEnd = new PathPoint(new UUID(0, 2), seat.x(), seat.y(), seat.z());
+                draft.setPaths(new PathNetworkDefinition(List.of(roadStart, roadEnd),
+                    List.of(new PathLink(new UUID(0, 3), roadStart.id(), roadEnd.id(), PathLink.Direction.BOTH))));
+                var map = draft.build(1);
                 return host.compileEditorAcoustics(created, map, AcousticCompilationKey.publication(created.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
-                        if (topology.navigation() == null) throw new AssertionError("Publication omitted navigation");
+                        if (!topology.hasNavigationOutput()) throw new AssertionError("Publication omitted navigation");
                         var committer = new MapRevisionCommitter(host, artifacts, transactions, storage, server,
                             (reservation, mapId) -> CompletableFuture.completedFuture(false),
                             net.methanium.veiled.map.publication.PublicationFaultInjector.NONE);

@@ -11,6 +11,9 @@ import net.methanium.veiled.infrastructure.navigation.graph.*;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 
 
 import java.util.*;
@@ -141,8 +144,8 @@ class NavigationGraphTest {
         var larger = new NavigationGraph(small.revision(), small.movementProfile(), small.nodes(),
             List.of(List.of(new NavigationEdge(0, 1, 1, List.of(Vec3.ZERO, last), List.of(0, 0))), List.of(), List.of()),
             small.portals());
-        var admission = new NavigationAdmission(4096, 100, 100, 1);
-        try (var encoded = NavigationBytes.copyOf(NavigationArtifactCodec.encode(larger), admission, null)) {
+        var admission = new NavigationAccounting();
+        try (var encoded = NavigationBytes.copyOf(NavigationArtifactCodec.encode(larger), admission)) {
             var expected = NavigationShape.of(larger);
             var smaller = NavigationShape.of(small);
             assertEquals(smaller.nodes(), expected.nodes());
@@ -157,11 +160,11 @@ class NavigationGraphTest {
             assertEquals(expected.portalReferences(), preflight.portalReferences());
             var limited = new NavigationArtifactCodec.DecodePolicy(3, 1, 1, 2, 12, preflight.inflatedBytes());
             assertThrows(InvalidNavigationArtifactException.class, () ->
-                NavigationArtifactCodec.decode(encoded, true, admission, limited, null));
-            assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+                NavigationArtifactCodec.decode(encoded, true, admission, limited));
+            assertEquals(new NavigationAccounting.Usage(encoded.length(), 0, 0), admission.usage());
 
             var boundary = new NavigationArtifactCodec.DecodePolicy(3, 1, 2, 2, 12, preflight.inflatedBytes());
-            try (var decoded = NavigationArtifactCodec.decode(encoded, true, admission, boundary, null)) {
+            try (var decoded = NavigationArtifactCodec.decode(encoded, true, admission, boundary)) {
                 assertEquals(preflight, decoded.shape());
                 assertEquals(larger, decoded.graph());
                 var indexes = decoded.prepared().indexShape();
@@ -172,53 +175,65 @@ class NavigationGraphTest {
                 assertEquals(0, admission.usage().temporaryUnits());
             }
         }
-        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+        assertEquals(new NavigationAccounting.Usage(0, 0, 0), admission.usage());
     }
 
     @Test void malformedGzipAndInterruptedPreflightDiscardOnlyTheirReservations() throws Exception {
-        var admission = new NavigationAdmission(4096, 100, 100, 1);
+        var admission = new NavigationAccounting();
         var intact = NavigationArtifactCodec.encode(simple());
         for (var bad : List.of(new byte[] {1, 2, 3}, Arrays.copyOf(intact, intact.length - 34))) {
             var output = new java.io.ByteArrayOutputStream();
             output.write(bad);
             output.write(java.util.HexFormat.of().parseHex(NavigationArtifactCodec.hash(bad)));
-            try (var encoded = NavigationBytes.copyOf(output.toByteArray(), admission, null)) {
+            try (var encoded = NavigationBytes.copyOf(output.toByteArray(), admission)) {
                 assertThrows(InvalidNavigationArtifactException.class, () ->
-                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null));
-                assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY));
+                assertEquals(new NavigationAccounting.Usage(encoded.length(), 0, 0), admission.usage());
             }
         }
 
-        try (var encoded = NavigationBytes.copyOf(intact, admission, null)) {
+        try (var encoded = NavigationBytes.copyOf(intact, admission)) {
             Thread.currentThread().interrupt();
             try {
                 assertThrows(java.io.InterruptedIOException.class, () ->
-                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null));
-                assertEquals(new NavigationAdmission.Usage(encoded.length(), 0, 0, 0), admission.usage());
+                    NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY));
+                assertEquals(new NavigationAccounting.Usage(encoded.length(), 0, 0), admission.usage());
             } finally {
                 Thread.interrupted();
             }
         }
-        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+        assertEquals(new NavigationAccounting.Usage(0, 0, 0), admission.usage());
     }
 
-    @Test void destinationValidationUsesTheGraphsTemporaryBudget() throws Exception {
-        var graph = simple();
-        var admission = new NavigationAdmission(4096, 100, 13, 1);
-        try (var encoded = NavigationBytes.copyOf(NavigationArtifactCodec.encode(graph), admission, null);
-             var decoded = NavigationArtifactCodec.decode(encoded, false, admission, NavigationArtifactCodec.DEFAULT_POLICY, null)) {
-            var active = admission.usage();
-            assertThrows(NavigationCapacityException.class, () ->
-                decoded.validateDestinations(List.of(new PositionRegion(0, 1, 0, 0, 0, .1))));
-            assertEquals(active, admission.usage());
+    @Test void separateNavigationOwnersCanExceedFormerAggregateCapacity() {
+        var accounting = new NavigationAccounting();
+        var lobby = accounting.retain(NavigationAccounting.Kind.GRAPH_UNITS, 9_000_000);
+        try (var match = accounting.retain(NavigationAccounting.Kind.GRAPH_UNITS, 8_000_000)) {
+            assertEquals(17_000_000, accounting.usage().graphUnits());
+            lobby.reduceTo(7_000_000);
+            assertEquals(15_000_000, accounting.usage().graphUnits());
+            lobby.close();
+            lobby.close();
+            assertEquals(8_000_000, accounting.usage().graphUnits());
+        } finally {
+            lobby.close();
         }
-        assertEquals(new NavigationAdmission.Usage(0, 0, 0, 0), admission.usage());
+        assertEquals(new NavigationAccounting.Usage(0, 0, 0), accounting.usage());
+    }
+
+    @Test void fragmentOffsetsSupportLongTotalsAndExactMultiples() {
+        int size = NavigationTransferData.FRAGMENT_BYTES;
+        long count = NavigationFragmentLayout.count(Long.MAX_VALUE, size);
+        assertEquals(Long.MAX_VALUE - (size - 1L), NavigationFragmentLayout.offset(Long.MAX_VALUE, size, count - 1));
+        assertEquals(size - 1, NavigationFragmentLayout.length(Long.MAX_VALUE, size, count - 1));
+        assertEquals(size, NavigationFragmentLayout.length(2L * size, size, 1));
+        assertThrows(IllegalArgumentException.class, () -> NavigationFragmentLayout.offset(Long.MAX_VALUE, size, count));
     }
 
     @Test void fragmentsAllowReorderingAndIdenticalDuplicatesButRejectConflictsAndLoss() throws Exception {
         byte[] first = new byte[16384], last = new byte[] {42};
-        var admission = new NavigationAdmission(16385, 0, 0, 0);
-        try (var assembler = new NavigationFragmentAssembler(16385, 2, admission, null)) {
+        var admission = new NavigationAccounting();
+        try (var assembler = new NavigationFragmentAssembler(16385, 2, admission)) {
             assertFalse(assembler.accept(1, last));
             assertFalse(assembler.accept(1, last));
             assertThrows(IllegalStateException.class, assembler::finish);
@@ -233,9 +248,10 @@ class NavigationGraphTest {
         }
         assertEquals(0, admission.usage().encodedBytes());
         assertThrows(IllegalArgumentException.class, () ->
-            new NavigationFragmentAssembler(Integer.MAX_VALUE, Integer.MAX_VALUE, admission, null));
+            new NavigationFragmentAssembler(Integer.MAX_VALUE, Integer.MAX_VALUE, admission));
     }
-    @Test void snapshotCompilationReusesWalkabilityForSlabsHazardsAndDetachedGeometry() {
+    @Test void snapshotCompilationReusesWalkabilityForSlabsHazardsAndDetachedGeometry(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
         for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
         palette.set(8, 5, 8, Blocks.OAK_SLAB.defaultBlockState());
@@ -267,6 +283,40 @@ class NavigationGraphTest {
         assertEquals(reference.waypoints().isEmpty(), route.waypoints().isEmpty());
         assertFalse(route.waypoints().isEmpty());
         assertTrue(evaluator.valid(route, route.waypoints().getFirst()));
+        assertPagedParity(geometry, graph, root.resolve("navigation.bin"));
+    }
+
+    private static void assertPagedParity(CapturedMapGeometry geometry, NavigationGraph legacy, java.nio.file.Path path) throws Exception {
+        record Point(Vec3 position, NavigationNodeKind kind) {}
+        record Arc(Point target, TraversalType traversal, double cost, List<Vec3> passage, List<BlockPos> doors) {}
+        PagedNavigationCompiler.compile(geometry, path, () -> {});
+        try (var artifact = PagedNavigationFile.open(path, () -> {})) {
+            assertEquals(legacy.nodes().size(), artifact.totals().nodes());
+            assertEquals(legacy.adjacency().stream().mapToLong(List::size).sum(), artifact.totals().edges());
+            assertTrue(artifact.totals().pages() > 1);
+            var pages = new HashMap<NavigationPageId, NavigationPage>();
+            var nodes = new HashMap<Point, NavigationPage.Node>();
+            for (var id : legacy.nodes().stream().map(node -> NavigationPageId.containing(node.position())).distinct().toList()) {
+                var page = artifact.page(id, () -> {});
+                pages.put(id, page);
+                for (var node : page.nodes()) nodes.put(new Point(node.geometry().position(), node.geometry().kind()), node);
+            }
+
+            for (var node : legacy.nodes()) {
+                var expected = new HashSet<Arc>();
+                for (var edge : legacy.adjacency().get(node.id())) {
+                    var target = legacy.nodes().get(edge.to());
+                    expected.add(new Arc(new Point(target.position(), target.kind()), edge.traversal(),
+                        edge.cost(), edge.passage(), edge.portals().stream().map(legacy.portals()::get).toList()));
+                }
+                var actual = new HashSet<Arc>();
+                for (var arc : nodes.get(new Point(node.position(), node.kind())).outgoing()) {
+                    var target = pages.get(arc.target().page()).nodes().get(arc.target().localId()).geometry();
+                    actual.add(new Arc(new Point(target.position(), target.kind()), arc.traversal(), arc.cost(), arc.passage(), arc.portals()));
+                }
+                assertEquals(expected, actual, () -> node.position().toString());
+            }
+        }
     }
 
     @Test void openTrapdoorPanelsUnderStairsRemainWallsBesideAnOpenableDoorway() {
@@ -325,14 +375,25 @@ class NavigationGraphTest {
     @Test void storedArtifactTransferPreservesBytesAndDoesNotExposeBackingStorage(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         var store = new NavigationArtifactStore(root);
         var graph = simple(); store.save("village", graph.revision(), graph);
-        try (var artifact = store.loadArtifact("village", graph.revision())) {
-            byte[] original = artifact.copy(0, artifact.length());
-            var transfer = new NavigationTransferData(artifact);
-            transfer.fragment(0)[0] ^= 1;
+        byte[] original = java.nio.file.Files.readAllBytes(store.path("village", graph.revision()));
+        var accounting = new NavigationAccounting();
+        try (var source = store.loadSource("village", graph.revision(), List.of(), accounting, () -> {}, null);
+             var worker = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor()) {
+            var transfer = new NavigationTransferData(source, worker, accounting);
+            try (var fragment = transfer.prefetch(0).completion().join()) {
+                fragment.bytes()[0] ^= 1;
+                assertArrayEquals(java.util.Arrays.copyOf(original, fragment.length()), fragment.bytes());
+                assertEquals(fragment.length(), accounting.usage().encodedBytes());
+            }
             var assembled = new java.io.ByteArrayOutputStream();
-            for (int i = 0; i < transfer.fragments(); i++) assembled.write(transfer.fragment(i));
+            for (int i = 0; i < transfer.fragments(); i++) {
+                try (var fragment = transfer.prefetch(i).completion().join()) {
+                    assembled.write(fragment.bytes());
+                }
+            }
             assertArrayEquals(original, assembled.toByteArray());
             assertEquals(NavigationArtifactCodec.hash(original), transfer.hash());
+            assertEquals(new NavigationAccounting.Usage(0, 0, 0), accounting.usage());
             try (var decoded = NavigationArtifactCodec.decode(assembled.toByteArray())) {
                 assertEquals(graph, decoded.graph());
             }

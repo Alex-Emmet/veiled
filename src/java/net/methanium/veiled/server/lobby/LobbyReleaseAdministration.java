@@ -91,7 +91,7 @@ public final class LobbyReleaseAdministration {
         if (definition.revision() != revision || definition.kind() != MapKind.LOBBY
                 || mapAdmin.hasActiveSessionFor(mapId) || transactions.hasTransactionForMap(mapId))
             throw new IllegalStateException("Seal requires the exact committed lobby publication and a closed workspace");
-        var host = LobbyHostSnapshot.capture(server);
+        var host = LobbyHostSnapshot.captureForSealing(server);
         var operation = UUID.randomUUID();
         var reservation = mapStorage.reserve(mapId, definition.worldTemplateId());
         AutoCloseable pin;
@@ -106,7 +106,7 @@ public final class LobbyReleaseAdministration {
             return mapStorage.submit(reservation, () -> releases.seals().prepare(releaseId, definition, host.contract(), host.content()))
                 .thenComposeAsync(document -> {
                     requireWaiting.run();
-                    host.requireCurrent(server);
+                    host.requireUnchangedResources(server);
                     return mapStorage.submit(reservation, () -> releases.seals().publish(operation, document));
                 }, server)
                 .whenComplete((release, failure) -> {

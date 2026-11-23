@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.recap;
 
+import net.methanium.veiled.presentation.recap.FinalMatchProjection;
+import net.methanium.veiled.presentation.recap.FinalMatchProjection.BallotHistory;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -9,12 +11,6 @@ import net.methanium.veiled.presentation.recap.model.*;
 
 /** Bounded terminal archive. Entries contain values only, never sessions or world objects. */
 public final class MatchRecapArchive implements AutoCloseable {
-    public record BallotHistory(List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.BallotCheckpointRecord>> checkpoints,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.VoteLockedRecord>> locks,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.BallotCloseRecord>> closes,
-            List<net.methanium.veiled.game.history.RecordedFact<net.methanium.veiled.game.history.meeting.VoteOutcomeRecord>> outcomes) {
-        public BallotHistory { checkpoints = List.copyOf(checkpoints); locks = List.copyOf(locks); closes = List.copyOf(closes); outcomes = List.copyOf(outcomes); }
-    }
     public enum State { PREPARING, READY, FAILED }
     public static final class Entry {
         private final RecapKey key;
@@ -53,10 +49,13 @@ public final class MatchRecapArchive implements AutoCloseable {
     }
     private static final int MAX_ENTRIES = 8;
     private final LinkedHashMap<RecapKey, Entry> entries = new LinkedHashMap<>();
-    private final ExecutorService worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-        new ArrayBlockingQueue<>(2), runnable -> {
-            var thread = new Thread(runnable, "Veiled-Recap-Encoder"); thread.setDaemon(true); return thread;
-        }, new ThreadPoolExecutor.AbortPolicy());
+    private final net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor worker =
+        new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Recap-Output", 2);
+
+    CompletableFuture<FinalMatchProjection.Result> project(FinalMatchProjection projection) {
+        return worker.supplyTimed(net.methanium.veiled.debug.performance.PerformanceStage.FINAL_HISTORY_PROJECTION,
+            projection::project);
+    }
     private long sequence;
 
     public Entry capture(RecapKey key, MatchRecap recap, Set<UUID> audience) {
@@ -97,14 +96,18 @@ public final class MatchRecapArchive implements AutoCloseable {
         return RetryResult.STARTED;
     }
     private void encode(Entry entry) {
-        try {
-            entry.encoding = CompletableFuture.supplyAsync(() -> {
-                byte[] bytes = RecapCodec.encode(entry.recap);
-                try {
-                    return new Encoded(bytes, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
-                } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
-            }, worker);
-        } catch (RejectedExecutionException busy) { entry.encoding = CompletableFuture.failedFuture(busy); }
+        entry.encoding = worker.supply(() -> {
+            byte[] bytes = RecapCodec.encode(entry.recap);
+            try {
+                return new Encoded(bytes, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+            } catch (NoSuchAlgorithmException impossible) {
+                throw new AssertionError(impossible);
+            }
+        });
     }
-    @Override public void close() { worker.shutdownNow(); entries.clear(); }
+
+    @Override public void close() {
+        worker.close();
+        entries.clear();
+    }
 }

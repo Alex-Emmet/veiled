@@ -22,6 +22,7 @@ import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
@@ -33,11 +34,12 @@ public final class ClientNavigationService {
         new ArrayBlockingQueue<>(2), task -> { var thread = new Thread(task, "Veiled-Client-Navigation"); thread.setDaemon(true); return thread; },
         new ThreadPoolExecutor.AbortPolicy());
     private static PreparedNavigationGraph graph;
+    private static ClientPagedNavigation paged;
     private static LoadedNavigationArtifact graphLease;
     private static ClientNavigationObstacleTracker obstacleTracker;
     private static final NavigationSearchCache searchCache = new NavigationSearchCache();
     private record PlannerState(long epoch, Destination destination, DStarLitePlanner planner,
-            NavigationAccessSnapshot access, LoadedNavigationArtifact lease, NavigationAdmission.Reservation scratch) {}
+            NavigationAccessSnapshot access, LoadedNavigationArtifact lease, NavigationAccounting.Charge scratch) {}
     private static final java.util.concurrent.atomic.AtomicLong plannerEpoch = new java.util.concurrent.atomic.AtomicLong();
     // Read and written only by the navigation worker.
     private static PlannerState plannerState;
@@ -55,12 +57,18 @@ public final class ClientNavigationService {
     private static int nextWaypoint, tick, retryAt;
     private static boolean accessDirty;
     private ClientNavigationService() {}
-    public static boolean noRouteAvailable() { return searchCache.unavailable(); }
+    public static boolean noRouteAvailable() { return paged == null ? searchCache.unavailable() : paged.noRouteAvailable(); }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdown(); });
     }
     static int portalCount() { return graph == null ? 0 : graph.graph().portals().size(); }
+    static void installPaged(NavigationManifestPayload manifest, ClientNavigationPages pages, NavigationAccounting accounting) {
+        paged = new ClientPagedNavigation(manifest, pages, worker, accounting);
+    }
+
+    static void suspendPagedAccess() { if (paged != null) paged.suspendAccess(); }
+
     static void install(UUID matchId, long sequence, String level, LoadedNavigationArtifact next) {
         invalidate();
         if (graphLease != null) graphLease.close();
@@ -70,6 +78,10 @@ public final class ClientNavigationService {
         contextSequence = sequence;
     }
     static void access(NavigationAccessSnapshot next) {
+        if (paged != null) {
+            paged.access(next);
+            return;
+        }
         if (next.revision() <= access.revision()) return;
         access = next;
         accessDirty = true;
@@ -79,6 +91,8 @@ public final class ClientNavigationService {
         }
     }
     public static void clear() {
+        if (paged != null) paged.close();
+        paged = null;
         invalidate();
         if (graphLease != null) graphLease.close();
         graphLease = null;
@@ -86,6 +100,7 @@ public final class ClientNavigationService {
         access = new NavigationAccessSnapshot(0, false, Set.of());
     }
     public static void boundaryChanged() {
+        if (paged != null) paged.invalidate();
         invalidate();
     }
     private static void invalidate() {
@@ -111,6 +126,10 @@ public final class ClientNavigationService {
         previous.lease().close();
     }
     private static void tick(Minecraft client) {
+        if (paged != null) {
+            paged.tick(client);
+            return;
+        }
         tick++;
         var context = net.methanium.veiled.client.session.ClientSpatialState.context();
         var target = net.methanium.veiled.client.session.ClientSpatialState.target();
@@ -206,7 +225,7 @@ public final class ClientNavigationService {
             var state = plannerState;
             if (state == null || state.epoch() != requestEpoch || !requestDestination.equals(state.destination())) {
                 clearPlanner();
-                var scratch = NavigationAdmission.CLIENT.reserveTemporary(workerLease.shape().nodes() * 6 + workerLease.shape().edges());
+                var scratch = workerLease.retainScratch(0);
                 try {
                     var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess, boundary);
                     state = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess, workerLease.retain(), scratch);
@@ -232,7 +251,11 @@ public final class ClientNavigationService {
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                     net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES,
                     immutableObstacleChanges.size());
-            return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes());
+            try {
+                return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes());
+            } finally {
+                state.scratch().resize(state.planner().retainedUnits());
+            }
         }, completed -> {
             if (requestEpoch != plannerEpoch.get() || requestDestination.boundaryGeneration() != ClientBoundaryState.generation()
                     || !requestDestination.equals(destination) || immutableGraph != graph || immutableAccess != access

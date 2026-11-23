@@ -48,7 +48,7 @@ public final class HostedMapService implements AutoCloseable {
             HostedBootstrapResolver.LegacyWaiting legacy,
             net.methanium.veiled.server.assembly.AssemblyRollback rollback) {
         this.room = new RoomCommitCoordinator(new HostedRoomStateStore(context.storage().profileRoot().resolve("room.json")),
-            snapshot -> capabilities.configuration().adoptHostedSnapshot(snapshot), this::publishCommittedSelection,
+            snapshot -> capabilities.configuration().adoptHostedSnapshot(snapshot), this::publishCommittedState,
             this::markUncertain,
             () -> closing, server::isSameThread);
         var storageRollback = rollback.own(() -> room.storage.drain().isDone());
@@ -136,6 +136,11 @@ public final class HostedMapService implements AutoCloseable {
     public void tickPersistence() {
         if (capabilities != null && !closing) selection.pruneScopes();
         room.tickPersistence();
+    }
+
+    private void publishCommittedState() {
+        capabilities.configuration().invalidateHostedSnapshot(room.snapshot.configRevision());
+        publishCommittedSelection();
     }
 
     private void publishCommittedSelection() {

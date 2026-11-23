@@ -1,50 +1,64 @@
 package net.methanium.veiled.network.payload.gameplay.spatial;
 
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import java.util.UUID;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record NavigationManifestPayload(UUID matchId, long contextSequence, String dimension, long revision, String hash, int length, int fragments)
-        implements CustomPacketPayload {
+public record NavigationManifestPayload(UUID matchId, long contextSequence, String dimension, long revision,
+        String hash, int length, int fragments, String pageHeader) implements CustomPacketPayload {
+    private static final int ROOT_HEX_LENGTH = PagedNavigationFile.CURRENT_HEADER_BYTES * 2;
+
     public NavigationManifestPayload(UUID id, String dimension, long revision, String hash, int length, int fragments) {
         this(id, 0, dimension, revision, hash, length, fragments);
     }
-    public NavigationManifestPayload {
-        if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || length < 1 || length > net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec.MAX_BYTES
-                || fragments != (length + 16383) / 16384 || revision < 0) throw new IllegalArgumentException("Invalid navigation manifest");
+
+    public NavigationManifestPayload(UUID id, long sequence, String dimension, long revision, String hash, int length, int fragments) {
+        this(id, sequence, dimension, revision, hash, length, fragments, "");
     }
-    public static final Type<NavigationManifestPayload> TYPE = new Type<>(net.methanium.veiled.Veiled.id("spatial_navigation_manifest_v1"));
+
+    public NavigationManifestPayload {
+        if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || revision < 0)
+            throw new IllegalArgumentException("Invalid navigation manifest");
+        if (pageHeader.isEmpty()) {
+            if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES
+                    || fragments != NavigationFragmentLayout.count(length, NavigationTransferData.FRAGMENT_BYTES))
+                throw new IllegalArgumentException("Invalid legacy navigation layout");
+        } else if (length != 0 || fragments != 0 || (pageHeader.length() != ROOT_HEX_LENGTH && pageHeader.length() != PagedNavigationFile.HEADER_BYTES * 2)
+                || !pageHeader.matches("[0-9a-f]+")) {
+            throw new IllegalArgumentException("Invalid paged navigation layout");
+        } else {
+            try {
+                if (PagedNavigationFile.revision(java.util.HexFormat.of().parseHex(pageHeader)) != revision)
+                    throw new IllegalArgumentException("Invalid paged navigation revision");
+            } catch (java.io.IOException invalid) {
+                throw new IllegalArgumentException("Invalid paged navigation root", invalid);
+            }
+        }
+    }
+
+    public boolean paged() { return !pageHeader.isEmpty(); }
+
+    public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_manifest_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationManifestPayload> CODEC = StreamCodec.of(
-        (buf, value) -> { buf.writeUUID(value.matchId()); buf.writeVarLong(value.contextSequence()); buf.writeUtf(value.dimension(), 256); buf.writeLong(value.revision());
-            buf.writeUtf(value.hash(), 64); buf.writeVarInt(value.length()); buf.writeVarInt(value.fragments()); },
-        buf -> new NavigationManifestPayload(buf.readUUID(), buf.readVarLong(), buf.readUtf(256), buf.readLong(), buf.readUtf(64), buf.readVarInt(), buf.readVarInt()));
+        (buf, value) -> {
+            NavigationWireSource.write(buf, value.matchId(), value.contextSequence(), value.hash());
+            buf.writeUtf(value.dimension(), 256);
+            buf.writeLong(value.revision());
+            buf.writeVarInt(value.length());
+            buf.writeVarInt(value.fragments());
+            buf.writeUtf(value.pageHeader(), ROOT_HEX_LENGTH);
+        },
+        buf -> {
+            var source = NavigationWireSource.read(buf);
+            return new NavigationManifestPayload(source.match(), source.sequence(), buf.readUtf(256), buf.readLong(),
+                source.hash(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(ROOT_HEX_LENGTH));
+        });
+
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

@@ -118,8 +118,15 @@ public final class AbilityExecutor {
     public ExactWork<AbilityResolution> beginAcquired(java.util.UUID owner, AbilityInstance capability,
             net.methanium.veiled.game.mechanics.ability.target.AbilityTarget target, GameEvent event,
             net.methanium.veiled.game.history.action.ActionExecutionId execution) {
+        return beginAcquired(owner, capability, target, event, execution, session.factContext());
+    }
+
+    public ExactWork<AbilityResolution> beginAcquired(java.util.UUID owner, AbilityInstance capability,
+            net.methanium.veiled.game.mechanics.ability.target.AbilityTarget target, GameEvent event,
+            net.methanium.veiled.game.history.action.ActionExecutionId execution,
+            net.methanium.veiled.game.history.FactContext selectedAt) {
         return beginWithId(new AbilityIntent(owner, capability.instanceId(), target), event, false,
-            capability, null, null, true, execution, session.phase(),
+            capability, selectedAt.round(), null, true, execution, selectedAt.phase(),
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(owner)));
     }
 

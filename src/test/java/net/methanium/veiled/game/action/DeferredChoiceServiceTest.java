@@ -267,6 +267,7 @@ class DeferredChoiceServiceTest {
         var preparation = NightAdmissionTestAccess.preparation(session);
         preparation.advance();
         for (int tick = 1; tick <= 5; tick++) {
+            session.choices().tick(tick);
             session.resolution().pumpForTick(tick);
             preparation.advance();
         }

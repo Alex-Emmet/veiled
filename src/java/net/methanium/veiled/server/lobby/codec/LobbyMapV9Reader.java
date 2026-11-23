@@ -12,6 +12,7 @@ import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.server.lobby.LobbyReleaseCodec;
 
 import java.io.IOException;
@@ -31,7 +32,7 @@ public final class LobbyMapV9Reader {
         MapDefinition runtimeProjection() {
             return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
                 verticalBounds, daySpawn, playerSlots, executionPositions, GameConfigs.standard(), revision, meetingArea,
-                cartography, artifactRevision, MapKind.LOBBY, spatial, panorama);
+                cartography, artifactRevision, MapKind.LOBBY, spatial, panorama, PathNetworkDefinition.EMPTY);
         }
     }
 

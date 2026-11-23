@@ -19,6 +19,8 @@ import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.BadTeamMemberView;
 import net.methanium.veiled.network.view.gameplay.participant.LunaticDecisionView;
 import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceProgressView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
 final class ParticipantDetailCodec {
@@ -107,6 +109,11 @@ final class ParticipantDetailCodec {
         buffer.writeLong(value.timeoutTick());
         buffer.writeBoolean(value.canAnswer());
         RuleConceptCodec.write(buffer, value.concepts());
+        optional(buffer, value.progress(), (out, progress) -> {
+            out.writeEnum(progress.state());
+            optional(out, progress.acceptedTarget(), AbilityTargetCodec.CODEC::encode);
+            BoundedCodecPrimitives.string(out, progress.timingTranslationKey());
+        });
     }
 
     static PendingPromptView prompt(RegistryFriendlyByteBuf buffer) {
@@ -114,7 +121,9 @@ final class ParticipantDetailCodec {
             optional(buffer, BoundedCodecPrimitives::string), optional(buffer, BoundedCodecPrimitives::string),
             optional(buffer, BoundedCodecPrimitives::string), targetSpec(buffer),
             buffer.readEnum(PromptVisibility.class), buffer.readEnum(ChoiceRequirement.class),
-            buffer.readLong(), buffer.readBoolean(), RuleConceptCodec.read(buffer));
+            buffer.readLong(), buffer.readBoolean(), RuleConceptCodec.read(buffer),
+            optional(buffer, in -> new ChoiceProgressView(in.readEnum(ChoiceViewState.class),
+                optional(in, AbilityTargetCodec.CODEC::decode), BoundedCodecPrimitives.string(in))));
     }
 
     static void badTeamMember(RegistryFriendlyByteBuf buffer, BadTeamMemberView value) {

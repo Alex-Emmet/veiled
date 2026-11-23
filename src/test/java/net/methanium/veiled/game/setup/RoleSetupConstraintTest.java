@@ -48,7 +48,7 @@ class RoleSetupConstraintTest {
         var planner = new RosterPlanner(content);
         for (String role : List.of("steward", "knight", "noble")) {
             var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 2),
-                Set.of(role, "imp", "po", "chef", "monk", "soldier"));
+                Set.of(role, "imp", "po", "chef", "monk", "soldier", "slayer"));
             assertTrue(planner.findIncluding(configuration, 3, role).isEmpty(), role);
             var plan = planner.findAny(configuration, 3).orElseThrow();
             assertFalse(plan.selectedRoles().stream().anyMatch(selected -> selected.id().equals(role)), role);
@@ -79,10 +79,9 @@ class RoleSetupConstraintTest {
         var context = new RoleSetupConstraintContext(actual, session.rosterConfiguration(), session.roster(), session.content());
         assertFalse(RoleSetupConstraints.canAppearAs(context, session.content().role("noble")));
         assertTrue(RoleSetupConstraints.canAppearAs(context, session.content().role("steward")));
-        for (int attempt = 0; attempt < 30; attempt++) {
-            actual.setupHook().initialSetup(session, session.players().getFirst(), session.players().getFirst().role());
-            assertTrue(RoleSetupConstraints.canAppearAs(context, session.players().getFirst().role().apparentDefinition()));
-        }
+        session.absentGoodRoles().initialize();
+        actual.setupHook().initialSetup(session, session.players().getFirst(), session.players().getFirst().role());
+        assertTrue(RoleSetupConstraints.canAppearAs(context, session.players().getFirst().role().apparentDefinition()));
     }
 
     @Test

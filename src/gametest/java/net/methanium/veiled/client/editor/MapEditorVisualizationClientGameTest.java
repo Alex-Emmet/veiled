@@ -57,5 +57,6 @@ public final class MapEditorVisualizationClientGameTest implements FabricClientG
         } finally {
             context.runOnClient(client -> ClientMapEditorState.clear());
         }
+        PathEditorClientScenario.run(context);
     }
 }

@@ -40,10 +40,24 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class SpatialNavigationDelivery {
+    private static final int MAX_PREFETCHED_FRAGMENTS = 32;
+    private static final int MAX_PREFETCHED_PAGES = 8;
     private static final class Delivery extends SpatialTransfers.Recipient {
         NavigationAccessSnapshot desiredAccess;
         long desiredAccessRevision;
         long sentAccessRevision;
+        net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.CancellableSubmission<NavigationTransferData.Fragment> prefetch;
+        NavigationPageDelivery pages;
+
+        @Override void retired() {
+            if (pages != null) pages.clear();
+            var work = prefetch;
+            prefetch = null;
+            if (work == null) return;
+            work.cancel();
+            work.completion().thenAccept(NavigationTransferData.Fragment::close);
+        }
+
         Delivery(ServerPlayer player, long sequence) { super(player, sequence); }
     }
     private final MinecraftServer server;
@@ -59,16 +73,58 @@ public final class SpatialNavigationDelivery {
         deliveries.update(recipients, data != null, delivery -> publish(delivery, policy.apply(delivery.player)));
         if (data == null) return;
         var scheduler = ServerRuntime.get(server).assetSendScheduler();
+        if (data.paged()) {
+            int slots = MAX_PREFETCHED_PAGES - deliveries.active().stream().mapToInt(delivery ->
+                delivery.pages == null ? 0 : delivery.pages.active()).sum();
+            for (var delivery : deliveries.active()) {
+                if (delivery.pages == null) continue;
+                if (!deliveries.canPublish(delivery)) delivery.retired();
+                else slots -= delivery.pages.tick(slots, () -> deliveries.canPublish(delivery));
+            }
+            return;
+        }
+        int prefetched = (int) deliveries.active().stream().filter(delivery -> delivery.prefetch != null).count();
         for (var delivery : deliveries.active()) {
+            if (!deliveries.canPublish(delivery)) {
+                if (delivery.prefetch != null) prefetched--;
+                delivery.retired();
+                scheduler.cancel(delivery);
+                continue;
+            }
             if (delivery.next < 0 || delivery.next == data.fragments()) continue;
-            scheduler.offer(delivery, delivery.player, () -> data.fragmentLength(delivery.next) + 512, () -> {
-                if (!deliveries.canPublish(delivery)) return false;
-                ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(), delivery.sequence,
-                    data.hash(), delivery.next, data.fragment(delivery.next)));
-                return ++delivery.next < data.fragments();
-            }, data::retain);
+            if (delivery.prefetch == null && prefetched < MAX_PREFETCHED_FRAGMENTS) {
+                var work = data.prefetch(delivery.next);
+                if (!work.admitted()) continue;
+                delivery.prefetch = work;
+                prefetched++;
+            }
+            var work = delivery.prefetch;
+            if (work == null || !work.workerFinished().isDone()) continue;
+
+            final NavigationTransferData.Fragment fragment;
+            try {
+                fragment = work.completion().join();
+            } catch (RuntimeException failure) {
+                Veiled.LOGGER.debug("Navigation fragment prefetch failed", failure);
+                delivery.retired();
+                delivery.next = data.fragments();
+                prefetched--;
+                continue;
+            }
+            int index = delivery.next;
+            scheduler.offer(delivery, delivery.player, () -> fragment.length() + 512, () -> {
+                if (deliveries.canPublish(delivery) && delivery.next == index && delivery.prefetch == work) {
+                    ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(),
+                        delivery.sequence, data.hash(), index, fragment.bytes()));
+                    fragment.close();
+                    delivery.next++;
+                    delivery.prefetch = null;
+                }
+                return false;
+            });
         }
     }
+
     private void publish(Delivery delivery, NavigationAccessSnapshot access) {
         if (!access.equals(delivery.desiredAccess)) {
             delivery.desiredAccess = access;
@@ -77,14 +133,16 @@ public final class SpatialNavigationDelivery {
         if (!deliveries.canPublish(delivery)) return;
         try {
             if (!delivery.manifestSent) {
-                ServerPlayNetworking.send(delivery.player, new NavigationManifestPayload(context.id().value(), delivery.sequence,
-                    context.dimension(), data.graph().revision(), data.hash(), data.length(), data.fragments()));
+                var manifest = data.paged() ? new NavigationManifestPayload(context.id().value(), delivery.sequence,
+                    context.dimension(), data.metadata().artifactRevision(), data.hash(), 0, 0, data.pageHeader())
+                    : new NavigationManifestPayload(context.id().value(), delivery.sequence,
+                        context.dimension(), data.metadata().artifactRevision(), data.hash(), data.length(), data.fragments());
+                ServerPlayNetworking.send(delivery.player, manifest);
                 delivery.manifestSent = true;
             }
             long revision = delivery.desiredAccessRevision;
             if (delivery.sentAccessRevision != revision) {
-                ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
-                    data.hash(), revision, access.permitted(), access.blockedPortals()));
+                publishAccess(delivery, access, revision);
                 delivery.sentAccessRevision = revision;
             }
         } catch (RuntimeException failure) {
@@ -92,8 +150,39 @@ public final class SpatialNavigationDelivery {
         }
     }
 
+    private void publishAccess(Delivery delivery, NavigationAccessSnapshot access, long revision) {
+        if (!data.paged()) {
+            ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
+                data.hash(), revision, access.permitted(), access.blockedPortals()));
+            return;
+        }
+
+        var positions = access.blockedPositions().stream().sorted().toList();
+        int size = NavigationAccessPayload.POSITIONS_PER_PART;
+        int parts = Math.max(1, Math.ceilDiv(positions.size(), size));
+        for (int index = 0; index < parts; index++) {
+            int from = index * size;
+            var part = Set.copyOf(positions.subList(from, from + Math.min(size, positions.size() - from)));
+            ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
+                data.hash(), revision, access.permitted(), Set.of(), index, parts, part));
+        }
+    }
+
     public void request(ServerPlayer player, UUID id, long sequence, String hash) {
-        if (data != null && data.hash().equals(hash)) deliveries.request(player, id, sequence, data.fragments());
+        request(player, id, sequence, hash, -1);
+    }
+
+    public void request(ServerPlayer player, UUID id, long sequence, String hash, long page) {
+        if (data == null || !data.hash().equals(hash) || data.paged() != (page != -1) || page < -1 && !data.hasPaths()) return;
+        if (page == -1) {
+            deliveries.request(player, id, sequence, data.fragments());
+            return;
+        }
+        var recipient = deliveries.requestRecipient(player, id, sequence);
+        if (recipient == null) return;
+        if (recipient.pages == null) recipient.pages = new NavigationPageDelivery(
+            ServerRuntime.get(server).assetSendScheduler(), data, context, recipient);
+        recipient.pages.request(page);
     }
     public void forget(UUID player) { deliveries.forget(player); }
     public void forget(ServerPlayer player) { deliveries.forget(player); }

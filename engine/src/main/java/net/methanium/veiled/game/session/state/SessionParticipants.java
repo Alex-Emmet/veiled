@@ -121,6 +121,7 @@ final class SessionParticipants {
         session.presentation().setNomineeGlow(gamePlayer.id(), session.phase() == MatchPhase.MEETING
             && gamePlayer.id().equals(session.meeting().currentNominee()));
         session.host().enforceRestrictedInventory(gamePlayer.id());
+        session.choices().restorePrivateInput(playerId);
         session.views().resynchronize(gamePlayer.id());
     }
 

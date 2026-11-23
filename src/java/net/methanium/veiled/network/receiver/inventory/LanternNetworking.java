@@ -97,11 +97,10 @@ public final class LanternNetworking {
                 ServerRuntime.get(level.getServer()), session, player)) {
             return InteractionResult.FAIL;
         }
-        var location = placed(level, position);
-        var item = session.items().snapshot().values().stream()
-            .filter(candidate -> candidate.kind() == ItemKind.LANTERN && candidate.location().equals(location))
-            .findFirst().orElse(null);
-        if (item == null) return InteractionResult.FAIL;
+        var itemId = session.items().occupant(placed(level, position));
+        var item = itemId == null ? null : session.items().require(itemId);
+        if (item == null || item.kind() != ItemKind.LANTERN) return InteractionResult.FAIL;
+
         int slot = freeSlot(player, session, player.getUUID());
         if (slot < 0) return InteractionResult.FAIL;
         BlockState state = level.getBlockState(position);
@@ -121,18 +120,15 @@ public final class LanternNetworking {
     private static int freeSlot(ServerPlayer player, net.methanium.veiled.game.session.state.GameSession session,
             java.util.UUID playerId) {
         for (int slot = 0; slot < 9; slot++) {
-            if (!player.getInventory().getItem(slot).isEmpty()) continue;
-            int candidateSlot = slot;
-            boolean recorded = session.items().snapshot().values().stream().anyMatch(item ->
-                item.location() instanceof ItemLocation.Held held && held.playerId().equals(playerId)
-                    && held.slot() == candidateSlot);
-            if (!recorded) return slot;
+            if (player.getInventory().getItem(slot).isEmpty()
+                    && session.items().occupant(new ItemLocation.Held(playerId, slot)) == null) {
+                return slot;
+            }
         }
+
         int offhand = net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;
-        boolean recorded = session.items().snapshot().values().stream().anyMatch(item ->
-            item.location() instanceof ItemLocation.Held held && held.playerId().equals(playerId)
-                && held.slot() == offhand);
-        return !recorded && player.getInventory().getItem(offhand).isEmpty() ? offhand : -1;
+        return player.getInventory().getItem(offhand).isEmpty()
+            && session.items().occupant(new ItemLocation.Held(playerId, offhand)) == null ? offhand : -1;
     }
 
     private static ItemLocation.Placed placed(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos) {

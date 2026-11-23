@@ -15,6 +15,12 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.storage.SimpleRegionStorage;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,16 +32,23 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
 public final class PublicationContentScanner {
     private enum RegionKind {
-        TERRAIN("region"), ENTITIES("entities"), POINTS_OF_INTEREST("poi");
+        TERRAIN("region", DataFixTypes.CHUNK),
+        ENTITIES("entities", DataFixTypes.ENTITY_CHUNK),
+        POINTS_OF_INTEREST("poi", DataFixTypes.POI_CHUNK);
 
         private final String directory;
+        private final DataFixTypes dataFixType;
 
-        RegionKind(String directory) { this.directory = directory; }
+        RegionKind(String directory, DataFixTypes dataFixType) {
+            this.directory = directory;
+            this.dataFixType = dataFixType;
+        }
 
         static RegionKind named(String name) throws IOException {
             for (var value : values()) {
@@ -72,10 +85,14 @@ public final class PublicationContentScanner {
     }
 
     public LobbyContentRequirements scan(Path authoringTemplate, Path runtimeTemplate) throws IOException {
+        return scan(authoringTemplate, runtimeTemplate, host.navigationSemantics());
+    }
+
+    public LobbyContentRequirements scan(Path authoringTemplate, Path runtimeTemplate, String navigationSemantics) throws IOException {
         scanDimension(authoringTemplate.resolve("dimension"));
         scanDimension(runtimeTemplate.resolve("dimension"));
         return new LobbyContentRequirements(LobbyContentRequirements.SCHEMA, List.copyOf(entries.values()),
-            List.copyOf(providers.values()), host.acousticSemantics(), host.navigationSemantics());
+            List.copyOf(providers.values()), host.acousticSemantics(), navigationSemantics);
     }
 
     private void scanDimension(Path dimension) throws IOException {
@@ -159,11 +176,11 @@ public final class PublicationContentScanner {
 
     private void scanChunk(RegionKind kind, CompoundTag chunk, long bytes) throws IOException {
         decodedBytes += bytes;
-        int version = SharedConstants.getCurrentVersion().dataVersion().version();
-        if (++chunksScanned > MAX_CHUNKS || decodedBytes > PackageLimits.DEFAULT.maximumExpandedBytes()
-                || NbtUtils.getDataVersion(chunk) != version) {
-            throw new IOException("Lobby region exceeds chunk limit or needs a current publication");
+        if (++chunksScanned > MAX_CHUNKS || decodedBytes > PackageLimits.DEFAULT.maximumExpandedBytes()) {
+            throw new IOException("Lobby region exceeds chunk or decoded byte limit");
         }
+        chunk = upgradeChunk(kind, chunk);
+
         switch (kind) {
             case TERRAIN -> {
                 scanTerrain(chunk);
@@ -186,6 +203,28 @@ public final class PublicationContentScanner {
                 }
                 scanPayload(chunk, Set.of("Sections"));
             }
+        }
+    }
+
+    private static CompoundTag upgradeChunk(RegionKind kind, CompoundTag chunk) throws IOException {
+        int version = NbtUtils.getDataVersion(chunk);
+        int current = SharedConstants.getCurrentVersion().dataVersion().version();
+        if (version == current) return chunk;
+        if (version <= 0 || version > current) {
+            throw new IOException("Unsupported lobby chunk data version " + version);
+        }
+
+        try {
+            if (kind == RegionKind.TERRAIN) {
+                var context = ChunkMap.getChunkDataFixContextTag(Level.OVERWORLD,
+                    Optional.of(Identifier.withDefaultNamespace("noise")));
+                SimpleRegionStorage.injectDatafixingContext(chunk, context);
+            }
+            var upgraded = kind.dataFixType.updateToCurrentVersion(DataFixers.getDataFixer(), chunk, version);
+            upgraded.remove("__context");
+            return NbtUtils.addDataVersion(upgraded, current);
+        } catch (RuntimeException failure) {
+            throw new IOException("Could not upgrade lobby chunk from data version " + version, failure);
         }
     }
 

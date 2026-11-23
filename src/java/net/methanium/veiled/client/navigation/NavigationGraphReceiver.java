@@ -43,22 +43,26 @@ import net.methanium.veiled.network.payload.inventory.*;
 import net.methanium.veiled.network.payload.match.*;
 import net.methanium.veiled.network.payload.photography.*;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.minecraft.client.Minecraft;
 
 public final class NavigationGraphReceiver {
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Client-Artifact", 4);
+    private static final NavigationAccounting accounting = new NavigationAccounting();
     private static final ClientNavigationCache cache = new ClientNavigationCache(
-        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation"));
+        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation"), accounting);
     private static NavigationManifestPayload manifest;
     private static NavigationFragmentAssembler transfer;
+    private static ClientNavigationPages pageTransfers;
     private static int ticks, retryAt, retries;
     private static boolean ready;
-    private static boolean decoding;
+    private static WorldIoExecutor.CancellableSubmission<LoadedNavigationArtifact> activeDecode;
     private static LoadedNavigationArtifact decoded;
     private static final DecodeCompletions completions = new DecodeCompletions();
 
-    record DecodeCompletion(long generation, SpatialWorkOwner owner, NavigationManifestPayload manifest,
+    record DecodeCompletion(long generation, WorldIoExecutor.CancellableSubmission<LoadedNavigationArtifact> submission,
+            SpatialWorkOwner owner, NavigationManifestPayload manifest,
             LoadedNavigationArtifact artifact, Throwable failure, boolean cacheRead) {
         void discard() { if (artifact != null) artifact.close(); }
     }
@@ -89,7 +93,10 @@ public final class NavigationGraphReceiver {
     }
 
     private static NavigationAccessPayload pendingAccess;
+    private static ClientNavigationAccessParts pagedAccess;
     private static long connectionEpoch;
+    public static NavigationAccounting.Usage usage() { return accounting.usage(); }
+
     private NavigationGraphReceiver() {}
     public static void register() {
         ClientNavigationService.register();
@@ -121,6 +128,11 @@ public final class NavigationGraphReceiver {
             (payload, context) -> context.client().execute(() -> {
                 if (!attached(payload.matchId(), payload.contextSequence())) return;
                 if (manifest != null && !manifest.hash().equals(payload.graphHash())) return;
+                if (payload.paged()) {
+                    receivePagedAccess(payload);
+                    return;
+                }
+                if (manifest != null && manifest.paged()) return;
                 if (pendingAccess != null && pendingAccess.graphHash().equals(payload.graphHash()) && pendingAccess.revision() >= payload.revision()) return;
                 pendingAccess = payload;
                 if (manifest != null && ready && decoded == null) applyAccess(ClientNavigationService.portalCount());
@@ -136,7 +148,8 @@ public final class NavigationGraphReceiver {
             drainCompletions();
 
             if (decoded != null && manifest != null) install(manifest, decoded);
-            if (manifest != null && !ready && !decoding && ticks >= retryAt && retries < 3 && current(manifest)) request();
+            if (pageTransfers != null && current(manifest)) pageTransfers.tick(ticks);
+            if (manifest != null && !manifest.paged() && !ready && activeDecode == null && ticks >= retryAt && retries < 3 && current(manifest)) request();
         });
     }
     private static void receive(NavigationManifestPayload next) {
@@ -145,13 +158,25 @@ public final class NavigationGraphReceiver {
         if (!context.dimension().equals(next.dimension()) || context.artifactRevision() != next.revision()) return;
         if (next.equals(manifest)) return;
         var access = pendingAccess;
+        var pagesAccess = pagedAccess;
         clear(); manifest = next; retries = 0; retryAt = ticks + 400;
         if (access != null && access.graphHash().equals(next.hash()) && access.contextSequence() == next.contextSequence()) pendingAccess = access;
+        if (pagesAccess != null && pagesAccess.matches(next)) pagedAccess = pagesAccess;
         connectionEpoch = net.methanium.veiled.client.session.ClientSpatialState.connectionEpoch();
         var owner = net.methanium.veiled.client.session.SpatialWorkOwner.capture(Minecraft.getInstance());
         if (owner == null) return;
-        decoding = true;
-        submit(next, owner, () -> cache.load(next.hash()), null);
+        if (next.paged()) {
+            try {
+                pageTransfers = new ClientNavigationPages(next, accounting, worker);
+                ClientNavigationService.installPaged(next, pageTransfers, accounting);
+                ready = true;
+                applyPagedAccess();
+            } catch (java.io.IOException failure) {
+                ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
+            }
+            return;
+        }
+        submit(next, owner, cancellation -> cache.load(next.hash(), cancellation), null);
     }
 
     private static void request() {
@@ -161,26 +186,34 @@ public final class NavigationGraphReceiver {
         retryAt = ticks + 400;
         try {
             transfer = new NavigationFragmentAssembler(manifest.length(), manifest.fragments(),
-                NavigationAdmission.CLIENT, cache::evictOptional);
+                accounting);
             ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.contextSequence(), manifest.hash()));
-        } catch (NavigationCapacityException pressure) {
-            retryAt = ticks + 40;
         } catch (java.io.IOException | IllegalArgumentException failure) {
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
         }
     }
 
+    @FunctionalInterface
+    private interface DecodeOperation {
+        LoadedNavigationArtifact run(IoCancellation cancellation) throws java.io.IOException;
+    }
+
     private static void submit(NavigationManifestPayload current, SpatialWorkOwner owner,
-            java.util.concurrent.Callable<LoadedNavigationArtifact> operation, NavigationFragmentAssembler assembler) {
+            DecodeOperation operation, NavigationFragmentAssembler assembler) {
         long requestGeneration = completions.generation();
+        var cancellation = new IoCancellation();
         var work = worker.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-            PerformanceStage.NAVIGATION_ARTIFACT_READ, operation), () -> {}, artifact -> {
+            PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> operation.run(cancellation)), cancellation::request, artifact -> {
                 if (artifact != null) artifact.close();
             });
+        activeDecode = work;
+        work.cleanupFinished().whenComplete((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Navigation decode cleanup failed", failure);
+        });
         work.workerFinished().whenComplete((ignored, failure) -> {
             if (assembler != null) assembler.close();
             work.completion().whenComplete((artifact, error) -> completions.publish(
-                new DecodeCompletion(requestGeneration, owner, current, artifact, error, assembler == null)));
+                new DecodeCompletion(requestGeneration, work, owner, current, artifact, error, assembler == null)));
         });
     }
 
@@ -189,7 +222,11 @@ public final class NavigationGraphReceiver {
             var completion = completions.poll();
             if (completion == null) return;
             var artifact = completion.artifact();
-            decoding = false;
+            if (activeDecode != completion.submission()) {
+                completion.discard();
+                continue;
+            }
+            activeDecode = null;
             if (!completion.owner().current() || !current(completion.manifest())) {
                 completion.discard();
                 continue;
@@ -197,7 +234,7 @@ public final class NavigationGraphReceiver {
             Throwable failure = completion.failure();
             if (artifact != null) {
                 install(completion.manifest(), artifact);
-            } else if (failure instanceof NavigationCapacityException) {
+            } else if (failure instanceof java.util.concurrent.RejectedExecutionException) {
                 retryAt = ticks + 40;
             } else if (failure == null && completion.cacheRead()) {
                 request();
@@ -209,8 +246,13 @@ public final class NavigationGraphReceiver {
     }
 
     private static void fragment(NavigationGraphFragmentPayload payload) {
-        if (manifest == null || transfer == null || ready || !current(manifest) || manifest.contextSequence() != payload.contextSequence()
+        if (manifest == null || !current(manifest) || manifest.contextSequence() != payload.contextSequence()
                 || !manifest.matchId().equals(payload.matchId()) || !manifest.hash().equals(payload.hash())) return;
+        if (manifest.paged()) {
+            if (pageTransfers != null && payload.page() != -1) pageTransfers.fragment(payload, ticks);
+            return;
+        }
+        if (payload.page() != -1 || transfer == null || ready) return;
         var owner = net.methanium.veiled.client.session.SpatialWorkOwner.capture(Minecraft.getInstance());
         if (owner == null) return;
         try {
@@ -218,9 +260,8 @@ public final class NavigationGraphReceiver {
             if (!transfer.accept(payload.index(), payload.bytes())) return;
             var completed = transfer;
             transfer = null;
-            decoding = true;
             var current = manifest;
-            submit(current, owner, () -> cache.store(current.hash(), completed.finish()), completed);
+            submit(current, owner, cancellation -> cache.store(current.hash(), completed.finish(), cancellation), completed);
         } catch (IllegalArgumentException failure) {
             transfer.close();
             transfer = null;
@@ -258,6 +299,23 @@ public final class NavigationGraphReceiver {
         }
         ClientNavigationService.access(new NavigationAccessSnapshot(pendingAccess.revision(), pendingAccess.permitted(), pendingAccess.blockedPortals()));
     }
+
+    private static void receivePagedAccess(NavigationAccessPayload payload) {
+        if (manifest != null && !manifest.paged() || pagedAccess != null && pagedAccess.revision() > payload.revision()) return;
+        if (pagedAccess == null || pagedAccess.revision() < payload.revision()) pagedAccess = new ClientNavigationAccessParts(payload);
+        try {
+            pagedAccess.accept(payload);
+        } catch (IllegalArgumentException failure) {
+            ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
+        }
+        applyPagedAccess();
+    }
+
+    private static void applyPagedAccess() {
+        if (manifest == null || !ready || pagedAccess == null || !pagedAccess.matches(manifest)) return;
+        if (pagedAccess.snapshot() == null) ClientNavigationService.suspendPagedAccess();
+        else ClientNavigationService.access(pagedAccess.snapshot());
+    }
     private static boolean attached(java.util.UUID id, long sequence) {
         return net.methanium.veiled.client.session.ClientSpatialState.matches(new net.methanium.veiled.spatial.SpatialContextId(id), sequence);
     }
@@ -267,9 +325,17 @@ public final class NavigationGraphReceiver {
     }
     public static void clear() {
         completions.invalidate();
+        var oldDecode = activeDecode;
+        activeDecode = null;
+        if (oldDecode != null) oldDecode.cancel();
         if (transfer != null) transfer.close();
         if (decoded != null) decoded.close();
-        manifest = null; transfer = null; ready = false; decoding = false; decoded = null; pendingAccess = null;
+        manifest = null; transfer = null; ready = false; decoded = null; pendingAccess = null;
+        pagedAccess = null;
         ClientNavigationService.clear();
+        if (pageTransfers != null) {
+            pageTransfers.close();
+            pageTransfers = null;
+        }
     }
 }

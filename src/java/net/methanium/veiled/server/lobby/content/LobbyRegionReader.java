@@ -48,6 +48,7 @@ final class LobbyRegionReader {
         }
         try (var file = FileChannel.open(region, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = file.size();
+            if (size == 0) return;
             if (size < SECTOR * 2 || size > 1L << 36) throw new IOException("Invalid region size " + region);
             var offsets = read(file, 0, SECTOR).asIntBuffer();
             var reserved = new BitSet();

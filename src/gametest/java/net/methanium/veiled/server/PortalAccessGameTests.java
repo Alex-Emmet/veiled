@@ -298,17 +298,17 @@ public final class PortalAccessGameTests {
             for (var phase : List.of(net.methanium.veiled.game.session.state.MatchPhase.MEETING, net.methanium.veiled.game.session.state.MatchPhase.RETURN_HOME)) {
                 net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, phase);
                 states.synchronize(phase);
-                var projection = projector.forPlayer(session, bob.getUUID(), graph, 1);
+                var projection = projector.forPlayer(session, bob.getUUID(), graph.portals(), 1);
                 helper.assertTrue(projection.permitted(), "Guidance is permitted during " + phase);
                 for (int i = 0; i < graph.portals().size(); i++) helper.assertTrue(
                     !projection.blockedPortals().contains(i) == manager.matchPortals().mayUseMatchPortal(bob, level, graph.portals().get(i)),
                     "Guidance projection agrees with authoritative interaction permissions");
             }
             states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION);
-            helper.assertTrue(projector.forPlayer(session, bob.getUUID(), graph, 2).blockedPortals().size() == 2,
+            helper.assertTrue(projector.forPlayer(session, bob.getUUID(), graph.portals(), 2).blockedPortals().size() == 2,
                 "Physical night locks remain blocked even before the phase projection changes");
             net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
-            helper.assertFalse(projector.forPlayer(session, bob.getUUID(), graph, 3).permitted(),
+            helper.assertFalse(projector.forPlayer(session, bob.getUUID(), graph.portals(), 3).permitted(),
                 "Ownership-restricted free day does not enable guidance");
         } finally {
             if (states != null) states.release();

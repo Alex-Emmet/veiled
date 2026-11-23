@@ -33,10 +33,10 @@ public final class NarrativeDossierBuilder {
 
     public NarrativeDossierBuilder(net.methanium.veiled.game.content.ContentCatalog content,
             net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot) {
-        this(content, snapshot.result(), snapshot);
+        this(content, snapshot.result(), new net.methanium.veiled.game.history.output.FinalFactIndex(snapshot.facts()));
     }
 
-    private NarrativeDossierBuilder(net.methanium.veiled.game.content.ContentCatalog content,
+    public NarrativeDossierBuilder(net.methanium.veiled.game.content.ContentCatalog content,
             net.methanium.veiled.game.history.output.FinalResultSnapshot result, HistoryView ledger) {
         this.content = content;
         this.publicRoster = result.publicRosterCounts();

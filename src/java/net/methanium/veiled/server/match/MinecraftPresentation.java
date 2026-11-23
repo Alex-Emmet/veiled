@@ -4,6 +4,19 @@ import net.methanium.veiled.game.session.contract.*;
 import net.methanium.veiled.game.session.state.*;
 
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import net.methanium.veiled.game.history.output.DetachedHistoryWork;
+import net.methanium.veiled.game.history.output.FinalHistorySnapshot;
+import net.methanium.veiled.game.session.ending.MatchEndPreparation;
+import net.methanium.veiled.game.session.ending.MatchEndPresentation;
+import net.methanium.veiled.presentation.journal.storage.MatchJournal;
+import net.methanium.veiled.presentation.journal.storage.PendingNarrativeProjection;
+import net.methanium.veiled.presentation.recap.MatchRecapProjector;
+import net.methanium.veiled.presentation.recap.ending.MatchEndPlan;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.presentation.recap.FinalMatchProjection;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -27,6 +40,7 @@ import net.methanium.veiled.network.notice.UiNoticePriority;
 import net.methanium.veiled.config.model.VeiledTicks;
 
 public final class MinecraftPresentation implements MatchPresentation {
+    private static final long RESULT_PREPARATION_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final String MATCH_TEAM_NAME = "veiled_game";
     // C2 is baked into this sample, 18 semitones below F#3, to avoid Minecraft's 0.5 pitch floor.
     private static final Holder<SoundEvent> VOTE_NO = Holder.direct(
@@ -35,9 +49,12 @@ public final class MinecraftPresentation implements MatchPresentation {
     private static final float VOTE_YES_PITCH = (float) Math.pow(2.0, 7.0 / 12.0);
 
     private final GameSession session;
-    private final net.methanium.veiled.presentation.recap.MatchRecapCapture recap;
-    private net.methanium.veiled.presentation.recap.ending.MatchEndPlan matchEndPlan;
-    private net.methanium.veiled.game.history.output.FinalHistorySnapshot finalHistory;
+    private MatchEndPlan matchEndPlan;
+    private FinalHistorySnapshot finalHistory;
+    private FinalMatchProjection projection;
+    private CompletableFuture<FinalMatchProjection.Result> projectionResult;
+    private long projectionGeneration;
+    private long preparationDeadline;
     private final MinecraftServer server;
     private final MinecraftMatchHost minecraft;
     private final VoicePolicyService voice;
@@ -47,7 +64,6 @@ public final class MinecraftPresentation implements MatchPresentation {
     public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft,
             VoicePolicyService voice) {
         this.session = session;
-        this.recap = new net.methanium.veiled.presentation.recap.MatchRecapCapture(session);
         this.server = server;
         this.minecraft = minecraft;
         this.voice = voice;
@@ -56,47 +72,76 @@ public final class MinecraftPresentation implements MatchPresentation {
     @Override public void matchEndPreparationFailed(RuntimeException failure) {
         net.methanium.veiled.Veiled.LOGGER.error("Could not prepare live match result", failure);
     }
-    @Override public void sealHistory(net.methanium.veiled.game.history.output.FinalHistorySnapshot history) {
+    @Override
+    public void sealHistory(FinalHistorySnapshot history) {
+        if (finalHistory != null) {
+            if (finalHistory != history) throw new IllegalStateException("Match history is already frozen");
+            return;
+        }
+        var manager = ServerRuntime.find(server);
+        UUID room = manager == null
+            ? new UUID(0, 0) : manager.roomEpoch();
+        var result = history.result();
+        var identity = new FinalMatchProjection.Identity(room, result.matchId(), result.throughFactId(),
+            result.outcomeFactId(), ++projectionGeneration);
+        projection = new FinalMatchProjection(identity, history, session.content(),
+            net.methanium.veiled.network.projection.gameplay.PlayerViewService.finalPublicHistory(session));
         finalHistory = history;
-        recap.seal(history);
+        projectionResult = manager == null
+            ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
+            : manager.recaps().prepare(projection);
+        if (manager != null) manager.recaps().capture(session, false);
     }
-    @Override public boolean historySealed() { return recap.recap() != null; }
-    public net.methanium.veiled.presentation.recap.model.MatchRecap sealedRecap() { return recap.recap(); }
-    public boolean recapHistoryFailed() { return recap.historyFailed(); }
+
+    @Override public boolean historySealed() { return finalHistory != null; }
+    public FinalMatchProjection projection() { return projection; }
+    public CompletableFuture<FinalMatchProjection.Result> projectionResult() { return projectionResult.copy(); }
 
     @Override
     public boolean finalHistoryAvailable() {
-        return session.journal() instanceof net.methanium.veiled.presentation.journal.storage.MatchJournal journal && journal.path() != null;
+        return session.journal() instanceof MatchJournal journal && journal.path() != null;
     }
 
     @Override
-    public net.methanium.veiled.game.history.output.DetachedHistoryWork prepareFinalHistory() {
-        var recap = this.recap.recap();
-        try {
-            return net.methanium.veiled.presentation.journal.storage.PendingNarrativeWrite.capture(finalHistory, session.content(), recap, ((net.methanium.veiled.presentation.journal.storage.MatchJournal) session.journal()).path());
-        } catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error("Could not capture final journal for match {}", session.matchId(), failure);
-            return new net.methanium.veiled.presentation.journal.storage.PendingNarrativeWrite(
-                net.methanium.veiled.presentation.journal.storage.JournalPaths.narrativeBeside(((net.methanium.veiled.presentation.journal.storage.MatchJournal) session.journal()).path()),
-                "The selective narrative could not be prepared. See the separate recap history.\n", null, java.util.Map.of(), recap);
-        }
+    public DetachedHistoryWork prepareFinalHistory() {
+        return new PendingNarrativeProjection(finalHistory, session.content(), projection,
+            ((MatchJournal) session.journal()).path());
     }
 
     @Override
-    public net.methanium.veiled.game.session.ending.MatchEndPresentation prepareMatchEnd() {
-        net.methanium.veiled.presentation.recap.ending.MatchEndPlan plan;
-        try {
-            plan = net.methanium.veiled.presentation.recap.ending.MatchEndPlan.prepare(recap.recap());
-        } catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error("Could not prepare detailed match result", failure);
-            plan = net.methanium.veiled.presentation.recap.ending.MatchEndPlan.fallback(recap.recap());
-        }
-        matchEndPlan = plan;
-        return new net.methanium.veiled.game.session.ending.MatchEndPresentation(plan.contentHash(),
-            plan.recap().story().subtitles().size(), plan.complete());
+    public void startMatchEndPreparation(FinalHistorySnapshot history) {
+        if (finalHistory != history) throw new IllegalArgumentException("Live result requires frozen history");
+        preparationDeadline = System.nanoTime() + RESULT_PREPARATION_NANOS;
     }
 
-    public net.methanium.veiled.presentation.recap.ending.MatchEndPlan matchEndPlan() { return matchEndPlan; }
+    @Override
+    public MatchEndPreparation pollMatchEndPreparation() {
+        if (!projectionResult.isDone() && System.nanoTime() - preparationDeadline < 0)
+            return new MatchEndPreparation.Pending();
+        try {
+            if (!projectionResult.isDone()) throw new IllegalStateException("Live result preparation timed out");
+            var result = projectionResult.join();
+            var manager = ServerRuntime.find(server);
+            if (manager == null || !result.identity().room().equals(manager.roomEpoch())
+                    || !result.identity().equals(projection.identity()))
+                throw new IllegalStateException("Live result does not belong to the current room and match");
+            matchEndPlan = result.plan();
+            if (result.planFailure() != null)
+                return new MatchEndPreparation.Failed(result.planFailure(), receipt(matchEndPlan));
+            return new MatchEndPreparation.Ready(receipt(matchEndPlan));
+        } catch (RuntimeException failure) {
+            var cause = failure instanceof CompletionException && failure.getCause() instanceof RuntimeException underlying
+                ? underlying : failure;
+            matchEndPlan = MatchEndPlan.fallback(new MatchRecapProjector().summary(finalHistory.result()));
+            return new MatchEndPreparation.Failed(cause, receipt(matchEndPlan));
+        }
+    }
+
+    private static MatchEndPresentation receipt(MatchEndPlan plan) {
+        return new MatchEndPresentation(plan.contentHash(), plan.recap().story().subtitles().size(), plan.complete());
+    }
+
+    public MatchEndPlan matchEndPlan() { return matchEndPlan; }
 
     public void beginMatch() {
         publicLife.clear();

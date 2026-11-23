@@ -54,22 +54,17 @@ public final class MapAdministrationService {
     public void forgetIdleWorkspace(MapEditorWorkspace workspace) { editor.forgetIdleWorkspace(workspace); }
     public MapEditorWorkspace workspace(UUID id) { return editor.workspace(id); }
     public MapEditorWorkspace workspaceFor(UUID administrator) { return editor.workspaceFor(administrator); }
+    public void resendView(UUID administrator, UUID sessionId) { editor.resendView(administrator, sessionId); }
+
     public void publishWorkspaceChanged(MapEditorWorkspace workspace) { editor.publishWorkspaceChanged(workspace); }
     public void publishProgress(MapEditorWorkspace workspace) { editor.publishProgress(workspace); }
     public void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt, MapDraftState savedState, long worldRevision) {
         editor().acknowledgeCheckpoint(workspaceId, receipt, savedState, worldRevision);
     }
-    public void commitCheckpoint(UUID workspaceId, MapDefinition definition, boolean draft) {
-        editor().commitCheckpoint(workspaceId, definition, draft);
-    }
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
-    public void save(ServerPlayer admin) { editor().save(admin); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
     public MapDefinition prepareDraftSave(ServerPlayer admin) { return editor().prepareDraftSave(admin); }
-    public void commitDraftCheckpoint(ServerPlayer admin, MapDefinition definition) { editor().commitCheckpoint(admin, definition, true); }
-    public void commitSave(ServerPlayer admin, MapDefinition definition) { editor().commitSave(admin, definition); }
-    public void commitCheckpoint(ServerPlayer admin, MapDefinition definition) { editor().commitCheckpoint(admin, definition); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setMeetingArea(ServerPlayer admin, double radius) { editor().setMeetingArea(admin, radius); }

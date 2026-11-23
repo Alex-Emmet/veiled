@@ -79,4 +79,38 @@ class PortalRuntimeTest {
         tracker.tick();
         assertEquals(before, tracker.revision());
     }
+
+    @Test void urgentChangesPrecedeBoundedReconciliationAndFallbackRecoversMissedEvents() {
+        int size = 1_400;
+        var portals = java.util.stream.IntStream.range(0, size).mapToObj(index ->
+            new PortalDescriptor(new BlockPos(index * 2, 0, 0), PortalKind.DOOR,
+                net.minecraft.core.Direction.EAST, AcousticMedium.AIR)).toList();
+        var read = new java.util.ArrayList<BlockPos>();
+        var closed = new java.util.HashSet<BlockPos>();
+        var tracker = new PortalStateTracker(portals, portal -> {
+            read.add(portal.position());
+            return new PortalRuntimeState(true, closed.contains(portal.position()) ? FaceMask.ALL : FaceMask.NONE, AcousticMedium.AIR);
+        });
+        tracker.updateDirty();
+        read.clear();
+
+        var urgent = portals.getLast().position();
+        var missed = portals.get(size - 2).position();
+        closed.add(urgent);
+        closed.add(missed);
+        tracker.markDirty(urgent);
+        tracker.tick();
+        assertEquals(urgent, read.getFirst());
+        assertTrue(read.size() < size);
+        assertEquals(FaceMask.ALL, tracker.stateAt(urgent).blockedFaces());
+        assertEquals(FaceMask.NONE, tracker.stateAt(missed).blockedFaces());
+
+        for (int i = 0; i < size; i++) {
+            read.clear();
+            tracker.tick();
+            assertTrue(read.size() <= 64);
+            if (tracker.stateAt(missed).blockedFaces().equals(FaceMask.ALL)) return;
+        }
+        fail("Periodic reconciliation did not recover the missed portal change");
+    }
 }

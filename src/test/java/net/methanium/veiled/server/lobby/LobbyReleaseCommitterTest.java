@@ -97,7 +97,7 @@ final class LobbyReleaseCommitterTest {
             new HostContentSnapshot.EntryKey("worldgen/biome", "minecraft:plains"), content(),
             fluid, content());
         content = new HostContentSnapshot(definitions, Map.of(), Map.of(),
-            "acoustic-test-v1", "navigation-test-v1");
+            "acoustic-test-v1", net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec.SEMANTICS);
         candidate = store.seals().prepare("first", definition, host, content);
     }
 

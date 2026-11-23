@@ -64,25 +64,24 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 var original = mapping.saveString();
                 try {
                     mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.p"));
-                    var hint = Component.translatable("hud.veiled.map_editor.enable_pointing_hint", VeiledKeyMappings.pointingKeyLabel());
+                    var hint = Component.translatable("hud.veiled.map_editor.enable_paths_hint", VeiledKeyMappings.pointingKeyLabel());
                     if (!hint.getString().contains(mapping.getTranslatedKeyMessage().getString()) || hint.getString().startsWith("N ·"))
-                        throw new AssertionError("Editor hint ignored the remapped pointing key");
+                        throw new AssertionError("Editor hint ignored the remapped path editor key");
                     mapping.setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);
                     if (!VeiledKeyMappings.pointingKeyLabel().getString().equals(mapping.getTranslatedKeyMessage().getString()))
-                        throw new AssertionError("Unbound pointing hint fell back to the default key");
+                        throw new AssertionError("Unbound path editor hint fell back to the default key");
                 } finally {
                     mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey(original));
                     net.minecraft.client.KeyMapping.resetMapping();
                 }
-                ClientMapEditorState.select(EditorTarget.daySpawn());
                 net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
                     new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
                 net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
             });
             context.waitTick();
             context.runOnClient(client -> {
-                if (!ClientMapEditorState.pointing()) throw new AssertionError("World nomination key did not enable editor pointing");
-                ClientMapEditorState.setPointing(false);
+                if (!net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()) throw new AssertionError("Remapped key did not enable the path editor");
+                net.methanium.veiled.client.editor.navigation.PathEditorTool.setEnabled(false);
                 var pause = new net.minecraft.client.gui.screens.PauseScreen(true);
                 client.gui.setScreen(pause);
                 var editor = button(pause, "screen.veiled.map_editor.title");
@@ -127,7 +126,7 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
             });
             context.waitTick();
             context.runOnClient(client -> {
-                if (ClientMapEditorState.pointing()) throw new AssertionError("Typing N in the editor toggled pointing");
+                if (net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()) throw new AssertionError("Typing N in the editor toggled the path tool");
             });
             world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setMapRadius(
                 server.getPlayerList().getPlayers().getFirst(), 4));

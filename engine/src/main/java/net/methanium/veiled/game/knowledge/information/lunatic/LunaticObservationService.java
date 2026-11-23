@@ -60,7 +60,8 @@ public final class LunaticObservationService {
         refreshIdentities();
         for (var player : session.playersBySeat()) {
             if (!session.selectedRoles().actual(player.id(), "lunatic")) continue;
-            grantClaims(player, player.role().apparentDefinition());
+            var claims = session.absentGoodRoles().requireBundle(AbsentGoodRoleReservations.startingPrimary(player.id()));
+            session.absentGoodRoles().deliverPrimary(claims);
             session.playersBySeat().stream().filter(candidate -> session.selectedRoles().actual(candidate.id(), "hostage")).findFirst().ifPresent(hostage -> {
                 session.apparentRoles().state(player.id()).hostage = hostage.id();
                 var entry = new KnowledgeEntry(ObservationType.CUSTOM, InformationSubject.none(), InformationValue.player(hostage.id()),
@@ -69,18 +70,6 @@ public final class LunaticObservationService {
                 session.ledger().knowledgeGrant(session.factContext(), new KnowledgeGrantRecord(player.id(), "hostage_identity", entry));
             });
         }
-    }
-
-    private final Set<UUID> claimRecipients = new HashSet<>();
-    public void grantClaims(GamePlayer recipient, RoleDefinition appearance) {
-        if (claimRecipients.contains(recipient.id()) || recipient.knowledge().entries().stream()
-                .anyMatch(entry -> entry.source().equals("instigator_safe_claims"))) return;
-        var claims = session.absentGoodRoles().reserveSafeClaims(net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT, appearance);
-        claimRecipients.add(recipient.id());
-        var entry = new KnowledgeEntry(ObservationType.ROLE_ABSENT, InformationSubject.none(), InformationValue.roles(claims),
-            "instigator_safe_claims", session.round(), session.phase());
-        recipient.knowledge().add(entry);
-        session.ledger().knowledgeGrant(session.factContext(), new KnowledgeGrantRecord(recipient.id(), "instigator_safe_claims", entry));
     }
 
     public ObservationBinding bindDirect(LunaticEpisode source, UUID observer) {

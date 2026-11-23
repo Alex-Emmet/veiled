@@ -38,6 +38,7 @@ public final class MapEditorService {
     private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();
     private final Map<UUID, Long> publishedWorldRevisions = new HashMap<>();
     private final MapEditorGeometryCommands geometry;
+    private final MapEditorPathCommands paths;
     private final MapEditorCartographyCommands cartography;
     private final MapEditorPanoramaCommands panoramaCommands;
     private final MapEditorValidationProjection validationProjection;
@@ -57,6 +58,7 @@ public final class MapEditorService {
         this.validationProjection = new MapEditorValidationProjection(this, maps, editorWorlds);
         this.editorWorlds = editorWorlds;
         this.geometry = new MapEditorGeometryCommands(this);
+        this.paths = new MapEditorPathCommands(this);
         this.cartography = new MapEditorCartographyCommands(this);
         this.panoramaCommands = new MapEditorPanoramaCommands(this);
         this.listener = listener;
@@ -184,45 +186,12 @@ public final class MapEditorService {
         return map;
     }
 
-    public synchronized void commitSave(ServerPlayer admin, MapDefinition map) {
-        MapEditorSession session = sessions.get(admin.getUUID());
-        if (session == null || !session.document().draft().id().equals(map.id())) {
-            throw new IllegalStateException("Definition does not belong to editor session");
-        }
-        commitCheckpoint(admin, map);
-        cancel(admin);
-    }
-
-    public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map) {
-        commitCheckpoint(admin, map, false);
-    }
-
-    public synchronized void commitCheckpoint(ServerPlayer admin, MapDefinition map, boolean draft) {
-        MapEditorSession session = session(admin);
-        commitCheckpoint(session.workspace().id(), map, draft);
-    }
-
-    public synchronized void commitCheckpoint(UUID workspaceId, MapDefinition map, boolean draft) {
-        MapEditorWorkspace workspace = workspace(workspaceId);
-        if (!workspace.mapId().equals(map.id())) {
-            throw new IllegalStateException("Definition does not belong to editor session");
-        }
-        if (draft) maps.saveDraft(map);
-        else maps.save(map);
-        workspace.markSaved(map.revision(), editorWorlds.worldRevision(workspace.runtime()));
-        publishWorkspaceChanged(workspace);
-    }
-
     public synchronized void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt, MapDraftState savedState, long worldRevision) {
         maps.installPersisted(receipt);
         MapEditorWorkspace workspace = workspace(workspaceId);
         if (!workspace.mapId().equals(receipt.definition().id())) throw new IllegalStateException("Checkpoint owner changed");
         workspace.markSaved(receipt.definition().revision(), worldRevision, savedState);
         publishWorkspaceChanged(workspace);
-    }
-
-    public synchronized void save(ServerPlayer admin) {
-        commitSave(admin, prepareSave(admin));
     }
 
     public synchronized boolean hasActiveSessions() { return !workspaces.isEmpty(); }
@@ -290,6 +259,10 @@ public final class MapEditorService {
             case MapEditorAction.RemoveLocation value -> mutate(admin, draft -> draft.removeLocation(value.id()));
             case MapEditorAction.PutTriggerVolume value -> mutate(admin, draft -> draft.putTriggerVolume(value.volume()));
             case MapEditorAction.RemoveTriggerVolume value -> mutate(admin, draft -> draft.removeTriggerVolume(value.id()));
+            case MapEditorAction.CreatePathPoint value -> paths.create(admin, value);
+            case MapEditorAction.ConnectPathPoints value -> paths.connect(admin, value);
+            case MapEditorAction.DeletePathPoint value -> paths.deletePoint(admin, value);
+            case MapEditorAction.DeletePathLink value -> paths.deleteLink(admin, value);
             case MapEditorAction.Place value -> geometry.place(admin, value.target());
             case MapEditorAction.Clear value -> geometry.clearTarget(admin, value.target());
             case MapEditorAction.Goto value -> gotoMarker(admin, value.target());
@@ -486,6 +459,11 @@ public final class MapEditorService {
 
     private void publishChanged(UUID administrator) {
         publishWorkspaceChanged(sessions.get(administrator).workspace());
+    }
+
+    synchronized void resendView(UUID administrator, UUID sessionId) {
+        var status = status(administrator);
+        if (status != null && status.sessionId().equals(sessionId)) notifyChanged(administrator, status);
     }
 
     public synchronized void publishWorkspaceChanged(MapEditorWorkspace workspace) {

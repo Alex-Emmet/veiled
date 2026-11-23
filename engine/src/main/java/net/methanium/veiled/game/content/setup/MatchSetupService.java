@@ -43,6 +43,8 @@ public final class MatchSetupService {
             }
         }
 
+        session.absentGoodRoles().initialize();
+
         for (GamePlayer player : session.players()) {
             player.role().definition().setupHook().initialSetup(session, player, player.role());
             if (player.role().definition().id().equals("groundskeeper")

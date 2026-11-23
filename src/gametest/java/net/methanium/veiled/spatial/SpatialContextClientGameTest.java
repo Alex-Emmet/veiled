@@ -57,7 +57,9 @@ import net.minecraft.world.phys.Vec3;
 @SuppressWarnings("UnstableApiUsage")
 public final class SpatialContextClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext test) {
-        var graphLease = new LoadedNavigationArtifact[1];
+        var graphLease = new NavigationSourceLease[1];
+        var graphBytes = new byte[1][];
+        var graphWorker = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor();
         try (var world = test.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             test.waitFor(client -> client.player != null && client.gui.screen() == null);
             var playerId = test.computeOnClient(client -> client.player.getUUID());
@@ -75,9 +77,16 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER, List.of(a, b),
                     List.of(List.of(new NavigationEdge(0, 1, 2, List.of(b.position()), List.of())),
                         List.of(new NavigationEdge(1, 0, 2, List.of(a.position()), List.of()))), List.of());
-                try { graphLease[0] = NavigationArtifactCodec.decode(NavigationArtifactCodec.encode(graph)); }
-                catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
-                var data = new NavigationTransferData(graphLease[0]);
+                try {
+                    var root = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("test-navigation");
+                    var store = new NavigationArtifactStore(root);
+                    store.save("spatial-test", graph.revision(), graph);
+                    graphBytes[0] = java.nio.file.Files.readAllBytes(store.path("spatial-test", graph.revision()));
+                    graphLease[0] = store.loadSource("spatial-test", graph.revision(), List.of(), new NavigationAccounting(), () -> {}, null);
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+                var data = new NavigationTransferData(graphLease[0], graphWorker, new NavigationAccounting());
                 graphData[0] = data;
                 manager.spatialContexts().attach(player, view);
                 oldUpdate[0] = manager.spatialContexts().current(player);
@@ -119,14 +128,15 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 var data = graphData[0];
-                for (int index = 0; index < data.fragments(); index++)
-                    ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), index, data.fragment(index)));
+                if (data.fragments() != 1) throw new AssertionError("Expected a single navigation fragment");
+                ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(),
+                    data.hash(), 0, graphBytes[0]));
             });
             test.waitFor(client -> ClientSpatialState.target() != null && !route().waypoints().isEmpty()
                 && ClientLiveCartographyState.state() == ClientCartographyState.CartographyState.READY);
             test.runOnClient(client -> {
                 if (ClientGameState.inGame()) throw new AssertionError("Lobby spatial delivery created match presentation");
-                if (NavigationAdmission.CLIENT.usage().temporaryUnits() == 0)
+                if (net.methanium.veiled.client.navigation.NavigationGraphReceiver.usage().temporaryUnits() == 0)
                     throw new AssertionError("The route planner is missing its retained allocation");
             });
             world.runOnServer(server -> {
@@ -150,12 +160,12 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 contexts.guidance(player, "new-objective", new PositionRegion(player.getX() + 3, player.getY(), player.getZ(), 0, 0, 1).target());
                 ServerPlayNetworking.send(player, new SpatialContextPayload(oldUpdate[0]));
                 var data = graphData[0];
-                ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, data.fragment(0)));
+                ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, graphBytes[0]));
                 ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.SessionEndedPayload(UUID.randomUUID()));
             });
             test.waitFor(client -> ClientSpatialState.context() != null && ClientSpatialState.context().id().equals(replacement)
                 && ClientSpatialState.target() != null && ClientSpatialState.target().targetId().equals("new-objective")
-                && NavigationAdmission.CLIENT.usage().temporaryUnits() == 0);
+                && net.methanium.veiled.client.navigation.NavigationGraphReceiver.usage().temporaryUnits() == 0);
             test.waitTicks(5);
             test.runOnClient(client -> {
                 if (!ClientSpatialState.context().id().equals(replacement) || !route().waypoints().isEmpty())
@@ -200,7 +210,7 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                         new PositionRegion(previous.getX() + 3, previous.getY(), previous.getZ(), 0, 0, 1).target());
                     ServerPlayNetworking.send(respawned, new GuidancePayload(new GuidanceUpdate(replacement, previousUpdate.contextSequence(),
                         retiredTarget.targetRevision(), Optional.of(retiredTarget))));
-                    ServerPlayNetworking.send(respawned, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, data.fragment(0)));
+                    ServerPlayNetworking.send(respawned, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, graphBytes[0]));
                     ServerPlayNetworking.send(respawned, oldCartography[0]);
                 });
                 test.waitFor(client -> ClientSpatialState.sequence() >= respawnSequence[0]);
@@ -222,6 +232,7 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 restore.join();
             }
         } finally {
+            graphWorker.close();
             if (graphLease[0] != null) graphLease[0].close();
         }
     }

@@ -19,7 +19,8 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.map.spatial.SpatialDestinations;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
@@ -183,13 +184,13 @@ public final class LobbyReleaseStore {
         Objects.requireNonNull(host);
         Objects.requireNonNull(content);
         var cancellation = new IoCancellation();
-        verifyDefinition(definition, cancellation);
+        var navigation = verifyDefinition(definition, cancellation);
         var artifacts = inventory(definition, cancellation);
         var authoring = templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
-        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime);
+        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime, navigation.compilationSemantics());
         return new LobbyRelease(id, LobbyRelease.FORMAT, NavigationGraph.STANDARD_PLAYER, definition, artifacts,
-            host.mapCompatibility(), host.adapterContract(), requirements);
+            host.mapCompatibility().withNavigationFormat(navigation.formatVersion()), host.adapterContract(), requirements);
     }
 
     public String runtimeStem(LobbyRelease release) throws IOException {
@@ -210,7 +211,12 @@ public final class LobbyReleaseStore {
     }
 
     public void verify(LobbyRelease release, IoCancellation cancellation) throws IOException {
-        verifyDefinition(release.definition(), cancellation);
+        var navigation = verifyDefinition(release.definition(), cancellation);
+        if (release.compatibility() != null && release.compatibility().navigationFormat() != navigation.formatVersion())
+            throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
+        if (release.contentRequirements() != null
+                && !release.contentRequirements().navigationSemantics().equals(navigation.compilationSemantics()))
+            throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
         if (!inventoryByPath(inventory(release.definition(), cancellation)).equals(inventoryByPath(release.artifacts())))
             throw new LobbyArtifactIntegrityException("Lobby release artifact inventory or digest mismatch");
     }
@@ -219,7 +225,7 @@ public final class LobbyReleaseStore {
         return artifacts.stream().collect(java.util.stream.Collectors.toMap(LobbyRelease.Artifact::path, artifact -> artifact));
     }
 
-    private void verifyDefinition(MapDefinition map, IoCancellation cancellation) throws IOException {
+    private NavigationMetadata verifyDefinition(MapDefinition map, IoCancellation cancellation) throws IOException {
         cancellation.check();
         var report = new MapValidationService().validateDefinition(map);
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA || map.kind() != MapKind.LOBBY
@@ -243,14 +249,13 @@ public final class LobbyReleaseStore {
         if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()
                 || !new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator().validate(map, topology).valid())
             throw new LobbyArtifactIntegrityException("Lobby compiled capabilities are invalid");
-        try (var graph = acoustics.navigationArtifacts().loadArtifact(template, revision, cancellation)) {
-            try {
-                graph.validateDestinations(SpatialDestinations.required(map), cancellation::check);
-            } catch (net.methanium.veiled.server.runtime.VeiledOperationException invalid) {
-                throw new LobbyArtifactIntegrityException("Lobby navigation destinations are invalid", invalid);
-            }
+        try {
+            var navigation = acoustics.navigationArtifacts().validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
+            cancellation.check();
+            return navigation;
+        } catch (net.methanium.veiled.server.runtime.VeiledOperationException | net.methanium.veiled.map.validation.MapCompilationException invalid) {
+            throw new LobbyArtifactIntegrityException("Lobby navigation destinations are invalid", invalid);
         }
-        cancellation.check();
     }
 
     private void verifySourcePath(Path path) throws IOException {

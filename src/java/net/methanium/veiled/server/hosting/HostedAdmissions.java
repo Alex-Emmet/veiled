@@ -40,6 +40,7 @@ public final class HostedAdmissions {
     private static long arrivalSequence;
     private static final Set<MinecraftServer> LOCKED = Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer,net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor> SAVES=new IdentityHashMap<>();
+    private static final Map<MinecraftServer, CompletableFuture<Void>> STORAGE_DRAINS = new IdentityHashMap<>();
     private static final class TrustSaveState {
         CompletableFuture<Void> latest;
         boolean failed;
@@ -169,8 +170,7 @@ public final class HostedAdmissions {
             synchronized (HostedAdmissions.class) {
                 var context = HostedServerContexts.get(server);
                 if (context == null) { result.complete(DecisionResult.EXPIRED); return; }
-                var owner = server.getPlayerList().getPlayer(context.owner());
-                if (owner == null || !((HostingCommonConnectionAccess) owner.connection).veiled$connection().isMemoryConnection()) {
+                if (!localOwner(server, context)) {
                     result.complete(DecisionResult.FORBIDDEN); return;
                 }
                 var entries = ENTRIES.get(server);
@@ -215,8 +215,8 @@ public final class HostedAdmissions {
         server.execute(() -> {
             synchronized (HostedAdmissions.class) {
                 var context=HostedServerContexts.get(server);
-                var owner=context==null?null:server.getPlayerList().getPlayer(context.owner());
-                if (owner==null || !((HostingCommonConnectionAccess)owner.connection).veiled$connection().isMemoryConnection()) {
+                if (storageStopping(server, result)) return;
+                if (context == null || !localOwner(server, context)) {
                     result.complete(DecisionResult.FORBIDDEN); return;
                 }
                 persistRemembered(server,context,Set.copyOf(APPROVED.getOrDefault(server,context.approvedPlayers())),result);
@@ -227,6 +227,8 @@ public final class HostedAdmissions {
 
     private static void persistRemembered(MinecraftServer server,HostedServerContext context,Set<UUID> accounts,
             CompletableFuture<DecisionResult> result) {
+        if (storageStopping(server, result)) return;
+
         var state=TRUST_SAVES.computeIfAbsent(server,ignored -> new TrustSaveState());
         var saving=SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Approved-Players",32))
             .run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),accounts));
@@ -236,6 +238,17 @@ public final class HostedAdmissions {
             synchronized (HostedAdmissions.class) { if (state.latest==saving) state.failed=failure!=null; }
             result.complete(failure==null?DecisionResult.REMEMBERED:DecisionResult.REMEMBER_FAILED);
         });
+    }
+
+    private static boolean storageStopping(MinecraftServer server, CompletableFuture<DecisionResult> result) {
+        if (!STORAGE_DRAINS.containsKey(server)) return false;
+        result.complete(DecisionResult.LOCKED);
+        return true;
+    }
+
+    private static boolean localOwner(MinecraftServer server, HostedServerContext context) {
+        var owner = server.getPlayerList().getPlayer(context.owner());
+        return owner != null && ((HostingCommonConnectionAccess) owner.connection).veiled$connection().isMemoryConnection();
     }
     public static synchronized boolean rememberingFailed(MinecraftServer server) {
         var state=TRUST_SAVES.get(server);
@@ -288,7 +301,7 @@ public final class HostedAdmissions {
         }
     }
     public static synchronized void locked(MinecraftServer server, boolean locked) {
-        if (locked) LOCKED.add(server);
+        if (locked || STORAGE_DRAINS.containsKey(server)) LOCKED.add(server);
         else {
             LOCKED.remove(server);
             server.execute(() -> {
@@ -302,28 +315,48 @@ public final class HostedAdmissions {
     }
     public static synchronized boolean locked(MinecraftServer server) { return LOCKED.contains(server); }
     public static synchronized void stop(MinecraftServer server) {
+        if (STORAGE_DRAINS.containsKey(server)) return;
         LOCKED.add(server);
+        var saves = SAVES.get(server);
+        STORAGE_DRAINS.put(server, saves == null ? CompletableFuture.completedFuture(null) : saves.drain());
+
         var entries = ENTRIES.remove(server);
-        if (entries != null) for (var item : entries.entrySet()) {
-            item.getKey().disconnect(Component.translatable("hosting.veiled.stopped"));
-            if (item.getValue().binding != null) item.getValue().binding.changed().accept(PeerStage.CLOSED);
-        }
         APPROVED.remove(server);
         ADMITTED.remove(server);
         TRUST_SAVES.remove(server);
-        var saves=SAVES.get(server); if (saves!=null) saves.close();
         PeerBindingRegistry.clear(server);
-    }
-    public static void release(MinecraftServer server) {
-        net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor saves;
-        synchronized (HostedAdmissions.class) {
-            stop(server);
-            LOCKED.remove(server);
-            saves=SAVES.remove(server);
+        if (entries != null) for (var item : entries.entrySet()) {
+            try {
+                item.getKey().disconnect(Component.translatable("hosting.veiled.stopped"));
+                if (item.getValue().binding != null) item.getValue().binding.changed().accept(PeerStage.CLOSED);
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not close a pending hosted admission during shutdown", failure);
+            }
         }
-        RelayBindings.release(server);
-        if (saves!=null) saves.drain().handle((ignored,failure) -> null).join();
     }
+
+    public static synchronized CompletableFuture<Void> beginStorageShutdown(MinecraftServer server) {
+        stop(server);
+        return STORAGE_DRAINS.get(server).copy();
+    }
+
+    public static CompletableFuture<Void> release(MinecraftServer server) {
+        var drained = beginStorageShutdown(server);
+        RelayBindings.release(server);
+        return drained;
+    }
+
+    public static synchronized boolean finishRelease(MinecraftServer server, HostedServerContext context) {
+        var drained = STORAGE_DRAINS.get(server);
+        if (drained == null || !drained.isDone() || drained.isCompletedExceptionally()
+                || !HostedServerContexts.releaseIfCurrent(server, context)) return false;
+
+        SAVES.remove(server);
+        STORAGE_DRAINS.remove(server);
+        LOCKED.remove(server);
+        return true;
+    }
+
     private static Entry entry(MinecraftServer server, Connection connection) {
         var entries = ENTRIES.get(server);
         return entries == null ? null : entries.get(connection);

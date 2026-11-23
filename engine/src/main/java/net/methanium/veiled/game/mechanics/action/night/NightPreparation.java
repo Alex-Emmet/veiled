@@ -60,6 +60,7 @@ public final class NightPreparation {
     private final GameSession session;
     private final NightResolver resolver;
     private final NightDecisionCoordinator coordinator;
+    private final net.methanium.veiled.game.mechanics.choice.ChoiceBoundaryId choiceBoundary;
     private PreparationStep step = PreparationStep.FREEZE_INPUTS;
     private List<NightSelection> frozen = List.of();
     private List<LockedNightAction> admitted = List.of();
@@ -73,6 +74,7 @@ public final class NightPreparation {
         this.session = session;
         this.resolver = resolver;
         this.coordinator = coordinator;
+        choiceBoundary = session.choices().preparationBoundary();
     }
 
     public PreparationStep step() { return step; }
@@ -102,12 +104,12 @@ public final class NightPreparation {
                     frozen = coordinator.freeze();
                     decisions = coordinator.commitment();
                     session.collectiveNightActions().freeze();
-                    session.choices().closeBoundary();
+                    session.choices().closeBoundary(choiceBoundary);
                     step = PreparationStep.SETTLE_DUE_CHOICES;
                     session.resolution().pump();
                 }
                 case SETTLE_DUE_CHOICES -> {
-                    if (!session.choices().pending().isEmpty())
+                    if (session.choices().pendingAtBoundary(choiceBoundary))
                         throw new IllegalStateException("Due choices have unresolved dependencies");
                     step = PreparationStep.CHECK_OUTCOME;
                 }

@@ -16,13 +16,17 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 public final class PortalStateTracker {
+    private static final int RECONCILIATION_TICKS = 20;
+    private static final int MAX_RECONCILIATION_PER_TICK = 64;
     private final Function<PortalDescriptor, PortalRuntimeState> readState;
     private final LongPredicate available;
+    private final List<PortalDescriptor> ordered;
     private final Map<Long, PortalRuntimeState> states = new HashMap<>();
     private final Map<Long, PortalDescriptor> descriptors = new HashMap<>();
     private final Map<Long, List<Long>> byChunk = new HashMap<>();
     private final Set<Long> dirty = new HashSet<>();
-    private int ticks;
+    private int cursor;
+    private int reconciliationTick;
     private long revision;
 
     PortalStateTracker(AcousticTopology topology, AcousticChunkMembership<LevelChunk> chunks) {
@@ -40,7 +44,8 @@ public final class PortalStateTracker {
             LongPredicate available) {
         this.readState = readState;
         this.available = available;
-        for (var portal : portals) {
+        ordered = List.copyOf(portals);
+        for (var portal : ordered) {
             long key = portal.position().asLong();
             descriptors.put(key, portal);
             byChunk.computeIfAbsent(chunk(portal.position()), ignored -> new ArrayList<>()).add(key);
@@ -78,20 +83,33 @@ public final class PortalStateTracker {
     }
 
     public void tick() {
-        if (++ticks % 20 == 0) dirty.addAll(descriptors.keySet());
-        updateDirty();
+        boolean changed = false;
+        for (long packed : dirty) changed |= refresh(descriptors.get(packed));
+
+        long total = ordered.size();
+        long before = reconciliationTick * total / RECONCILIATION_TICKS;
+        long after = ++reconciliationTick * total / RECONCILIATION_TICKS;
+        if (reconciliationTick == RECONCILIATION_TICKS) reconciliationTick = 0;
+        long count = Math.min(MAX_RECONCILIATION_PER_TICK, after - before);
+        for (int i = 0; i < count; i++) {
+            var portal = ordered.get(cursor);
+            if (++cursor == ordered.size()) cursor = 0;
+            if (!dirty.contains(portal.position().asLong())) changed |= refresh(portal);
+        }
+        dirty.clear();
+        if (changed) revision++;
     }
 
     public void updateDirty() {
         boolean changed = false;
-        for (long packed : dirty) {
-            var portal = descriptors.get(packed);
-            var current = available.test(chunk(portal.position())) ? readState.apply(portal) : PortalRuntimeState.invalid();
-            var previous = states.put(packed, current);
-            if (!current.equals(previous)) changed = true;
-        }
+        for (long packed : dirty) changed |= refresh(descriptors.get(packed));
         dirty.clear();
         if (changed) revision++;
+    }
+
+    private boolean refresh(PortalDescriptor portal) {
+        var current = available.test(chunk(portal.position())) ? readState.apply(portal) : PortalRuntimeState.invalid();
+        return !current.equals(states.put(portal.position().asLong(), current));
     }
 
     public PortalRuntimeState stateAt(BlockPos pos) {

@@ -200,6 +200,11 @@ public final class MatchPortalStateController {
         return controller != null && controller.isNightLocked(pos);
     }
 
+    public static Set<BlockPos> lockedPositions(ServerLevel level) {
+        var controller = ACTIVE.get(level);
+        return controller == null || !controller.locked ? Set.of() : java.util.Collections.unmodifiableSet(controller.entrances.keySet());
+    }
+
     public static void administrativeChange(ServerLevel level, BlockPos pos) {
         var controller = ACTIVE.get(level);
         if (controller != null && controller.entrances.containsKey(pos)) controller.maintained.add(pos.immutable());

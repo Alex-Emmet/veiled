@@ -17,7 +17,7 @@ final class SessionOutputs {
 
     net.methanium.veiled.game.session.ending.MatchEndState matchEnd() { return matchEnd; }
 
-    boolean historySealed() { return session.presentation().historySealed(); }
+    boolean historySealed() { return finalHistory != null; }
 
     void sealRecapHistory() {
         if (historySealed()) { prepareNarrative(); return; }

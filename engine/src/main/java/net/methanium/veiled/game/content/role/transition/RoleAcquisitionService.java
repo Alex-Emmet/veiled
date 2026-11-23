@@ -74,14 +74,12 @@ public final class RoleAcquisitionService {
         public String reason() { return getMessage(); }
     }
     public record Plan(UUID matchId, PreparedRoleChange replacement, long lifeRevision, Team oldTeam, TeamPolicy policy,
-        AcquisitionPolicy.Prepared acquisitionPolicy, List<String> claims,
+        AcquisitionPolicy.Prepared acquisitionPolicy,
         UUID lunaticObserver, int observerGeneration, long observerLifeRevision,
         net.methanium.veiled.game.content.role.apparent.ApparentRoleState apparentState,
-        List<AbsentGoodRoleReservations.ReservationPlan> reservations, List<PrivateInformation> information,
+        PreparedReservations reservations, List<PrivateInformation> information,
         List<net.methanium.veiled.game.history.HistoryFact> facts, List<PendingAbilityPrompt> prompts, List<ParticipantState> participants) {
         public Plan {
-            claims = List.copyOf(claims);
-            reservations = List.copyOf(reservations);
             information = List.copyOf(information);
             facts = List.copyOf(facts);
             prompts = List.copyOf(prompts);
@@ -135,7 +133,6 @@ public final class RoleAcquisitionService {
             throw new IllegalStateException("SHA-256 is unavailable", unavailable);
         }
         var identity = new RoleInstance(player.role().startingDefinition(), destination, destination);
-        AbsentGoodRoleReservations.ReservationPlan reservation = null;
         RoleDefinition functional = destination;
         net.methanium.veiled.game.participant.player.GamePlayer observer = null;
         net.methanium.veiled.game.content.role.apparent.ApparentRoleState apparentState = null;
@@ -154,9 +151,13 @@ public final class RoleAcquisitionService {
             apparentState = new net.methanium.veiled.game.content.role.apparent.ApparentRoleState();
             if (suppliedAppearance == null) apparentState.plagueStartRound = PlagueSchedule.firstAvailableNightRound(session);
         }
-        if (descriptor.identity() == Identity.DRUNK || descriptor.identity() == Identity.MUMMER) {
-            reservation = session.absentGoodRoles().prepare(destination.id() + ":" + id, destination, random);
-            functional = reservation.role();
+        boolean reserveAppearance = descriptor.identity() == Identity.DRUNK || descriptor.identity() == Identity.MUMMER;
+        String issuance = "acquisition:" + id + ":" + player.roleGeneration() + ":" + destination.id();
+        var reservations = session.absentGoodRoles().prepareAcquisition(id, issuance, destination, identity.apparentDefinition(),
+            reserveAppearance, administrative && AbsentGoodRoleReservations.grantsPrimary(destination),
+            destination.id().equals("snitch"), random);
+        if (reserveAppearance) {
+            functional = session.absentGoodRoles().appearance(id, issuance, reservations.assignments());
             if (!supports(functional.id()) || functional.id().equals(destination.id()))
                 throw new AcquisitionRejected("UNSUPPORTED_FUNCTIONAL_ACQUISITION");
             identity.setApparentDefinition(functional);
@@ -176,13 +177,6 @@ public final class RoleAcquisitionService {
         }
         var preflight = new PolicyContext(id, administrative, random, identity);
         var preparedPolicy = session.content().acquisitionPolicies().get(functional.id()).policy().bind(preflight);
-        boolean needsClaims = administrative && (functional.archetype() == RoleArchetype.INSTIGATOR || observer != null);
-        var reservations = new ArrayList<AbsentGoodRoleReservations.ReservationPlan>();
-        if (reservation != null) reservations.add(reservation);
-        var claimPlans = needsClaims ? session.absentGoodRoles().prepareSafeClaims(random, reservation)
-            : List.<AbsentGoodRoleReservations.ReservationPlan>of();
-        reservations.addAll(claimPlans);
-        var claims = claimPlans.stream().map(claim -> claim.role().id()).toList();
         var detached = new GamePlayer(id, 0);
         detached.setRole(identity);
         detached.setTeamOverride(policy == TeamPolicy.KEEP_EFFECTIVE ? player.effectiveTeam() : null);
@@ -195,7 +189,10 @@ public final class RoleAcquisitionService {
         for (var ability : abilities) {
             if (ability.nature() == AbilityNature.APPARENT || ability.definition().trigger() != AbilityTrigger.START_OF_GAME) continue;
             String key = ability.definition().id();
-            if (key.equals("instigator_safe_claims") || key.equals("prosecutor_target")) { ability.consume(); continue; }
+            if (key.equals("instigator_safe_claims") || key.equals("prosecutor_target")) {
+                ability.consume();
+                continue;
+            }
             if (key.equals("heir_patron")) {
                 if (session.players().stream().noneMatch(candidate -> candidate.alive() && !candidate.id().equals(id)))
                     throw new AcquisitionRejected("HEIR_PATRON_UNAVAILABLE");
@@ -218,11 +215,11 @@ public final class RoleAcquisitionService {
         long observerLifeRevision = observer == null ? 0 : observer.lifeRevision();
         var participants = participantStates();
         var apparent = apparentState;
-        return ExactWork.sequence(starts, ability -> beginInformation(detached, ownerLife, ability, random, facts).map(info -> {
+        return ExactWork.sequence(starts, ability -> beginInformation(detached, ownerLife, ability, random, facts, reservations).map(info -> {
             ability.consume();
             return info;
         })).map(information -> new Plan(session.matchId().value(), replacement, lifeRevision, oldTeam, policy, preparedPolicy,
-            claims, observerId, observerGeneration, observerLifeRevision, apparent, reservations, information, facts, prompts,
+            observerId, observerGeneration, observerLifeRevision, apparent, reservations, information, facts, prompts,
             participants));
     }
 
@@ -234,9 +231,16 @@ public final class RoleAcquisitionService {
     // Retains the detached identity, acquisition random and registration context across slices.
     private ExactWork<PrivateInformation> beginInformation(GamePlayer detached,
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary ownerLife, AbilityInstance ability, GameRandom random,
-            List<net.methanium.veiled.game.history.HistoryFact> facts) {
+            List<net.methanium.veiled.game.history.HistoryFact> facts, PreparedReservations reservations) {
         boolean dud = ability.executionMode() == AbilityExecutionMode.DUD || session.statuses().hasFlag(detached, StatusFlag.DUD_ABILITIES);
         if (dud && ability.definition().dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) return ExactWork.completed(null);
+        if (ability.definition().id().equals("snitch_safe_claims")) {
+            var bundles = reservations.bundles().values().stream().filter(bundle -> bundle.entitlement().purpose() == ClaimPurpose.SNITCH)
+                .collect(java.util.stream.Collectors.toMap(bundle -> bundle.entitlement().recipient(), ClaimBundle::roleIds));
+            var grants = net.methanium.veiled.game.content.core.abilities.information.SnitchInformation.grants(
+                session, detached.id(), bundles::get, session.round(), session.phase());
+            return ExactWork.completed(new PrivateInformation("snitch_safe_claims", List.of(), grants, InformationProvenance.empty()));
+        }
         boolean unreliable = ability.definition().dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
             && (dud || session.statuses().hasFlag(detached, StatusFlag.POISONED));
         var context = new ResolutionContext(session, ability, detached, random, unreliable, ownerLife);
@@ -308,7 +312,7 @@ public final class RoleAcquisitionService {
             && player.roleGeneration() == plan.replacement().expectedGeneration() && player.lifeRevision() == plan.lifeRevision()
             && player.effectiveTeam() == plan.oldTeam()
             && plan.acquisitionPolicy().current(new PolicyReader())
-            && plan.reservations().stream().allMatch(session.absentGoodRoles()::current)
+            && session.absentGoodRoles().current(plan.reservations())
             && participantStates().equals(plan.participants())
             && (plan.lunaticObserver() == null || session.player(plan.lunaticObserver()).roleGeneration() == plan.observerGeneration()
                 && session.player(plan.lunaticObserver()).lifeRevision() == plan.observerLifeRevision());
@@ -318,7 +322,7 @@ public final class RoleAcquisitionService {
         if (!current(plan)) throw new IllegalStateException("Role acquisition preconditions changed");
         var player = session.player(plan.replacement().player());
         String previous = player.role().definition().id();
-        session.absentGoodRoles().commitAll(plan.reservations());
+        session.absentGoodRoles().commit(plan.reservations());
         session.roles().installPrepared(plan.replacement(), plan.policy() == TeamPolicy.KEEP_EFFECTIVE ? plan.oldTeam() : null);
         plan.acquisitionPolicy().install(session.memory()::set);
         for (var fact : plan.facts()) session.ledger().causalFact(session.factContext(), fact);
@@ -336,12 +340,15 @@ public final class RoleAcquisitionService {
 
     // Prepares and delivers each committed observation in the original order under the caller's budget.
     public ExactWork<Void> beginDeliverInformation(Plan plan) {
-        var player = session.player(plan.replacement().player());
         return ExactWork.sequence(plan.information(), info -> ExactWork.sequence(info.observations(), request ->
             session.information().beginResolve(request, DeliveryTiming.IMMEDIATE, info.ability(), info.provenance(), session.round(), null))
             .map(ignored -> {
                 for (var grant : info.knowledge()) {
-                    session.player(grant.recipient()).knowledge().add(grant.entry());
+                    var knowledge = session.player(grant.recipient()).knowledge();
+                    if (info.ability().equals("snitch_safe_claims") && knowledge.entries().stream().anyMatch(entry ->
+                            entry.source().equals(grant.entry().source()) && entry.subject().equals(grant.entry().subject())
+                            && entry.value().equals(grant.entry().value()))) continue;
+                    knowledge.add(grant.entry());
                     session.ledger().knowledgeGrant(session.factContext(), new net.methanium.veiled.game.history.information.KnowledgeGrantRecord(
                         grant.recipient(), info.ability(), grant.entry()));
                 }
@@ -351,14 +358,9 @@ public final class RoleAcquisitionService {
                 return ExactWork.sequence(plan.acquisitionPolicy().observations(), observation -> session.information().beginResolve(
                     observation, DeliveryTiming.IMMEDIATE, "prosecutor_target", InformationProvenance.empty(), session.round(), null));
             }).map(ignored -> {
-                if (!plan.claims().isEmpty()) {
-                    var entry = new net.methanium.veiled.game.knowledge.information.delivery.KnowledgeEntry(
-                        net.methanium.veiled.game.knowledge.information.delivery.ObservationType.ROLE_ABSENT,
-                        net.methanium.veiled.game.knowledge.information.value.InformationSubject.none(),
-                        net.methanium.veiled.game.knowledge.information.value.InformationValue.roles(plan.claims()), "instigator_safe_claims", session.round(), session.phase());
-                    player.knowledge().add(entry);
-                    session.ledger().knowledgeGrant(session.factContext(), new net.methanium.veiled.game.history.information.KnowledgeGrantRecord(player.id(), "instigator_safe_claims", entry));
-                }
+                plan.reservations().bundles().values().stream()
+                    .filter(bundle -> bundle.entitlement().purpose() == ClaimPurpose.PRIMARY)
+                    .forEach(session.absentGoodRoles()::deliverPrimary);
                 return null;
             });
     }

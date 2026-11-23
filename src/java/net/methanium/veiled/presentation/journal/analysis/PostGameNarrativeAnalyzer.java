@@ -136,10 +136,6 @@ public final class PostGameNarrativeAnalyzer {
         var observations = ledger.timeline().stream().filter(fact -> fact.value() instanceof Observation)
             .map(fact -> (Observation) fact.value()).toList();
         for (var attempt : ledger.lethalAttempts()) {
-            var death = ledger.deaths().stream().filter(value -> value.victim().equals(attempt.target()))
-                .filter(value -> value.sources().stream().anyMatch(source -> source.actor().equals(attempt.actor())
-                    && source.abilityId().equals(attempt.abilityId()))).findFirst().orElse(null);
-            if (death == null) continue;
             long actionId = index.requireId(attempt);
             var priorInformation = observations.stream()
                 .filter(observation -> observation.observer().equals(attempt.actor()))
@@ -147,15 +143,23 @@ public final class PostGameNarrativeAnalyzer {
                 .filter(observation -> index.requireId(observation) < actionId)
                 .min(Comparator.comparingLong(index::requireId)).orElse(null);
             if (priorInformation == null) continue;
+            var link = index.lethalDeath(actionId).orElse(null);
+            var death = link == null ? null : (DeathRecord) index.requireFact(link.value().deathFactId()).value();
+            String deathText = death == null ? "." : ". That attack contributed to the death of "
+                + format.player(death.victim()) + ".";
+            var supportingFacts = new ArrayList<>(List.of(index.requireId(priorInformation), actionId));
+            if (link != null) {
+                supportingFacts.add(link.value().deathFactId());
+                supportingFacts.add(link.id());
+            }
             String text = format.player(attempt.actor()) + " had earlier received "
                 + new JournalInformationRenderer(format).render(priorInformation, priorInformation.deliveredValue())
                 + ". Later, " + format.player(attempt.actor()) + " targeted "
-                + format.player(attempt.target()) + " with " + EnglishCatalog.abilityName(attempt.abilityId())
-                + ", and the target died. The ledger does not record why the actor chose that target.";
+                + format.player(attempt.target()) + " with " + EnglishCatalog.abilityName(attempt.abilityId()) + deathText;
             result.add(new StoryThread(StoryThread.Kind.INFORMATION_INTERACTION, StoryThread.Relationship.CONTEXTUAL,
                 StoryThread.Importance.NOTABLE, "Earlier information and a later lethal action",
-                List.of(index.requireId(priorInformation), actionId, index.requireId(death)), text,
-                Set.of(GameTerm.ACTIVE_NIGHT_ABILITY, GameTerm.DEAD)));
+                supportingFacts, text, death == null ? Set.of(GameTerm.ACTIVE_NIGHT_ABILITY)
+                    : Set.of(GameTerm.ACTIVE_NIGHT_ABILITY, GameTerm.DEAD)));
         }
         for (var nomination : ledger.nominations()) {
             var execution = ledger.executions().stream().filter(value -> value.died())

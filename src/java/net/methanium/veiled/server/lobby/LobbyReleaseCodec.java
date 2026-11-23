@@ -5,7 +5,7 @@ import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.server.lobby.codec.DecodedLobbyRelease;
 import net.methanium.veiled.server.lobby.codec.LobbyReleaseV1Reader;
 import net.methanium.veiled.server.lobby.codec.LobbyReleaseV2Reader;
-import net.methanium.veiled.server.lobby.codec.LobbyReleaseV3Codec;
+import net.methanium.veiled.server.lobby.codec.LobbyReleaseContentCodec;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -59,7 +59,8 @@ public final class LobbyReleaseCodec {
             var decoded = switch ((int) format) {
                 case LobbyRelease.LEGACY_FORMAT -> LobbyReleaseV1Reader.read(expectedId, object);
                 case LobbyRelease.HOST_FORMAT -> LobbyReleaseV2Reader.read(expectedId, object);
-                case LobbyRelease.FORMAT -> LobbyReleaseV3Codec.read(expectedId, object);
+                case LobbyRelease.CONTENT_FORMAT -> LobbyReleaseContentCodec.readV3(expectedId, object);
+                case LobbyRelease.FORMAT -> LobbyReleaseContentCodec.readV4(expectedId, object);
                 default -> throw new RepublishingRequired("Unsupported lobby release format " + format);
             };
             return new Document(bytes, decoded);
@@ -71,7 +72,7 @@ public final class LobbyReleaseCodec {
     }
 
     static byte[] encode(LobbyRelease release) {
-        return LobbyReleaseV3Codec.write(release);
+        return LobbyReleaseContentCodec.writeV4(release);
     }
 
     static boolean sameSealedContent(Document stored, Document requested) {

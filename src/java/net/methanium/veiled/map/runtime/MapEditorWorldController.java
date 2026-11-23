@@ -138,7 +138,7 @@ public final class MapEditorWorldController {
             legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             legacy.gameDefaults() == null ? net.methanium.veiled.config.model.GameConfigs.standard() : legacy.gameDefaults(),
             Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography(),
-            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama());
+            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama(), legacy.paths());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, new MapRevisionCommitter.MetadataCommit(

@@ -19,7 +19,6 @@ import net.methanium.veiled.client.presentation.ClientText;
 import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
 import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
-import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 
 final class VeiledActionRail {
     private final VeiledScreen screen;
@@ -200,7 +199,17 @@ final class VeiledActionRail {
     }
 
     private void operate(ActionBarEntry entry, ActionButtonOperation operation) {
-        if (!entry.interactive() || interaction.pendingSubmission()) return;
+        if (interaction.pendingSubmission()) return;
+        if (operation == ActionButtonOperation.USE && entry instanceof PromptActionBarEntry prompt
+                && !prompt.interactive() && prompt.prompt().progress() != null
+                && prompt.visualState() == ActionBarVisualState.SELECTED) {
+            resetRolePickerState.run();
+            interaction.activate(prompt.prompt(), false);
+            followActiveAction = true;
+            screen.rebuildRailWidgets();
+            return;
+        }
+        if (!entry.interactive()) return;
         if (operation == ActionButtonOperation.USE) { activate(entry); return; }
         if (!isActiveEntry(entry)) {
             resetRolePickerState.run();
@@ -240,7 +249,7 @@ final class VeiledActionRail {
                 || ability.nightDecisionState() == NightDecisionState.PASSED
                 || ability.nightDecisionState() == NightDecisionState.UNRESOLVED)
             .map(AbilityActionBarEntry::new).forEach(result::add);
-        view.prompts().stream().filter(PendingPromptView::canAnswer)
+        view.prompts().stream().filter(prompt -> prompt.canAnswer() || prompt.progress() != null)
             .map(PromptActionBarEntry::new).forEach(result::add);
         if (view.nomination().available()) result.add(new NominationActionBarEntry(view.nomination()));
         if (view.earlyEndVote().canCall()) result.add(new EarlyEndActionBarEntry());
@@ -292,6 +301,23 @@ final class VeiledActionRail {
                 }
             }
             case PromptActionBarEntry promptEntry -> {
+                var progress = promptEntry.prompt().progress();
+                if (progress != null) {
+                    text.append("\n").append(Component.translatable(progress.timingTranslationKey()));
+                    if (progress.state() != net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.AWAITING_INPUT) {
+                        text.append("\n").append(Component.translatable(progress.state()
+                            == net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.RESOLVING
+                            ? "gui.veiled.choice.resolving" : "gui.veiled.choice.accepted"));
+                        if (progress.acceptedTarget() != null) {
+                            var target = progress.acceptedTarget().toDomain();
+                            var view = ClientGameState.view();
+                            if (view != null && !target.explicitPlayers().isEmpty())
+                                text.append("\n").append(Component.translatable("gui.veiled.choice.accepted_target",
+                                    target.explicitPlayers().stream().map(player -> ClientText.playerName(view, player))
+                                        .collect(java.util.stream.Collectors.joining(", "))));
+                        }
+                    }
+                }
                 boolean required = promptEntry.prompt().choiceRequirement() == net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement.REQUIRED;
                 text.append(Component.literal("\n\n"));
                 text.append(Component.translatable(required ? "gui.veiled.required" : "gui.veiled.optional")

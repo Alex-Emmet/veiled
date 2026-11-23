@@ -15,7 +15,7 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.PanoramaStore;
 
@@ -86,8 +86,12 @@ public final class MapPackageExporter {
                 Files.createDirectories(root.resolve("preview"));
                 Files.write(root.resolve(preview.path()), CartographyCodec.encode(map.cartography()));
             }
-            var compatibility = new MapCompatibility(minecraftVersion, MapDefinition.CURRENT_SCHEMA,
-                AcousticTopologyCodec.FORMAT_VERSION, NavigationArtifactCodec.FORMAT_VERSION, NavigationGraph.STANDARD_PLAYER,
+            long sourceSchema = StrictJson.integer(StrictJson.read(metadata,
+                PackageLimits.DEFAULT.maximumJsonBytes()), "schemaVersion");
+            var compatibility = new MapCompatibility(minecraftVersion, Math.toIntExact(sourceSchema),
+                AcousticTopologyCodec.FORMAT_VERSION,
+                NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + revision + ".bin")),
+                NavigationGraph.STANDARD_PLAYER,
                 config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems));
             PanoramaDescriptor panorama = null;
             if (map.panorama() != null) {
@@ -150,7 +154,6 @@ public final class MapPackageExporter {
         if (transactions.hasTransactionForMap(expected.id()) || transactions.hasTransactionForTemplate(expected.worldTemplateId())
                 || Files.exists(metadata.resolveSibling("draft.json"))) throw new IOException("Map has an unresolved publication or draft");
         var json = StrictJson.read(metadata, PackageLimits.DEFAULT.maximumJsonBytes());
-        if (StrictJson.integer(json, "schemaVersion") != MapDefinition.CURRENT_SCHEMA || StrictJson.integer(json, "artifactRevision") <= 0
-                || !expected.equals(MapJson.create().fromJson(json, MapDefinition.class))) throw new IOException("Published map identity changed");
+        if (!expected.equals(MapStore.decodeInstalled(json))) throw new IOException("Published map identity changed");
     }
 }

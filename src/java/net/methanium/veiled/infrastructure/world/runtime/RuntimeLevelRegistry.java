@@ -174,12 +174,16 @@ final class RuntimeLevelRegistry {
     }
 
     void deleteWorld(String id) {
+        while (!advanceDeleteWorld(id)) { }
+    }
+
+    boolean advanceDeleteWorld(String id) {
         RuntimeLevel runtime = active.get(id);
-        if (runtime == null) return;
+        if (runtime == null) return true;
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_RELEASE)) {
             RuntimeServerThread.require(server);
-            releaseRuntime(id, runtime);
+            return advanceReleaseRuntime(id, runtime);
         } catch (Throwable failure) {
             Veiled.LOGGER.error("Failed to release Veiled runtime {} while in state {}", id, runtime.releaseState, failure);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
@@ -188,7 +192,7 @@ final class RuntimeLevelRegistry {
         }
     }
 
-    private void releaseRuntime(String id, RuntimeLevel runtime) throws IOException {
+    private boolean advanceReleaseRuntime(String id, RuntimeLevel runtime) throws IOException {
         if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
         if (!runtime.level().players().isEmpty()) {
             String occupants = runtime.level().players().stream()
@@ -199,10 +203,15 @@ final class RuntimeLevelRegistry {
         if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
             lifecycle.unregister(runtime.key(), runtime.level());
             runtime.releaseState = RuntimeReleaseState.UNREGISTERED;
+            return false;
         }
         if (runtime.releaseState == RuntimeReleaseState.UNREGISTERED) {
-            lifecycle.close(runtime.level());
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_LEVEL_CLOSE)) {
+                lifecycle.close(runtime.level());
+            }
             runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
+            return false;
         }
         if (runtime.releaseState == RuntimeReleaseState.LEVEL_CLOSED) {
             try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
@@ -210,6 +219,7 @@ final class RuntimeLevelRegistry {
                 runtime.storage().close();
             }
             runtime.releaseState = RuntimeReleaseState.STORAGE_CLOSED;
+            return false;
         }
         Path expected = runtimeDirectory(id).toAbsolutePath().normalize();
         if (!runtime.root().toAbsolutePath().normalize().equals(expected)) {
@@ -228,6 +238,7 @@ final class RuntimeLevelRegistry {
             releasedLevels.put(id, new ReleasedLevelReference(id, server.getTickCount(),
                 runtime.level(), releasedLevelQueue));
         }
+        return true;
     }
 
     private void reapReleasedLevels() {

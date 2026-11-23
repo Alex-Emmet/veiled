@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.minecraft.server.level.ServerLevel;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 
 public final class AcousticCompilationCoordinator {
     private final AcousticCompilationBudget budget;
@@ -20,6 +21,7 @@ public final class AcousticCompilationCoordinator {
     private final Map<AcousticCompilationKey, Cached> cache = new HashMap<>();
     private int rotation;
     private final net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode;
+    private final NavigationArtifactStore staging;
 
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
         this(budget, java.util.concurrent.ForkJoinPool.commonPool());
@@ -29,9 +31,16 @@ public final class AcousticCompilationCoordinator {
     }
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker,
             net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode) {
+        this(budget, worker, navigationMode, null);
+    }
+
+    public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker,
+            net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode,
+            NavigationArtifactStore staging) {
         this.budget = budget;
         this.worker = worker;
         this.navigationMode = navigationMode;
+        this.staging = staging;
     }
     public Optional<AcousticCompilationProgress> progress(AcousticCompilationKey key) {
         var job = jobs.get(key);
@@ -54,6 +63,7 @@ public final class AcousticCompilationCoordinator {
         return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
             ? net.methanium.veiled.map.publication.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
             : net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED)
+            .stageNavigation(staging)
             .validateForPublication(key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION));
     }
 
@@ -73,7 +83,7 @@ public final class AcousticCompilationCoordinator {
             if (failure == null) {
                 boolean superseded = cache.keySet().stream().anyMatch(old -> old.runtimeId().equals(key.runtimeId())
                     && (old.definitionRevision() > key.definitionRevision() || old.worldRevision() > key.worldRevision()));
-                if (!superseded) {
+                if (!superseded && topology.stagedNavigation() == null) {
                     cache.keySet().removeIf(old -> old.runtimeId().equals(key.runtimeId()));
                     cache.put(key, new Cached(topology, job.workerFinished()));
                 }

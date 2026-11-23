@@ -67,6 +67,8 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                             if (stage == MatchShutdownStage.OBSERVER_EVACUATION) throw new IllegalStateException("Injected evacuation failure");
                         };
                         if (!manager.shutdownCoordinator().stopGame()) throw new AssertionError("Termination request was rejected");
+                        manager.shutdown.tickTermination(server.getTickCount());
+                        if (manager.shutdown.finishRetryFailures == 0) throw new AssertionError("Evacuation fault was not exercised");
                         if (manager.session() != match[0].session || server.getLevel(owned[0].level().dimension()) == null)
                             throw new AssertionError("Failed evacuation lost runtime ownership");
                         if (!manager.observers().observing(id[0])) throw new AssertionError("Injected evacuation unexpectedly completed");
@@ -80,12 +82,12 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         if (client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen)
                             throw new AssertionError("Recap opened before observer evacuation and runtime release");
                     });
-                    world.runOnServer(server -> {
+                    var failedOperationalSend = new java.util.concurrent.atomic.AtomicBoolean();
+                    var savedSender = world.computeOnServer(server -> {
                         var manager = ServerRuntime.get(server);
                         manager.shutdown.faultInjector = stage -> {};
                         manager.shutdown.finishRetryNotBeforeTick = 0;
                         var sender = manager.packetSender.get();
-                        var failedOperationalSend = new java.util.concurrent.atomic.AtomicBoolean();
                         try {
                             var access = GameManager.class.getDeclaredField("lobbySetupAccess");
                             access.setAccessible(true);
@@ -101,8 +103,15 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                             }
                             sender.send(recipient, payload);
                         });
-                        try { manager.tick(); }
-                        finally { manager.packetSender.set(sender); }
+                        return sender;
+                    });
+                    try {
+                        world.waitFor(server -> ServerRuntime.get(server).session() == null);
+                    } finally {
+                        world.runOnServer(server -> ServerRuntime.get(server).packetSender.set(savedSender));
+                    }
+                    world.runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
                         if (!failedOperationalSend.get()) throw new AssertionError("Operational failure was not exercised");
                         if (manager.session() != null) throw new AssertionError("Operational failure prevented termination recovery");
                         if (server.getLevel(owned[0].level().dimension()) != null) throw new AssertionError("Observer prevented runtime release");

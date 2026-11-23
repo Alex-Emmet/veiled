@@ -9,13 +9,15 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public record PortalRuntimeState(boolean valid, FaceMask blockedFaces, AcousticMedium medium) {
+    private static final PortalRuntimeState INVALID = new PortalRuntimeState(false, FaceMask.ALL, AcousticMedium.AIR);
+
     public PortalRuntimeState {
         Objects.requireNonNull(blockedFaces);
         Objects.requireNonNull(medium);
     }
 
     public static PortalRuntimeState invalid() {
-        return new PortalRuntimeState(false, FaceMask.ALL, AcousticMedium.AIR);
+        return INVALID;
     }
 
     public static PortalRuntimeState read(PortalDescriptor descriptor, BlockState state) {

@@ -25,13 +25,13 @@ class InstigatorLeadershipTest {
         assertFalse(InstigatorLeadership.isStartingLeader(session, second.id()));
     }
 
-    @Test void onlyStartingLeaderReceivesSafeClaimsFromStartAbility() {
+    @Test void eachStartingInstigatorReceivesDisjointSafeClaims() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
         var base = TestSessionFactory.createConfiguredRoles(
             "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller");
         var configuration = base.rosterConfiguration().withPossibleRoleIds(java.util.Set.of(
-            "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller", "poisoner", "chef", "soldier"));
+            "shabaloth", "po", "washerwoman", "monk", "empath", "fortune_teller", "poisoner", "chef", "soldier", "slayer", "undertaker"));
         var session = TestSessionFactory.create(base.matchId(), base.config(), configuration,
             base.playersBySeat().stream().map(net.methanium.veiled.game.participant.player.GamePlayer::id).toList(), base.map(), base.roster());
         session.start();
@@ -41,8 +41,15 @@ class InstigatorLeadershipTest {
             .filter(player -> player.role().definition().archetype()
                 == net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR)
             .filter(player -> !player.id().equals(leader.id())).findFirst().orElseThrow();
-        assertTrue(leader.knowledge().entries().stream().anyMatch(entry -> entry.source().equals("instigator_safe_claims")));
-        assertFalse(otherInstigator.knowledge().entries().stream()
-            .anyMatch(entry -> entry.source().equals("instigator_safe_claims")));
+        var firstBundle = claims(leader);
+        var secondBundle = claims(otherInstigator);
+        assertEquals(2, firstBundle.size());
+        assertEquals(2, secondBundle.size());
+        assertTrue(java.util.Collections.disjoint(firstBundle, secondBundle));
+    }
+
+    private static java.util.List<String> claims(net.methanium.veiled.game.participant.player.GamePlayer player) {
+        return player.knowledge().entries().stream().filter(entry -> entry.source().equals("instigator_safe_claims"))
+            .findFirst().orElseThrow().value().roleIds();
     }
 }

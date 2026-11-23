@@ -23,7 +23,9 @@ final class HistorySizes {
         }
         for (var volume : state.spatial().triggerVolumes()) bytes += 128L + volume.id().length() * 2L;
         if (state.panorama() != null) bytes += 48L + state.panorama().contentDigest().length() * 2L;
-        return bytes + cartography(state.cartography());
+        long pathBytes = Math.addExact(Math.multiplyExact(state.paths().points().size(), 96L),
+            Math.multiplyExact(state.paths().links().size(), 96L));
+        return Math.addExact(Math.addExact(bytes, pathBytes), cartography(state.cartography()));
     }
 
     static long cartography(CartographyDefinition definition) {

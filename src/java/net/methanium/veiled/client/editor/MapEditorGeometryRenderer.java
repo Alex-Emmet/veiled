@@ -15,7 +15,7 @@ import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.world.phys.Vec3;
 
 public final class MapEditorGeometryRenderer {
-    private record Line(Vec3 a, Vec3 b, int color, float width) {}
+    public record Line(Vec3 a, Vec3 b, int color, float width) {}
     private record GeometryKey(net.methanium.veiled.network.view.cartography.MapEditorView view, int overlays,
             net.methanium.veiled.map.authoring.target.EditorTarget focus, net.methanium.veiled.map.authoring.target.EditorTarget selection,
             net.methanium.veiled.map.validation.IssueLocation issue, double playAreaY) {}
@@ -57,6 +57,7 @@ public final class MapEditorGeometryRenderer {
         pose.pushPose();
         pose.translate(-camera.pos.x(), -camera.pos.y(), -camera.pos.z());
         var geometry = new ArrayList<>(cachedGeometry);
+        net.methanium.veiled.client.editor.navigation.PathEditorRenderer.addGeometry(minecraft, camera, geometry);
         for(var marker:net.methanium.veiled.client.panorama.RoomBorderMarkers.visible(camera.pos))
             cuboid(geometry,marker.getX(),marker.getY(),marker.getZ(),marker.getX()+1,marker.getY()+1,marker.getZ()+1,0xFF36BFD0);
         var book = ClientMapEditorState.cartography();

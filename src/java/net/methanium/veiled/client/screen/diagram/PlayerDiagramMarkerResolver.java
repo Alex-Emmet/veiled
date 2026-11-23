@@ -54,7 +54,7 @@ final class PlayerDiagramMarkerResolver {
 
     private static void addActiveInteractionMarker(List<DiagramMarker> markers,
             PlayerGameView view, DiagramInteractionSnapshot interaction, UUID playerId) {
-        if (!interactionEditable(view, interaction)) return;
+        if (!interaction.readOnly() && !interactionEditable(view, interaction)) return;
         if (interaction.active() && interaction.selected(playerId)) {
             var type = "cartographer".equals(interaction.presentationId())
                 ? interaction.orderedPlayers().indexOf(playerId) == 0 ? DiagramMarkerType.CARTOGRAPHER_FIRST : DiagramMarkerType.CARTOGRAPHER_SECOND
@@ -66,8 +66,7 @@ final class PlayerDiagramMarkerResolver {
 
     private static void addPreviewMarker(List<DiagramMarker> markers, PlayerGameView view, DiagramPlayer occupant,
             DiagramInteractionSnapshot interaction, UUID hoveredPlayer) {
-        if (!interaction.active()) return;
-        if (!interactionEditable(view, interaction)) return;
+        if (!interaction.active() || interaction.readOnly() || !interactionEditable(view, interaction)) return;
         UUID playerId = occupant.player().id();
         if (!playerId.equals(hoveredPlayer)) return;
         var publicPlayer = view.players().stream().filter(player -> player.id().equals(playerId)).findFirst().orElse(null);

@@ -67,8 +67,7 @@ class LunaticObservationTest {
     private GameSession fixture() {
         var session = session("lunatic", "imp", "snake_charmer", "poisoner", "monk", "soldier", "chef");
         session.selectedRoles().presentLunatic(session.players().getFirst(), "imp");
-        session.lunaticObservations().initialize();
-        SessionTestAccess.beginLaterNight(session, 0);
+        SessionTestAccess.beginLunaticNight(session);
         return session;
     }
 

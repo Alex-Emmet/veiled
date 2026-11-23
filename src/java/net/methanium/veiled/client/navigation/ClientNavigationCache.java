@@ -8,30 +8,32 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.LoadedNavigationArtifact;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 final class ClientNavigationCache implements AutoCloseable {
     private static final long MAX_RETAINED_BYTES = 64L << 20;
     private static final long MAX_RETAINED_UNITS = 1_000_000;
     private final Path directory;
-    private final NavigationAdmission admission;
+    private final NavigationAccounting accounting;
     private final LinkedHashMap<String, LoadedNavigationArtifact> graphs = new LinkedHashMap<>(4, .75f, true);
     private long retainedBytes, retainedUnits;
     private boolean closed;
 
-    ClientNavigationCache(Path directory) {
-        this(directory, NavigationAdmission.CLIENT);
-    }
-
-    ClientNavigationCache(Path directory, NavigationAdmission admission) {
+    ClientNavigationCache(Path directory, NavigationAccounting accounting) {
         this.directory = directory;
-        this.admission = admission;
+        this.accounting = accounting;
     }
 
     LoadedNavigationArtifact load(String hash) throws IOException {
+        return load(hash, new IoCancellation());
+    }
+
+    LoadedNavigationArtifact load(String hash, IoCancellation cancellation) throws IOException {
+        cancellation.check();
         synchronized (this) {
             if (closed) return null;
             var cached = graphs.get(hash);
@@ -40,7 +42,7 @@ final class ClientNavigationCache implements AutoCloseable {
 
         Path path = path(hash);
         try {
-            var graph = validate(hash, NavigationBytes.read(path, admission, this::evictOptional));
+            var graph = validate(hash, NavigationBytes.read(path, accounting, cancellation::check), cancellation);
             retain(hash, graph);
             return graph;
         } catch (NoSuchFileException missing) {
@@ -52,21 +54,31 @@ final class ClientNavigationCache implements AutoCloseable {
     }
 
     LoadedNavigationArtifact store(String hash, NavigationBytes bytes) throws IOException {
-        var graph = validate(hash, bytes);
+        return store(hash, bytes, new IoCancellation());
+    }
+
+    LoadedNavigationArtifact store(String hash, NavigationBytes bytes, IoCancellation cancellation) throws IOException {
+        var graph = validate(hash, bytes, cancellation);
         boolean delivered = false;
         try {
+            cancellation.check();
             Files.createDirectories(directory);
-            Path finalPath = path(hash), staging = directory.resolve(hash + ".tmp");
+            Path finalPath = path(hash), staging = Files.createTempFile(directory, hash + "-", ".tmp");
             try {
-                graph.write(staging);
+                graph.write(staging, cancellation::check);
+                cancellation.check();
                 DurableFiles.replace(staging, finalPath);
             } finally {
                 Files.deleteIfExists(staging);
             }
+            cancellation.check();
             try (var files = Files.list(directory)) {
                 var entries = files.filter(path -> path.getFileName().toString().matches("[0-9a-f]{64}\\.bin"))
                     .sorted(Comparator.comparingLong((Path path) -> path.toFile().lastModified()).reversed()).toList();
-                for (int i = 4; i < entries.size(); i++) Files.deleteIfExists(entries.get(i));
+                for (int i = 4; i < entries.size(); i++) {
+                    cancellation.check();
+                    Files.deleteIfExists(entries.get(i));
+                }
             }
             retain(hash, graph);
             delivered = true;
@@ -76,14 +88,14 @@ final class ClientNavigationCache implements AutoCloseable {
         }
     }
 
-    private LoadedNavigationArtifact validate(String hash, NavigationBytes bytes) throws IOException {
+    private LoadedNavigationArtifact validate(String hash, NavigationBytes bytes, IoCancellation cancellation) throws IOException {
         try (bytes) {
-            if (!bytes.hash().equals(hash)) throw new InvalidNavigationArtifactException("Navigation content hash mismatch");
+            if (!bytes.hash(cancellation::check).equals(hash)) throw new InvalidNavigationArtifactException("Navigation content hash mismatch");
             synchronized (this) {
                 var cached = graphs.get(hash);
                 if (cached != null) return cached.retain();
             }
-            return NavigationArtifactCodec.decode(bytes, true, admission, NavigationArtifactCodec.DEFAULT_POLICY, this::evictOptional);
+            return NavigationArtifactCodec.decode(bytes, true, accounting, NavigationArtifactCodec.DEFAULT_POLICY, cancellation::check);
         }
     }
 
@@ -99,18 +111,6 @@ final class ClientNavigationCache implements AutoCloseable {
             retainedBytes -= oldest.length();
             retainedUnits -= oldest.retainedUnits();
             oldest.close();
-        }
-    }
-
-    synchronized void evictOptional() {
-        var iterator = graphs.values().iterator();
-        while (iterator.hasNext()) {
-            var graph = iterator.next();
-            if (!graph.exclusivelyOwned()) continue;
-            retainedBytes -= graph.length();
-            retainedUnits -= graph.retainedUnits();
-            iterator.remove();
-            graph.close();
         }
     }
 

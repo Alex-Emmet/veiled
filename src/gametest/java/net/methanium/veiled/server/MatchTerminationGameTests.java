@@ -35,7 +35,7 @@ public final class MatchTerminationGameTests {
                         manager.requireSession();
                         throw new AssertionError("Terminating match accepted a mutation");
                     } catch (GameRuleException expected) { }
-                    for (int retry = 0; retry < 7 && manager.session() != null; retry++) {
+                    for (int retry = 0; retry < 20 && manager.session() != null; retry++) {
                         helper.assertFalse(manager.matchMutationsAllowed(match.session), "Retries must not resume gameplay");
                         manager.shutdown.tickTermination(manager.shutdown.finishRetryNotBeforeTick);
                     }
@@ -55,7 +55,8 @@ public final class MatchTerminationGameTests {
         manager.shutdown.faultInjector = stage -> {};
         for (var stage : MatchShutdownStage.values()) {
             if (stage == MatchShutdownStage.COMPLETE) continue;
-            helper.assertTrue(attempts.getOrDefault(stage, 0) == 2, "Completed stage repeated or skipped: " + stage + " " + attempts);
+            int expected = stage == MatchShutdownStage.WORLD_RELEASE ? 6 : 2;
+            helper.assertTrue(attempts.getOrDefault(stage, 0) == expected, "Unexpected stage attempts: " + stage + " " + attempts);
         }
         helper.assertTrue(manager.server.getLevel(match.world.level().dimension()) == null, "Runtime must be detached");
         helper.assertTrue(manager.shutdownCoordinator().terminationStatus().isEmpty(), "Completed termination must relinquish its state");

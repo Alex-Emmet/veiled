@@ -67,7 +67,10 @@ public final class ClientCartographyNetworking {
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorDeltaPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyDelta(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorAckPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> CartographyEditClient.acknowledge(payload)));
+            (payload, context) -> context.client().execute(() -> {
+                CartographyEditClient.acknowledge(payload);
+                net.methanium.veiled.client.editor.navigation.PathEditorTool.acknowledge(payload);
+            }));
         ClientTickEvents.END_CLIENT_TICK.register(client -> { ClientCartographyState.tick(); ClientLiveCartographyState.tick(); ClientMapEditorState.tickCartography(); });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             worker.terminate(); net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer.clearTextures();

@@ -94,6 +94,13 @@ final class SessionOutcome {
         if (publicNow && !deaths.isEmpty()) session.views().publishAll();
     }
 
+    void discloseDeathToOwner(UUID owner, DeathEventId death) {
+        if (!session.player(owner).connected() || !death.equals(pendingPrivateNotices.get(owner))) return;
+        session.presentation().notice(owner, new MatchNotice(MatchNotice.Kind.LIFE_EVENT,
+            "splash.veiled.death.title", "splash.veiled.death.subtitle", "", "life"));
+        pendingPrivateNotices.remove(owner, death);
+    }
+
     void announceDeaths() {
         do {
             if (pendingReveal == null) {
@@ -112,17 +119,14 @@ final class SessionOutcome {
                 publicDeathAnnouncements.add(announcement);
             }
 
-            for (var death : pendingReveal.deaths()) {
-                if (death.eventId().equals(pendingPrivateNotices.get(death.victim()))) {
-                    session.presentation().notice(death.victim(), new MatchNotice(MatchNotice.Kind.LIFE_EVENT,
-                        "splash.veiled.death.title", "splash.veiled.death.subtitle", "", "life"));
-                    pendingPrivateNotices.remove(death.victim(), death.eventId());
-                }
-            }
+            for (var death : pendingReveal.deaths()) discloseDeathToOwner(death.victim(), death.eventId());
             var announcement = pendingReveal.announcement();
             session.presentation().noticeAll(new MatchNotice(MatchNotice.Kind.LIFE_EVENT,
                 announcement.titleTranslationKey(), "", announcement.argument(), "life"));
-            for (var death : pendingReveal.deaths()) pendingDeaths.remove(death.victim(), death);
+            for (var death : pendingReveal.deaths()) {
+                pendingDeaths.remove(death.victim(), death);
+                pendingPrivateNotices.remove(death.victim(), death.eventId());
+            }
             pendingReveal = null;
         } while (!pendingDeaths.isEmpty());
     }

@@ -45,7 +45,7 @@ public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, 
             net.methanium.veiled.infrastructure.acoustic.compilation.AcousticScanMode mode, PreparationLimits limits, boolean sharing,
             net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode publicationMode) {
         this(lobbyLevelId, lobbySpawn, newMapStemId, acousticBudget, timeouts, mode, limits, sharing, publicationMode,
-            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.SYNCHRONOUS_INDEXED, 1024);
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.ASYNCHRONOUS_INDEXED, 1024);
     }
     public VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, String newMapStemId,
             net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationBudget acousticBudget, PreparationTimeouts timeouts,

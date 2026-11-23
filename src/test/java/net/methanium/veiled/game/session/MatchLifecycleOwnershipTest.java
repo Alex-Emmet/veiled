@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
+import net.methanium.veiled.game.session.ending.MatchEndPreparation;
+import net.methanium.veiled.game.session.ending.MatchEndPresentation;
 
 class MatchLifecycleOwnershipTest {
     @Test
@@ -109,10 +111,7 @@ class MatchLifecycleOwnershipTest {
                     });
             }
         };
-        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.participant.player.GamePlayer>();
-        base.players().forEach(player -> players.put(player.id(), player));
-        var session = new GameSession(base.matchId(), host, base.config(), base.rosterConfiguration(), base.map(),
-            players, base.roster(), 0, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(), base.content());
+        var session = copySession(base, host);
         var seats = session.playersBySeat().stream().map(player -> player.id()).toList();
         SessionTestAccess.beginLaterNight(session, 0);
         session.deaths().resolve(seats.get(1), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
@@ -139,6 +138,59 @@ class MatchLifecycleOwnershipTest {
         session.tick(session.config().gameEndTicks());
         assertTrue(session.finished());
         assertEquals(1, session.players().size());
+    }
+
+    @Test
+    void playbackWaitsForTheFirstPlanEvenAfterTheFormerDeadline() {
+        var base = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
+        var plan = new java.util.concurrent.atomic.AtomicReference<MatchEndPresentation>();
+        var captures = new java.util.concurrent.atomic.AtomicInteger();
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
+            @Override public MatchPresentation presentation(GameSession session) {
+                var delegate = super.presentation(session);
+                return proxyPresentation((proxy, method, args) -> {
+                        if (method.getName().equals("startMatchEndPreparation")) captures.incrementAndGet();
+                        if (method.getName().equals("pollMatchEndPreparation")) {
+                            return plan.get() == null ? new MatchEndPreparation.Pending() : new MatchEndPreparation.Ready(plan.get());
+                        }
+                        return method.invoke(delegate, args);
+                    });
+            }
+        };
+        var session = copySession(base, host);
+        SessionTestAccess.beginInitialNight(session, 0);
+        var imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp")).findFirst().orElseThrow();
+        assertTrue(session.executePlayerRecord(imp.id()).died());
+        assertTrue(session.checkWinConditions());
+        session.beginGameEnd();
+        var frozen = session.historySnapshot();
+        long installationTick = session.currentTick() + session.config().gameEndTicks() + 1;
+
+        session.tick(installationTick - 1);
+
+        assertFalse(session.finished());
+        assertEquals(-1, session.phaseTicksRemaining());
+        org.junit.jupiter.api.Assertions.assertNull(session.matchEnd().plan());
+        org.junit.jupiter.api.Assertions.assertSame(frozen, session.historySnapshot());
+        plan.set(new MatchEndPresentation("a".repeat(64), 2, true));
+        session.tick(installationTick);
+
+        assertEquals(1, captures.get());
+        assertEquals(plan.get(), session.matchEnd().plan());
+        assertEquals(installationTick, session.matchEnd().startedTick());
+        assertEquals(session.matchEnd().schedule().durationTicks(), session.phaseTicksRemaining());
+    }
+
+    private static GameSession copySession(GameSession base, MatchHost host) {
+        var players = new java.util.LinkedHashMap<UUID, net.methanium.veiled.game.participant.player.GamePlayer>();
+        base.players().forEach(player -> players.put(player.id(), player));
+        return new GameSession(base.matchId(), host, base.config(), base.rosterConfiguration(), base.map(),
+            players, base.roster(), 0, new HandStateService(), new net.methanium.veiled.debug.InMemoryMatchAuditStore(), base.content());
+    }
+
+    private static MatchPresentation proxyPresentation(java.lang.reflect.InvocationHandler handler) {
+        return (MatchPresentation) java.lang.reflect.Proxy.newProxyInstance(
+            MatchPresentation.class.getClassLoader(), new Class<?>[] {MatchPresentation.class}, handler);
     }
 
     @Test
@@ -174,8 +226,19 @@ class MatchLifecycleOwnershipTest {
             base.map(), players, base.roster(), 17L, new HandStateService(),
             new MatchAuditStore(directory), ContentCatalog.fromRegistries());
 
-        assertThrows(IllegalStateException.class, session::shutdown);
+        var firstPass = session.attemptShutdown(() -> false);
+        assertFalse(firstPass.worldReleaseReady());
+        org.junit.jupiter.api.Assertions.assertNull(firstPass.worldFailure());
+        assertTrue(attempts.isEmpty());
+
+        var allowance = new java.util.concurrent.atomic.AtomicInteger(1);
+        var failed = session.attemptShutdown(() -> allowance.getAndDecrement() > 0);
+        org.junit.jupiter.api.Assertions.assertNotNull(failed.worldFailure());
         assertFalse(session.readyForWorldRelease());
+        allowance.set(1);
+        var next = session.attemptShutdown(() -> allowance.getAndDecrement() > 0);
+        assertFalse(next.worldReleaseReady());
+        assertEquals(1, attempts.get(base.players().get(1).id()));
         session.shutdown();
         assertTrue(session.readyForWorldRelease());
         assertEquals(2, attempts.get(base.players().getFirst().id()));

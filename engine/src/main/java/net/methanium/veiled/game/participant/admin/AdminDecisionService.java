@@ -60,10 +60,7 @@ public final class AdminDecisionService {
                     references.add(new AdminDecisionRef.Prompt(match, owner.id(), prompt.promptId(), prompt.ownerRoleGeneration()));
             }
             for (var choice : session.choices().pending()) {
-                if (choice.owner().equals(owner.id()) && choice.state() == DeferredChoiceService.State.OPEN
-                        && !session.choices().boundaryClosed()
-                        && (choice.rolePolicy() == DeferredChoiceService.RolePolicy.RETAIN_ACQUIRED
-                            || choice.input().ownerRoleGeneration() == owner.roleGeneration()))
+                if (session.choices().canAnswer(owner.id(), choice.id(), session.currentTick()))
                     references.add(new AdminDecisionRef.Deferred(match, owner.id(), choice.id(), choice.input().ownerRoleGeneration()));
             }
         }
@@ -114,7 +111,8 @@ public final class AdminDecisionService {
                 boolean missing = choice.state() == DeferredChoiceService.State.OPEN;
                 if (missing && choice.rolePolicy() == DeferredChoiceService.RolePolicy.REQUIRE_ORIGINAL_ROLE
                         && owner.roleGeneration() != input.acquiredRoleGeneration()) throw new GameRuleException("STALE_ADMIN_DECISION");
-                if (missing && session.choices().boundaryClosed()) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+                if (missing && !session.choices().canAnswer(owner.id(), choice.id(), session.currentTick()))
+                    throw new GameRuleException("NIGHT_CHOICES_LOCKED");
                 yield new Descriptor(reference, choice.input().targetSpec(), missing, choice.capability().definition().id());
             }
         };

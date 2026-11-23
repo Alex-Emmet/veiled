@@ -10,7 +10,7 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
@@ -28,6 +28,7 @@ import net.methanium.veiled.infrastructure.navigation.graph.*;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.position.*;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
@@ -38,8 +39,9 @@ public final class MapPackageValidator {
     public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
         if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
         PackageManifest manifest = PackageArchive.validate(root, release, PackageLimits.DEFAULT);
-        if (expected.mapSchema() != MapDefinition.CURRENT_SCHEMA || expected.acousticFormat() != AcousticTopologyCodec.FORMAT_VERSION
-                || expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
+        if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || expected.acousticFormat() != AcousticTopologyCodec.FORMAT_VERSION
+                || !PagedNavigationFile.supports(expected.navigationFormat())
+                    && expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
                 || !expected.movementProfile().equals(NavigationGraph.STANDARD_PLAYER)) throw new IOException("Unsupported artifact contract");
         try {
             Path metadata = PackagePaths.resolve(root, manifest.definitionPath());
@@ -47,9 +49,9 @@ public final class MapPackageValidator {
             long schema = StrictJson.integer(json, "schemaVersion");
             long revision = StrictJson.integer(json, "revision");
             long artifactRevision = StrictJson.integer(json, "artifactRevision");
-            if (schema != MapDefinition.CURRENT_SCHEMA || revision != manifest.metadataRevision()
+            if (schema != release.compatibility().mapSchema() || revision != manifest.metadataRevision()
                     || artifactRevision != manifest.artifactRevision()) throw new IOException("Map revision mismatch");
-            var map = MapJson.create().fromJson(json, MapDefinition.class);
+            var map = MapStore.decodeInstalled(json);
             if (map == null || map.kind() != MapKind.MATCH || !map.id().equals(manifest.mapId()) || !map.worldTemplateId().equals(manifest.worldTemplateId())
                     || map.capacity() != release.capacity() || !new MapValidationService().validateDefinition(map).valid()) {
                 throw new IOException("Invalid published map");
@@ -67,11 +69,12 @@ public final class MapPackageValidator {
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
             var topology = acoustics.load(template, artifactRevision);
             if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
-            try (var navigation = acoustics.navigationArtifacts().loadArtifact(template, artifactRevision)) {
-                if (!navigation.graph().movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
-                navigation.validateDestinations(net.methanium.veiled.map.spatial.SpatialDestinations.required(map));
-                new RuntimePositionPlanBuilder().build(map, topology);
-            }
+            var navigation = acoustics.navigationArtifacts().validate(template, artifactRevision,
+                NavigationValidationInput.from(map), () -> {});
+            if (navigation.formatVersion() != release.compatibility().navigationFormat())
+                throw new IOException("Navigation format differs from the published package contract");
+            if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
+            new RuntimePositionPlanBuilder().build(map, topology);
             if (manifest.preview() != null) {
                 byte[] preview = Files.readAllBytes(PackagePaths.resolve(root, manifest.preview().path()));
                 if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())

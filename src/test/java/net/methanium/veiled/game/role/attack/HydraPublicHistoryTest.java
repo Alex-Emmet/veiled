@@ -34,6 +34,7 @@ class HydraPublicHistoryTest {
         assertEquals(RoleArchetype.INSTIGATOR, role.archetype());
         assertEquals(RoleScores.UNSCORED, role.scores());
         assertEquals(2, CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT);
+        session.absentGoodRoles().initialize();
         var result = ExpandedRoleTestSupport.trigger(session, 0, "instigator_safe_claims", new net.methanium.veiled.game.mechanics.event.GameEvent.GameStarted());
         session.applyAbilityResolutions(List.of(result));
         var claims = session.players().getFirst().knowledge().entries().getLast().value().roleIds();

@@ -173,11 +173,11 @@ final class MapEditorGeometryPanel {
                 minecraft.player.getYRot(), minecraft.player.getXRot()));
         }).bounds(x + 155, y, 145, 20).build());
         y += 26;
-        port.add(Button.builder(Component.translatable(ClientMapEditorState.pointing()
-            ? "screen.veiled.map_editor.disable_pointing" : "screen.veiled.map_editor.enable_pointing"), button -> {
-            ClientMapEditorState.togglePointing();
-            button.setMessage(Component.translatable(ClientMapEditorState.pointing()
-                ? "screen.veiled.map_editor.disable_pointing" : "screen.veiled.map_editor.enable_pointing"));
+        port.add(Button.builder(Component.translatable(net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()
+            ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"), button -> {
+            ClientMapEditorState.togglePathTool();
+            button.setMessage(Component.translatable(net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()
+                ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"));
         }).bounds(x, y, 145, 20).build());
         return y + 26;
     }

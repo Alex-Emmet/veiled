@@ -94,7 +94,8 @@ class RolePoolIntegrationTest {
         var drunkDefinition = session.content().role("drunk");
         var drunkRole = new RoleInstance(drunkDefinition);
         drunk.setRole(drunkRole);
-        drunkDefinition.setupHook().initialSetup(session, drunk, drunkRole);
+        drunkRole.setApparentDefinition(session.absentGoodRoles().transformedAppearance(
+            drunk.id(), drunkDefinition, drunk.roleGeneration()));
         assertTrue(session.possibleRoleIds().contains(drunkRole.apparentDefinition().id()));
         assertFalse(drunkRole.apparentDefinition().id().equals("monk"));
     }

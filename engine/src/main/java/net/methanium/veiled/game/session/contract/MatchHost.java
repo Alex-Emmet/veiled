@@ -42,6 +42,10 @@ public interface MatchHost {
     void prepareReconnectedParticipant(UUID playerId);
     void enforceRestrictedInventory(UUID playerId);
     void releaseParticipant(UUID playerId);
+    default boolean tryReleaseParticipant(UUID playerId) {
+        releaseParticipant(playerId);
+        return true;
+    }
     String runtimeWorldId();
     default PhotographRepository photographRepository(UUID matchId) {
         return new PhotographRepository() {

@@ -13,25 +13,25 @@ public final class LoadedNavigationArtifact implements AutoCloseable {
         final NavigationShape shape;
         final NavigationBytes encoded;
         final String hash;
-        final NavigationAdmission admission;
-        final NavigationAdmission.Reservation reservation;
+        final NavigationAccounting accounting;
+        final NavigationAccounting.Charge reservation;
         int leases = 1;
 
         Owner(NavigationGraph graph, PreparedNavigationGraph prepared, NavigationShape shape,
-                NavigationBytes encoded, NavigationAdmission admission, NavigationAdmission.Reservation reservation) {
+                NavigationBytes encoded, NavigationAccounting accounting, NavigationAccounting.Charge reservation) {
             this.graph = graph;
             this.prepared = prepared;
             this.shape = shape;
             hash = encoded.hash();
-            this.admission = admission;
+            this.accounting = accounting;
             this.reservation = reservation;
             this.encoded = encoded.move();
         }
     }
 
     LoadedNavigationArtifact(NavigationGraph graph, PreparedNavigationGraph prepared, NavigationShape shape,
-            NavigationBytes encoded, NavigationAdmission admission, NavigationAdmission.Reservation reservation) {
-        owner = new Owner(graph, prepared, shape, encoded, admission, reservation);
+            NavigationBytes encoded, NavigationAccounting accounting, NavigationAccounting.Charge reservation) {
+        owner = new Owner(graph, prepared, shape, encoded, accounting, reservation);
     }
 
     private LoadedNavigationArtifact(Owner owner) {
@@ -45,17 +45,19 @@ public final class LoadedNavigationArtifact implements AutoCloseable {
     public String hash() { return owner.hash; }
     public byte[] copy(int offset, int length) { return owner.encoded.copy(offset, length); }
     public void write(java.nio.file.Path path) throws java.io.IOException { owner.encoded.write(path); }
+    public void write(java.nio.file.Path path, Runnable checkpoint) throws java.io.IOException {
+        owner.encoded.write(path, checkpoint);
+    }
 
-    public void validateDestinations(java.util.List<net.methanium.veiled.map.model.position.PositionRegion> destinations)
-            throws NavigationCapacityException {
+    public void validateDestinations(java.util.List<net.methanium.veiled.map.model.position.PositionRegion> destinations) {
         validateDestinations(destinations, () -> {});
     }
 
     public void validateDestinations(java.util.List<net.methanium.veiled.map.model.position.PositionRegion> destinations,
-            Runnable checkpoint) throws NavigationCapacityException {
+            Runnable checkpoint) {
         checkpoint.run();
         if (destinations.isEmpty()) return;
-        try (var scratch = owner.admission.reserveTemporary(shape().destinationUnits())) {
+        try (var scratch = retainScratch(shape().destinationUnits())) {
             net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator.validateDestinations(graph(), destinations, checkpoint);
         }
     }
@@ -73,10 +75,8 @@ public final class LoadedNavigationArtifact implements AutoCloseable {
         }
     }
 
-    public boolean exclusivelyOwned() {
-        synchronized (owner) {
-            return !closed && owner.leases == 1;
-        }
+    public NavigationAccounting.Charge retainScratch(long units) {
+        return owner.accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, units);
     }
 
     @Override

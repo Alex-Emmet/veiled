@@ -32,9 +32,17 @@ public record PendingPromptView(
     ChoiceRequirement choiceRequirement,
     long timeoutTick,
     boolean canAnswer,
-    Set<RuleConcept> concepts
+    Set<RuleConcept> concepts,
+    ChoiceProgressView progress
 ) {
     public PendingPromptView { concepts = Set.copyOf(concepts); }
+
+    public PendingPromptView(UUID promptId, UUID ownerId, String abilityId, String abilityName, String abilityDescription,
+            String presentationId, TargetSpec targetSpec, PromptVisibility visibility, ChoiceRequirement choiceRequirement,
+            long timeoutTick, boolean canAnswer, Set<RuleConcept> concepts) {
+        this(promptId, ownerId, abilityId, abilityName, abilityDescription, presentationId, targetSpec, visibility,
+            choiceRequirement, timeoutTick, canAnswer, concepts, null);
+    }
 
     public PendingPromptView(UUID promptId, UUID ownerId, String abilityId, String abilityName, String abilityDescription,
             String presentationId, TargetSpec targetSpec, PromptVisibility visibility, ChoiceRequirement choiceRequirement,

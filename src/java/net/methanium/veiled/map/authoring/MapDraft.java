@@ -11,6 +11,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
@@ -22,6 +23,7 @@ public final class MapDraft {
     private final String id;
     private final MapKind kind;
     private SpatialMetadata spatial = SpatialMetadata.EMPTY;
+    private PathNetworkDefinition paths = PathNetworkDefinition.EMPTY;
     private String displayName;
     private String worldTemplateId;
     private PlayArea playArea;
@@ -72,6 +74,7 @@ public final class MapDraft {
         MapDraft draft = new MapDraft(id, source.displayName(), templateId,
             source.playArea(), source.gameDefaults(), source.kind());
         draft.spatial = source.spatial();
+        draft.paths = source.paths();
         draft.daySpawn = source.daySpawn();
         draft.verticalBounds = source.verticalBounds();
         draft.meetingArea = source.meetingArea();
@@ -85,6 +88,8 @@ public final class MapDraft {
     public String id() { return id; }
     public MapKind kind() { return kind; }
     public SpatialMetadata spatial() { return spatial; }
+    public PathNetworkDefinition paths() { return paths; }
+    public void setPaths(PathNetworkDefinition value) { paths = java.util.Objects.requireNonNull(value); }
 
     public static MapDraft lobby(String id, String displayName, String worldTemplateId, PlayArea area,
             PositionRegion spawn) {
@@ -136,7 +141,7 @@ public final class MapDraft {
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial, panorama);
+        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial, panorama, paths);
     }
 
     public MapDraft isolatedCopy() {
@@ -155,6 +160,7 @@ public final class MapDraft {
     public void restore(MapDraftState state) {
         if (state.kind() != kind) throw new IllegalArgumentException("Cannot change workspace map kind");
         spatial = state.spatial();
+        paths = state.paths();
         displayName = state.displayName();
         playArea = state.playArea();
         verticalBounds = state.verticalBounds();
@@ -219,7 +225,7 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama, paths);
     }
 
     public MapDefinition build() { return build(0L); }

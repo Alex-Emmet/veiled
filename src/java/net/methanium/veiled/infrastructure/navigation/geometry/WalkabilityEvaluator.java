@@ -16,6 +16,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Tests a standing player's swept body against block collision shapes. */
 public final class WalkabilityEvaluator {
+    public static final double STANDARD_BODY_WIDTH = .6;
+    public static final double STANDARD_BODY_HEIGHT = 1.8;
+    public static final double WALK_LANDING_WINDOW = .6;
     private static final double EPSILON = 0.00001;
     private final WorldCollisionAdapter world;
     private final double halfWidth;
@@ -114,7 +117,7 @@ public final class WalkabilityEvaluator {
         for (int i = 1; i <= steps; i++) {
             Vec3 sample = i == steps ? to : from.lerp(to, i / (double) steps);
             double previousY = previous.y;
-            var floor = landings(sample.x, sample.z, previousY - .6, previousY + .6).stream()
+            var floor = landings(sample.x, sample.z, previousY - WALK_LANDING_WINDOW, previousY + WALK_LANDING_WINDOW).stream()
                 .min(Comparator.comparingDouble(candidate -> Math.abs(candidate.y - previousY)));
             if (floor.isEmpty()) return java.util.Optional.empty();
             Vec3 point = floor.get();

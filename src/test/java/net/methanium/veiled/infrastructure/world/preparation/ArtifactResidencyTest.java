@@ -15,7 +15,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedAcousticGe
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAdmission;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -76,7 +75,6 @@ class ArtifactResidencyTest {
     }
 
     @Test void sharedReadDiscardsCancelledSubscribersAndSendsOutliveRuntime(@TempDir Path root) throws Exception {
-        var before = NavigationAdmission.SERVER.usage();
         var store = new AcousticArtifactStore(root.resolve("acoustics"));
         var grid = new AcousticGrid(0, 0, 0, 0, 0, 0);
         var topology = new AcousticTopology(grid,
@@ -91,8 +89,10 @@ class ArtifactResidencyTest {
         var firstRuntime = new RuntimeMap(map, "first", null, WorldPurpose.MATCH);
         var secondRuntime = new RuntimeMap(map, "second", null, WorldPurpose.MATCH);
         var tasks = new ArrayDeque<Runnable>();
+        var rejectOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
         var submitter = new RuntimeArtifactResidency.Submitter() {
             @Override public <T> CompletableFuture<T> submit(PerformanceStage stage, Callable<T> operation) {
+                if (rejectOnce.getAndSet(false)) return CompletableFuture.failedFuture(new java.util.concurrent.RejectedExecutionException());
                 var future = new CompletableFuture<T>();
                 tasks.add(() -> {
                     try { future.complete(operation.call()); }
@@ -101,12 +101,16 @@ class ArtifactResidencyTest {
                 return future;
             }
         };
-        var residency = new RuntimeArtifactResidency(0, (template, revision) -> false, store, submitter, Runnable::run, ignored -> null);
+        var residency = new RuntimeArtifactResidency(0, (template, revision) -> false, store, submitter, null, Runnable::run, ignored -> null);
+        var before = residency.navigationUsage();
         try {
             var first = new MatchChunkPreparation(null, null);
             var second = new MatchChunkPreparation(null, null);
             var cancelled = residency.load(firstRuntime, first);
             var surviving = residency.load(secondRuntime, second);
+            assertTrue(tasks.isEmpty());
+            assertFalse(surviving.isDone());
+            residency.tick();
             assertEquals(1, tasks.size());
             residency.releasePreparation(first);
             assertTrue(cancelled.isCancelled());
@@ -114,27 +118,28 @@ class ArtifactResidencyTest {
             tasks.remove().run();
             assertNotNull(surviving.join().navigation());
             var attached = residency.retainRuntime(secondRuntime, second);
-            try (var send = attached.navigation().retain()) {
+            try (var send = attached.source().retain()) {
                 residency.releasePreparation(second);
                 residency.releaseRuntime(secondRuntime.runtimeId());
                 residency.invalidate("map", 1);
-                assertTrue(NavigationAdmission.SERVER.usage().encodedBytes() > before.encodedBytes());
+                assertEquals(before, residency.navigationUsage());
+                assertEquals(send.metadata().encodedBytes(), send.read(0, attached.navigation().length()).length);
             }
-            assertEquals(before, NavigationAdmission.SERVER.usage());
+            assertEquals(before, residency.navigationUsage());
 
             var abandoned = new MatchChunkPreparation(null, null);
             var result = residency.load(firstRuntime, abandoned);
             residency.releasePreparation(abandoned);
             tasks.remove().run();
             assertTrue(result.isCancelled());
-            assertEquals(before, NavigationAdmission.SERVER.usage());
+            assertEquals(before, residency.navigationUsage());
 
             var failedBeforeAttach = new MatchChunkPreparation(null, null);
             var decoded = residency.load(firstRuntime, failedBeforeAttach);
             tasks.remove().run();
-            assertNotNull(decoded.join().artifact());
+            assertNotNull(decoded.join().source());
             residency.releasePreparation(failedBeforeAttach);
-            assertEquals(before, NavigationAdmission.SERVER.usage());
+            assertEquals(before, residency.navigationUsage());
         } finally {
             residency.clear();
         }

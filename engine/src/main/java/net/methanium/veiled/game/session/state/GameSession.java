@@ -23,7 +23,6 @@ import java.util.UUID;
 
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.debug.MatchAuditLog;
-import net.methanium.veiled.game.session.contract.MatchAuditOutput;
 import net.methanium.veiled.game.history.output.MatchHistoryOutput;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
@@ -36,17 +35,11 @@ import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
 import net.methanium.veiled.game.mechanics.action.resolution.EffectResolver;
 import net.methanium.veiled.game.mechanics.action.resolution.NightResolver;
-import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
-import net.methanium.veiled.game.mechanics.death.life.DeathService;
-import net.methanium.veiled.game.mechanics.death.life.LifeService;
-import net.methanium.veiled.game.mechanics.death.life.ExecutionService;
 import net.methanium.veiled.game.mechanics.event.GameEventBus;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.mechanics.resolution.RuleResolutionCoordinator;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.knowledge.information.delivery.InformationService;
-import net.methanium.veiled.game.knowledge.information.grimoire.GrimoireService;
-import net.methanium.veiled.game.session.lifecycle.MatchLifecycleController;
 import net.methanium.veiled.game.knowledge.information.registration.RegistrationService;
 import net.methanium.veiled.game.history.MatchLedger;
 import net.methanium.veiled.game.mechanics.meeting.MeetingController;
@@ -62,7 +55,6 @@ import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
 import net.methanium.veiled.game.content.role.roster.model.RosterScenario;
 import net.methanium.veiled.game.content.role.transition.RoleKnowledgeService;
 import net.methanium.veiled.game.mechanics.status.StatusService;
-import net.methanium.veiled.game.session.contract.MatchMap;
 import net.methanium.veiled.position.PositionController;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.RuntimePositionPlan;
@@ -661,6 +653,7 @@ public final class GameSession {
         return execution;
     }
 
+    public void discloseDeathToOwner(UUID owner, net.methanium.veiled.game.mechanics.death.model.DeathEventId death) { outcome.discloseDeathToOwner(owner, death); }
     public void announceDeaths() { outcome.announceDeaths(); }
 
     public void recordPublicDeclaration(net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect notice) {
@@ -676,6 +669,9 @@ public final class GameSession {
     }
 
     public ShutdownProgress attemptShutdown() { return shutdown.attemptShutdown(); }
+    public ShutdownProgress attemptShutdown(java.util.function.BooleanSupplier mayStartParticipant) {
+        return shutdown.attemptShutdown(mayStartParticipant);
+    }
     public DetachedMatchCleanup detachedShutdownCleanup() { return shutdown.detachedCleanup(); }
 
     public void shutdown() { shutdown.shutdown(); }

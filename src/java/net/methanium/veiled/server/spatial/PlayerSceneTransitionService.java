@@ -66,7 +66,9 @@ public final class PlayerSceneTransitionService {
             place(player);
             return;
         }
-        var transfer = begin(player);
+        var transfer = pending.get(player.getUUID());
+        if (transfer == null || transfer.player() != player) transfer = begin(player);
+        else if (server.getTickCount() < transfer.retryAt()) return;
         try {
             attempt(transfer);
         } catch (RuntimeException error) {

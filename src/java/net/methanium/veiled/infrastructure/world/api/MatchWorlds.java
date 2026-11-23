@@ -20,6 +20,10 @@ public interface MatchWorlds {
     void cancelPreparation(RuntimeMap runtime);
     void activatePreparedRuntime(RuntimeMap runtime);
     void release(RuntimeMap runtime);
+    default boolean advanceRelease(RuntimeMap runtime) {
+        release(runtime);
+        return true;
+    }
     PreparationTimeouts preparationTimeouts();
     PreparationLimits preparationLimits();
 }

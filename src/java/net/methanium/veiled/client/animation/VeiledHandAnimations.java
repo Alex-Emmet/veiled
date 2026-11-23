@@ -121,11 +121,6 @@ public final class VeiledHandAnimations {
                 return HandState.DOWN;
             }
         }
-        if (client.player != null && client.player.getUUID().equals(playerId)
-                && net.methanium.veiled.client.editor.ClientMapEditorState.view() != null
-                && net.methanium.veiled.client.editor.ClientMapEditorState.pointing()) {
-            return HandState.POINTING;
-        }
         return ClientHandState.get(playerId);
     }
 

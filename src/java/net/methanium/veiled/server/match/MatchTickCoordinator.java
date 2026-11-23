@@ -68,7 +68,7 @@ public final class MatchTickCoordinator {
     public void acoustics(GameSession active) {
         if (active.phase() == MatchPhase.GAME_END) {
             var schedule = active.matchEnd().schedule();
-            double progress = schedule == null || schedule.lastRevealOffset() == 0 ? 1
+            double progress = schedule == null ? 0 : schedule.lastRevealOffset() == 0 ? 1
                 : Math.clamp((double) (active.currentTick() - active.matchEnd().startedTick()) / schedule.lastRevealOffset(), 0, 1);
             runtime.active().runtime().acoustics().terminal(progress, active.config().matchEndAudio());
         }

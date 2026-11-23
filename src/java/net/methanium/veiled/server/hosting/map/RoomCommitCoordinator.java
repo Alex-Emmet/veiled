@@ -60,6 +60,8 @@ final class RoomCommitCoordinator {
     Snapshot snapshot;
     private PendingPersist pendingPersist;
     private PendingVerification verification;
+    private boolean publicationPending;
+    private long publicationRetryAt;
     private final HostedRoomStateStore store;
     private final Storage submissions;
     private final Consumer<Snapshot> adopt;
@@ -141,6 +143,7 @@ final class RoomCommitCoordinator {
     void tickPersistence() {
         settleFinishedWork();
         if (closing.getAsBoolean()) return;
+        publishCommittedIfDue();
 
         var read = verification;
         if (read != null && read.io == null && clock.getAsLong() - read.retryAt >= 0) {
@@ -221,13 +224,24 @@ final class RoomCommitCoordinator {
         snapshot = pending.attempt.candidate();
         if (pending.candidate != null) source = pending.candidate;
         pendingPersist = null;
+        if (pending.candidate != null) closeLease(pending.priorSource);
+
+        publicationPending = true;
+        publicationRetryAt = clock.getAsLong();
+        if (!closing.getAsBoolean()) publishCommittedIfDue();
         pending.completion.complete(null);
+    }
+
+    private void publishCommittedIfDue() {
+        if (!publicationPending || clock.getAsLong() - publicationRetryAt < 0) return;
+
         try {
             advertise.run();
+            publicationPending = false;
         } catch (RuntimeException failure) {
-            Veiled.LOGGER.error("Committed selection advertisement will retry", failure);
+            publicationRetryAt = clock.getAsLong() + RETRY_DELAY_NANOS;
+            Veiled.LOGGER.warn("Committed room publication awaits retry", failure);
         }
-        if (pending.candidate != null) closeLease(pending.priorSource);
     }
 
     private void rejectWrite(PendingPersist pending, IOException failure) {

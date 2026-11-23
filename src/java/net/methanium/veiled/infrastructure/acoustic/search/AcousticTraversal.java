@@ -32,8 +32,10 @@ public final class AcousticTraversal {
         if (profile == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER
                 && loadedChunks != null && !loadedChunks.contains(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)))
             return new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy(null, FaceMask.ALL, FaceMask.NONE, 0);
+        var portal = topology.portalAt(pos);
+        var state = portal == null ? null : portals.stateAt(pos);
         return net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy.cell(topology, topology.grid().index(pos),
-            topology.portalAt(pos), portals.stateAt(pos), mode, profile);
+            portal, state, mode, profile);
     }
     public AcousticMedium mediumAt(BlockPos pos, AcousticMode mode) {
         return mediumAt(pos, mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);

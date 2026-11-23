@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.codec.cartography;
 
+import net.methanium.veiled.map.validation.PathIssueSubject;
 import net.methanium.veiled.map.cartography.editing.*;
 import net.methanium.veiled.map.cartography.validation.*;
 
@@ -106,10 +107,22 @@ public final class MapEditorViewCodec {
                 buffer.writeUtf(issue.cartography().objectId(), 80);
                 buffer.writeUtf(issue.cartography().section(), 80);
             }
+            switch (issue.pathSubject()) {
+                case null -> buffer.writeByte(0);
+                case PathIssueSubject.Point point -> {
+                    buffer.writeByte(1);
+                    buffer.writeUUID(point.id());
+                }
+                case PathIssueSubject.Link link -> {
+                    buffer.writeByte(2);
+                    buffer.writeUUID(link.id());
+                }
+            }
         }
         EditorValidationEvidenceCodec.write(buffer, view.evidence(), view.issues().size());
         buffer.writeBoolean(view.saveProgress() != null);
         if (view.saveProgress() != null) EditorSaveProgressCodec.write(buffer, view.saveProgress());
+        PathNetworkViewCodec.write(buffer, view.paths());
     }
 
     private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
@@ -167,14 +180,20 @@ public final class MapEditorViewCodec {
             var location = net.methanium.veiled.network.codec.common.IssueLocationCodec.read(buffer);
             var cartography = buffer.readBoolean() ? new net.methanium.veiled.map.cartography.editing.CartographyIssueTarget(
                 buffer.readUtf(80), buffer.readUtf(80), buffer.readUtf(80)) : null;
-            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location, cartography));
+            PathIssueSubject pathSubject = switch (buffer.readUnsignedByte()) {
+                case 0 -> null;
+                case 1 -> new PathIssueSubject.Point(buffer.readUUID());
+                case 2 -> new PathIssueSubject.Link(buffer.readUUID());
+                default -> throw new IllegalArgumentException("Invalid path issue subject");
+            };
+            issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location, cartography, pathSubject));
         }
         var evidence = EditorValidationEvidenceCodec.read(buffer, issueCount);
         var progress = buffer.readBoolean() ? EditorSaveProgressCodec.read(buffer) : null;
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor,
             new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(configured, base, pages, cartographyRevision,
-                unpublished, canUndoCartography, canRedoCartography), kind, spatial, panorama, evidence, progress);
+                unpublished, canUndoCartography, canRedoCartography), kind, spatial, panorama, evidence, progress, PathNetworkViewCodec.read(buffer));
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

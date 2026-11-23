@@ -159,6 +159,7 @@ public final class ObserverCoordinator {
 
     private void evacuate(ServerPlayer player) {
         transitions.prepareWaitingPlayer(player);
+        if (net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds.isRuntime(player.level())) return;
         evacuating.remove(player.getUUID());
         presentation.finishVisibilityPreparation(player.getUUID());
     }
@@ -174,7 +175,7 @@ public final class ObserverCoordinator {
         changed();
     }
 
-    public void evacuateMatch(MatchId match) {
+    public boolean evacuateMatch(MatchId match) {
         RuntimeException failure = null;
         for (var entry : observers.entries()) {
             if (!entry.matchId().equals(match)) continue;
@@ -202,7 +203,7 @@ public final class ObserverCoordinator {
         }
         changed();
         if (failure != null) throw failure;
-        if (evacuating.containsValue(match)) throw new IllegalStateException("Observer evacuation remains pending");
+        return !evacuating.containsValue(match);
     }
 
     public List<EvacuationStatus> pendingEvacuations() {

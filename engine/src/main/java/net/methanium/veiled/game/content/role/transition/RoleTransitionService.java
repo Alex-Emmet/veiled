@@ -82,7 +82,9 @@ public final class RoleTransitionService {
         }
         for (var choice : choices) if (concealed.abilities().stream().noneMatch(value -> value.definition().id().equals(choice.slot())))
             throw new IllegalArgumentException("Unsupported apparent action slot " + choice.slot());
+        var charmerClaims = prepareCharmerClaims(charmer, appearance);
         session.views().mutate(() -> {
+            if (charmerClaims != null) session.absentGoodRoles().commit(charmerClaims);
             session.lunaticObservations().roleLeaving(charmer.id(), false);
             session.lunaticObservations().retireIncomingForAcquisition(charmer.id());
             session.lunaticObservations().roleLeaving(former.id(), true);
@@ -109,7 +111,8 @@ public final class RoleTransitionService {
             net.methanium.veiled.game.content.core.roles.state.GrantedInstigatorAbilities.refreshPermissions(session);
             session.views().refreshActionBindings(Set.of(charmer.id(), former.id()));
             session.lunaticObservations().refreshIdentities();
-            session.lunaticObservations().grantClaims(charmer, appearance);
+            if (charmerClaims != null)
+                charmerClaims.bundles().values().forEach(session.absentGoodRoles()::deliverPrimary);
             if (hydra != null) session.nightContinuations().requestHydra(charmer.id(), charmer.roleGeneration(), hydra);
             else session.nightContinuations().request(charmer.id(), charmer.roleGeneration());
             committed.add(effect);
@@ -128,6 +131,16 @@ public final class RoleTransitionService {
             session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.content.core.roles.state.SelectedRoleState.PairedTransformation(effect));
         });
         session.presentation().notice(charmer.id(), new net.methanium.veiled.game.session.contract.MatchNotice(net.methanium.veiled.game.session.contract.MatchNotice.Kind.LIFE_EVENT, "feedback.veiled.role_changed", "", appearance.nameTranslationKey(), "life"));
+    }
+
+    private PreparedReservations prepareCharmerClaims(GamePlayer charmer, RoleDefinition appearance) {
+        try {
+            return session.absentGoodRoles().prepareAcquisition(charmer.id(), "charmed:" + charmer.roleGeneration(),
+                appearance, appearance, false, true, false,
+                session.random(net.methanium.veiled.game.session.random.RandomDomain.ABSENT_ROLE_ALLOCATION));
+        } catch (RoleAcquisitionService.AcquisitionRejected unavailable) {
+            return null;
+        }
     }
 
     private record OwnChoice(String slot, NightDecisionState state, AbilityTarget target, int uses) {}

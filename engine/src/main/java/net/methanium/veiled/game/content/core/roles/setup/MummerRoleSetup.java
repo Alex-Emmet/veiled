@@ -22,7 +22,9 @@ public final class MummerRoleSetup {
 
     private static void assignMummer(net.methanium.veiled.game.session.state.GameSession session,
             net.methanium.veiled.game.participant.player.GamePlayer player, net.methanium.veiled.game.content.role.definition.RoleInstance instance, boolean transformed) {
-        var apparent = session.absentGoodRoles().reserve("mummer:" + player.id(), instance.definition());
+        var apparent = transformed
+            ? session.absentGoodRoles().transformedAppearance(player.id(), instance.definition(), player.roleGeneration())
+            : session.absentGoodRoles().startingAppearance(player.id());
         instance.setApparentDefinition(apparent);
         instance.setFunctionalDefinition(apparent);
         player.nextRoleGeneration();

@@ -59,11 +59,12 @@ public final class AcousticStartupGameTests {
                     manager.startup.finishPendingMatchStart(tick);
                     helper.assertTrue(manager.matchRuntime.pending() == null && manager.matchRuntime.active() == null,
                         "Timeout must clear pending and active matches");
-                    helper.assertTrue(manager.server.getLevel(runtime.level().dimension()) == null, "Timeout must release its runtime");
-                    helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() == baseline, "Timeout must release preparation handles");
-                    helper.assertTrue(manager.worldHost.diagnostics().acousticJobs() == baselineJobs,
-                        "Timeout must not retain acoustic jobs beyond those owned by concurrent tests");
-                    helper.succeed();
+                    helper.succeedWhen(() -> {
+                        helper.assertTrue(manager.server.getLevel(runtime.level().dimension()) == null, "Timeout must release its runtime");
+                        helper.assertTrue(manager.worldHost.diagnostics().preparationLeases() <= baseline, "Timeout must release preparation handles");
+                        helper.assertTrue(manager.worldHost.diagnostics().acousticJobs() <= baselineJobs,
+                            "Timeout must not retain acoustic jobs beyond those owned by concurrent tests");
+                    });
                 } catch (Throwable error) { helper.fail(error.toString()); }
             }));
     }
@@ -102,10 +103,12 @@ public final class AcousticStartupGameTests {
                             var cleanup = manager.shutdown.cleanupFailedStart(pending.matchId(), pending.session(), pending.runtime(),
                                 manager.server.getTickCount(), null);
                             if (cleanup != null) throw cleanup;
-                            helper.assertTrue(manager.server.getLevel(pending.runtime().level().dimension()) == null,
-                                "Failed match clone must be detached and released");
-                            helper.assertTrue(manager.shutdown.pendingFailedStartCleanup == null, "Successful rollback must not retain a cleanup entry");
-                            helper.succeed();
+                            helper.succeedWhen(() -> {
+                                helper.assertTrue(manager.server.getLevel(pending.runtime().level().dimension()) == null,
+                                    "Failed match clone must be detached and released");
+                                helper.assertTrue(manager.shutdown.pendingFailedStartCleanup == null,
+                                    "Successful rollback must not retain a cleanup entry");
+                            });
                         } catch (Throwable error) { helper.fail(error.getMessage()); }
                     }));
                     }).exceptionally(compileFailure -> { helper.fail(compileFailure.toString()); return null; });

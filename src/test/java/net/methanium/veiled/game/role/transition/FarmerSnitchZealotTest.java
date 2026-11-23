@@ -72,6 +72,7 @@ class FarmerSnitchZealotTest {
     @Test
     void snitchGrantsIndependentDistinctAbsentPoolClaimsToStartingAccomplicesOnly() {
         var session = session("snitch", "poisoner", "assassin", "monk", "imp");
+        session.absentGoodRoles().initialize();
         session.roles().transform(session.players().get(3).id(), RoleRegistry.get("baron"));
         var result = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget());
         var claims = result.effects().knowledgeGrants().stream().filter(grant -> grant.entry().source().equals("snitch_safe_claims")).toList();
@@ -83,17 +84,10 @@ class FarmerSnitchZealotTest {
             assertTrue(ids.stream().allMatch(id -> session.possibleRoleIds().contains(id) && !session.roster().containsRole(id)
                 && session.content().role(id).team() == Team.GOOD));
         }
-        Set<String> seen = new java.util.HashSet<>();
-        boolean overlap = false;
-        for (int sample = 0; sample < 100; sample++) {
-            ability(session.players().getFirst(), "snitch_safe_claims").resetUses();
-            var grants = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget()).effects().knowledgeGrants().stream()
-                .filter(grant -> grant.entry().source().equals("snitch_safe_claims")).toList();
-            seen.addAll(grants.getFirst().entry().value().roleIds());
-            overlap |= grants.getFirst().entry().value().roleIds().stream().anyMatch(grants.getLast().entry().value().roleIds()::contains);
-        }
-        assertTrue(overlap);
-        assertTrue(seen.size() > 3);
+        ability(session.players().getFirst(), "snitch_safe_claims").resetUses();
+        var repeated = resolve(session, 0, "snitch_safe_claims", new AbilityTarget.NoTarget()).effects().knowledgeGrants().stream()
+            .filter(grant -> grant.entry().source().equals("snitch_safe_claims")).toList();
+        assertEquals(claims, repeated);
     }
 
     @Test

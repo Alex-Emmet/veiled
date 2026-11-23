@@ -62,6 +62,7 @@ final class MorningLifecycle {
                 }
                 case LIFE_STATES -> {
                     session.presentation().revealAllLifeStates();
+                    session.choices().revealConcealedSelections();
                     morningStep = MorningStep.OBSERVATIONS;
                 }
                 case OBSERVATIONS -> {

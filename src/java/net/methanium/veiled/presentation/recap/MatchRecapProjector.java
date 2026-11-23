@@ -9,7 +9,10 @@ import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.history.PhaseTransitionRecord;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.output.FinalFactIndex;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
+import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
+import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
 import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.AdminDecisionAccepted;
@@ -60,8 +63,13 @@ public final class MatchRecapProjector {
 
     public MatchRecap project(net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot,
             net.methanium.veiled.game.content.ContentCatalog content) {
+        return project(snapshot, content, new FinalFactIndex(snapshot.facts()));
+    }
+
+    public MatchRecap project(net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot,
+            net.methanium.veiled.game.content.ContentCatalog content, FinalFactIndex index) {
         var summary = summary(snapshot.result());
-        var facts = new RecapFactIndex(snapshot.timeline(), content);
+        var facts = new RecapFactIndex(index, content);
         return new MatchRecap(summary.matchId(), summary.revision(), summary.bounds(), summary.winningTeam(), summary.aborted(),
             summary.players(), new VictoryStoryProjector().project(snapshot.result().decision(), facts.outcomeId(), facts,
                 summary.bounds().outcomeEvaluatedAfterFactId()), rows(facts), summary.roles(), summary.settings());
@@ -111,13 +119,20 @@ public final class MatchRecapProjector {
             if (fact.value() instanceof ExecutionRecord execution)
                 index.executionBallotFactId(execution).ifPresent(evidence::add);
             ActionExecutionId grouped = null;
-            if (fact.value() instanceof AbilityDecisionRecord decision && decision.executionId() != null) {
-                var resolution = index.resolution(decision.executionId()).orElse(null);
-                if (resolution != null && sameSection(fact, resolution)) grouped = decision.executionId();
+            ActionExecutionId selected = switch (fact.value()) {
+                case AbilityDecisionRecord decision -> decision.executionId();
+                case DeferredChoiceCommitted commitment -> commitment.executionId();
+                default -> null;
+            };
+            if (selected != null) {
+                var resolution = index.resolution(selected).orElse(null);
+                if (resolution != null && sameSection(fact, resolution)) grouped = selected;
+                else if (resolution != null && fact.value() instanceof DeferredChoiceCommitted) evidence.add(resolution.id());
             }
             if (fact.value() instanceof ActionResolutionRecord resolution && resolution.executionId() != null) {
                 var decision = index.decision(resolution.executionId()).orElse(null);
                 if (decision != null && sameSection(fact, decision)) continue;
+                if (decision != null && decision.value() instanceof DeferredChoiceCommitted) evidence.add(decision.id());
                 grouped = resolution.executionId();
             }
             ActionExecutionId effect = index.effectExecution(fact.id());
@@ -281,6 +296,16 @@ public final class MatchRecapProjector {
                 return RecapMessage.of("result.veiled.history.choice", actor, new RecapMessage.Sequence(targets), ability);
             }
             return RecapMessage.of("result.veiled.history.choice_without_target", actor, ability);
+        }
+        if (value instanceof DeferredChoiceCommitted commitment) {
+            var actor = new RecapMessage.Player(commitment.owner());
+            var ability = ability(index, commitment.abilityId());
+            if (!(commitment.answer() instanceof PromptAnswer.Target target))
+                return RecapMessage.of("result.veiled.history.pass", actor, ability);
+            var message = RecapMessage.of("result.veiled.history.choice", actor,
+                new RecapMessage.Sequence(targets(target.value())), ability);
+            return commitment.recoveryReason() == null ? message
+                : RecapMessage.of("result.veiled.history.deferred_recovery", new RecapMessage.Nested(message));
         }
         if (value instanceof ActionResolutionRecord resolution && resolution.actor() != null && resolution.abilityId() != null) {
             var message = RecapMessage.of("result.veiled.history.resolution." + resolution.status().name().toLowerCase(java.util.Locale.ROOT),

@@ -21,6 +21,10 @@ final class TerminalAcousticPlan {
     private record Branch(AcousticMode mode, AcousticListeningProfile profile, int budget,
             AcousticTopology topology, Map<UUID, AcousticLocation> locations, Set<UUID> speakers,
             Set<UUID> listeners, Map<UUID, AcousticFieldKey> keys) {}
+    private record BranchKey(AcousticMode mode, AcousticListeningProfile profile, int budget) {}
+
+    private final Map<BranchKey, AcousticPlayerLocator> locators = new HashMap<>();
+    private Set<Long> locatedChunks;
     private final AcousticMode sourceMode;
     private final int clearCost, outerCost;
     private final double farAlpha;
@@ -33,8 +37,12 @@ final class TerminalAcousticPlan {
         this.farAlpha = farAlpha;
     }
 
-    AcousticVoiceSnapshot update(VoiceAudience audience, AcousticTopology authored, AcousticTopology current,
-            PortalStateTracker portals, Set<Long> chunks, AcousticFieldCache cache, double progress) {
+    AcousticVoiceSnapshot update(VoiceAudience audience, AcousticTopology topology, PortalStateTracker portals,
+            Set<Long> chunks, IndexedAcousticTraversal traversal, AcousticFieldCache cache, double progress) {
+        if (locatedChunks != chunks) {
+            locators.clear();
+            locatedChunks = chunks;
+        }
         var all = new ArrayList<ServerPlayer>(audience.participants());
         all.addAll(audience.observers());
         all.addAll(audience.administrators());
@@ -48,40 +56,48 @@ final class TerminalAcousticPlan {
         var requests = new ArrayList<AcousticFieldRequest>();
         var source = new ArrayList<Branch>();
         var target = new ArrayList<Branch>();
+        var usedBranches = new HashSet<BranchKey>();
         for (var profile : AcousticListeningProfile.values()) {
             var listeners = profile == AcousticListeningProfile.PARTICIPANT ? participants : observers;
+            if (listeners.isEmpty()) continue;
             if (sourceMode != null && progress < 1) source.add(branch(all, sourceMode, profile, profile.maxCost(),
-                authored, current, portals, chunks, profile == AcousticListeningProfile.PARTICIPANT ? ordinarySpeakers : allIds,
-                listeners, cache, requests));
-            target.add(branch(all, AcousticMode.DAY, profile, outerCost, authored, current, portals, chunks,
-                allIds, listeners, cache, requests));
+                topology, portals, chunks, traversal, profile == AcousticListeningProfile.PARTICIPANT ? ordinarySpeakers : allIds,
+                listeners, cache, requests, usedBranches));
+            target.add(branch(all, AcousticMode.DAY, profile, outerCost, topology, portals, chunks, traversal,
+                allIds, listeners, cache, requests, usedBranches));
         }
+        locators.keySet().retainAll(usedBranches);
         var fields = cache.plan(requests, portals.revision());
+        var pending = new HashSet<AcousticSourceProfile>();
+        collectPending(source, fields, pending);
+        if (progress > 0) collectPending(target, fields, pending);
         var audible = new HashMap<UUID, Set<UUID>>();
         var mixes = new HashMap<UUID, Map<UUID, AcousticVoiceMix>>();
         for (UUID speaker : allIds) for (UUID listener : allIds) {
             if (speaker.equals(listener)) continue;
             var profile = participants.contains(listener) ? AcousticListeningProfile.PARTICIPANT : AcousticListeningProfile.OBSERVER;
+            if (pending.contains(new AcousticSourceProfile(speaker, profile))) continue;
             int sourceCost = cost(source, fields, speaker, listener);
             int targetCost = cost(target, fields, speaker, listener);
             var mix = new AcousticVoiceMix(sourceCost, profile.maxCost(), targetCost, clearCost, outerCost, farAlpha, progress);
             mixes.computeIfAbsent(speaker, ignored -> new HashMap<>()).put(listener, mix);
             if (mix.gain() > 0) audible.computeIfAbsent(speaker, ignored -> new HashSet<>()).add(listener);
         }
-        return new AcousticVoiceSnapshot(participants, audible, Set.of(), mixes);
+        return new AcousticVoiceSnapshot(participants, audible, pending, mixes);
     }
 
     private static HashSet<UUID> ids(List<ServerPlayer> players) {
         return players.stream().map(ServerPlayer::getUUID).collect(java.util.stream.Collectors.toCollection(HashSet::new));
     }
 
-    private static Branch branch(List<ServerPlayer> all, AcousticMode mode, AcousticListeningProfile profile, int budget,
-            AcousticTopology authored, AcousticTopology current, PortalStateTracker portals, Set<Long> chunks,
-            Set<UUID> speakers, Set<UUID> listeners, AcousticFieldCache cache, List<AcousticFieldRequest> requests) {
-        var topology = profile == AcousticListeningProfile.PARTICIPANT && mode == AcousticMode.NIGHT ? authored : current;
-        var traversal = new AcousticTraversal(topology, portals, chunks);
-        var locator = new AcousticPlayerLocator(topology, traversal, profile);
-        var indexed = new IndexedAcousticTraversal(topology, portals, chunks);
+    private Branch branch(List<ServerPlayer> all, AcousticMode mode, AcousticListeningProfile profile, int budget,
+            AcousticTopology topology, PortalStateTracker portals, Set<Long> chunks, IndexedAcousticTraversal traversal,
+            Set<UUID> speakers, Set<UUID> listeners, AcousticFieldCache cache, List<AcousticFieldRequest> requests,
+            Set<BranchKey> usedBranches) {
+        var branchKey = new BranchKey(mode, profile, budget);
+        usedBranches.add(branchKey);
+        var locator = locators.computeIfAbsent(branchKey, ignored ->
+            new AcousticPlayerLocator(topology, new AcousticTraversal(topology, portals, chunks), profile));
         var locations = new HashMap<UUID, AcousticLocation>();
         var keys = new HashMap<UUID, AcousticFieldKey>();
         for (var player : all) {
@@ -89,6 +105,7 @@ final class TerminalAcousticPlan {
             if (location == null) continue;
             if (profile.requiresSameNightRoom() && mode == AcousticMode.NIGHT) {
                 var physical = topology.nightRooms().roomAt(player.blockPosition());
+                if (physical == null) physical = locator.physicalOverlapRoom(player, mode);
                 if (physical == null || !physical.equals(topology.nightRooms().roomAt(location.pos()))) continue;
             }
             locations.put(player.getUUID(), location);
@@ -97,9 +114,21 @@ final class TerminalAcousticPlan {
             var key = new AcousticFieldKey(ordinary.sourceIndex(), location.medium(), mode, profile,
                 ordinary.geometryGeneration(), ordinary.portalRevision(), budget);
             keys.put(player.getUUID(), key);
-            requests.add(new AcousticFieldRequest(key, topology.grid(), indexed));
         }
+        var grid = topology.grid();
+        var listenerCells = AcousticFieldCache.listenerCells(grid, locations, listeners::contains);
+        keys.values().forEach(key -> requests.add(cache.request(key, grid, traversal, listenerCells)));
+        locator.retainPlayers(locations.keySet());
         return new Branch(mode, profile, budget, topology, locations, speakers, listeners, keys);
+    }
+
+    private static void collectPending(List<Branch> branches,
+            Map<AcousticFieldKey, IndexedAcousticDistanceField> fields, Set<AcousticSourceProfile> pending) {
+        for (var branch : branches) {
+            branch.keys().forEach((speaker, key) -> {
+                if (!fields.containsKey(key)) pending.add(new AcousticSourceProfile(speaker, branch.profile()));
+            });
+        }
     }
 
     private static int cost(List<Branch> branches, Map<AcousticFieldKey, IndexedAcousticDistanceField> fields,

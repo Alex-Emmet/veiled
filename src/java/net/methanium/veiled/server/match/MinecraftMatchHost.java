@@ -295,8 +295,8 @@ public final class MinecraftMatchHost implements MatchHost {
         return null;
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash) {
-        if (navigation != null) navigation.request(player, context, sequence, hash);
+    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, long page) {
+        if (navigation != null) navigation.request(player, context, sequence, hash, page);
     }
 
     public void requestCartography(ServerPlayer player, UUID context, long sequence, String hash) {
@@ -476,18 +476,32 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public void releaseParticipant(UUID id) {
+        if (!tryReleaseParticipant(id)) throw new IllegalStateException("Participant destination remains pending");
+    }
+
+    @Override
+    public boolean tryReleaseParticipant(UUID id) {
         lanternLights.removePlayer(id, runtimeLevel());
         if (navigation != null) navigation.forget(id);
         ServerPlayer player = player(id);
-        if (player == null) return;
+        if (player == null) return true;
         PlayerSafetyPolicy.enforce(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
         lobbyEntry.accept(player);
+        ServerPlayer current = player(id);
+        if (current != player) return current == null;
+        if (net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds.isRuntime(player.level())
+                || server.getLevel(player.level().dimension()) != player.level()) return false;
         if (player.connection != null) {
-            ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
-                .veiled$playerDataStorage().save(player);
+            var storage = ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
+                .veiled$playerDataStorage();
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_SAVE)) {
+                ((net.methanium.veiled.server.connection.CheckedPlayerDataSave) storage).veiled$saveChecked(player);
+            }
         }
+        return true;
     }
 
     @Override

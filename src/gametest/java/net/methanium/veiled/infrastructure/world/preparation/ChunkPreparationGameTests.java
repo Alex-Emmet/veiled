@@ -2,9 +2,7 @@ package net.methanium.veiled.infrastructure.world.preparation;
 
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
-import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
-import net.methanium.veiled.infrastructure.acoustic.geometry.RuntimeAcousticGeometry;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
@@ -14,7 +12,9 @@ import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 
 import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -22,6 +22,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 public final class ChunkPreparationGameTests {
     @GameTest
@@ -35,9 +36,10 @@ public final class ChunkPreparationGameTests {
             new SpatialMetadata(List.of(new NamedLocation("edge", "test.edge", target)), List.of()));
         var portal = new BlockPos(40, 80, 8);
         var grid = new AcousticGrid(0, 47, 80, 80, 0, 31);
-        var base = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of());
-        var topology = RuntimeAcousticGeometry.refresh(base, base, Set.of(portal),
-            ignored -> Blocks.OAK_TRAPDOOR.defaultBlockState());
+        var cells = new BlockState[grid.cellCount()];
+        Arrays.fill(cells, Blocks.STONE.defaultBlockState());
+        cells[grid.index(portal)] = Blocks.OAK_TRAPDOOR.defaultBlockState();
+        var topology = AcousticTopologyCompiler.compile(map, grid, Map.of(), cells);
 
         var plan = preparation.planLobbyChunks(map, topology);
         helper.assertTrue(plan.validation().containsAll(Set.of(ChunkPos.pack(0, 1), ChunkPos.pack(0, 2))),

@@ -201,7 +201,7 @@ final class EditorCheckpointPublication {
             && (kind == MapSaveTransaction.SaveKind.DRAFT || published != null
                 && previous.artifactRevision() == published.artifactRevision()
                 && proposed.sameGeometryAs(published) && worlds.hasCompiledAcoustics(published)
-                && revisionCommitter.hasCurrentNavigation(published));
+                && revisionCommitter.hasReadableNavigation(published));
         var definition = proposed.withArtifactRevision(metadataOnly ? previous.artifactRevision() : proposed.revision());
         var request = new MapSaveRequest(id, editor.getUUID(), status.draftRevision(), worldRevision, definition,
             kind, exitAfterSave);
@@ -238,7 +238,9 @@ final class EditorCheckpointPublication {
                 if (pendingSaves.get(id) != save) throw VeiledOperationException.translated("error.veiled.map.save_cancelled");
                 requireSaveStillCurrent(request);
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
-                    workspace.recordCompilationSuccess(request.documentRevision(), request.worldRevision(), topology.navigation() != null);
+                    var staged = topology.stagedNavigation();
+                    workspace.recordCompilationSuccess(request.documentRevision(), request.worldRevision(), topology.hasNavigationOutput(),
+                        staged == null ? java.util.List.of() : staged.issues());
                 }
                 if (!metadataOnly) workspace.saveStage(EditorSaveState.FLUSHING);
                 var commit = new MapRevisionCommitter.MetadataCommit(() -> {
@@ -262,6 +264,8 @@ final class EditorCheckpointPublication {
             }, server);
             var publicationIdentity = net.methanium.veiled.debug.performance.ObservedOperationIdentity.root();
             save.result = save.result.whenCompleteAsync((ignored, failure) -> {
+                if (save.compilation.isDone() && !save.compilation.isCompletedExceptionally())
+                    MapRevisionCommitter.discardStagedNavigation(save.compilation.getNow(null));
                 try {
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED) {
                     if (failure != null && net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure)

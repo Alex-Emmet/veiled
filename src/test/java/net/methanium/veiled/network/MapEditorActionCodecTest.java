@@ -50,7 +50,14 @@ class MapEditorActionCodecTest {
     void roundTripsEditorActionsAndTargets() {
         var house = new EditorTarget(EditorTargetKind.HOUSE, 3);
         var day = EditorTarget.daySpawn();
+        var from = UUID.randomUUID();
+        var to = UUID.randomUUID();
+        var link = UUID.randomUUID();
         List<MapEditorAction> actions = List.of(
+            new MapEditorAction.CreatePathPoint(from, 4.22, 88.5, -7.25),
+            new MapEditorAction.ConnectPathPoints(link, from, to, net.methanium.veiled.map.navigation.PathLink.Direction.FORWARD),
+            new MapEditorAction.ConnectPathPoints(link, to, from, net.methanium.veiled.map.navigation.PathLink.Direction.BOTH),
+            new MapEditorAction.DeletePathPoint(from), new MapEditorAction.DeletePathLink(link),
             new MapEditorAction.Place(house), new MapEditorAction.Goto(day),
             new MapEditorAction.Resize(house, 2.5), new MapEditorAction.SetVerticalTolerance(house, 4.0),
             new MapEditorAction.Rotate(day, 90, -30), new MapEditorAction.Undo(), new MapEditorAction.Redo(),

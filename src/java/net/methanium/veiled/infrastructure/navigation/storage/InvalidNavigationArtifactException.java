@@ -7,7 +7,7 @@ public final class InvalidNavigationArtifactException extends IOException {
         super(message);
     }
 
-    InvalidNavigationArtifactException(String message, Throwable cause) {
+    public InvalidNavigationArtifactException(String message, Throwable cause) {
         super(message, cause);
     }
 }

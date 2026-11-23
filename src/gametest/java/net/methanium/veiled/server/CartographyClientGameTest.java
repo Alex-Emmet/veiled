@@ -401,7 +401,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             current.viewRevision(), current.mapId(), current.displayName(), current.levelId(), current.playArea(), current.verticalBounds(),
             current.daySpawn(), current.slots(), current.executionPositions(), List.of(issue), current.meetingArea(), current.dirty(),
             current.canUndo(), current.canRedo(), current.gameDefaults(), current.editorNames(), current.saving(), current.undoAuthor(),
-            current.cartography(), current.kind(), current.spatial(), current.panorama(), evidence, current.saveProgress()));
+            current.cartography(), current.kind(), current.spatial(), current.panorama(), evidence, current.saveProgress(), current.paths()));
         try {
             var focus = MapEditorScreen.class.getDeclaredMethod("focusIssue", net.methanium.veiled.network.view.cartography.MapEditorIssueView.class); focus.setAccessible(true); focus.invoke(parent, issue);
             client.gui.screen().tick(); field(client.gui.screen(), "blocks_per_pixel");

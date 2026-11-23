@@ -8,6 +8,7 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArti
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
 
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -15,18 +16,21 @@ import java.nio.file.*;
 public final class AcousticArtifactStore {
     private final Path root;
     private final boolean readOnly;
+    private final NavigationArtifactStore navigation;
 
     public Path worldRoot() { return root.toAbsolutePath().normalize().getParent(); }
     public AcousticArtifactStore(Path root) { this(root, false); }
-    private AcousticArtifactStore(Path root, boolean readOnly) { this.root = root; this.readOnly = readOnly; }
+    private AcousticArtifactStore(Path root, boolean readOnly) {
+        this.root = root;
+        this.readOnly = readOnly;
+        var navigationRoot = root.resolveSibling("navigation");
+        navigation = readOnly ? NavigationArtifactStore.readOnly(navigationRoot) : new NavigationArtifactStore(navigationRoot);
+    }
     public static AcousticArtifactStore readOnly(Path root) { return new AcousticArtifactStore(root, true); }
     private void requireWritable() {
         if (readOnly) throw new IllegalStateException("Installed acoustic sources are read-only");
     }
-    public net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore navigationArtifacts() {
-        return readOnly ? net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore.readOnly(root.resolveSibling("navigation"))
-            : new net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore(root.resolveSibling("navigation"));
-    }
+    public NavigationArtifactStore navigationArtifacts() { return navigation; }
     public Path recoveryDirectory(String recoveryId) {
         return ArtifactPaths.recoveryDirectory(root, recoveryId);
     }

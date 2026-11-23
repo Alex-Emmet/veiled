@@ -1,12 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.graph;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
+import java.util.List;
+import net.minecraft.world.phys.Vec3;
 
 public enum TraversalType {
     WALK(1), JUMP(2), CLIMB(3);
@@ -16,6 +11,21 @@ public enum TraversalType {
     TraversalType(int id) { this.id = id; }
 
     public int id() { return id; }
+
+    public double passageCost(Vec3 from, List<Vec3> passage) {
+        double cost = 0;
+        var previous = from;
+        for (var point : passage) {
+            cost += previous.distanceTo(point);
+            previous = point;
+        }
+        double penalty = switch (this) {
+            case WALK -> 0;
+            case JUMP -> 1.5;
+            case CLIMB -> 1;
+        };
+        return Math.max(cost + penalty, from.distanceTo(previous));
+    }
 
     public static TraversalType fromId(int id) {
         return switch (id) {

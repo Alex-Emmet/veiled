@@ -7,6 +7,26 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MapCompatibilityTest {
+    @Test
+    void pagedHostsCanReadLegacyNavigation() {
+        var stems = List.of("minecraft:overworld");
+        var legacy = new MapCompatibility("26.3", 9, 6, 3, "movement-v1", "build", "content", stems);
+        var paged = new MapCompatibility("26.3", 9, 6, 4, "movement-v1", "build", "content", stems);
+
+        assertTrue(legacy.canLoadOn(paged));
+        assertTrue(legacy.mismatches(paged).isEmpty());
+        assertFalse(paged.canLoadOn(legacy));
+        assertEquals("navigation", paged.mismatches(legacy).getFirst().category());
+
+        var authored = new MapCompatibility("26.3", 10, 6, 5, "movement-v1", "build", "content", stems);
+        assertTrue(paged.canLoadOn(authored));
+        assertTrue(legacy.canLoadOn(authored));
+        assertTrue(paged.mismatches(authored).isEmpty());
+        assertFalse(authored.canLoadOn(paged));
+        assertEquals(List.of("map_schema", "navigation"), authored.mismatches(paged).stream()
+            .map(MapCompatibility.Mismatch::category).toList());
+    }
+
     @Test void distinguishesArtifactContractsFromExactBuildAndModProvenance() {
         var required=new MapCompatibility("26.3",9,4,2,"movement-v1","build-a","mods-a",List.of("minecraft:overworld"));
         var installed=new MapCompatibility("26.3",9,5,2,"movement-v1","build-b","mods-b",List.of("minecraft:overworld"));

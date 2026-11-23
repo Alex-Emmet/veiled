@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.item.VeiledItems;
+import net.methanium.veiled.network.payload.inventory.InventoryMenuKey;
 import net.methanium.veiled.network.payload.inventory.PopupStatePayload;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryMenu;
 import net.minecraft.network.chat.Component;
@@ -32,14 +33,15 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
                 inventory.setItem(0, new ItemStack(VeiledItems.CAMERA));
                 inventory.setItem(1, new ItemStack(VeiledItems.DOCUMENT_FOLDER));
                 inventory.setItem(2, new ItemStack(VeiledItems.CAMERA_CASE));
-                var menu = new VeiledInventoryMenu(client.player.containerMenu.containerId, inventory, UUID.randomUUID());
-                var key = menu.menuKey(UUID.randomUUID());
-                var replacement = new net.methanium.veiled.network.payload.inventory.InventoryMenuKey(key.matchId(),
-                    UUID.randomUUID(), key.containerId());
-                if (!menu.matches(key) || menu.matches(replacement)) {
+                int containerId = client.player.containerMenu.containerId;
+                var keyedMenu = new VeiledInventoryMenu(containerId, inventory, UUID.randomUUID());
+                var key = keyedMenu.menuKey(UUID.randomUUID());
+                var replacement = new InventoryMenuKey(key.matchId(), UUID.randomUUID(), key.containerId());
+                if (!keyedMenu.matches(key) || keyedMenu.matches(replacement)) {
                     throw new AssertionError("A late reply for a replacement menu with the same container ID was accepted");
                 }
 
+                var menu = new VeiledInventoryMenu(containerId, inventory);
                 menu.setPopupState(new PopupStatePayload(key, true, UUID.randomUUID(),
                     UUID.randomUUID(), 0, 0, 1, java.util.List.of(0, 1, 2), 1));
                 if (!menu.isPopupOpen() || !menu.popupSlot(0).isActive() || !menu.popupSlot(2).isActive()
@@ -85,6 +87,7 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
                 var previousMenu = client.player.containerMenu;
                 client.player.containerMenu = menu;
                 client.gui.setScreen(screen);
+                if (client.gui.screen() != screen) throw new AssertionError("Could not install the local popup test screen");
                 if (ItemPopupDefinition.forKind(ItemKind.CAMERA) == null
                         || ItemPopupDefinition.forKind(ItemKind.DOCUMENT_FOLDER) == null
                         || ItemPopupDefinition.forKind(ItemKind.CAMERA_CASE) == null) {
@@ -124,7 +127,7 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
                 if (feedback(screen) != null) throw new AssertionError("Popup change retained old feedback");
                 screen.popupRejected(popup, 3, "screen.veiled.popup.item_rejected");
                 if (feedback(screen) != null) throw new AssertionError("Closed popup accepted feedback");
-                checkSamePopupRefresh(menu, screen, inventory);
+                checkSamePopupRefresh(menu, screen, inventory, key);
                 menu.setPopupState(new PopupStatePayload(key, true, UUID.randomUUID(), UUID.randomUUID(), 0, 0, 1,
                     java.util.List.of(0, 1, 2), menu.popupGeneration() + 1));
                 screen.keyPressed(new KeyEvent(InputConstants.KEY_ESCAPE, 0, 0));
@@ -144,12 +147,11 @@ public final class ItemPopupMenuClientGameTest implements FabricClientGameTest {
 
     // A refresh within one popup keeps a valid selection and feedback; a replacement popup clears them.
     private static void checkSamePopupRefresh(VeiledInventoryMenu menu, VeiledScreen screen,
-            net.minecraft.world.entity.player.Inventory inventory) {
+            net.minecraft.world.entity.player.Inventory inventory, InventoryMenuKey key) {
         inventory.setItem(6, new ItemStack(VeiledItems.FINGERPRINT_POWDER));
         UUID session = UUID.randomUUID();
         UUID source = UUID.randomUUID();
         long generation = menu.popupGeneration() + 1;
-        var key = menu.menuKey(UUID.randomUUID());
         menu.setPopupState(new PopupStatePayload(key, true, session, source, 6, 0, 1, java.util.List.of(), generation));
         screen.popupStateChanged(true, true);
         setSelectedAction(screen, "inspect_item");

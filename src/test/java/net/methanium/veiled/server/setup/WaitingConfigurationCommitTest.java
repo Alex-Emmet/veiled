@@ -85,6 +85,23 @@ class WaitingConfigurationCommitTest {
         }
     }
 
+    @Test void hostedAdoptionInstallsConfigurationWithoutPublishing() {
+        var store = new DedicatedWaitingConfigStore(directory.resolve("waiting.json"));
+        var invalidations = new AtomicInteger();
+        var commit = new WaitingConfigurationCommit(store, () -> {}, () -> {}, ignored -> {}, ignored -> {},
+            invalidations::incrementAndGet, WaitingConfigurationCommitTest::await, null);
+        var candidate = new WaitingConfig("map", null, null);
+
+        try {
+            commit.adoptHosted(candidate, 4);
+            assertEquals(candidate, commit.config());
+            assertEquals(4, commit.revision());
+            assertEquals(0, invalidations.get());
+        } finally {
+            commit.close();
+        }
+    }
+
     private static void settle(WaitingConfigurationCommit commit, CompletableFuture<Void> completion) {
         await(() -> {
             commit.tick();

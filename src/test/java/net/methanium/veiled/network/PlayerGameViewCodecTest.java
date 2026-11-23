@@ -109,6 +109,33 @@ class PlayerGameViewCodecTest {
         assertProductionRoundTrip(shared, service.buildPrivate(session, session.players().getFirst().id(), 8, shared));
     }
 
+    @Test void deferredChoiceProgressRoundTripsOnOwnerPayloadOnly() {
+        var session = net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport.session(
+            "moonchild", "imp", "monk", "chef", "soldier");
+        var owner = session.players().getFirst().id();
+        var target = session.players().get(2).id();
+        net.methanium.veiled.game.session.state.SessionTestAccess.beginFreeDay(session, 0);
+        session.executePlayer(owner);
+        var choice = session.choices().pending().getFirst();
+        var service = new PlayerViewService();
+        var before = service.buildPublic(session, 7);
+        var awaiting = service.buildPrivate(session, owner, 8, before);
+        assertEquals(ChoiceViewState.AWAITING_INPUT, awaiting.prompts().getFirst().progress().state());
+        assertProductionRoundTrip(before, awaiting);
+
+        session.answerPrompt(owner, choice.id(),
+            new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.PlayerTarget(target));
+        var after = service.buildPublic(session, 9);
+        var accepted = service.buildPrivate(session, owner, 10, after);
+        var prompt = accepted.prompts().getFirst();
+        assertEquals(false, prompt.canAnswer());
+        assertEquals(awaiting.prompts().getFirst().promptId(), prompt.promptId());
+        assertEquals(new ChoiceProgressView(ChoiceViewState.ACCEPTED, AbilityTargetData.player(target),
+            "gui.veiled.choice.before_night_actions"), prompt.progress());
+        assertEquals(List.of(), service.buildPrivate(session, target, 11, after).prompts());
+        assertProductionRoundTrip(after, accepted);
+    }
+
     private static void assertProductionRoundTrip(PublicMatchView shared, PrivatePlayerView own) {
         var publicPacket = roundTrip(PublicMatchViewPayload.CODEC, new PublicMatchViewPayload(shared));
         var privatePacket = roundTrip(PrivatePlayerViewPayload.CODEC, new PrivatePlayerViewPayload(own));

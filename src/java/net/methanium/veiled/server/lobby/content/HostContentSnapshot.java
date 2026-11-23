@@ -8,7 +8,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
@@ -158,8 +158,15 @@ public record HostContentSnapshot(Map<EntryKey, Definition> definitions, Map<Str
             }
         }
 
+        definitions.replaceAll((key, definition) -> {
+            if (definition.provider() != null) return definition;
+            String namespace = key.id().substring(0, key.id().indexOf(':'));
+            if (!providers.containsKey(namespace)) return definition;
+            return new Definition(definition.digest(), namespace, definition.dependencies(), definition.blockStates());
+        });
+
         return new HostContentSnapshot(definitions, providers, embedded, AcousticTopologyCodec.SEMANTICS,
-            NavigationArtifactCodec.SEMANTICS);
+            NavigationMetadata.AUTHORED_PATH_SEMANTICS);
     }
 
     private static <T> void captureRegistry(Map<EntryKey, Definition> target, Map<EntryKey, String> owners,

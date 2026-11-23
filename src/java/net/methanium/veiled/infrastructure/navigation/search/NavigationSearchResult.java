@@ -18,4 +18,11 @@ public sealed interface NavigationSearchResult {
     record Unreachable() implements NavigationSearchResult {}
     record NoStartingNode() implements NavigationSearchResult {}
     record Incomplete() implements NavigationSearchResult {}
+    record AwaitingPages(java.util.Set<net.methanium.veiled.infrastructure.navigation.page.NavigationPageId> pages)
+            implements NavigationSearchResult {
+        public AwaitingPages {
+            pages = java.util.Set.copyOf(pages);
+            if (pages.isEmpty()) throw new IllegalArgumentException("Navigation search has no missing pages");
+        }
+    }
 }

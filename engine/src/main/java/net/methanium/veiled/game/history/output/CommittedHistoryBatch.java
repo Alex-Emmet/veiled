@@ -3,6 +3,7 @@ package net.methanium.veiled.game.history.output;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
+import net.methanium.veiled.game.history.life.LethalAttemptDeathLink;
 import net.methanium.veiled.game.history.life.NightProtectionRecord;
 import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
 import net.methanium.veiled.game.history.meeting.VoteOutcomeRecord;
@@ -20,7 +21,7 @@ public record CommittedHistoryBatch(List<Entry> entries) {
 
     public sealed interface Entry permits PhaseStarted, AbilityChoice, AbilityResolved, InformationDelivered,
             Nomination, VoteResolved, PlacementActivated, ExecutionOrder, MorningDeaths, NightFacts,
-            Death, GameEnded, UnresolvedEnd {}
+            Death, LethalDeathLink, GameEnded, UnresolvedEnd {}
     public enum Phase { INITIAL_INFORMATION, NIGHT, MORNING, DAY, MEETING }
     public record PhaseStarted(Phase phase) implements Entry {}
     public record AbilityChoice(UUID actor, String abilityId, AbilityTarget target) implements Entry {}
@@ -40,6 +41,7 @@ public record CommittedHistoryBatch(List<Entry> entries) {
         public NightFacts { statuses = List.copyOf(statuses); protections = List.copyOf(protections); lethals = List.copyOf(lethals); }
     }
     public record Death(DeathRecord death) implements Entry {}
+    public record LethalDeathLink(LethalAttemptDeathLink link) implements Entry {}
     public record GameEnded(GameOutcome outcome) implements Entry {}
     public record UnresolvedEnd() implements Entry {}
 }

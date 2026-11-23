@@ -281,9 +281,9 @@ public final class MapPreviewCoordinator {
         previewPins.remove(runtime.runtimeId()); previewVoices.remove(runtime.runtimeId()); compiledPreviews.remove(runtime.runtimeId());
     }
 
-    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash) {
+    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, long page) {
         for (var runtime : compiledPreviews.values()) if (runtime.prepared().acoustics().contextId().value().equals(context)) {
-            runtime.requestNavigation(player, context, sequence, hash);
+            runtime.requestNavigation(player, context, sequence, hash, page);
             return true;
         }
         return false;

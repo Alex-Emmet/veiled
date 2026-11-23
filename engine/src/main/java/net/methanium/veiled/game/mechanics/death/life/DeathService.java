@@ -9,6 +9,7 @@ import net.methanium.veiled.game.mechanics.death.rules.*;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.history.life.ExecutionOrigin;
+import net.methanium.veiled.game.history.life.LethalAttemptDeathLink;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -116,6 +117,13 @@ public final class DeathService {
                     List.of(jump.attackFactId(), jump.replacementFactId(), deathFactId)));
             }
             if (session.journal() != null) session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.Death(record)));
+            for (var attempt : request.attempts()) {
+                if (attempt.factId() == 0) continue;
+                var link = new LethalAttemptDeathLink(attempt.factId(), deathFactId, attempt.executionId());
+                session.ledger().causalFact(session.factContext(), link);
+                if (session.journal() != null)
+                    session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.LethalDeathLink(link)));
+            }
             session.audit("death", record.toString());
             records.add(record);
         }

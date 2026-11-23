@@ -36,14 +36,16 @@ import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerLevel;
 
 /** A short-lived active match for exercising real server and client adapters. */
-final class ObserverTestMatch implements AutoCloseable {
+public final class ObserverTestMatch implements AutoCloseable {
     final GameManager manager;
     final GameSession session;
     final RuntimeMap world;
     private final net.methanium.veiled.server.lifecycle.ActiveMatch previous;
     private final AcousticRuntime acoustics;
 
-    ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants) {
+    public GameSession session() { return session; }
+
+    public ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants) {
         this(manager, level, spawn, participants, null);
     }
 
@@ -71,8 +73,11 @@ final class ObserverTestMatch implements AutoCloseable {
         acoustics = new AcousticRuntime(level, topology);
         var prepared = new PreparedMatchRuntime(world, acoustics, new RuntimePositionPlan(Map.of()));
         var counts = new RosterCounts(participants.size(), 0, 0, 0);
+        var rolePool = manager.content.roles().values().stream()
+            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
+            .map(RoleDefinition::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
         session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
-            new RosterConfiguration(counts, Set.of("soldier")), participants, Set.copyOf(participants), Map.of(), prepared,
+            new RosterConfiguration(counts, rolePool), participants, Set.copyOf(participants), Map.of(), prepared,
             new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
         for (int i = 0; i < participants.size(); i++) {
             session.player(participants.get(i)).setRole(new RoleInstance(manager.content.role("soldier")));

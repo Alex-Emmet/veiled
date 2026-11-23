@@ -31,7 +31,8 @@ public final class ClientDoorKnocking {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> availability = null);
         // Adventure's vanilla restriction runs before startDestroyBlock's attack callback in 26.3.
         ClientPreAttackCallback.EVENT.register((client, player, clicks) -> {
-            if (clicks <= 0 || !(client.hitResult instanceof BlockHitResult hit)
+            if (net.methanium.veiled.client.editor.navigation.PathEditorInput.suppressesAttack(client)
+                    || clicks <= 0 || !(client.hitResult instanceof BlockHitResult hit)
                     || !canKnock(player, player.level(), hit.getBlockPos())) return false;
             ClientPlayNetworking.send(new KnockDoorPayload(hit.getBlockPos()));
             return true;

@@ -100,6 +100,12 @@ public final class ArtifactResidency<K, V> {
         var owner = available.remove(key);
         if (owner != null) { owner.retained = false; collect(owner); }
     }
+
+    synchronized void invalidateMatching(java.util.function.Predicate<K> matches) {
+        for (K key : java.util.List.copyOf(available.keySet())) {
+            if (matches.test(key)) invalidate(key);
+        }
+    }
     private void collect(Owner owner) {
         if (!owner.retained && owner.leases == 0 && owners.remove(owner)) {
             available.remove(owner.key, owner);

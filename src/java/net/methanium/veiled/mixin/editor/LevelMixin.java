@@ -2,6 +2,7 @@ package net.methanium.veiled.mixin.editor;
 
 import net.methanium.veiled.server.observer.*;
 
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.map.runtime.EditorWorldMutationTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -28,16 +29,7 @@ public abstract class LevelMixin {
                 ci.setReturnValue(false);
                 return;
             }
-            var current = level.getBlockState(pos);
-            var impact = net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.classify(current, state);
-            if (impact != net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.NONE) {
-                net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.blockChanging(level, pos);
-                boolean managed = owner != null && (owner.isActiveMatchLevel(level) || owner.lobbyAccess().isLobbyLevel(level));
-                boolean maintainedPortal = impact == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.PORTAL_STATE
-                    && net.methanium.veiled.server.observer.ObserverMaintenancePolicy.authorizedActor(level) != null;
-                if (managed && (impact == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.GEOMETRY || maintainedPortal))
-                    net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime.geometryChanging(level, pos);
-            }
+            AcousticRuntime.blockChanging(level, pos, state);
         }
     }
 

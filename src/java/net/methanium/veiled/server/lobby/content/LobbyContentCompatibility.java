@@ -1,5 +1,8 @@
 package net.methanium.veiled.server.lobby.content;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
+
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
 
 import java.util.ArrayList;
@@ -32,7 +35,9 @@ public final class LobbyContentCompatibility {
         if (!required.acousticSemantics().equals(host.acousticSemantics())) {
             problems.add(new LobbyContentIssue(ACOUSTIC_SEMANTICS, required.acousticSemantics()));
         }
-        if (!required.navigationSemantics().equals(host.navigationSemantics())) {
+        if (!required.navigationSemantics().equals(host.navigationSemantics())
+                && !(required.navigationSemantics().equals(NavigationArtifactCodec.SEMANTICS)
+                    && host.navigationSemantics().equals(NavigationMetadata.AUTHORED_PATH_SEMANTICS))) {
             problems.add(new LobbyContentIssue(NAVIGATION_SEMANTICS, required.navigationSemantics()));
         }
         return List.copyOf(problems);

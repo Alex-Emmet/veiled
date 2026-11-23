@@ -14,48 +14,49 @@ import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream
 public final class NavigationBytes implements AutoCloseable {
     private byte[] bytes;
     private String hash;
-    private NavigationAdmission.Reservation reservation;
+    private NavigationAccounting.Charge reservation;
 
-    private NavigationBytes(byte[] bytes, NavigationAdmission.Reservation reservation) {
+    private NavigationBytes(byte[] bytes, NavigationAccounting.Charge reservation) {
         this.bytes = bytes;
         this.reservation = reservation;
     }
 
-    public static NavigationBytes copyOf(byte[] bytes, NavigationAdmission admission, Runnable evictOptional) throws IOException {
-        try (var buffer = allocate(bytes.length, admission, evictOptional)) {
+    public static NavigationBytes copyOf(byte[] bytes, NavigationAccounting accounting) throws IOException {
+        try (var buffer = allocate(bytes.length, accounting)) {
             buffer.copy(0, bytes);
             return buffer.seal();
         }
     }
 
-    public static NavigationBytes read(Path path, NavigationAdmission admission, Runnable evictOptional) throws IOException {
-        return read(path, admission, evictOptional, () -> {});
+    public static NavigationBytes read(Path path, NavigationAccounting accounting) throws IOException {
+        return read(path, accounting, () -> {});
     }
 
-    static NavigationBytes read(Path path, NavigationAdmission admission, Runnable evictOptional,
+    public static NavigationBytes read(Path path, NavigationAccounting accounting,
             Runnable checkpoint) throws IOException {
-        checkpoint.run();
-        Buffer buffer = null;
-        try {
-            try (var file = FileChannel.open(path)) {
-                long length = file.size();
-                if (length > NavigationArtifactCodec.MAX_BYTES)
-                    throw new InvalidNavigationArtifactException("Navigation file exceeds size limit");
-                buffer = allocate((int) length, admission, evictOptional);
-                var input = new CancellationInputStream(Channels.newInputStream(file), checkpoint);
-                if (input.readNBytes(buffer.bytes, 0, buffer.bytes.length) != length || input.read() != -1)
-                    throw new IOException("Navigation file size changed during read");
-            }
-            return buffer.seal();
-        } finally {
-            if (buffer != null) buffer.close();
+        try (var file = FileChannel.open(path)) {
+            return read(file, accounting, checkpoint);
         }
     }
 
-    public static Buffer allocate(int length, NavigationAdmission admission, Runnable evictOptional) throws IOException {
+    static NavigationBytes read(FileChannel file, NavigationAccounting accounting, Runnable checkpoint) throws IOException {
+        checkpoint.run();
+        long length = file.size();
+        if (length > NavigationArtifactCodec.MAX_BYTES)
+            throw new InvalidNavigationArtifactException("Navigation file exceeds size limit");
+
+        try (var buffer = allocate((int) length, accounting)) {
+            var input = new CancellationInputStream(Channels.newInputStream(file), checkpoint);
+            if (input.readNBytes(buffer.bytes, 0, buffer.bytes.length) != length || input.read() != -1)
+                throw new IOException("Navigation file size changed during read");
+            return buffer.seal();
+        }
+    }
+
+    public static Buffer allocate(int length, NavigationAccounting accounting) throws IOException {
         if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES)
             throw new InvalidNavigationArtifactException("Invalid navigation artifact length");
-        var reservation = admission.reserve(NavigationAdmission.Kind.ENCODED, length, evictOptional);
+        var reservation = accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, length);
         try {
             return new Buffer(new byte[length], reservation);
         } catch (Throwable failure) {
@@ -70,9 +71,14 @@ public final class NavigationBytes implements AutoCloseable {
         return hash(() -> {});
     }
 
-    String hash(Runnable checkpoint) {
-        if (hash == null) hash = HexFormat.of().formatHex(digest(bytes, bytes.length, checkpoint));
+    public String hash(Runnable checkpoint) {
+        checkpoint.run();
+        if (hash == null) hash = contentHash(bytes, checkpoint);
         return hash;
+    }
+
+    public static String contentHash(byte[] bytes, Runnable checkpoint) {
+        return HexFormat.of().formatHex(digest(bytes, bytes.length, checkpoint));
     }
 
     boolean checksumMatches(Runnable checkpoint) {
@@ -90,11 +96,22 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     public void write(Path path) throws IOException {
+        write(path, () -> {});
+    }
+
+    public void write(Path path, Runnable checkpoint) throws IOException {
         // Pass a read-only view so filesystem providers cannot mutate the backing bytes.
+        checkpoint.run();
         try (var file = FileChannel.open(path, java.nio.file.StandardOpenOption.CREATE,
                 java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, java.nio.file.StandardOpenOption.WRITE)) {
             var source = java.nio.ByteBuffer.wrap(bytes).asReadOnlyBuffer();
-            while (source.hasRemaining()) file.write(source);
+            while (source.hasRemaining()) {
+                checkpoint.run();
+                source.limit(source.position() + Math.min(source.remaining(), 65536));
+                while (source.hasRemaining()) file.write(source);
+                source.limit(source.capacity());
+            }
+            checkpoint.run();
         }
     }
 
@@ -134,9 +151,9 @@ public final class NavigationBytes implements AutoCloseable {
 
     public static final class Buffer implements AutoCloseable {
         private byte[] bytes;
-        private NavigationAdmission.Reservation reservation;
+        private NavigationAccounting.Charge reservation;
 
-        private Buffer(byte[] bytes, NavigationAdmission.Reservation reservation) {
+        private Buffer(byte[] bytes, NavigationAccounting.Charge reservation) {
             this.bytes = bytes;
             this.reservation = reservation;
         }

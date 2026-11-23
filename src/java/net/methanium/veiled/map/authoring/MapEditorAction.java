@@ -9,6 +9,8 @@ import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 
 import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.map.navigation.PathLink;
 
 public sealed interface MapEditorAction {
     record PutLocation(net.methanium.veiled.map.spatial.NamedLocation location) implements MapEditorAction {}
@@ -80,6 +82,10 @@ public sealed interface MapEditorAction {
     record CaptureMapCorner(String pageId, String regionId, boolean first, int priority, String name) implements MapEditorAction {
         public CaptureMapCorner(String pageId, String regionId, boolean first, int priority) { this(pageId, regionId, first, priority, regionId); }
     }
+    record CreatePathPoint(UUID pointId, double x, double y, double z) implements MapEditorAction {}
+    record ConnectPathPoints(UUID linkId, UUID fromId, UUID toId, PathLink.Direction direction) implements MapEditorAction {}
+    record DeletePathPoint(UUID pointId) implements MapEditorAction {}
+    record DeletePathLink(UUID linkId) implements MapEditorAction {}
     record Place(EditorTarget target) implements MapEditorAction {}
     record Clear(EditorTarget target) implements MapEditorAction {}
     record Goto(EditorTarget target) implements MapEditorAction {}

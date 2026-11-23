@@ -10,7 +10,7 @@ Full map saves compile acoustic topology over the map's configured horizontal pl
 
 Normal match startup does not rescan map blocks. It clones the published template, loads the corresponding acoustic artifact, validates runtime house assignments, and constructs the acoustic runtime. Each house anchor must resolve to a distinct air room. Anchors in water, solid blocks, portals or borders, and houses sharing a room, fail validation.
 
-Acoustic artifact format 10 stores each portal's logical boundary face, physical closed-panel face, medium, door-half and classification metadata. Older artifacts are rejected. Reopen and fully publish each map to rebuild its rooms and navigation graph together. Changing a portal during a match never changes those room identities.
+Acoustic artifacts store each portal's logical boundary face, physical closed-panel face, medium, door-half and classification metadata. Day and observer routing use the published geometry with a per-world portal overlay. Participant night routing uses the authored room boundaries. Changing a portal during a match leaves room identities intact.
 
 The saved template keeps marker blocks. Match preparation removes them only from the match clone, after recording their positions in the immutable topology.
 
@@ -50,7 +50,7 @@ After deploying this change, recompile each existing map:
 4. Correct any `door_collision_axis` errors in the Validation tab and publish again.
 5. Start a test match and verify the doors in the disposable runtime world.
 
-Publication rebuilds the acoustic topology and navigation artifacts alongside the new template revision. Correct doors in the editor template, since changes to disposable match worlds do not update it. Acoustic artifact format 10 rejects older artifacts, so every existing map must be fully republished before it can start another match.
+Publication rebuilds the acoustic topology and navigation artifacts alongside the new template revision. Correct doors in the editor template, since changes to disposable match worlds do not update it. Acoustic artifact format 11 treats portable lanterns as air. Republish maps and lobby releases compiled with an earlier format before using them.
 
 Validation checks collision-axis compatibility and the exact closed-panel face, not the geometry of the whole doorway. Adjacent gaps still require acoustic leak validation and movement checks. Runtime validation compares the assembly and physical panel face with publication metadata. The cloning backend must copy template block states without transformation.
 

@@ -33,6 +33,7 @@ public final class DiagramInteractionController {
     private boolean directionPickerOpen;
     private ChoiceRequirement choiceRequirement = ChoiceRequirement.REQUIRED;
     private boolean existingDecision;
+    private boolean readOnlyPrompt;
     private boolean passed;
     private AbilityTargetData confirmedTarget;
     private boolean poAttack;
@@ -57,6 +58,7 @@ public final class DiagramInteractionController {
     public UUID rolePlayer() { return rolePlayer; }
     public TargetSpec targetSpec() { return targetSpec; }
     public boolean pendingSubmission() { return pendingOperation != null; }
+    public boolean acceptsInput() { return active() && !readOnlyPrompt && !pendingSubmission(); }
     public boolean automaticallySubmitsCompleteList() {
         return targetSpec != null && (targetSpec.kind() == TargetInputKind.PLAYER_LIST
             || targetSpec.kind() == TargetInputKind.GUESS_LIST) && targetSpec.maximumPlayers() == 2;
@@ -64,7 +66,7 @@ public final class DiagramInteractionController {
     public int selectedCount() { return targetSpec != null && targetSpec.kind() == TargetInputKind.GUESS_LIST ? guesses.size() : selectedPlayers.size(); }
     public boolean canSubmit() {
         int count = selectedCount();
-        return targetSpec != null && count >= Math.max(poAttack ? 1 : 0, targetSpec.minimumPlayers())
+        return !readOnlyPrompt && targetSpec != null && count >= Math.max(poAttack ? 1 : 0, targetSpec.minimumPlayers())
             && count <= targetSpec.maximumPlayers()
             && selectedPlayers.stream().allMatch(this::playerAllowed)
             && guesses.stream().allMatch(guess -> playerAllowed(guess.player()) && roleAllowed(guess.roleId()));
@@ -90,7 +92,7 @@ public final class DiagramInteractionController {
             pendingData.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players), abilityId);
+            pendingSubmission(), readOnlyPrompt, targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players), abilityId);
     }
 
     public void useAbility(AbilityView ability) {
@@ -123,10 +125,17 @@ public final class DiagramInteractionController {
         source = new InteractionSource.Prompt(prompt.promptId());
         presentationId = prompt.presentationId();
         abilityId = prompt.abilityId();
+        updatePromptInput(prompt);
+        if (readOnlyPrompt && prompt.progress() != null && prompt.progress().acceptedTarget() != null)
+            loadExisting(prompt.progress().acceptedTarget());
+        if (immediateInput && !readOnlyPrompt) beginImmediateInputIfNeeded();
+    }
+    private void updatePromptInput(PendingPromptView prompt) {
         targetSpec = prompt.targetSpec();
         choiceRequirement = prompt.choiceRequirement();
-        if (immediateInput) beginImmediateInputIfNeeded();
+        readOnlyPrompt = !prompt.canAnswer();
     }
+
     public void activateNomination(TargetSpec spec) {
         reset();
         source = new InteractionSource.Nomination();
@@ -134,7 +143,7 @@ public final class DiagramInteractionController {
         targetSpec = java.util.Objects.requireNonNull(spec);
     }
     void clickPlayer(UUID playerId) {
-        if (!active() || targetSpec == null || pendingSubmission()) return;
+        if (!acceptsInput() || targetSpec == null) return;
         boolean removing = targetSpec.kind() == TargetInputKind.PLAYER_LIST && selectedPlayers.contains(playerId)
             || targetSpec.kind() == TargetInputKind.GUESS_LIST && hasGuess(playerId);
         if (!removing && !playerAllowed(playerId)) return;
@@ -201,7 +210,7 @@ public final class DiagramInteractionController {
         if (target != null) submit(target);
     }
     public void pass() {
-        if (pendingSubmission()) return;
+        if (readOnlyPrompt || pendingSubmission()) return;
         if (source instanceof InteractionSource.Ability ability) {
             if (passed) { clear(); return; }
             actions.passAbility(ability.abilityInstance());
@@ -262,10 +271,20 @@ public final class DiagramInteractionController {
         }
         if (source instanceof InteractionSource.Prompt activePrompt) {
             var prompt = view.prompts().stream().filter(value -> value.promptId().equals(activePrompt.promptId())).findFirst().orElse(null);
-            if (prompt == null || !prompt.canAnswer()) { reset(); return; }
-            targetSpec = prompt.targetSpec();
-            choiceRequirement = prompt.choiceRequirement();
-            reconcileTargets();
+            if (prompt == null || (!prompt.canAnswer() && prompt.progress() == null)) { reset(); return; }
+            updatePromptInput(prompt);
+            if (prompt.progress() != null
+                    && prompt.progress().state() != net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.AWAITING_INPUT) {
+                pendingOperation = null;
+                confirmedTarget = prompt.progress().acceptedTarget();
+                selectedPlayers.clear();
+                guesses.clear();
+                rolePlayer = null;
+                rolePickerOpen = false;
+                directionPickerOpen = false;
+                autoConfirmTicks = 0;
+                if (confirmedTarget != null) loadExisting(confirmedTarget);
+            } else if (!readOnlyPrompt) reconcileTargets();
             return;
         }
         if (source instanceof InteractionSource.Nomination) {
@@ -308,7 +327,7 @@ public final class DiagramInteractionController {
         }
     }
     private void submit(AbilityTarget target) {
-        if (pendingSubmission()) return;
+        if (!acceptsInput()) return;
         if (!target.explicitPlayers().stream().allMatch(this::playerAllowed)) return;
         if (target instanceof AbilityTarget.RoleTarget role && !roleAllowed(role.roleId())) return;
         if (target instanceof AbilityTarget.PlayerRoleGuessTarget guess && !roleAllowed(guess.roleId())) return;
@@ -360,6 +379,7 @@ public final class DiagramInteractionController {
         source = null; targetSpec = null; presentationId = null; abilityId = null; selectedPlayers.clear(); guesses.clear(); rolePlayer = null;
         rolePickerOpen = false; directionPickerOpen = false; existingDecision = false; passed = false; confirmedTarget = null; pendingOperation = null; poAttack = false;
         autoConfirmTicks = 0;
+        readOnlyPrompt = false;
     }
 
     private AbilityTarget pendingTarget() {

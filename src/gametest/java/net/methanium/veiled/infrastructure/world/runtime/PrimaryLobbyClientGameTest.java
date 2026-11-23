@@ -126,10 +126,11 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                                 || !server.getWorldData().overworldData().isInitialized()) {
                             throw new AssertionError("The installed lobby did not govern first spawn");
                         }
-                        var navigation = runtime.prepared().navigation().graph();
-                        if (navigation.revision() != runtime.release().definition().artifactRevision()
-                                || navigation.nodes().isEmpty()) {
-                            throw new AssertionError("The admitted lobby did not retain its published navigation graph");
+                        var navigation = runtime.prepared().navigation().metadata();
+                        if (navigation.artifactRevision() != runtime.release().definition().artifactRevision()
+                                || runtime.release().artifacts().stream().noneMatch(artifact -> artifact.sha256().equals(navigation.contentHash())
+                                    && artifact.length() == navigation.encodedBytes())) {
+                            throw new AssertionError("The admitted lobby did not retain its published navigation source");
                         }
                         var acoustic = runtime.prepared().acoustics();
                         runtime.tick();

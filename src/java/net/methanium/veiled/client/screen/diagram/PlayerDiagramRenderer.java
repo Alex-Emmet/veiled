@@ -329,7 +329,7 @@ public final class PlayerDiagramRenderer {
         List<Component> lines = new ArrayList<>(PlayerDiagramTooltip.lines(view, hovered));
         for (var marker : markers(view, hovered, interaction, hovered.player().id()))
             lines.add(DiagramMarkerText.description(marker).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
-        if (interaction.active()) {
+        if (interaction.active() && !interaction.readOnly()) {
             var publicPlayer = view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);
             if (publicPlayer != null) {
                 ClientTargetEligibility eligibility = ClientTargetEligibility.evaluate(view, interaction, publicPlayer);

@@ -1,24 +1,61 @@
 package net.methanium.veiled.infrastructure.navigation.graph;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import net.minecraft.core.BlockPos;
 
 /** Published standard-player movement geometry. Adjacency and portal IDs are revision-local. */
-public record NavigationGraph(long revision, String movementProfile, List<NavigationNode> nodes,
-        List<List<NavigationEdge>> adjacency, List<BlockPos> portals) {
+public final class NavigationGraph {
     public static final String STANDARD_PLAYER = "standing-player-0.6x1.8-v5";
-    public NavigationGraph {
-        nodes = List.copyOf(nodes);
-        adjacency = adjacency.stream().map(List::copyOf).toList();
-        portals = portals.stream().map(BlockPos::immutable).toList();
-        NavigationGraphValidator.validate(revision, movementProfile, nodes, adjacency, portals);
+
+    private final long revision;
+    private final String movementProfile;
+    private final List<NavigationNode> nodes;
+    private final List<List<NavigationEdge>> adjacency;
+    private final List<BlockPos> portals;
+
+    public NavigationGraph(long revision, String movementProfile, List<NavigationNode> nodes,
+            List<List<NavigationEdge>> adjacency, List<BlockPos> portals) {
+        this(revision, movementProfile, nodes, adjacency, portals, () -> {});
+    }
+
+    public NavigationGraph(long revision, String movementProfile, List<NavigationNode> nodes,
+            List<List<NavigationEdge>> adjacency, List<BlockPos> portals, Runnable checkpoint) {
+        this.revision = revision;
+        this.movementProfile = movementProfile;
+        this.nodes = List.copyOf(nodes);
+        var rows = new ArrayList<List<NavigationEdge>>(adjacency.size());
+        for (int i = 0; i < adjacency.size(); i++) {
+            NavigationGraphValidator.checkInterrupted(i, checkpoint);
+            rows.add(List.copyOf(adjacency.get(i)));
+        }
+        this.adjacency = List.copyOf(rows);
+
+        var positions = new ArrayList<BlockPos>(portals.size());
+        for (int i = 0; i < portals.size(); i++) {
+            NavigationGraphValidator.checkInterrupted(i, checkpoint);
+            positions.add(portals.get(i).immutable());
+        }
+        this.portals = List.copyOf(positions);
+        NavigationGraphValidator.validate(revision, movementProfile, this.nodes, this.adjacency, this.portals, checkpoint);
+    }
+
+    public long revision() { return revision; }
+    public String movementProfile() { return movementProfile; }
+    public List<NavigationNode> nodes() { return nodes; }
+    public List<List<NavigationEdge>> adjacency() { return adjacency; }
+    public List<BlockPos> portals() { return portals; }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof NavigationGraph that && revision == that.revision
+            && movementProfile.equals(that.movementProfile) && nodes.equals(that.nodes)
+            && adjacency.equals(that.adjacency) && portals.equals(that.portals);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(revision, movementProfile, nodes, adjacency, portals);
     }
 }

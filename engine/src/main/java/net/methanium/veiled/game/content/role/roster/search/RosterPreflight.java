@@ -15,7 +15,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.methanium.veiled.game.content.ContentCatalog;
-import net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters;
 
 public final class RosterPreflight {
     private RosterPreflight() {}
@@ -71,23 +70,7 @@ public final class RosterPreflight {
                 errors.add("Selected roles do not match " + archetype + " count.");
             }
         }
-        long absentVillagers = rolePool.stream().map(content::role)
-            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
-            .filter(role -> !roster.containsRole(role.id())).count();
-        long drunkClaims = roster.selectedRoles().stream()
-            .filter(role -> role.id().equals("drunk") || role.id().equals("mummer"))
-            .count();
-        long instigatorClaims = roster.selectedRoles().stream()
-            .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)
-            ? CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT
-            : 0;
-        long requiredAbsentVillagers = drunkClaims + instigatorClaims;
-        if (absentVillagers < requiredAbsentVillagers) {
-            errors.add("Not enough absent Villager roles for Drunk identity and Instigator safe claims: "
-                + absentVillagers + " available, " + requiredAbsentVillagers + " required.");
-        }
-        if (!AbsentGoodRoleReservations.feasible(configuration, roster, content))
-            errors.add("Absent Villager identities cannot be reserved disjointly for apparent roles and safe claims.");
+        AbsentGoodRoleReservations.preflightError(configuration, roster, content).ifPresent(errors::add);
         for (RoleDefinition role : roster.selectedRoles()) {
             var context = new RoleSetupConstraintContext(role, configuration, roster, content);
             for (RoleSetupConstraint constraint : role.setupConstraints()) {

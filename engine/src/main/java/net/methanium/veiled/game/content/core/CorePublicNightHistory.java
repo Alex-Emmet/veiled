@@ -93,7 +93,7 @@ final class CorePublicNightHistory {
                         if (factRound < round || factRound == round && !night) aliveBefore.add(revival.target());
                         if (factRound < previousResolvedRound || factRound == previousResolvedRound && !night) aliveBeforePrevious.add(revival.target());
                     }
-                    case PublicActionRecord action when factRound == round && !night && action.abilityId().equals("moonchild_choice")
+                    case PublicActionRecord action when factRound == round && action.round() == round && !night && action.abilityId().equals("moonchild_choice")
                             && action.target() instanceof AbilityTarget.PlayerTarget target -> choices.put(action.actor(), target.playerId());
                     default -> {}
                 }

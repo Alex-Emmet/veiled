@@ -46,8 +46,12 @@ public final class VeiledHud {
         }
         var observer = net.methanium.veiled.client.session.ClientAudienceState.view();
         if (observer != null) {
+            var match = observer.match();
+            var phase = match.phase() == MatchPhase.GAME_END && match.ticksRemaining() < 0 && match.result() != null
+                ? Component.translatable("result.veiled.preparing")
+                : net.methanium.veiled.client.observer.ObserverPhaseText.label(match);
             var label = Component.translatable(observer.mode() == net.methanium.veiled.audience.ObserverMode.ADMIN
-                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(net.methanium.veiled.client.observer.ObserverPhaseText.label(observer.match()));
+                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(phase);
             long remaining = net.methanium.veiled.client.session.ClientAudienceState.remainingTicks();
             if (remaining >= 0 && net.methanium.veiled.client.observer.ObserverDisplayPolicy.showPhaseCountdown(observer.match()))
                 label.append("  " + formatTicks(remaining));
@@ -134,6 +138,8 @@ public final class VeiledHud {
     }
 
     private static Component timerLabel(PlayerGameView view) {
+        if (view.phase() == MatchPhase.GAME_END && view.ticksRemaining() < 0 && view.result() != null)
+            return Component.translatable("result.veiled.preparing");
         return net.methanium.veiled.client.presentation.MatchPhaseText.text(view.phase(), view.meeting().state());
     }
 

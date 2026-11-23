@@ -1,8 +1,15 @@
 package net.methanium.veiled.infrastructure.acoustic.runtime;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Predicate;
+import net.methanium.veiled.debug.performance.PerformanceGauge;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldKey;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldRequest;
@@ -11,27 +18,29 @@ import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldSchedule
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticDistanceField;
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticPathfinder;
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticTraversal;
-import net.minecraft.server.level.ServerLevel;
 
 final class AcousticFieldCache {
     private static final long CACHE_BYTES = 32L * 1024 * 1024;
-    private final ServerLevel level;
+    private final long optionalLimit;
     private final AcousticSearchMode searchMode;
-    private final Runnable changed;
+    private final String metricOwner = java.util.UUID.randomUUID().toString();
     private final IndexedAcousticPathfinder pathfinder = new IndexedAcousticPathfinder();
     private final AcousticFieldScheduler scheduler;
-    private final Map<AcousticFieldKey, IndexedAcousticDistanceField> fields = new java.util.LinkedHashMap<>(16, .75f, true);
-    private Set<AcousticFieldKey> wanted = Set.of();
+    private final Map<AcousticFieldKey, IndexedAcousticDistanceField> activeFields = new HashMap<>();
+    private final Map<AcousticFieldKey, IndexedAcousticDistanceField> optionalFields = new java.util.LinkedHashMap<>(16, .75f, true);
+    private Map<AcousticFieldKey, AcousticFieldRequest> wanted = Map.of();
     private long generation, revision, bytes;
     private boolean released;
     private long requests, hits, misses, evictions, visitedCells;
 
-    AcousticFieldCache(ServerLevel level, AcousticSearchMode searchMode, java.util.concurrent.Executor worker, Runnable changed) {
-        this.level = level;
+    AcousticFieldCache(AcousticSearchMode searchMode, Executor worker) {
+        this(searchMode, worker, CACHE_BYTES);
+    }
+
+    AcousticFieldCache(AcousticSearchMode searchMode, Executor worker, long optionalLimit) {
         this.searchMode = searchMode;
-        this.changed = changed;
+        this.optionalLimit = optionalLimit;
         scheduler = searchMode == AcousticSearchMode.ASYNCHRONOUS_INDEXED ? new AcousticFieldScheduler(worker,
-            task -> level.getServer().schedule(new net.minecraft.server.TickTask(level.getServer().getTickCount(), task)),
             this::ready, failure -> net.methanium.veiled.Veiled.LOGGER.debug("Acoustic field search unavailable", failure)) : null;
     }
 
@@ -41,38 +50,73 @@ final class AcousticFieldCache {
 
     void invalidate(boolean clearFields, boolean geometryChanged) {
         if (geometryChanged) generation++;
-        wanted = Set.of();
+        wanted = Map.of();
         if (scheduler != null) scheduler.cancelPending();
-        if (clearFields) { fields.clear(); bytes = 0; }
+        if (clearFields) {
+            optionalFields.clear();
+            bytes = 0;
+        } else {
+            activeFields.forEach(this::retainOptional);
+        }
+        activeFields.clear();
     }
 
-    Map<AcousticFieldKey, IndexedAcousticDistanceField> plan(Set<AcousticFieldKey> current,
-            AcousticGrid grid, IndexedAcousticTraversal traversal, IndexedAcousticTraversal observerTraversal, AcousticMode mode, long revision) {
-        var requests = new java.util.ArrayList<AcousticFieldRequest>();
-        for (var key : current) requests.add(new AcousticFieldRequest(key, grid,
-            key.profile() == AcousticListeningProfile.OBSERVER ? observerTraversal : traversal));
-        return plan(requests, revision);
+    AcousticFieldRequest request(AcousticFieldKey key, AcousticGrid grid, IndexedAcousticTraversal traversal,
+            Set<Integer> listenerCells) {
+        return new AcousticFieldRequest(key, grid, traversal, listenerCells, optionalLimit);
+    }
+
+    static Set<Integer> listenerCells(AcousticGrid grid, Map<UUID, AcousticLocation> locations, Predicate<UUID> listener) {
+        var cells = new HashSet<Integer>();
+        locations.forEach((id, location) -> {
+            if (listener.test(id)) cells.add(grid.index(location.pos()));
+        });
+        return Set.copyOf(cells);
     }
 
     Map<AcousticFieldKey, IndexedAcousticDistanceField> plan(java.util.Collection<AcousticFieldRequest> requests, long revision) {
-        this.revision = revision;
         var byKey = new HashMap<AcousticFieldKey, AcousticFieldRequest>();
         for (var request : requests) {
             if (request.key().geometryGeneration() != generation || request.key().portalRevision() != revision)
                 throw new IllegalArgumentException("Stale acoustic plan");
-            byKey.put(request.key(), request);
+            if (request.key().sourceIndex() < 0 || request.key().sourceIndex() >= request.grid().cellCount())
+                throw new IllegalArgumentException("Invalid acoustic source index");
+            byKey.merge(request.key(), request, (first, second) -> {
+                if (first.listenerCells().equals(second.listenerCells())) return first;
+
+                var listeners = new HashSet<>(first.listenerCells());
+                listeners.addAll(second.listenerCells());
+                return request(first.key(), first.grid(), first.traversal(), listeners);
+            });
         }
+        this.revision = revision;
         var current = byKey.keySet();
-        wanted = Set.copyOf(current);
-        if (scheduler != null) scheduler.retainOnly(wanted);
-        Map<AcousticFieldKey, IndexedAcousticDistanceField> active = new HashMap<>();
+        wanted = Map.copyOf(byKey);
+        var retired = activeFields.entrySet().iterator();
+        while (retired.hasNext()) {
+            var entry = retired.next();
+            var request = wanted.get(entry.getKey());
+            if (request != null && entry.getValue().covers(request.listenerCells())) continue;
+            retainOptional(entry.getKey(), entry.getValue());
+            retired.remove();
+        }
+        if (scheduler != null) {
+            scheduler.retainOnly(current);
+            scheduler.drainCompleted();
+        }
+        boolean admitMissing = true;
         for (var key : current.stream().sorted(java.util.Comparator.comparingInt(AcousticFieldKey::sourceIndex)
-                .thenComparing(AcousticFieldKey::medium).thenComparing(AcousticFieldKey::profile)).toList()) {
+                .thenComparing(AcousticFieldKey::medium).thenComparing(AcousticFieldKey::profile)
+                .thenComparing(AcousticFieldKey::mode).thenComparingInt(AcousticFieldKey::maxCost)).toList()) {
             this.requests++;
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_SEARCH_REQUESTS, 1);
             var request = byKey.get(key);
-            var field = fields.get(key);
+            var field = activeFields.get(key);
+            if (field == null) {
+                field = optionalFields.remove(key);
+                if (field != null) bytes -= field.estimatedBytes();
+            }
             if (field != null) {
                 hits++;
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
@@ -82,50 +126,66 @@ final class AcousticFieldCache {
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                     net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_CACHE_MISSES, 1);
                 if (scheduler != null) {
-                    scheduler.request(request);
+                    admitMissing = admitMissing && scheduler.request(request);
                     continue;
                 }
-                field = pathfinder.search(request.grid(), request.traversal(), key.sourceIndex(), key.medium(), key.mode(), key.profile(), key.maxCost());
-                retain(key, field);
+                field = pathfinder.search(request);
+                recordSearch(field);
             }
-            active.put(key, field);
+            activeFields.put(key, field);
         }
-        return active;
+        return Map.copyOf(activeFields);
     }
 
-    IndexedAcousticDistanceField get(AcousticFieldKey key) { return fields.get(key); }
-    long bytes() { return bytes; }
+    IndexedAcousticDistanceField get(AcousticFieldKey key) { return activeFields.get(key); }
+    long activeBytes() { return activeFields.values().stream().mapToLong(IndexedAcousticDistanceField::estimatedBytes).sum(); }
+    long completionBytes() { return scheduler == null ? 0 : scheduler.completionBytes(); }
+    void reportRetention() {
+        PerformanceRegistry.shared.gauge(PerformanceGauge.ACOUSTIC_ACTIVE_FIELD_BYTES, metricOwner, activeBytes());
+        PerformanceRegistry.shared.gauge(PerformanceGauge.ACOUSTIC_COMPLETION_FIELD_BYTES, metricOwner, completionBytes());
+        PerformanceRegistry.shared.gauge(PerformanceGauge.ACOUSTIC_OPTIONAL_FIELD_BYTES, metricOwner, bytes);
+    }
+
+    CompletableFuture<Void> workersFinished() {
+        return scheduler == null ? CompletableFuture.completedFuture(null) : scheduler.workersFinished();
+    }
     String diagnostics() { return "requests=" + requests + ", hits=" + hits + ", misses=" + misses
-        + ", evictions=" + evictions + ", visitedCells=" + visitedCells + ", estimatedBytes=" + bytes
+        + ", evictions=" + evictions + ", visitedCells=" + visitedCells + ", optionalBytes=" + bytes
+        + ", activeBytes=" + activeBytes() + ", completionBytes=" + completionBytes()
         + ", pending=" + (scheduler == null ? 0 : scheduler.pendingCount()) + ", mode=" + searchMode; }
 
     void release() {
         released = true;
-        wanted = Set.of();
+        wanted = Map.of();
         if (scheduler != null) scheduler.release();
-        fields.clear();
+        activeFields.clear();
+        optionalFields.clear();
         bytes = 0;
+        reportRetention();
     }
 
     private void ready(AcousticFieldResult result) {
-        if (!level.getServer().isSameThread()) throw new IllegalStateException("Field completion requires server thread");
         var key = result.key();
+        var request = wanted.get(key);
+        recordSearch(result.field());
         if (released || key.geometryGeneration() != generation || key.portalRevision() != revision
-                || !wanted.contains(key)) return;
-        retain(key, result.field());
+                || request == null || !result.field().covers(request.listenerCells())) return;
+        activeFields.put(key, result.field());
     }
 
-    private void retain(AcousticFieldKey key, IndexedAcousticDistanceField field) {
-        changed.run();
+    private void recordSearch(IndexedAcousticDistanceField field) {
         visitedCells += field.visitedCells();
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
             net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_NODES_VISITED, field.visitedCells());
-        if (field.estimatedBytes() > CACHE_BYTES) return;
-        var previous = fields.put(key, field);
+    }
+
+    private void retainOptional(AcousticFieldKey key, IndexedAcousticDistanceField field) {
+        if (field.projected() || field.estimatedBytes() > optionalLimit) return;
+        var previous = optionalFields.put(key, field);
         if (previous != null) bytes -= previous.estimatedBytes();
         bytes += field.estimatedBytes();
-        while (bytes > CACHE_BYTES) {
-            var oldest = fields.entrySet().iterator();
+        while (bytes > optionalLimit) {
+            var oldest = optionalFields.entrySet().iterator();
             bytes -= oldest.next().getValue().estimatedBytes(); oldest.remove(); evictions++;
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_CACHE_EVICTIONS, 1);

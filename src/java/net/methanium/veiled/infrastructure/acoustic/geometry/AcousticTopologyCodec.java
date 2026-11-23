@@ -10,7 +10,7 @@ import net.minecraft.core.Direction;
 
 public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
-    public static final int FORMAT_VERSION = 10;
+    public static final int FORMAT_VERSION = 11;
     public static final String SEMANTICS = "acoustic-topology-v1";
     private static final int MAX_CELLS = 64 * 1024 * 1024;
 

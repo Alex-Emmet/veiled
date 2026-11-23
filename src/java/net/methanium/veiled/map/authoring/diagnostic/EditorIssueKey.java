@@ -6,7 +6,9 @@ public record EditorIssueKey(ValidationPass source, String code, EditorIssueSubj
     public static EditorIssueKey from(ValidationPass source, MapEditorIssueView issue) {
         String path = issue.path();
         EditorIssueSubject subject;
-        if (issue.cartography() != null) {
+        if (issue.pathSubject() != null) {
+            subject = new EditorIssueSubject.Path(issue.pathSubject());
+        } else if (issue.cartography() != null) {
             subject = new EditorIssueSubject.Cartography(issue.cartography());
             path = path.replaceAll("\\[\\d+\\]", "[]");
         } else if (path.startsWith("gameDefaults.")) subject = new EditorIssueSubject.Setting(path.substring("gameDefaults.".length()));

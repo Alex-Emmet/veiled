@@ -12,17 +12,22 @@ import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.spatial.SpatialContextView;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 final class SpatialTransfers<T extends SpatialTransfers.Recipient> {
     static class Recipient {
         final ServerPlayer player;
+        final ServerGamePacketListenerImpl connection;
         final long sequence;
         int next = -1;
         long retryAfter;
         boolean manifestSent;
 
+        void retired() {}
+
         Recipient(ServerPlayer player, long sequence) {
             this.player = player;
+            this.connection = player.connection;
             this.sequence = sequence;
         }
     }
@@ -57,7 +62,7 @@ final class SpatialTransfers<T extends SpatialTransfers.Recipient> {
     private T track(ServerPlayer player, long sequence) {
         UUID id = player.getUUID();
         var recipient = recipients.get(id);
-        if (recipient == null || recipient.player != player || recipient.sequence != sequence) {
+        if (recipient == null || recipient.player != player || recipient.connection != player.connection || recipient.sequence != sequence) {
             forget(id);
             recipient = factory.apply(player, sequence);
             recipients.put(id, recipient);
@@ -67,24 +72,32 @@ final class SpatialTransfers<T extends SpatialTransfers.Recipient> {
 
     boolean canPublish(T recipient) {
         var player = recipient.player;
-        return recipients.get(player.getUUID()) == recipient && contexts.canPublishDependents(player, context.id(), recipient.sequence);
+        return recipients.get(player.getUUID()) == recipient && player.connection == recipient.connection
+            && contexts.canPublishDependents(player, context.id(), recipient.sequence);
     }
 
     void request(ServerPlayer player, UUID id, long sequence, int fragments) {
-        var recipient = recipients.get(player.getUUID());
+        var recipient = requestRecipient(player, id, sequence);
         int tick = server.getTickCount();
-        if (recipient == null || !recipient.manifestSent || recipient.player != player || !context.id().value().equals(id)
-                || recipient.sequence != sequence || !canPublish(recipient)
-                || tick < recipient.retryAfter || recipient.next >= 0 && recipient.next < fragments) return;
+        if (recipient == null || tick < recipient.retryAfter || recipient.next >= 0 && recipient.next < fragments) return;
         recipient.next = 0;
         recipient.retryAfter = tick + 100L;
+    }
+
+    T requestRecipient(ServerPlayer player, UUID id, long sequence) {
+        var recipient = recipients.get(player.getUUID());
+        return recipient != null && recipient.manifestSent && recipient.player == player && context.id().value().equals(id)
+            && recipient.sequence == sequence && canPublish(recipient) ? recipient : null;
     }
 
     Collection<T> active() { return recipients.values(); }
 
     void forget(UUID id) {
         var recipient = recipients.remove(id);
-        if (recipient != null) ServerRuntime.get(server).assetSendScheduler().cancel(recipient);
+        if (recipient != null) {
+            recipient.retired();
+            ServerRuntime.get(server).assetSendScheduler().cancel(recipient);
+        }
     }
 
     void forget(ServerPlayer player) {

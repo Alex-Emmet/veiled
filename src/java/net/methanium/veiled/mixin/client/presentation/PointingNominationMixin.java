@@ -4,6 +4,8 @@ import net.methanium.veiled.client.hud.*;
 import net.methanium.veiled.client.photography.*;
 
 import net.minecraft.client.Minecraft;
+import net.methanium.veiled.client.editor.navigation.PathEditorInput;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import net.minecraft.world.entity.Entity;
 import net.methanium.veiled.client.photography.CameraViewfinderState;
 import net.methanium.veiled.client.hud.PointingNomination;
@@ -18,7 +20,8 @@ public abstract class PointingNominationMixin {
     @Inject(method = "handleKeybinds", at = @At("HEAD"))
     private void veiled$cameraAttackInput(CallbackInfo callback) {
         Minecraft client = (Minecraft) (Object) this;
-        if (!CameraViewfinderState.isCameraUseActive(client) || client.gui.screen() != null) return;
+        PathEditorInput.drain(client);
+        if (PathEditorInput.suppressesAttack(client) || !CameraViewfinderState.isCameraUseActive(client) || client.gui.screen() != null) return;
         // Vanilla discards attack clicks while an item is being used.
         while (client.options.keyAttack.consumeClick()) CameraViewfinderState.shutter(client);
     }
@@ -26,7 +29,17 @@ public abstract class PointingNominationMixin {
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
     private void veiled$nominatePointedPlayer(CallbackInfoReturnable<Boolean> callback) {
         Minecraft client = (Minecraft) (Object) this;
-        if (PointingNomination.interceptAttack(client)) callback.setReturnValue(false);
+        if (PathEditorInput.suppressesAttack(client) || PointingNomination.interceptAttack(client)) callback.setReturnValue(false);
+    }
+
+    @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
+    private void veiled$preventPathUse(CallbackInfo callback) {
+        if (PathEditorInput.suppressesUse((Minecraft) (Object) this)) callback.cancel();
+    }
+
+    @ModifyVariable(method = "continueAttack", at = @At("HEAD"), argsOnly = true)
+    private boolean veiled$releaseBlockDuringPathTool(boolean attacking) {
+        return attacking && !PathEditorInput.suppressesAttack((Minecraft) (Object) this);
     }
 
     @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)

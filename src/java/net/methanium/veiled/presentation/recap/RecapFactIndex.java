@@ -17,16 +17,18 @@ import net.methanium.veiled.game.history.outcome.MatchOutcomeRecord;
 import net.methanium.veiled.game.history.meeting.BallotCheckpointRecord;
 import net.methanium.veiled.game.history.meeting.BallotCloseRecord;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.output.FinalFactIndex;
 import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
+import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
 import net.methanium.veiled.game.history.meeting.VoteLockedRecord;
 import net.methanium.veiled.game.history.information.ObservationDeliveryRecord;
 
 /** A short-lived index used while projecting the authoritative ledger. */
 public final class RecapFactIndex {
     private final List<RecordedFact<?>> facts;
-    private final Map<Long, RecordedFact<?>> byId = new HashMap<>();
+    private final FinalFactIndex index;
     private final Map<Long, RecordedFact<BallotCheckpointRecord>> checkpoints = new HashMap<>();
     private final Map<Long, RecordedFact<BallotCloseRecord>> closes = new HashMap<>();
     private final Map<Long, RecordedFact<net.methanium.veiled.game.history.meeting.VoteOutcomeRecord>> voteOutcomes = new HashMap<>();
@@ -49,7 +51,7 @@ public final class RecapFactIndex {
     private final Map<ActionExecutionId, Long> adminExecutions = new HashMap<>();
     public Optional<net.methanium.veiled.game.history.action.AdminDecisionAccepted> adminExecution(ActionExecutionId execution) {
         Long accepted = adminExecutions.get(execution);
-        var fact = accepted == null ? null : byId.get(accepted);
+        var fact = accepted == null ? null : index.fact(accepted).orElse(null);
         return fact != null && fact.value() instanceof net.methanium.veiled.game.history.action.AdminDecisionAccepted value
             ? Optional.of(value) : Optional.empty();
     }
@@ -57,8 +59,8 @@ public final class RecapFactIndex {
         return Optional.ofNullable(adminRoleChanges.get(factId));
     }
 
-    public RecapFactIndex(List<RecordedFact<?>> facts, net.methanium.veiled.game.content.ContentCatalog content) {
-        this(facts);
+    public RecapFactIndex(FinalFactIndex index, net.methanium.veiled.game.content.ContentCatalog content) {
+        this(index);
         abilityNames = content.abilities().values().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
             net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition::id,
             net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition::nameTranslationKey));
@@ -66,14 +68,18 @@ public final class RecapFactIndex {
     public String abilityName(String id) { return abilityNames.get(id); }
 
     public RecapFactIndex(List<RecordedFact<?>> facts) {
-        this.facts = List.copyOf(facts);
+        this(new FinalFactIndex(facts));
+    }
+
+    private RecapFactIndex(FinalFactIndex index) {
+        this.index = index;
+        this.facts = index.timeline();
         for (var fact : this.facts) {
             if (fact.value() instanceof net.methanium.veiled.game.history.action.AdminDecisionExecution cause)
                 adminExecutions.put(cause.executionId(), cause.acceptedFactId());
             if (fact.value() instanceof net.methanium.veiled.game.participant.admin.AdminRoleChangeRecord cause
                     && adminRoleChanges.putIfAbsent(cause.roleChangeFactId(), cause) != null)
                 throw new IllegalArgumentException("Duplicate administrative role cause");
-            if (byId.put(fact.id(), fact) != null) throw new IllegalArgumentException("Duplicate fact ID");
             if (fact.value() instanceof net.methanium.veiled.game.history.outcome.VictoryClaimEvidence evidence)
                 claims.computeIfAbsent(new ClaimKey(evidence.ruleId(), evidence.owner(), evidence.ownerGeneration()), ignored -> new java.util.ArrayList<>())
                     .add(new RecordedFact<>(fact.id(), fact.context(), evidence));
@@ -93,6 +99,8 @@ public final class RecapFactIndex {
                 voteOutcomes.put(outcome.nominationId(), new RecordedFact<>(fact.id(), fact.context(), outcome));
             if (fact.value() instanceof AbilityDecisionRecord decision && decision.executionId() != null)
                 decisions.putIfAbsent(decision.executionId(), fact);
+            if (fact.value() instanceof DeferredChoiceCommitted commitment)
+                decisions.putIfAbsent(commitment.executionId(), fact);
             if (fact.value() instanceof ActionResolutionRecord resolution && resolution.executionId() != null) {
                 resolutions.put(resolution.executionId(), fact);
                 resolution.committedEffectFactIds().forEach(id -> effects.computeIfAbsent(id, ignored -> new HashSet<>()).add(resolution.executionId()));
@@ -115,7 +123,7 @@ public final class RecapFactIndex {
     public List<RecordedFact<net.methanium.veiled.game.mechanics.death.model.DeathRecord>> deaths(long batch) { return List.copyOf(deathsByBatch.getOrDefault(batch, List.of())); }
     public List<RecordedFact<ExecutionRecord>> executions(UUID player) { return List.copyOf(executionsByPlayer.getOrDefault(player, List.of())); }
     public List<RecordedFact<net.methanium.veiled.game.history.outcome.WinSuppressionRecord>> suppressions() { return List.copyOf(suppressions); }
-    public Optional<RecordedFact<?>> fact(long id) { return Optional.ofNullable(byId.get(id)); }
+    public Optional<RecordedFact<?>> fact(long id) { return index.fact(id); }
     public Optional<RecordedFact<BallotCheckpointRecord>> checkpoint(long id) { return Optional.ofNullable(checkpoints.get(id)); }
     public Optional<RecordedFact<BallotCloseRecord>> close(long id) { return Optional.ofNullable(closes.get(id)); }
     public Optional<RecordedFact<net.methanium.veiled.game.history.meeting.VoteOutcomeRecord>> voteOutcome(long id) { return Optional.ofNullable(voteOutcomes.get(id)); }

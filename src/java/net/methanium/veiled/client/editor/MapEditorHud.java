@@ -52,12 +52,11 @@ public final class MapEditorHud {
             var selected = ClientMapEditorState.selectedTarget();
             lines.add(selected == null ? Component.translatable("hud.veiled.map_editor.no_selection")
                 : Component.translatable("hud.veiled.map_editor.editing", MapEditorTargetText.label(selected)));
-            boolean pointing = ClientMapEditorState.pointing();
-            lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.pointing_enabled" : "hud.veiled.map_editor.pointing_disabled"));
-            lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.disable_pointing_hint" : "hud.veiled.map_editor.enable_pointing_hint",
+            boolean paths = net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled();
+            lines.add(Component.translatable(paths ? "hud.veiled.map_editor.disable_paths_hint" : "hud.veiled.map_editor.enable_paths_hint",
                 VeiledKeyMappings.pointingKeyLabel()));
             if (MapEditorTools.teleportBound()) lines.add(Component.translatable("hud.veiled.map_editor.teleport_hint", MapEditorTools.teleportKeyLabel()));
-            lines.add(Component.translatable(pointing ? "hud.veiled.map_editor.define_target_hint" : "hud.veiled.map_editor.normal_interaction_hint"));
+            if (paths) lines.add(net.methanium.veiled.client.editor.navigation.PathEditorTool.hint(minecraft));
             int y = 8;
             for (Component line : lines) {
                 for (var part : minecraft.font.split(line, Math.max(1, Math.min(480, graphics.guiWidth() - 20)))) {

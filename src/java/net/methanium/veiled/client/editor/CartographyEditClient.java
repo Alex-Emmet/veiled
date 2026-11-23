@@ -5,8 +5,6 @@ import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.client.*;
 
 import java.util.UUID;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.cartography.model.MapElement;
 
@@ -21,27 +19,14 @@ public final class CartographyEditClient {
     private static long recoveryAt;
     private static MapElement preview;
     private static MapEditorAction.PaintMapPixels pixelPreview;
-    private static long acknowledgedRevision = -1;
-    private record TrackedSubmission(SubmissionTicket ticket, SubmissionStatus status, long acceptedRevision) {}
-    private static final Map<UUID, TrackedSubmission> submissions = new LinkedHashMap<>();
+    private static final EditorOperationTracker operations = new EditorOperationTracker();
 
     private CartographyEditClient() {}
 
     public static boolean pending() {
         var view = ClientMapEditorState.view();
-        boolean acceptedRevisionVisible = view != null && view.sessionId().equals(session)
-            && acknowledgedRevision >= 0 && view.draftRevision() >= acknowledgedRevision
-            && (!view.cartography().configured() || ClientMapEditorState.cartographyReady());
-        if (view == null || !view.sessionId().equals(session) || acceptedRevisionVisible) {
-            if (acceptedRevisionVisible) {
-                TrackedSubmission tracked = submissions.get(operationId);
-                if (tracked != null && tracked.status() == SubmissionStatus.PENDING) {
-                    submissions.put(operationId, new TrackedSubmission(
-                        tracked.ticket(), SubmissionStatus.ACCEPTED, acknowledgedRevision));
-                }
-            }
-            pendingRevision = -1; preview = null; pixelPreview = null;
-        }
+        boolean acceptedRevisionVisible = status(new SubmissionTicket(session, operationId, pendingRevision)) == SubmissionStatus.ACCEPTED;
+        if (view == null || !view.sessionId().equals(session) || acceptedRevisionVisible) clearPreview();
         return pendingRevision >= 0;
     }
 
@@ -49,18 +34,17 @@ public final class CartographyEditClient {
     public static MapEditorAction.PaintMapPixels pixelPreview() { return pending() ? pixelPreview : null; }
 
     public static void acknowledge(net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload ack) {
-        TrackedSubmission tracked = submissions.get(ack.operationId());
-        if (tracked == null || !tracked.ticket().sessionId().equals(ack.sessionId())) return;
-        if (!ack.accepted()) {
-            submissions.put(ack.operationId(), new TrackedSubmission(tracked.ticket(), SubmissionStatus.REJECTED, -1));
-            if (ack.operationId().equals(operationId) && pendingRevision >= 0) {
-                pendingRevision = -1; preview = null; pixelPreview = null;
-                ClientMapEditorState.rejectCartographyEdit();
-            }
-        } else {
-            submissions.put(ack.operationId(), new TrackedSubmission(tracked.ticket(), SubmissionStatus.PENDING, ack.acceptedRevision()));
-            if (ack.operationId().equals(operationId)) acknowledgedRevision = ack.acceptedRevision();
+        var tracked = operations.acknowledge(ack);
+        if (tracked != null && !ack.accepted() && ack.operationId().equals(operationId) && pendingRevision >= 0) {
+            clearPreview();
+            ClientMapEditorState.rejectCartographyEdit();
         }
+    }
+
+    private static void clearPreview() {
+        pendingRevision = -1;
+        preview = null;
+        pixelPreview = null;
     }
 
     public static void tick() {
@@ -102,7 +86,7 @@ public final class CartographyEditClient {
         if (action instanceof MapEditorAction.Save || action instanceof MapEditorAction.SaveDraft || action instanceof MapEditorAction.StartWorldBrush
                 || action instanceof MapEditorAction.ControlWorldBrush control && control.command() != MapEditorAction.ControlWorldBrush.Command.FINISH && control.command() != MapEditorAction.ControlWorldBrush.Command.CLOSE
                 || action instanceof MapEditorAction.CaptureMapCorner corner && corner.first()) {
-            session = view.sessionId(); operationId = id; acknowledgedRevision = -1;
+            session = view.sessionId(); operationId = id;
             return ticket;
         }
         track(view.sessionId(), view.draftRevision(), id, action, System.nanoTime());
@@ -111,30 +95,19 @@ public final class CartographyEditClient {
 
     public static SubmissionStatus status(SubmissionTicket ticket) {
         if (ticket == null) return null;
-        TrackedSubmission tracked = submissions.get(ticket.operationId());
-        if (tracked == null || !tracked.ticket().equals(ticket)) return null;
-        if (tracked.status() == SubmissionStatus.PENDING && tracked.acceptedRevision() >= 0) {
-            var view = ClientMapEditorState.view();
-            if (view != null && view.sessionId().equals(ticket.sessionId())
-                    && view.draftRevision() >= tracked.acceptedRevision()
-                    && (!view.cartography().configured() || ClientMapEditorState.cartographyReady())) {
-                tracked = new TrackedSubmission(ticket, SubmissionStatus.ACCEPTED, tracked.acceptedRevision());
-                submissions.put(ticket.operationId(), tracked);
-            }
-        }
-        return tracked.status();
+        var status = operations.status(new EditorOperationTracker.Ticket(ticket.sessionId(), ticket.operationId(), ticket.baseRevision()),
+            ClientMapEditorState.view(), view -> !view.cartography().configured() || ClientMapEditorState.cartographyReady());
+        return status == null ? null : SubmissionStatus.valueOf(status.name());
     }
 
     private static void remember(SubmissionTicket ticket) {
-        submissions.put(ticket.operationId(), new TrackedSubmission(ticket, SubmissionStatus.PENDING, -1));
-        while (submissions.size() > 64) submissions.remove(submissions.keySet().iterator().next());
+        operations.track(ticket.sessionId(), ticket.operationId(), ticket.baseRevision());
     }
 
     static void track(UUID sessionId, long revision, UUID id, MapEditorAction action, long now) {
         session = sessionId; pendingRevision = revision; operationId = id;
         remember(new SubmissionTicket(sessionId, id, revision));
         recoveryAt = now + 20_000_000_000L;
-        acknowledgedRevision = -1;
         pixelPreview = action instanceof MapEditorAction.PaintMapPixels paint ? paint : null;
         preview = switch (action) {
             case MapEditorAction.AddMapElement value -> value.element();

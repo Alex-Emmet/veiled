@@ -3,10 +3,12 @@ package net.methanium.veiled.tutorial;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.InputStream;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -82,6 +84,71 @@ final class TutorialProgressStoreTest {
         assertInstanceOf(TutorialLoadResult.Unavailable.class, store.load(player));
         assertThrows(java.io.IOException.class, () -> store.save(checkpoint(player, TutorialProgress.Disposition.SKIPPED)));
         assertFalse(Files.exists(directory));
+    }
+
+    @Test
+    void failureBeforeRenameCleansTheOwnedTemporary() throws Exception {
+        failureAtPreservationMoveCleansOnlyTheOwnedTemporary(false);
+    }
+
+    @Test
+    void failureAfterRenamePreservesTheCompletedCopy() throws Exception {
+        failureAtPreservationMoveCleansOnlyTheOwnedTemporary(true);
+    }
+
+    private void failureAtPreservationMoveCleansOnlyTheOwnedTemporary(boolean renamed) throws Exception {
+        var player = invalidCheckpoint("{ broken");
+        var original = file(player);
+        var store = new TutorialProgressStore(directory, (temporary, target) -> {
+            assertEquals("{ broken", Files.readString(temporary));
+            if (renamed) DurableFiles.replace(temporary, target);
+            throw new IOException(renamed ? "after rename" : "before rename");
+        });
+
+        var failure = failedPreservation(store, player);
+        assertEquals(renamed ? "after rename" : "before rename", failure.getMessage());
+        if (renamed) assertPreservation(original, "{ broken", "{ broken");
+        else {
+            assertEquals("{ broken", Files.readString(original));
+            try (var entries = Files.list(directory)) {
+                assertEquals(java.util.List.of(original), entries.toList());
+            }
+        }
+    }
+
+    @Test
+    void aChangedSourceLeavesTheCopiedBytesInTheCompletedBackup() throws Exception {
+        var player = invalidCheckpoint("{ old");
+        var original = file(player);
+        var store = new TutorialProgressStore(directory, (temporary, target) -> {
+            Files.writeString(original, "{ new");
+            DurableFiles.replace(temporary, target);
+        });
+
+        var failure = failedPreservation(store, player);
+        assertEquals("Tutorial checkpoint changed after preservation", failure.getMessage());
+        assertPreservation(original, "{ new", "{ old");
+    }
+
+    private UUID invalidCheckpoint(String content) throws IOException {
+        var player = UUID.randomUUID();
+        Files.writeString(file(player), content);
+        return player;
+    }
+
+    private static IOException failedPreservation(TutorialProgressStore store, UUID player) {
+        var invalid = assertInstanceOf(TutorialLoadResult.Invalid.class, store.load(player));
+        return assertThrows(IOException.class, () -> store.preserveInvalid(player, invalid));
+    }
+
+    private void assertPreservation(Path original, String originalContent, String preservedContent) throws IOException {
+        assertEquals(originalContent, Files.readString(original));
+        try (var entries = Files.list(directory)) {
+            var backup = entries.filter(path -> !path.equals(original)).toList();
+            assertEquals(1, backup.size());
+            assertTrue(backup.getFirst().getFileName().toString().endsWith(".json"));
+            assertEquals(preservedContent, Files.readString(backup.getFirst()));
+        }
     }
 
     static TutorialProgress checkpoint(UUID player, TutorialProgress.Disposition disposition) {

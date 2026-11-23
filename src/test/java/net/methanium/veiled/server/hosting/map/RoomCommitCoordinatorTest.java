@@ -132,7 +132,7 @@ class RoomCommitCoordinatorTest {
         assertEquals(0, advertisements);
     }
 
-    @Test void advertisementFailureLeavesTheCommittedOutcomeIntact() {
+    @Test void advertisementRetryDoesNotRepeatPersistenceOrAdoption() {
         failAdvertisement = true;
         var completion = room.persist(candidate, null);
         runStorage();
@@ -140,6 +140,18 @@ class RoomCommitCoordinatorTest {
         assertCandidateAdopted(completion);
         assertFalse(room.blocked());
         assertEquals(1, advertisements);
+
+        failAdvertisement = false;
+        clock.set(999_999_999L);
+        room.tickPersistence();
+        assertEquals(1, advertisements);
+
+        clock.incrementAndGet();
+        room.tickPersistence();
+        room.tickPersistence();
+        assertEquals(2, advertisements);
+        assertCandidateAdopted(completion);
+        assertTrue(storage.queue.isEmpty());
     }
 
     @Test void verificationCanRecoverWithoutAWriteOrAdoption() throws Exception {

@@ -34,7 +34,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import io.netty.buffer.Unpooled;
+import net.methanium.veiled.map.navigation.PathLink;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.validation.IssueLocation;
 import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.PathIssueSubject;
+import net.methanium.veiled.network.view.cartography.CartographyEditorSummary;
 import net.methanium.veiled.network.view.cartography.MapEditorAreaView;
 import net.methanium.veiled.network.view.cartography.MapEditorIssueView;
 import net.methanium.veiled.network.view.cartography.MapEditorRegionView;
@@ -45,7 +51,12 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 
 class MapEditorViewCodecTest {
     @Test
-    void editorViewRoundTripsNullableRegionsAndIssues() {
+    void editorViewRoundTripsNullableRegionsAndPathIssues() {
+        var from = new PathPoint(UUID.randomUUID(), 2.75, 55.5, 7);
+        var to = new PathPoint(UUID.randomUUID(), 2.25, 55.5, 9);
+        var link = new PathLink(UUID.randomUUID(), from.id(), to.id(), PathLink.Direction.FORWARD);
+        var paths = new PathNetworkDefinition(List.of(from, to), List.of(link));
+
         MapEditorView original = new MapEditorView(UUID.randomUUID(), 12, 18, "map", "Map", "veiled:editor",
             new MapEditorAreaView(1, 2, 30), new net.methanium.veiled.network.view.cartography.MapEditorVerticalBoundsView(-64, 100),
             new MapEditorRegionView(3, 4, 5, 2),
@@ -55,9 +66,15 @@ class MapEditorViewCodecTest {
                 new net.methanium.veiled.map.authoring.target.EditorTarget(net.methanium.veiled.map.authoring.target.EditorTargetKind.HOUSE, 0)),
                 new MapEditorIssueView(IssueSeverity.ERROR, "map.acoustic.malformed_door", "acoustics.portals",
                     List.of("120", "65", "-38"), "acoustics", null,
-                    new net.methanium.veiled.map.validation.IssueLocation(120, 65, -38))),
+                    new IssueLocation(120, 65, -38)),
+                new MapEditorIssueView(IssueSeverity.ERROR, "map.navigation.path.blocked", "paths.links",
+                    List.of(), "navigation", null, new IssueLocation(2, 55, 8), null, new PathIssueSubject.Link(link.id()))),
             new MapEditorRegionView(12, 13, 14, 15, 90, -30), true, true, false,
-            java.util.Map.of("morningTicks", "500", "returnHomeTicks", "300"), List.of("Alice", "Bob"), true, "Alice");
+            java.util.Map.of("morningTicks", "500", "returnHomeTicks", "300"), List.of("Alice", "Bob"), true, "Alice",
+            CartographyEditorSummary.unavailable(), net.methanium.veiled.map.model.MapKind.MATCH,
+            net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
+            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, paths);
+        assertEquals(paths, original.issuePage(UUID.randomUUID(), 0).paths());
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MapEditorViewCodec.CODEC.encode(buffer, original);

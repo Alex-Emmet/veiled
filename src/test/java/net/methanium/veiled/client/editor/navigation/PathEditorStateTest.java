@@ -1,0 +1,97 @@
+package net.methanium.veiled.client.editor.navigation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.client.editor.EditorOperationTracker;
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
+import net.methanium.veiled.network.view.cartography.MapEditorView;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+class PathEditorStateTest {
+    @Test
+    void creatingTerrainPointsKeepsTheSourceAndConnectionsWaitForAcceptance() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        var a = UUID.randomUUID();
+        var b = UUID.randomUUID();
+
+        assertNull(click(tool, new PathEditorHit.Point(a), true, false));
+        assertEquals(a, tool.source());
+        var create = assertInstanceOf(MapEditorAction.CreatePathPoint.class,
+            click(tool, new PathEditorHit.Terrain(new Vec3(1.25, 8.5, -3.75), true), true, false));
+        assertEquals(8.5, create.y());
+        assertEquals(a, tool.source());
+        var command = assertInstanceOf(MapEditorAction.ConnectPathPoints.class,
+            click(tool, new PathEditorHit.Point(b), true, false));
+        assertEquals(a, command.fromId());
+        assertEquals(b, command.toId());
+        assertEquals(a, tool.source());
+        assertNull(click(tool, new PathEditorHit.Point(b), false, true));
+
+        tool.accepted(command, tool.generation());
+        assertNull(tool.source());
+    }
+
+    @Test
+    void deletingASelectedSourceAnUpdateAndOldAcksRespectTheCurrentGeneration() {
+        var tool = new PathEditorState();
+        var a = UUID.randomUUID();
+        var b = UUID.randomUUID();
+        tool.setEnabled(true);
+        click(tool, new PathEditorHit.Point(a), true, false);
+        long previousGeneration = tool.generation();
+
+        var connect = click(tool, new PathEditorHit.Point(b), true, false);
+        tool.reconcile(a::equals);
+        assertEquals(a, tool.source());
+        tool.reconcile(b::equals);
+        assertNull(tool.source());
+        click(tool, new PathEditorHit.Point(b), true, false);
+        tool.accepted(connect, previousGeneration);
+        assertEquals(b, tool.source());
+
+        assertEquals(new MapEditorAction.DeletePathPoint(b), click(tool, new PathEditorHit.Point(b), false, false));
+        click(tool, new PathEditorHit.Miss(), false, false);
+        assertNull(tool.source());
+    }
+
+    @Test
+    void sharedDeletionConsumesAStaleClickUntilADifferentHitIsRendered() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        tool.renderHit(new PathEditorHit.Point(UUID.randomUUID()));
+        tool.reconcile(point -> false);
+
+        assertNull(tool.click(true, false));
+        tool.renderHit(new PathEditorHit.Terrain(new Vec3(2, 7, 3), true));
+        assertInstanceOf(MapEditorAction.CreatePathPoint.class, tool.click(true, false));
+    }
+
+    @Test
+    void acceptedOperationWaitsForCompatibleAuthoritativeView() {
+        var tracker = new EditorOperationTracker();
+        var session = UUID.randomUUID();
+        var id = UUID.randomUUID();
+        var ticket = tracker.track(session, id, 4);
+        tracker.acknowledge(new CartographyEditorAckPayload(session, id, 4, 5, true));
+
+        assertEquals(EditorOperationTracker.Status.PENDING, tracker.status(ticket, view(session, 4), v -> true));
+        assertEquals(EditorOperationTracker.Status.PENDING, tracker.status(ticket, view(UUID.randomUUID(), 9), v -> true));
+        assertEquals(EditorOperationTracker.Status.ACCEPTED, tracker.status(ticket, view(session, 5), v -> true));
+    }
+
+    private static MapEditorAction click(PathEditorState tool, PathEditorHit hit, boolean attack, boolean pending) {
+        tool.renderHit(hit);
+        return tool.click(attack, pending);
+    }
+
+    private static MapEditorView view(UUID session, long revision) {
+        return new MapEditorView(session, revision, "map", "level", null, null, List.of(), List.of(), List.of());
+    }
+}

@@ -68,7 +68,7 @@ public final class SessionPlayerActions {
         session.views().mutate(() -> {
             if (session.choices().contains(promptId)) {
                 session.choices().confirm(playerId, promptId, target);
-                session.resolution().pump();
+                if (!session.choices().settlesOnTick(promptId)) session.resolution().pump();
             } else session.prompts().answer(playerId, promptId, target);
             session.views().publishAll();
         });

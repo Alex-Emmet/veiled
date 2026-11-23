@@ -4,6 +4,7 @@ public enum RandomDomain {
     ROSTER("roster"),
     PUBLIC_ROSTER_SETUP("public_roster_setup"),
     SETUP_INFORMATION("setup_information"),
+    ABSENT_ROLE_ALLOCATION("absent_role_allocation"),
     NIGHT_RESOLUTION("night_resolution"),
     ROLE_TRIGGER("role_trigger"),
     PRESENTATION_DELAY("presentation_delay"),

@@ -9,33 +9,89 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.NavigableMap;
+import java.util.NoSuchElementException;
+import java.util.PrimitiveIterator;
+import java.util.TreeMap;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
+import net.methanium.veiled.map.model.position.PositionRegion;
 
 /** Immutable derived index, built on the artifact worker and shared with route workers. */
 public final class NavigationSpatialIndex {
     private static final double MAX_DISTANCE_SQR = 2.25;
-    private final Long2ObjectOpenHashMap<int[]> byChunk;
-    private NavigationSpatialIndex(Long2ObjectOpenHashMap<int[]> byChunk) { this.byChunk = byChunk; }
-    public static NavigationSpatialIndex build(NavigationGraph graph) {
-        var temporary = new Long2ObjectOpenHashMap<IntArrayList>();
-        for (var node : graph.nodes()) {
-            if ((node.id() & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-            var pos = node.position();
-            temporary.computeIfAbsent(ChunkPos.pack(Mth.floor(pos.x) >> 4, Mth.floor(pos.z) >> 4), ignored -> new IntArrayList()).add(node.id());
-        }
-        var result = new Long2ObjectOpenHashMap<int[]>();
-        int buckets = 0;
-        for (var entry : temporary.long2ObjectEntrySet()) {
-            if ((buckets++ & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-            result.put(entry.getLongKey(), entry.getValue().toIntArray());
-        }
-        return new NavigationSpatialIndex(result);
+    private final NavigableMap<Integer, NavigableMap<Integer, int[]>> byChunk;
+    private final int buckets;
+    private NavigationSpatialIndex(NavigableMap<Integer, NavigableMap<Integer, int[]>> byChunk, int buckets) {
+        this.byChunk = byChunk;
+        this.buckets = buckets;
     }
-    int bucketCount() { return byChunk.size(); }
+    public static NavigationSpatialIndex build(NavigationGraph graph) {
+        return build(graph, () -> {});
+    }
+
+    static NavigationSpatialIndex build(NavigationGraph graph, Runnable checkpoint) {
+        var temporary = new TreeMap<Integer, NavigableMap<Integer, IntArrayList>>();
+        for (var node : graph.nodes()) {
+            NavigationGraphValidator.checkInterrupted(node.id(), checkpoint);
+            var pos = node.position();
+            temporary.computeIfAbsent(Mth.floor(pos.x) >> 4, ignored -> new TreeMap<>())
+                .computeIfAbsent(Mth.floor(pos.z) >> 4, ignored -> new IntArrayList()).add(node.id());
+        }
+        var result = new TreeMap<Integer, NavigableMap<Integer, int[]>>();
+        int buckets = 0;
+        for (var row : temporary.entrySet()) {
+            var columns = new TreeMap<Integer, int[]>();
+            for (var bucket : row.getValue().entrySet()) {
+                NavigationGraphValidator.checkInterrupted(buckets++, checkpoint);
+                columns.put(bucket.getKey(), bucket.getValue().toIntArray());
+            }
+            result.put(row.getKey(), columns);
+        }
+        return new NavigationSpatialIndex(result, buckets);
+    }
+    int bucketCount() { return buckets; }
+
+    private int[] bucket(int x, int z) {
+        var row = byChunk.get(x);
+        return row == null ? null : row.get(z);
+    }
+
+    public PrimitiveIterator.OfInt goalCandidates(PositionRegion target) {
+        int minX = (int) Math.floor((target.x() - target.radius()) / 16);
+        int maxX = (int) Math.floor((target.x() + target.radius()) / 16);
+        int minZ = (int) Math.floor((target.z() - target.radius()) / 16);
+        int maxZ = (int) Math.floor((target.z() + target.radius()) / 16);
+        var rows = byChunk.subMap(minX, true, maxX, true).values().iterator();
+        return new PrimitiveIterator.OfInt() {
+            private Iterator<int[]> columns = java.util.Collections.emptyIterator();
+            private int[] nodes = new int[0];
+            private int index;
+
+            @Override
+            public boolean hasNext() {
+                while (index == nodes.length) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+                    if (!columns.hasNext()) {
+                        if (!rows.hasNext()) return false;
+                        columns = rows.next().subMap(minZ, true, maxZ, true).values().iterator();
+                        continue;
+                    }
+                    nodes = columns.next();
+                    index = 0;
+                }
+                return true;
+            }
+
+            @Override
+            public int nextInt() {
+                if (!hasNext()) throw new NoSuchElementException();
+                return nodes[index++];
+            }
+        };
+    }
 
     public int nearest(NavigationGraph graph, Vec3 origin, NavigationObstacles obstacles) {
         return nearest(graph, origin, obstacles, false);
@@ -46,7 +102,7 @@ public final class NavigationSpatialIndex {
         int best = -1;
         double nearest = MAX_DISTANCE_SQR;
         for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
-            int[] ids = byChunk.get(ChunkPos.pack(centerX + dx, centerZ + dz));
+            int[] ids = bucket(centerX + dx, centerZ + dz);
             if (ids == null) continue;
             for (int id : ids) {
                 if ((graph.nodes().get(id).kind() == NavigationNodeKind.LADDER) != climbing) continue;
@@ -67,7 +123,7 @@ public final class NavigationSpatialIndex {
         var result = new IntArrayList();
         double radiusSquared = radius * radius;
         for (int dx = -chunkRadius; dx <= chunkRadius; dx++) for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
-            int[] ids = byChunk.get(ChunkPos.pack(chunkX + dx, chunkZ + dz));
+            int[] ids = bucket(chunkX + dx, chunkZ + dz);
             if (ids == null) continue;
             for (int id : ids) if (graph.nodes().get(id).position().distanceToSqr(center) <= radiusSquared) result.add(id);
         }

@@ -64,10 +64,10 @@ public final class MapEditorViewProjector {
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
             status.validation().issues().stream().map(issue ->
                 new MapEditorIssueView(issue.severity(), issue.code(), issue.path(), issue.arguments(),
-                    issue.code().startsWith("map.acoustic.") ? "acoustics" : issue.code().startsWith("map.navigation.") ? "navigation" :
+                    issue.code().startsWith("map.acoustic.") ? "acoustics" : issue.code().startsWith("map.navigation.") || issue.pathSubject() != null ? "navigation" :
                     issue.code().startsWith("cartography.") ? "cartography" : issue.code().startsWith("map.world.") ? "world" : issue.code().startsWith("map.position.") ? "geometry" : "definition",
                     net.methanium.veiled.map.authoring.target.EditorTargetProjection.fromValidationPath(issue.path()), issue.location(),
-                    net.methanium.veiled.map.cartography.editing.CartographyIssueTarget.resolve(map.cartography(), issue.path()))).toList(),
+                    net.methanium.veiled.map.cartography.editing.CartographyIssueTarget.resolve(map.cartography(), issue.path()), issue.pathSubject())).toList(),
             region(map.meetingArea()), status.dirty(), status.canUndo(), status.canRedo(),
              map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY ? java.util.Map.of()
                  : net.methanium.veiled.config.settings.GameSettingCatalog.all().stream().collect(
@@ -77,7 +77,7 @@ public final class MapEditorViewProjector {
                 ? net.methanium.veiled.network.view.cartography.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(true, map.cartography().basePageId(),
                     map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.cartography.MapPageSummary(page.id(), page.displayName())).toList(),
-                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress());
+                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress(), map.paths());
     }
 
     private static MapEditorRegionView region(PositionRegion value) {

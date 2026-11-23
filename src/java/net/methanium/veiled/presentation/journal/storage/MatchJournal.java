@@ -90,6 +90,11 @@ public final class MatchJournal implements net.methanium.veiled.game.history.out
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.MorningDeaths value -> morningDeaths(value.round(), value.deaths());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.NightFacts value -> nightResolutionFacts(value.statuses(), value.protections(), value.lethals());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.Death value -> death(value.death());
+                case net.methanium.veiled.game.history.output.CommittedHistoryBatch.LethalDeathLink value -> {
+                    var link = value.link();
+                    line("Lethal attempt fact " + link.attemptFactId() + " contributed to death fact " + link.deathFactId()
+                        + (link.executionId() == null ? "." : " in execution " + link.executionId().value() + "."));
+                }
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.GameEnded value -> gameEnded(value.outcome());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.UnresolvedEnd ignored -> unresolvedEnd();
             }

@@ -10,6 +10,6 @@ public record DecodedLobbyRelease(LobbyRelease runtime, SealedContent sealedCont
     record V1(String releaseId, String movement, String definition) implements SealedContent {}
     record V2(String releaseId, String movement, String definition, MapCompatibility compatibility,
         String primaryAdapterPolicy) implements SealedContent {}
-    record V3(String releaseId, String movement, String definition, MapCompatibility compatibility,
+    record V3(int format, String releaseId, String movement, String definition, MapCompatibility compatibility,
         String primaryAdapterPolicy, LobbyContentRequirements contentRequirements) implements SealedContent {}
 }

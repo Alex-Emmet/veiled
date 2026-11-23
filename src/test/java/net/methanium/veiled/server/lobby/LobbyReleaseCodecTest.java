@@ -3,11 +3,19 @@ package net.methanium.veiled.server.lobby;
 import com.google.gson.JsonObject;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.navigation.PathPoint;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,6 +62,38 @@ final class LobbyReleaseCodecTest {
         assertRejectedUnchanged(unknownNested.toString());
         assertRejectedUnchanged(new String(original, StandardCharsets.UTF_8)
             .replace("\"amount\": 25", "\"amount\": 25, \"amount\": 25"));
+    }
+
+    @Test void currentReleaseSealsPathsWhileFormatThreeKeepsHistoricalBytes() throws IOException {
+        String id = "legacy-prices";
+        var legacy = LobbyReleaseCodec.decode(id, fixture("format2-map9-tagged-prices.json")).release();
+        var draft = MapDraft.from(legacy.definition());
+        var spawn = draft.daySpawn();
+        var paths = new PathNetworkDefinition(List.of(new PathPoint(new UUID(0, 1), spawn.x(), spawn.y(), spawn.z())), List.of());
+        draft.setPaths(paths);
+        var prior = legacy.compatibility();
+        var compatibility = new MapCompatibility(prior.minecraftVersion(), 10, prior.acousticFormat(), 5,
+            prior.movementProfile(), prior.veiledBuildFingerprint(), prior.registryProfileFingerprint(), prior.requiredStemIds());
+        var requirements = new LobbyContentRequirements(LobbyContentRequirements.SCHEMA, List.of(), List.of(),
+            "fixture-acoustics", NavigationMetadata.AUTHORED_PATH_SEMANTICS);
+        var release = new LobbyRelease(id, LobbyRelease.FORMAT, legacy.movementProfile(), draft.build(legacy.definition().revision()),
+            legacy.artifacts(), compatibility, legacy.primaryAdapterPolicy(), requirements);
+        var current = LobbyReleaseCodec.encode(release);
+        assertEquals(paths, LobbyReleaseCodec.decode(id, current).release().definition().paths());
+
+        var historical = StrictJson.parse(current);
+        historical.addProperty("format", 3);
+        historical.add("definition", historical.getAsJsonObject("definition").getAsJsonObject("geometry"));
+        var contract = historical.getAsJsonObject("compatibility");
+        contract.addProperty("mapSchema", 9);
+        contract.addProperty("navigationFormat", 4);
+        historical.getAsJsonObject("contentRequirements").addProperty("navigationSemantics", NavigationArtifactCodec.SEMANTICS);
+        var bytes = historical.toString().getBytes(StandardCharsets.UTF_8);
+        var decoded = LobbyReleaseCodec.decode(id, bytes);
+        assertArrayEquals(bytes, decoded.bytes());
+        assertEquals(PathNetworkDefinition.EMPTY, decoded.release().definition().paths());
+        historical.remove("contentRequirements");
+        assertRejectedUnchanged(historical.toString());
     }
 
     private static JsonObject products(JsonObject source) {

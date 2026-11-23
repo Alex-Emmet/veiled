@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import com.google.gson.Strictness;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -26,13 +27,24 @@ import net.methanium.veiled.tutorial.TutorialLoadResult.InvalidReason;
 final class TutorialProgressStore {
     static final int MAX_CHECKPOINT_BYTES = 256 * 1024;
     private final Path directory;
+    private final CheckpointMove preserveMove;
     private final Gson json = new GsonBuilder().setStrictness(Strictness.STRICT).create();
     private volatile boolean established;
 
     private record CheckpointFields(UUID playerId, String tutorialId, String contentVersion, TutorialProgress.Disposition disposition,
             Set<String> completedSteps, String checkpointId) {}
 
-    TutorialProgressStore(Path directory) { this.directory = directory; }
+    @FunctionalInterface
+    interface CheckpointMove {
+        void replace(Path temporary, Path target) throws IOException;
+    }
+
+    TutorialProgressStore(Path directory) { this(directory, DurableFiles::replace); }
+
+    TutorialProgressStore(Path directory, CheckpointMove preserveMove) {
+        this.directory = directory;
+        this.preserveMove = preserveMove;
+    }
 
     TutorialLoadResult load(UUID playerId) {
         Path target = file(playerId);
@@ -95,20 +107,22 @@ final class TutorialProgressStore {
         if (!expected.equals(load(playerId))) throw new IOException("Tutorial checkpoint changed before preservation");
         Path original = file(playerId);
         Path temporary = Files.createTempFile(directory, playerId + ".preserved-", ".tmp");
-        String digest;
-        try (var input = new DigestInputStream(Files.newInputStream(original, LinkOption.NOFOLLOW_LINKS), PackageHashes.sha256Digest());
-                var output = Files.newOutputStream(temporary)) {
-            input.transferTo(output);
-            digest = HexFormat.of().formatHex(input.getMessageDigest().digest());
+        try (Closeable removeTemporary = () -> Files.deleteIfExists(temporary)) {
+            String digest;
+            try (var input = new DigestInputStream(Files.newInputStream(original, LinkOption.NOFOLLOW_LINKS), PackageHashes.sha256Digest());
+                    var output = Files.newOutputStream(temporary)) {
+                input.transferTo(output);
+                digest = HexFormat.of().formatHex(input.getMessageDigest().digest());
+            }
+            if (expected.digest() != null && !expected.digest().equals(digest)) {
+                throw new IOException("Tutorial checkpoint changed during preservation");
+            }
+            String temporaryName = temporary.getFileName().toString();
+            Path preserved = temporary.resolveSibling(temporaryName.substring(0, temporaryName.length() - 4) + ".json");
+            preserveMove.replace(temporary, preserved);
+            if (!Objects.equals(digest, digest(original))) throw new IOException("Tutorial checkpoint changed after preservation");
+            return digest;
         }
-        if (expected.digest() != null && !expected.digest().equals(digest)) {
-            throw new IOException("Tutorial checkpoint changed during preservation");
-        }
-        String temporaryName = temporary.getFileName().toString();
-        Path preserved = temporary.resolveSibling(temporaryName.substring(0, temporaryName.length() - 4) + ".json");
-        DurableFiles.replace(temporary, preserved);
-        if (!Objects.equals(digest, digest(original))) throw new IOException("Tutorial checkpoint changed after preservation");
-        return digest;
     }
 
     void confirmReplacement(UUID playerId) throws IOException {

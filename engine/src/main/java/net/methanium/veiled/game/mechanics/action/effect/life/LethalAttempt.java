@@ -3,6 +3,7 @@ package net.methanium.veiled.game.mechanics.action.effect.life;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import java.util.UUID;
+import net.methanium.veiled.game.history.action.ActionExecutionId;
 
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
@@ -15,7 +16,8 @@ public record LethalAttempt(
     AttackKind attackKind,
     LethalPolicy policy,
     SourceRole sourceRole,
-    net.methanium.veiled.game.history.action.ActionExecutionId executionId
+    ActionExecutionId executionId,
+    long factId
 ) implements net.methanium.veiled.game.history.HistoryFact {
     public record SourceRole(String roleId, Team team, RoleArchetype archetype) {}
 
@@ -26,15 +28,24 @@ public record LethalAttempt(
         this(source, target, abilityId, attackKind, policy, role, null);
     }
 
+    public LethalAttempt(UUID source, UUID target, String abilityId, AttackKind attackKind, LethalPolicy policy,
+            SourceRole role, ActionExecutionId executionId) {
+        this(source, target, abilityId, attackKind, policy, role, executionId, 0);
+    }
+
     public LethalAttempt withSourceRole(SourceRole role) {
-        return new LethalAttempt(source, target, abilityId, attackKind, policy, role, executionId);
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, role, executionId, factId);
     }
 
     public LethalAttempt targeting(UUID newTarget) {
-        return new LethalAttempt(source, newTarget, abilityId, attackKind, policy, sourceRole, executionId);
+        return new LethalAttempt(source, newTarget, abilityId, attackKind, policy, sourceRole, executionId, factId);
     }
-    public LethalAttempt withExecutionId(net.methanium.veiled.game.history.action.ActionExecutionId id) {
-        return new LethalAttempt(source, target, abilityId, attackKind, policy, sourceRole, id);
+    public LethalAttempt withExecutionId(ActionExecutionId id) {
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, sourceRole, id, factId);
+    }
+
+    public LethalAttempt withFactId(long id) {
+        return new LethalAttempt(source, target, abilityId, attackKind, policy, sourceRole, executionId, id);
     }
 
     public LethalAttempt(UUID source, UUID target, String abilityId) {

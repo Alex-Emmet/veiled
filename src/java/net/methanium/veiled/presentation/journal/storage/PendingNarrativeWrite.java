@@ -19,13 +19,14 @@ public record PendingNarrativeWrite(Path path, String text, NarrativeDossier dos
     public PendingNarrativeWrite {
         names = java.util.Map.copyOf(names);
     }
-    public static PendingNarrativeWrite capture(net.methanium.veiled.game.history.output.FinalHistorySnapshot history,
+    static PendingNarrativeWrite capture(net.methanium.veiled.game.history.output.FinalResultSnapshot result,
+            net.methanium.veiled.game.history.HistoryView history,
             net.methanium.veiled.game.content.ContentCatalog content,
             net.methanium.veiled.presentation.recap.model.MatchRecap recap, Path journalPath) {
         var names = new java.util.LinkedHashMap<java.util.UUID, String>();
         recap.players().forEach(player -> names.put(player.id(), player.name()));
         return new PendingNarrativeWrite(JournalPaths.narrativeBeside(journalPath), null,
-            new NarrativeDossierBuilder(content, history).build(), names, recap);
+            new NarrativeDossierBuilder(content, result, history).build(), names, recap);
     }
     public void save() throws IOException {
         String narrative = dossier == null ? text : new NarrativeDossierRenderer().render(dossier, new JournalFormatter(names));

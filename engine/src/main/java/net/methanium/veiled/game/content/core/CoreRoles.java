@@ -136,8 +136,7 @@ public final class CoreRoles {
             "tinkerer_nominate_check", "tinkerer_nominated_check", "tinkerer_yes_vote_check",
             "tinkerer_board_check", "tinkerer_early_end_check", "tinkerer_targeted_check",
             "tinkerer_death_check");
-        RoleRegistry.register(RoleDefinitions.unmodified("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER, List.of("snitch_safe_claims"), scores(0, 4, 4))
-            .withSetupConstraints(RoleSetupConstraints.snitchClaims()));
+        RoleRegistry.register(RoleDefinitions.unmodified("snitch", text("snitch"), Team.GOOD, RoleArchetype.BURDENER, List.of("snitch_safe_claims"), scores(0, 4, 4)));
         RoleRegistry.register(RoleDefinitions.unmodified("zealot", text("zealot"), Team.GOOD, RoleArchetype.BURDENER,
             List.of(), scores(1, 4, 4)).withVoteModifiers(
                 List.of(RoleModifierBinding.aliveOnly("zealot_vote", ZealotVote.zealotVote()))).withConcepts(net.methanium.veiled.game.knowledge.presentation.RuleConcept.VOTE_COUNT_MODIFIER));
@@ -268,7 +267,7 @@ public final class CoreRoles {
 
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
-            RoleDefinition apparent = session.absentGoodRoles().reserve("drunk:" + player.id(), role.definition());
+            RoleDefinition apparent = session.absentGoodRoles().startingAppearance(player.id());
             role.setApparentDefinition(apparent);
             player.nextRoleGeneration();
             for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());

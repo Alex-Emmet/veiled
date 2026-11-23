@@ -139,8 +139,7 @@ class SelectedRolesTest {
         var session = session("lunatic", "imp", "poisoner", "monk", "soldier");
         var lunatic = session.players().getFirst();
         session.selectedRoles().presentLunatic(lunatic, "imp");
-        session.lunaticObservations().initialize();
-        SessionTestAccess.beginLaterNight(session, 0);
+        SessionTestAccess.beginLunaticNight(session);
         var fake = ability(lunatic, "imp_kill");
         session.actions().select(lunatic.id(), fake.instanceId(), target(session, 3));
         assertEquals(target(session, 3), new PlayerViewService().build(session, session.players().get(1).id())

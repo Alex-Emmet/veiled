@@ -16,23 +16,18 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.game.content.role.definition.RoleInstance;
 import net.methanium.veiled.network.projection.gameplay.PlayerViewService;
 import net.methanium.veiled.client.session.ClientNightInput;
 
 class LunaticDiagramProjectionTest {
     private GameSession fixture() {
-        var session = TestSessionFactory.createLaterNightSelection(4);
-        for (int index = 0; index < 4; index++) {
-            var player = session.players().get(index);
-            player.abilities().clear();
-            player.setRole(new RoleInstance(session.content().role(index == 1 ? "imp" : index == 3 ? "soldier" : "lunatic")));
-            if (index != 1 && index != 3) session.selectedRoles().presentLunatic(player, "imp");
-        }
+        var session = TestSessionFactory.createConfiguredRoles("lunatic", "imp", "lunatic", "soldier");
+        session.absentGoodRoles().initialize();
+        session.selectedRoles().presentLunatic(session.players().get(0), "imp");
+        session.selectedRoles().presentLunatic(session.players().get(2), "imp");
         var observer = session.players().get(1);
         observer.abilities().add(session.newAbilityInstance(observer, session.content().ability("imp_kill")));
-        session.lunaticObservations().initialize();
-        session.actions().beginNight();
+        SessionTestAccess.beginLunaticNight(session);
         return session;
     }
 

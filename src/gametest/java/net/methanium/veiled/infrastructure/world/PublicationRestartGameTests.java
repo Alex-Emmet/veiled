@@ -1,9 +1,13 @@
 package net.methanium.veiled.infrastructure.world;
 
+import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathLink;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
@@ -18,25 +22,36 @@ import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedAcousticGeometry;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.Strategy;
 
 /** Opt-in subprocess test. The first process deliberately bypasses every shutdown hook. */
 public final class PublicationRestartGameTests {
@@ -80,6 +95,8 @@ public final class PublicationRestartGameTests {
                             return null;
                         });
                     var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
+                    var target = definition(2);
+                    var stagedNavigation = stagedNavigation(artifacts, target);
                     new MapRevisionCommitter(worlds, artifacts, transactions, storage, server,
                         (reservation, mapId) -> java.util.concurrent.CompletableFuture.completedFuture(false), reached -> {
                             if (reached != checkpoint) return;
@@ -89,9 +106,9 @@ public final class PublicationRestartGameTests {
                                 DurableFiles.forceDirectory(root);
                             } catch (java.io.IOException error) { throw new IllegalStateException(error); }
                             Runtime.getRuntime().halt(73);
-                        }).commitPublishedAsync(null, definition(2), topology.withNavigation(new net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph(2,
-                            net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph.STANDARD_PLAYER, List.of(), List.of(), List.of())), new MapRevisionCommitter.MetadataCommit(
-                                () -> {}, () -> maps.persistDefinition(definition(2), false), receipt -> {
+                        }).commitPublishedAsync(null, target, topology.withStagedNavigation(stagedNavigation),
+                            new MapRevisionCommitter.MetadataCommit(
+                                () -> {}, () -> maps.persistDefinition(target, false), receipt -> {
                                     if (!server.isSameThread()) throw new AssertionError("Metadata installation left the server thread");
                                     maps.installPersisted(receipt);
                                 })).whenComplete((ignored, error) -> {
@@ -109,6 +126,15 @@ public final class PublicationRestartGameTests {
                 || artifacts.exists("recovery_probe", 2) != (revision == 2)
                 || artifacts.navigationArtifacts().exists("recovery_probe", 2) != (revision == 2)
                 || templates.matchVariants().exists("recovery_probe", 2) != (revision == 2)) throw new AssertionError("Invalid recovered filesystem state");
+        if (revision == 2) {
+            var recovered = maps.require("recovery_probe");
+            if (!recovered.paths().equals(definition(2).paths()))
+                throw new AssertionError("Recovered map lost its authored paths");
+            var navigation = artifacts.navigationArtifacts().validate(recovered.worldTemplateId(), 2,
+                NavigationValidationInput.from(recovered), () -> {});
+            if (navigation.formatVersion() != PagedNavigationFile.FORMAT_VERSION)
+                throw new AssertionError("Recovered wrong navigation format");
+        }
         ServerLevel restored = backend.cloneWorld(new WorldSource.Template("recovery_probe", revision), "restored");
         if (Files.exists(root.resolve("probe/runtime/source"))) throw new AssertionError("Interrupted runtime was not reclaimed");
         restored.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 2)
@@ -129,10 +155,34 @@ public final class PublicationRestartGameTests {
     }
 
     private static MapDefinition definition(long revision) {
-        var position = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
-        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, "recovery_probe", "Recovery probe", "recovery_probe",
-            new CircularPlayArea(0.5, 0.5, 10), position, List.of(new PlayerSlot(position, position)), List.of(position),
-            net.methanium.veiled.config.model.GameConfigs.standard(), revision, position);
+        var position = new PositionRegion(8.5, 80, 8.5, 0, 0, 1);
+        var draft = MapDraft.from(new MapDefinition(MapDefinition.CURRENT_SCHEMA, "recovery_probe", "Recovery probe",
+            "recovery_probe", new CircularPlayArea(8.5, 8.5, 4), position,
+            List.of(new PlayerSlot(position, position)), List.of(position),
+            net.methanium.veiled.config.model.GameConfigs.standard(), revision, position));
+        if (revision == 2) {
+            var first = new PathPoint(new UUID(0, 1), 6.125, 80, 8.5);
+            var second = new PathPoint(new UUID(0, 2), 8.5, 80, 8.5);
+            draft.setPaths(new PathNetworkDefinition(List.of(first, second),
+                List.of(new PathLink(new UUID(0, 3), first.id(), second.id(), PathLink.Direction.BOTH))));
+        }
+        return draft.build(revision);
     }
 
+    private static net.methanium.veiled.infrastructure.navigation.storage.StagedNavigationArtifact stagedNavigation(
+            AcousticArtifactStore artifacts, MapDefinition definition) {
+        try {
+            return artifacts.navigationArtifacts().prepare(navigationGeometry(definition), () -> {});
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static CapturedMapGeometry navigationGeometry(MapDefinition definition) {
+        var floor = new PalettedContainer<>(Blocks.STONE.defaultBlockState(), Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY));
+        var air = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(
+            net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY));
+        return new CapturedMapGeometry(definition, Map.of(SectionPos.asLong(0, 4, 0), new AcousticSectionSnapshot(floor),
+            SectionPos.asLong(0, 5, 0), new AcousticSectionSnapshot(air)));
+    }
 }

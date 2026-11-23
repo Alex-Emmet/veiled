@@ -2,6 +2,8 @@ package net.methanium.veiled.game.session.contract;
 
 import java.util.UUID;
 import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.game.history.output.FinalHistorySnapshot;
+import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 
 public interface MatchPresentation {
     default void matchEndPreparationFailed(RuntimeException failure) {}
@@ -10,6 +12,11 @@ public interface MatchPresentation {
     default boolean finalHistoryAvailable() { return false; }
     default net.methanium.veiled.game.history.output.DetachedHistoryWork prepareFinalHistory() { return null; }
     default net.methanium.veiled.game.session.ending.MatchEndPresentation prepareMatchEnd() { return null; }
+    default void startMatchEndPreparation(FinalHistorySnapshot history) {}
+    default MatchEndPreparation pollMatchEndPreparation() {
+        var plan = prepareMatchEnd();
+        return plan == null ? null : new MatchEndPreparation.Ready(plan);
+    }
     void beginMatch();
     void restoreParticipant(UUID playerId);
     void revealLifeState(UUID playerId);

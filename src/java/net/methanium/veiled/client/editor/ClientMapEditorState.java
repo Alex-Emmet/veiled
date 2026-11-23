@@ -142,24 +142,27 @@ public final class ClientMapEditorState {
         if (saveProgress == null || incoming.sequence() > saveProgress.sequence()) saveProgress = incoming;
     }
     private static EditorTarget selectedTarget;
-    private static boolean pointing;
     private record IssueSelection(String code, String path, EditorTarget target,
-            net.methanium.veiled.map.cartography.editing.CartographyIssueTarget cartography, long positionalGeneration) {}
+            net.methanium.veiled.map.cartography.editing.CartographyIssueTarget cartography,
+            net.methanium.veiled.map.validation.PathIssueSubject pathSubject, long positionalGeneration) {}
     private static IssueSelection focusedIssue;
 
     public static void focusIssue(net.methanium.veiled.network.view.cartography.MapEditorIssueView issue) {
         focusedIssue = view != null && view.issues().contains(issue)
-            ? new IssueSelection(issue.code(), issue.path(), issue.target(), issue.cartography(), view.evidence().positionalGeneration()) : null;
+            ? new IssueSelection(issue.code(), issue.path(), issue.target(), issue.cartography(),
+                issue.pathSubject(), view.evidence().positionalGeneration()) : null;
     }
 
     public static net.methanium.veiled.map.validation.IssueLocation issueLocation() {
         if (view == null || focusedIssue == null) return null;
+        if (focusedIssue.pathSubject() != null && !focusedIssue.pathSubject().exists(view.paths())) return null;
         var target = focusedIssue.target();
         if (target != null && (target.kind() == EditorTargetKind.HOUSE || target.kind() == EditorTargetKind.SEAT
                 || target.kind() == EditorTargetKind.EXECUTION) && (focusedIssue.positionalGeneration() < 0 || view.evidence().positionalGeneration() != focusedIssue.positionalGeneration())) return null;
         var matches = view.issues().stream().filter(issue -> issue.code().equals(focusedIssue.code())
             && issue.path().equals(focusedIssue.path()) && java.util.Objects.equals(issue.target(), target)
-            && java.util.Objects.equals(issue.cartography(), focusedIssue.cartography())).toList();
+            && java.util.Objects.equals(issue.cartography(), focusedIssue.cartography())
+            && java.util.Objects.equals(issue.pathSubject(), focusedIssue.pathSubject())).toList();
         return matches.size() == 1 ? matches.getFirst().location() : null;
     }
     private static net.methanium.veiled.client.screen.cartography.editor.MapEditorScreen panel;
@@ -203,9 +206,10 @@ public final class ClientMapEditorState {
 
     public static EditorTarget selectedTarget() { return selectedTarget; }
     public static void select(EditorTarget target) { selectedTarget = target; }
-    public static boolean pointing() { return pointing; }
-    public static void togglePointing() { pointing = view != null && selectedTarget != null && !pointing; }
-    public static void setPointing(boolean value) { pointing = value && view != null && selectedTarget != null; }
+    public static void togglePathTool() {
+        net.methanium.veiled.client.editor.navigation.PathEditorTool.setEnabled(
+            !net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled());
+    }
 
     public static void acceptIssuePage(net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload payload) {
         MapEditorView incoming = payload.view();
@@ -225,23 +229,19 @@ public final class ClientMapEditorState {
         }
         if (!incoming.cartography().configured()) clearCartography();
         view = incoming;
+        net.methanium.veiled.client.editor.navigation.PathEditorTool.install(incoming);
         if (incoming.saveProgress() != null) acceptSaveProgress(incoming.sessionId(), incoming.saveProgress());
         cartographyWorkspace.accept(incoming);
         if (!validation.query().isEmpty() || validation.severity() != null || validation.category() != null) validation.requestPage(incoming, 0);
         if (incoming.cartography().configured() && !cartographyReady()
                 && (cartographyStatus != CartographyStatus.FAILED || requestedRevision != incoming.cartography().revision()))
             cartographyStatus = CartographyStatus.LOADING;
-        if (newSession) focusedIssue = null;
         if (newSession) {
-            panel = null;
-            discardCartographyPanel();
-            selectedTarget = null;
-            pointing = false;
+            resetSelection();
             return;
         }
         if (selectedTarget != null && !exists(incoming, selectedTarget)) {
             selectedTarget = null;
-            pointing = false;
         }
     }
 
@@ -262,11 +262,15 @@ public final class ClientMapEditorState {
         view = null;
         saveProgress = null;
         validation.clear();
+        resetSelection();
+        net.methanium.veiled.client.editor.navigation.PathEditorTool.install(null);
+    }
+
+    private static void resetSelection() {
         focusedIssue = null;
         panel = null;
         discardCartographyPanel();
         selectedTarget = null;
-        pointing = false;
     }
 
     public static void clear() {

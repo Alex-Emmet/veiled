@@ -23,13 +23,17 @@ public final class NavigationPortalEdgeIndex {
         this.portalReferences = portalReferences;
     }
 
-    @SuppressWarnings("unchecked")
     public static NavigationPortalEdgeIndex build(NavigationGraph graph) {
+        return build(graph, () -> {});
+    }
+
+    @SuppressWarnings("unchecked")
+    static NavigationPortalEdgeIndex build(NavigationGraph graph, Runnable checkpoint) {
         var mutable = (List<NavigationEdge>[]) new List<?>[graph.portals().size()];
         var allEdges = new ArrayList<NavigationEdge>();
         long references = 0;
         for (int from = 0; from < graph.adjacency().size(); from++) {
-            NavigationGraphValidator.checkInterrupted(from);
+            NavigationGraphValidator.checkInterrupted(from, checkpoint);
             for (var edge : graph.adjacency().get(from)) {
                 allEdges.add(edge);
                 for (int portal : edge.portals()) {
@@ -41,7 +45,7 @@ public final class NavigationPortalEdgeIndex {
         }
 
         for (int i = 0; i < mutable.length; i++) {
-            NavigationGraphValidator.checkInterrupted(i);
+            NavigationGraphValidator.checkInterrupted(i, checkpoint);
             if (mutable[i] != null) mutable[i] = List.copyOf(mutable[i]);
         }
         return new NavigationPortalEdgeIndex(mutable, List.copyOf(allEdges), references);

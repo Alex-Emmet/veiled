@@ -78,7 +78,7 @@ public final class PublishedAcousticsGameTests {
                      lobby ? MapKind.LOBBY : MapKind.MATCH, net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY);
                 return host.compileEditorAcoustics(editor, map, AcousticCompilationKey.publication(editor.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
-                          helper.assertTrue((topology.navigation() != null) == (lobby || mode != net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED), "Lobby publication requires navigation even when match navigation is disabled");
+                          helper.assertTrue(topology.hasNavigationOutput() == (lobby || mode != net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED), "Lobby publication requires navigation even when match navigation is disabled");
                         var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
                         var committer = new MapRevisionCommitter(host, artifacts, new MapSaveTransactionStore(root.resolve("transactions")), storage, server,
                             (reservation, mapId) -> java.util.concurrent.CompletableFuture.completedFuture(false),

@@ -293,7 +293,8 @@ class ProposedRoleCompletionTest {
             mummer.abilities().clear();
             for (String id : session.content().role(copied).abilityIds())
                 mummer.abilities().add(session.newAbilityInstance(mummer, session.content().ability(id)));
-            session.resolveEvent(new GameEvent.GameStarted());
+            if (!copied.equals("mayor"))
+                session.applyAbilityResolutions(List.of(trigger(session, 0, copied + "_setup", new GameEvent.GameStarted())));
             assertEquals("mummer", mummer.role().definition().id());
             if (copied.equals("fortune_teller")) assertTrue(mummer.role().memory().get(CoreMemoryKeys.FORTUNE_RED_HERRING).isPresent());
             if (copied.equals("grandmother")) assertTrue(mummer.role().memory().get(CoreMemoryKeys.GRANDMOTHER_LINKED_PLAYER).isPresent());
@@ -311,6 +312,7 @@ class ProposedRoleCompletionTest {
         var session = session("mummer", "drunk", "imp", "poisoner", "soldier");
         var mummer = session.players().getFirst();
         var drunk = session.players().get(1);
+        session.absentGoodRoles().initialize();
         for (var player : List.of(mummer, drunk))
             player.role().definition().setupHook().initialSetup(session, player, player.role());
         var appearances = Set.of(mummer.role().apparentDefinition().id(), drunk.role().apparentDefinition().id());
@@ -320,7 +322,9 @@ class ProposedRoleCompletionTest {
         assertEquals(mummer.role().apparentDefinition(), mummer.role().functionalDefinition());
         assertTrue(mummer.abilities().stream().allMatch(ability -> ability.executionMode() == AbilityExecutionMode.NORMAL));
         assertTrue(drunk.abilities().stream().allMatch(ability -> ability.executionMode() == AbilityExecutionMode.DUD));
-        var claims = session.absentGoodRoles().reserveSafeClaims(2, session.content().role("imp"));
+        var entitlement = net.methanium.veiled.game.content.role.transition.AbsentGoodRoleReservations
+            .startingPrimary(session.players().get(2).id());
+        var claims = session.absentGoodRoles().requireBundle(entitlement).roleIds();
         assertEquals(2, Set.copyOf(claims).size());
         assertTrue(java.util.Collections.disjoint(claims, appearances));
         assertTrue(claims.stream().noneMatch(session.roster()::containsRole));
@@ -337,6 +341,7 @@ class ProposedRoleCompletionTest {
             List.of(observer), TestSessionFactory.testMap(1), roster);
         var player = session.player(observer);
         assign(session, player, mummer);
+        session.absentGoodRoles().initialize();
         mummer.setupHook().initialSetup(session, player, player.role());
         assertEquals("empath", player.role().apparentDefinition().id());
         assertTrue(new PublicWorldQuery(session, observer).possible());

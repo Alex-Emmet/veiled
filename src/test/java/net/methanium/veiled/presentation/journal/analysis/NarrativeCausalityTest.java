@@ -43,6 +43,38 @@ class NarrativeCausalityTest {
     private final JournalFormatter format = new JournalFormatter(Map.of(actor, "Alice", victim, "Bob", nominee, "Carol"));
 
     @Test
+    void repeatedAttacksOnlyUseTheDeathLinkedToThatAttempt() {
+        var ledger = new MatchLedger();
+        var context = new FactContext(1, MatchPhase.NIGHT_RESOLUTION, 10);
+        var sighting = net.methanium.veiled.game.knowledge.information.value.InformationValue.player(victim);
+        ledger.observation(context, new net.methanium.veiled.game.knowledge.information.delivery.Observation(
+            net.methanium.veiled.game.knowledge.information.delivery.ObservationType.CUSTOM, actor, null,
+            sighting, sighting, net.methanium.veiled.game.knowledge.information.delivery.InformationRecipientPolicy.ALIVE_ONLY,
+            1, MatchPhase.NIGHT_RESOLUTION, "fortune_teller_info", false));
+        var ability = UUID.randomUUID();
+        long missed = recordAttack(ledger, context, ability);
+        var later = new FactContext(2, MatchPhase.NIGHT_RESOLUTION, 20);
+        long lethal = recordAttack(ledger, later, ability);
+        var deathRecord = new DeathRecord(victim, DeathCause.NIGHT_KILL, 2, MatchPhase.NIGHT_RESOLUTION,
+            List.of(new DeathSource(actor, "imp_kill", AttackKind.DEMON_NIGHT_KILL, Team.BAD, RoleArchetype.INSTIGATOR)));
+        var death = ledger.death(later, deathRecord);
+        ledger.causalFact(later, new net.methanium.veiled.game.history.life.LethalAttemptDeathLink(lethal, death.id(), null));
+
+        var threads = new PostGameNarrativeAnalyzer(format).analyze(ledger).stream()
+            .filter(thread -> thread.kind() == StoryThread.Kind.INFORMATION_INTERACTION).toList();
+        assertEquals(2, threads.size());
+        assertTrue(threads.getFirst().supportingFacts().contains(missed));
+        assertFalse(threads.getFirst().supportingFacts().contains(death.id()));
+        assertTrue(threads.getLast().supportingFacts().containsAll(List.of(lethal, death.id())));
+    }
+
+    private long recordAttack(MatchLedger ledger, FactContext context, UUID ability) {
+        return ledger.lethalAttempt(context, new net.methanium.veiled.game.history.life.NightLethalAttemptRecord(
+            context.round(), context.tick(), actor, ability, "imp_kill", victim,
+            AttackKind.DEMON_NIGHT_KILL, Team.BAD, RoleArchetype.INSTIGATOR)).id();
+    }
+
+    @Test
     void voteCurseConnectsApplicationVoteOutcomeAndDeath() {
         var ledger = voteCurseLedger(4, 3, false, false);
         var thread = deathThread(ledger);

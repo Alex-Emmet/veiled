@@ -42,11 +42,14 @@ public final class MapEditorWorkspace {
         document.refreshPresentation();
     }
 
-    public void recordCompilationSuccess(long documentRevision, long worldRevision, boolean navigation) {
+    public void recordCompilationSuccess(long documentRevision, long worldRevision, boolean navigation,
+            List<net.methanium.veiled.map.validation.ValidationIssue> navigationWarnings) {
         var completed = java.util.EnumSet.of(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.TOPOLOGY,
             net.methanium.veiled.map.authoring.diagnostic.ValidationPass.ACOUSTIC_VALIDATION);
         if (navigation) completed.add(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION);
-        compilationDiagnostics = new CompilationDiagnostics(documentRevision, worldRevision, document.cartographyRevision(), null, completed, List.of());
+        var source = navigationWarnings.isEmpty() ? null : net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION;
+        compilationDiagnostics = new CompilationDiagnostics(documentRevision, worldRevision, document.cartographyRevision(),
+            source, completed, navigationWarnings);
         document.refreshPresentation();
     }
     public CompilationDiagnostics compilationDiagnostics() { return compilationDiagnostics; }

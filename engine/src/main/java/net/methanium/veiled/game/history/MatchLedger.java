@@ -156,8 +156,7 @@ public final class MatchLedger implements HistoryView {
 
     public net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot(
             net.methanium.veiled.game.history.output.FinalResultSnapshot result) {
-        return new net.methanium.veiled.game.history.output.FinalHistorySnapshot(result, timeline.stream()
-            .map(fact -> new RecordedFact<HistoryFact>(fact.id(), fact.context(), (HistoryFact) fact.value())).toList());
+        return new net.methanium.veiled.game.history.output.FinalHistorySnapshot(result, timeline());
     }
 
     public boolean diedAfter(java.util.UUID playerId, long tick) {
@@ -210,7 +209,10 @@ public final class MatchLedger implements HistoryView {
 
     public void protection(FactContext context, NightProtectionRecord record) { protections.add(record); append(context, record); }
     public void protection(NightProtectionRecord record) { protection(unspecified(), record); }
-    public void lethalAttempt(FactContext context, NightLethalAttemptRecord record) { lethalAttempts.add(record); append(context, record); }
+    public RecordedFact<NightLethalAttemptRecord> lethalAttempt(FactContext context, NightLethalAttemptRecord record) {
+        lethalAttempts.add(record);
+        return append(context, record);
+    }
     public void lethalAttempt(NightLethalAttemptRecord record) { lethalAttempt(unspecified(), record); }
     public void statusApplication(FactContext context, NightStatusApplicationRecord record) { statusApplications.add(record); append(context, record); }
     public void statusApplication(NightStatusApplicationRecord record) { statusApplication(unspecified(), record); }

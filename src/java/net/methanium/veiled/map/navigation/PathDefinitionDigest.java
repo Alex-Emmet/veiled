@@ -1,0 +1,35 @@
+package net.methanium.veiled.map.navigation;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.HexFormat;
+import java.util.UUID;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+
+public final class PathDefinitionDigest {
+    private PathDefinitionDigest() {}
+
+    public static String of(PathNetworkDefinition network) {
+        var hash = PackageHashes.sha256Digest();
+        hash.update("veiled-path-definition-v1".getBytes(StandardCharsets.US_ASCII));
+        hash.update(ByteBuffer.allocate(8).putInt(network.points().size()).putInt(network.links().size()).flip());
+        var record = ByteBuffer.allocate(49);
+        for (var point : network.points()) {
+            putId(record.clear(), point.id());
+            record.putDouble(point.x()).putDouble(point.y()).putDouble(point.z());
+            hash.update(record.flip());
+        }
+        for (var link : network.links()) {
+            putId(record.clear(), link.id());
+            putId(record, link.fromId());
+            putId(record, link.toId());
+            record.put((byte) (link.direction() == PathLink.Direction.BOTH ? 2 : 1));
+            hash.update(record.flip());
+        }
+        return HexFormat.of().formatHex(hash.digest());
+    }
+
+    private static void putId(ByteBuffer output, UUID id) {
+        output.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits());
+    }
+}

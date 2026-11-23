@@ -462,13 +462,12 @@ public final class RosterPlanner {
         }
         int selectedGoodVillagers = (int) selected.stream()
             .filter(role -> role.archetype() == RoleArchetype.VILLAGER && role.team() == Team.GOOD).count();
-        boolean drunkSelected = selected.stream().anyMatch(role -> role.id().equals("drunk"));
-        return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers, drunkSelected,
+        return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
             candidatesByArchetype, 0, 0, playerConstraints, work);
     }
 
     private RosterPlan chooseRoles(RosterConfiguration configuration, RosterCounts actual,
-            List<RoleDefinition> selected, int[] selectedCounts, int selectedGoodVillagers, boolean drunkSelected,
+            List<RoleDefinition> selected, int[] selectedCounts, int selectedGoodVillagers,
             int[][] candidatesByArchetype, int archetypeIndex, int candidateIndex,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints,
             java.util.Deque<java.util.function.Supplier<RosterPlan>> work) {
@@ -500,8 +499,8 @@ public final class RosterPlanner {
         }
         int minimumGoodVillagers = selectedGoodVillagers
             + Math.max(0, actual.villagers() - selectedCounts[villagerIndex] - otherVillagers);
-        int requiredAbsent = (drunkSelected ? 1 : 0) + (selected.stream().anyMatch(role -> role.id().equals("mummer")) ? 1 : 0) + (actual.instigators() > 0
-            ? net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters.INSTIGATOR_SAFE_CLAIM_COUNT : 0);
+        int unfilledInstigators = actual.instigators() - selectedCounts[RoleArchetype.INSTIGATOR.ordinal()];
+        long requiredAbsent = AbsentGoodRoleReservations.minimumExclusiveSlots(selected, unfilledInstigators);
         if (problem.goodVillagers() - minimumGoodVillagers < requiredAbsent) return null;
 
         if (selected.stream().anyMatch(role -> !role.setupConstraints().isEmpty())) {
@@ -543,9 +542,9 @@ public final class RosterPlanner {
         int missing = actual.get(archetype) - selectedCounts[archetypeIndex];
         if (missing == 0) {
             if (work == null) return chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
-                drunkSelected, candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, null);
+                candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, null);
             work.addFirst(() -> chooseRoles(configuration, actual, selected, selectedCounts, selectedGoodVillagers,
-                drunkSelected, candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, work));
+                candidatesByArchetype, archetypeIndex + 1, 0, playerConstraints, work));
             return null;
         }
         int[] candidates = candidatesByArchetype[archetypeIndex];
@@ -559,7 +558,7 @@ public final class RosterPlanner {
                 int nextIndex = index + 1;
                 work.addFirst(() -> chooseRoles(configuration, actual, nextRoles, nextCounts,
                     selectedGoodVillagers + (archetype == RoleArchetype.VILLAGER && role.team() == Team.GOOD ? 1 : 0),
-                    drunkSelected || role.id().equals("drunk"), candidatesByArchetype, archetypeIndex, nextIndex, playerConstraints, work));
+                    candidatesByArchetype, archetypeIndex, nextIndex, playerConstraints, work));
             }
             return null;
         }
@@ -569,7 +568,7 @@ public final class RosterPlanner {
             selectedCounts[archetypeIndex]++;
             RosterPlan plan = chooseRoles(configuration, actual, selected, selectedCounts,
                 selectedGoodVillagers + (archetype == RoleArchetype.VILLAGER && role.team() == Team.GOOD ? 1 : 0),
-                drunkSelected || role.id().equals("drunk"), candidatesByArchetype, archetypeIndex, index + 1, playerConstraints, null);
+                candidatesByArchetype, archetypeIndex, index + 1, playerConstraints, null);
             selectedCounts[archetypeIndex]--;
             selected.removeLast();
             if (plan != null) return plan;

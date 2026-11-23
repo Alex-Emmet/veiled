@@ -10,6 +10,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
 import java.util.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.NavigationSamplingAnchors.Anchor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -23,51 +24,67 @@ public final class NavigationGraphCompiler {
     public static Compilation compileWithStats(CapturedMapGeometry geometry) {
         try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_COMPILE)) {
+            return compile(geometry, null, new NavigationSamplingAnchors(geometry.definition()),
+                new net.methanium.veiled.infrastructure.world.storage.IoCancellation()::check);
+        }
+    }
+
+    static Compilation compile(CapturedMapGeometry geometry, NavigationCompileWindow window,
+            NavigationSamplingAnchors anchors, Runnable checkpoint) {
+        var sectionKeys = window == null ? geometry.sections().keySet().stream().sorted().toList() : window.sections(geometry);
         var world = new NavigationCollisionSnapshot(geometry);
-        var evaluator = new WalkabilityEvaluator(world, .6, 1.8);
+        var evaluator = new WalkabilityEvaluator(world, WalkabilityEvaluator.STANDARD_BODY_WIDTH,
+            WalkabilityEvaluator.STANDARD_BODY_HEIGHT);
         var map = geometry.definition();
         var nodes = new ArrayList<NavigationNode>();
-        record Column(double x, double z) {}
         var columns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
-        var special = new LinkedHashMap<Column, List<NavigationNode>>();
+        var special = new HashMap<Anchor, List<NavigationNode>>();
         var boundary = NavigationBoundaryClearance.compile(map.playArea());
-        var surfaces = NavigationSurfaceScanner.scan(geometry, world, boundary);
+        var surfaces = NavigationSurfaceScanner.scan(geometry, world, boundary, sectionKeys, checkpoint);
         var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
         long candidateLandings = 0;
         int columnsVisited = 0;
         for (long key : surfaces.keys()) {
-            if ((columnsVisited++ & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            if ((columnsVisited++ & 255) == 0) checkpoint.run();
             var landings = new ArrayList<NavigationNode>();
             for (double y : surfaces.heights(key)) {
                 candidateLandings++;
                 var point = new Vec3(NavigationSampling.x(key), y, NavigationSampling.z(key));
-                if (!evaluator.standing(point)) continue;
+                if (window != null && !window.contains(point) || !evaluator.standing(point)) continue;
                 if (nodes.size() == NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
                 var node = new NavigationNode(nodes.size(), point);
                 nodes.add(node); landings.add(node);
             }
             columns.put(key, List.copyOf(landings));
         }
-        // Exact destination coordinates are deliberately not rounded into lattice keys.
-        for (var target : targets) if (target != null) {
-            if (!boundary.contains(NavigationBoundaryClearance.body(target.x(), target.z()))) continue;
-            var column = new Column(target.x(), target.z());
-            if (special.containsKey(column)) continue;
-            boolean lattice = target.x() * 2 == Math.rint(target.x() * 2) && target.z() * 2 == Math.rint(target.z() * 2);
-            if (lattice) { special.put(column, columns.getOrDefault(NavigationSampling.columnKey(target.x(), target.z()), List.of())); continue; }
+        // Exact anchors are deliberately not rounded into lattice keys.
+        double minSampleY = geometry.getMinY() + .01;
+        double maxSampleY = geometry.getMinY() + geometry.getHeight() - WalkabilityEvaluator.STANDARD_BODY_HEIGHT - .01;
+        if (window != null) {
+            minSampleY = Math.max(minSampleY, window.firstSampleY());
+            maxSampleY = Math.min(maxSampleY, window.lastSampleY());
+        }
+        for (var anchor : anchors.within(window)) {
+            checkpoint.run();
+            if (!boundary.contains(NavigationBoundaryClearance.body(anchor.x(), anchor.z()))) continue;
+            if (anchor.lattice()) {
+                special.put(anchor, columns.getOrDefault(NavigationSampling.columnKey(anchor.x(), anchor.z()), List.of()));
+                continue;
+            }
             var landings = new ArrayList<NavigationNode>();
-            for (var point : evaluator.landings(target.x(), target.z(), geometry.getMinY() + .01,
-                    geometry.getMinY() + geometry.getHeight() - 1.81)) {
+            if (minSampleY > maxSampleY) continue;
+            for (var point : evaluator.landings(anchor.x(), anchor.z(), minSampleY, maxSampleY)) {
+                if (window != null && !window.contains(point)) continue;
                 if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
                 var node = new NavigationNode(nodes.size(), point);
                 nodes.add(node); landings.add(node);
             }
-            special.put(column, List.copyOf(landings));
+            special.put(anchor, List.copyOf(landings));
         }
         var ladderColumns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
         var ladderPoints = new HashSet<Vec3>();
-        for (long sectionKey : geometry.sections().keySet().stream().sorted().toList()) {
-            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+        for (long sectionKey : sectionKeys) {
+            checkpoint.run();
             var section = net.minecraft.core.SectionPos.of(sectionKey);
             geometry.sections().get(sectionKey).forEachState((x, y, z, state) -> {
                 if (!(state.getBlock() instanceof net.minecraft.world.level.block.LadderBlock)
@@ -78,7 +95,8 @@ public final class NavigationGraphCompiler {
                 // connect to platforms in any direction. Adjacent blocks share samples.
                 for (int dx = 0; dx <= 2; dx++) for (int dy = 0; dy <= 2; dy++) for (int dz = 0; dz <= 2; dz++) {
                     var point = new Vec3(pos.getX() + dx / 2.0, pos.getY() + dy / 2.0, pos.getZ() + dz / 2.0);
-                    if (!boundary.contains(NavigationBoundaryClearance.body(point.x, point.z))
+                    if (window != null && !window.contains(point)
+                            || !boundary.contains(NavigationBoundaryClearance.body(point.x, point.z))
                             || !ladderPoints.add(point) || !evaluator.climbing(point)) continue;
                     if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
                     var node = new NavigationNode(nodes.size(), point, NavigationNodeKind.LADDER);
@@ -92,14 +110,14 @@ public final class NavigationGraphCompiler {
         int edgeCount = 0;
         long candidateEdges = 0;
         for (var from : nodes) {
-            if ((from.id() & 255) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            if ((from.id() & 255) == 0) checkpoint.run();
             var candidates = new LinkedHashSet<NavigationNode>();
             var point = from.position();
             boolean lattice = point.x * 2 == Math.rint(point.x * 2) && point.z * 2 == Math.rint(point.z * 2);
             for (int[] direction : DIRECTIONS) for (int distance = 1; distance <= 3; distance++) {
                 double x = point.x + direction[0] * distance / 2.0, z = point.z + direction[1] * distance / 2.0;
                 candidates.addAll(lattice ? columns.getOrDefault(NavigationSampling.columnKey(x, z), List.of())
-                    : special.getOrDefault(new Column(x, z), List.of()));
+                    : special.getOrDefault(new Anchor(x, z), List.of()));
             }
             if (point.x * 2 != Math.rint(point.x * 2) || point.z * 2 != Math.rint(point.z * 2)) {
                 for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
@@ -112,8 +130,7 @@ public final class NavigationGraphCompiler {
                 candidates.addAll(ladderColumns.getOrDefault(key, List.of()));
                 if (from.kind() == NavigationNodeKind.LADDER) candidates.addAll(columns.getOrDefault(key, List.of()));
             }
-            for (var target : targets) if (target != null && Math.hypot(point.x - target.x(), point.z - target.z()) <= 1.5)
-                candidates.addAll(special.getOrDefault(new Column(target.x(), target.z()), List.of()));
+            anchors.addNearby(point, special, candidates);
             var edges = new ArrayList<NavigationEdge>();
             for (var to : candidates) {
                 if (to.id() == from.id()) continue;
@@ -125,30 +142,28 @@ public final class NavigationGraphCompiler {
                 var traversal = climb ? TraversalType.CLIMB : walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;
                 var passage = climb ? evaluator.climb(point, to.position()) : walk.or(() -> evaluator.jump(point, to.position()));
                 if (passage.isEmpty() || !NavigationBoundaryClearance.allows(boundary, point, passage.get())) continue;
-                double cost = 0;
-                Vec3 previous = point;
-                for (var next : passage.get()) { cost += previous.distanceTo(next); previous = next; }
-                if (cost == 0 && !climb) continue;
+                if (point.equals(to.position()) && !climb) continue;
                 var required = world.doors(point, passage.get()).stream().map(pos -> portals.computeIfAbsent(pos, ignored -> portals.size())).toList();
-                double penalty = traversal == TraversalType.CLIMB ? 1 : traversal == TraversalType.JUMP ? 1.5 : 0;
-                cost = Math.max(cost + penalty, point.distanceTo(to.position()));
+                double cost = traversal.passageCost(point, passage.get());
                 edges.add(new NavigationEdge(from.id(), to.id(), traversal, cost, passage.get(), required));
                 if (edges.size() > 256) throw limitFailure("edge_limit", 256);
                 if (++edgeCount > NavigationGraphValidator.MAX_EDGES) throw limitFailure("edge_limit", NavigationGraphValidator.MAX_EDGES);
             }
             adjacency.add(List.copyOf(edges));
         }
-        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, nodes, adjacency, List.copyOf(portals.keySet()));
-        NavigationGraphValidator.validateDestinations(graph, targets);
-        var stats = new NavigationCompilationStats(geometry.sections().size(), geometry.sections().size() * 4096L,
+        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, nodes, adjacency,
+            List.copyOf(portals.keySet()), checkpoint);
+        if (window == null) NavigationGraphValidator.validateDestinations(graph, targets, checkpoint);
+        var stats = new NavigationCompilationStats(sectionKeys.size(), sectionKeys.size() * 4096L,
             surfaces.size(), candidateLandings, nodes.size(), candidateEdges, edgeCount, candidateEdges - edgeCount, world.cacheEntries());
-        var performance = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
-        performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_CANDIDATE_COLUMNS, surfaces.size());
-        performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_VALID_LANDINGS, nodes.size());
-        performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_NODES, nodes.size());
-        performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_EDGES, edgeCount);
-        return new Compilation(graph, stats);
+        if (window == null) {
+            var performance = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_CANDIDATE_COLUMNS, surfaces.size());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_VALID_LANDINGS, nodes.size());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_NODES, nodes.size());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_EDGES, edgeCount);
         }
+        return new Compilation(graph, stats);
     }
 
     private static net.methanium.veiled.map.validation.MapCompilationException limitFailure(String code, int limit) {

@@ -7,6 +7,8 @@ import net.methanium.veiled.game.session.state.*;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.game.mechanics.choice.CascadeId;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
@@ -155,6 +157,9 @@ public final class RuleResolutionCoordinator {
     private boolean driving;
     private boolean notifying;
     private boolean settled = true;
+    private CascadeId cascade = new CascadeId(UUID.randomUUID());
+
+    public CascadeId cascade() { return cascade; }
     private long budgetTick = Long.MIN_VALUE;
     private long candidatesThisTick;
     private long cascadeCandidates;
@@ -202,6 +207,7 @@ public final class RuleResolutionCoordinator {
 
     private void unsettled() {
         if (settled) {
+            cascade = new CascadeId(UUID.randomUUID());
             if (!driving) {
                 cascadeCandidates = 0;
                 cascadeEvents = 0;
@@ -212,12 +218,16 @@ public final class RuleResolutionCoordinator {
         status = ResolutionStatus.RUNNING;
     }
 
-    public boolean blocked() { return status == ResolutionStatus.FAILED || session.prompts().hasPending(); }
+    public boolean blocked() {
+        return status == ResolutionStatus.FAILED || session.prompts().hasPending()
+            || status == ResolutionStatus.WAITING_FOR_PROMPT && session.choices().hasDueCascadeInput(cascade);
+    }
 
     public boolean stable() {
         return status != ResolutionStatus.FAILED && !pumping && cursor == null && eventBatches.isEmpty()
             && promptCursor == null && external == null && promptCandidates.isEmpty() && pendingEffects.isEmpty()
-            && application == null && pendingEvaluations.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending();
+            && application == null && pendingEvaluations.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending()
+            && (abandoned || !session.choices().hasUnsettledDueEffects(cascade));
     }
 
     public PublicResolutionProgress publicProgress() {
@@ -323,8 +333,8 @@ public final class RuleResolutionCoordinator {
                     var prompts = promptCursor.completedPrompts(); promptCursor = null;
                     if (!prompts.isEmpty()) {
                         session.prompts().openBatch(prompts);
-                        status = ResolutionStatus.WAITING_FOR_PROMPT;
-                        session.views().publishAll(); return;
+                        waitForInput();
+                        return;
                     }
                 }
                 if (session.execution().hasPending()) {
@@ -337,12 +347,19 @@ public final class RuleResolutionCoordinator {
                     beginApplication(pending.results(), pending.cause(), pending.committed());
                     continue;
                 }
-                if (session.choices().drain(new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session))) continue;
+                var choices = session.choices();
+                if (choices.drain(new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session), cascade)) continue;
+                choices.unlockCascadeInput(cascade);
+                if (choices.hasDueCascadeInput(cascade)) {
+                    waitForInput();
+                    return;
+                }
+                if (choices.hasUnsettledDueEffects(cascade))
+                    throw new IllegalStateException("Due choices have unresolved dependencies");
                 var continuations = session.nightContinuations().takeReadyPromptBatch();
                 if (!continuations.isEmpty()) {
                     session.prompts().openBatch(continuations);
-                    status = ResolutionStatus.WAITING_FOR_PROMPT;
-                    session.views().publishAll();
+                    waitForInput();
                     return;
                 }
                 status = ResolutionStatus.STABLE;
@@ -366,6 +383,11 @@ public final class RuleResolutionCoordinator {
                 notifying = false;
             }
         }
+    }
+
+    private void waitForInput() {
+        status = ResolutionStatus.WAITING_FOR_PROMPT;
+        session.views().publishAll();
     }
 
     public void failAdministrativeMutation(RuntimeException failure) { fail(ResolutionObserver.FailureKind.ADMIN_MUTATION_FAILED, "ADMIN_MUTATION_FAILED", failure); }

@@ -25,6 +25,10 @@ public interface DynamicDimensionBackend {
     boolean ownsRuntime(String id, ServerLevel level);
     void saveWorld(String id);
     void deleteWorld(String id);
+    default boolean advanceDeleteWorld(String id) {
+        deleteWorld(id);
+        return true;
+    }
     default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }
     default boolean hasMatchTemplate(String templateId, long revision) { return false; }
     default java.util.concurrent.CompletableFuture<Void> publishMatchTemplateAsync(String templateId, long revision, String sourceRuntimeId) {

@@ -12,6 +12,14 @@ import net.methanium.veiled.debug.performance.*;
 
 public final class IndexedAcousticPathfinder {
     private static final Direction[] DIRECTIONS = Direction.values();
+
+    public IndexedAcousticDistanceField search(AcousticFieldRequest request) {
+        var key = request.key();
+        var field = search(request.grid(), request.traversal(), key.sourceIndex(), key.medium(), key.mode(), key.profile(), key.maxCost());
+        if (request.listenerCells().isEmpty() || field.estimatedBytes() <= request.projectionThreshold()) return field;
+        return field.project(request.listenerCells());
+    }
+
     public IndexedAcousticDistanceField search(AcousticGrid grid, IndexedAcousticTraversal traversal, int source,
             AcousticMedium medium, AcousticMode mode) {
         return search(grid, traversal, source, medium, mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);

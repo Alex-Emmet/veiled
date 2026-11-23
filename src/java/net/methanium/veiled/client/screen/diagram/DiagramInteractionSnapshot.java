@@ -7,12 +7,12 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 
-public record DiagramInteractionSnapshot(boolean active, boolean nomination, boolean pendingSubmission,
+public record DiagramInteractionSnapshot(boolean active, boolean nomination, boolean pendingSubmission, boolean readOnly,
         TargetSpec targetSpec, Set<UUID> selectedPlayers, UUID rolePlayer, String presentationId,
         java.util.List<UUID> orderedPlayers, String abilityId) {
     DiagramInteractionSnapshot(boolean active, boolean nomination, boolean pendingSubmission, TargetSpec targetSpec,
             Set<UUID> selectedPlayers, UUID rolePlayer, String presentationId) {
-        this(active, nomination, pendingSubmission, targetSpec, selectedPlayers, rolePlayer, presentationId,
+        this(active, nomination, pendingSubmission, false, targetSpec, selectedPlayers, rolePlayer, presentationId,
             java.util.List.copyOf(selectedPlayers), null);
     }
     static DiagramInteractionSnapshot inactive() {

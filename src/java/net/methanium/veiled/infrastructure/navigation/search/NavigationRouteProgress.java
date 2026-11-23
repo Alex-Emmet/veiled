@@ -19,6 +19,14 @@ public final class NavigationRouteProgress {
     public double fraction() { return fraction; }
     public double distanceSquared() { return distanceSquared; }
     public void reset() { segmentIndex = 0; fraction = 0; distanceSquared = Double.POSITIVE_INFINITY; }
+
+    public void moveTo(int segment, double position) {
+        if (segment < 0 || !Double.isFinite(position) || position < 0 || position > 1)
+            throw new IllegalArgumentException("Invalid route progress");
+        segmentIndex = segment;
+        fraction = position;
+    }
+
     public void update(NavigationRoute route, Vec3 player) {
         var points = route.waypoints();
         if (points.size() < 2) {

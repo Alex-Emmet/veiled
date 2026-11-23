@@ -1,26 +1,21 @@
 package net.methanium.veiled.client.recap.ending;
 
-import java.util.Locale;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.setup.ClientRoomState;
-import net.methanium.veiled.client.screen.recap.RecapTextRenderer;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.network.recap.MatchEndPayload;
 import net.methanium.veiled.network.recap.MatchEndContentPayload;
 import net.methanium.veiled.network.recap.RecapCodec;
 import net.methanium.veiled.presentation.recap.ending.MatchEndPlan;
 import net.methanium.veiled.presentation.recap.model.MatchRecap;
-import net.methanium.veiled.presentation.recap.model.PersonalResult;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.network.chat.Component;
 
 public final class ClientMatchEndState {
     private static MatchEndPayload sample;
     private static MatchRecap recap;
-    private static long lastRender, lastSampleAt, visibleTicks;
-    private static boolean continuouslyVisible;
+    private static final MatchEndReadProgress READ_PROGRESS = new MatchEndReadProgress();
     private static long requestedAtTick = Long.MIN_VALUE;
     private ClientMatchEndState() {}
 
@@ -43,29 +38,15 @@ public final class ClientMatchEndState {
                     || next.titleOffset() != sample.titleOffset() || next.firstEntryOffset() != sample.firstEntryOffset()
                     || next.entryGapTicks() != sample.entryGapTicks() || next.durationTicks() != sample.durationTicks()
                     || !java.util.Objects.equals(next.admission(), sample.admission())) return;
-            long now = System.nanoTime();
-            long lastReveal = lastRevealOffset();
-            if (recap != null && sample.complete() && continuouslyVisible && now - lastRender <= 250_000_000L
-                    && now - lastSampleAt <= 750_000_000L && sample.elapsedTicks() >= lastReveal) {
-                visibleTicks += next.elapsedTicks() - sample.elapsedTicks();
-                if (next.elapsedTicks() >= sample.durationTicks()
-                        && visibleTicks >= sample.durationTicks() - lastReveal) {
-                    net.methanium.veiled.client.recap.ClientMatchRecapStore.creditLiveSummary(
-                        new net.methanium.veiled.presentation.recap.model.RecapKey(sample.room(), sample.match()),
-                        sample.contentHash(), sample.admission(), recap);
-                }
-            } else if (sample.elapsedTicks() >= lastReveal) visibleTicks = 0;
-            continuouslyVisible = false;
-            lastSampleAt = now;
-
             sample = next;
             acceptClock(next);
+            if (canRead(Minecraft.getInstance())) credit(System.nanoTime());
+            else READ_PROGRESS.reset();
             return;
         }
         recap = null;
         sample = next;
         acceptClock(next);
-        lastSampleAt = System.nanoTime();
         if (next.purpose() == MatchEndPayload.Purpose.LIVE) Minecraft.getInstance().getSoundManager().play(
             net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0F));
     }
@@ -87,8 +68,10 @@ public final class ClientMatchEndState {
     }
 
     public static void tick() {
-        if (sample == null || recap != null) return;
+        if (sample == null) return;
         var client = Minecraft.getInstance();
+        if (!canRead(client)) READ_PROGRESS.reset();
+        if (recap != null) return;
         if (client.player == null || client.level == null) return;
         long now = client.level.getGameTime();
         if (requestedAtTick != Long.MIN_VALUE && now - requestedAtTick < 20) return;
@@ -115,7 +98,13 @@ public final class ClientMatchEndState {
         } catch (IllegalArgumentException | java.security.NoSuchAlgorithmException ignored) { return null; }
     }
 
-    public static void clear() { net.methanium.veiled.client.hud.ending.MatchEndHud.reset(); sample = null; recap = null; requestedAtTick = Long.MIN_VALUE; lastRender = lastSampleAt = visibleTicks = 0; continuouslyVisible = false; }
+    public static void clear() {
+        net.methanium.veiled.client.hud.ending.MatchEndHud.reset();
+        sample = null;
+        recap = null;
+        requestedAtTick = Long.MIN_VALUE;
+        READ_PROGRESS.reset();
+    }
 
     public static void render(GuiGraphicsExtractor graphics) {
         if (sample == null) return;
@@ -127,12 +116,29 @@ public final class ClientMatchEndState {
             && ClientAudienceState.view().match().phase() == MatchPhase.GAME_END;
         if (!participant && !observer) { clear(); return; }
         var client = Minecraft.getInstance();
-        if (client.gui.screen() != null || !client.getWindow().isFocused()) { continuouslyVisible = false; return; }
+        if (!canRead(client)) {
+            READ_PROGRESS.reset();
+            return;
+        }
         long now = System.nanoTime();
         boolean visible = net.methanium.veiled.client.hud.ending.MatchEndHud.render(graphics, sample, recap);
-        if (visible && (lastRender == 0 || now - lastRender <= 250_000_000L)) continuouslyVisible = true;
-        else { continuouslyVisible = false; visibleTicks = 0; }
-        lastRender = now;
+        if (visible) {
+            READ_PROGRESS.render(sample.elapsedTicks(), now);
+            credit(now);
+        } else READ_PROGRESS.reset();
+    }
+
+    private static boolean canRead(Minecraft client) {
+        return client.gui.screen() == null && client.getWindow().isFocused() && !client.isPaused();
+    }
+
+    private static void credit(long now) {
+        if (recap == null || !sample.complete()
+                || !READ_PROGRESS.complete(sample.elapsedTicks(), lastRevealOffset(), sample.durationTicks(), now)) return;
+        net.methanium.veiled.client.recap.ClientMatchRecapStore.creditLiveSummary(
+            new net.methanium.veiled.presentation.recap.model.RecapKey(sample.room(), sample.match()),
+            sample.contentHash(), sample.admission(), recap);
+        READ_PROGRESS.reset();
     }
 
     public static boolean scroll(double amount) {

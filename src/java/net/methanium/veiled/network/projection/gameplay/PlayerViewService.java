@@ -60,6 +60,10 @@ import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
 import net.methanium.veiled.network.view.gameplay.participant.PrivateVoteView;
 import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceProgressView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState;
+import net.methanium.veiled.game.mechanics.choice.ChoiceEffectDue;
+import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
 import net.methanium.veiled.network.view.recap.GameResultView;
 import net.methanium.veiled.network.view.recap.FinalPlayerView;
 import net.methanium.veiled.network.view.gameplay.participant.PositionView;
@@ -341,15 +345,27 @@ public final class PlayerViewService {
                     prompt.targetSpec(), prompt.visibility(), hydra ? ChoiceRequirement.REQUIRED : ability.definition().choiceRequirement(), prompt.timeoutTick(),
                     answerable, !ownPrompt ? java.util.Set.of() : hydra ? CollectiveNightActionService.HYDRA_CONCEPTS : ability.definition().concepts());
             }).toList());
-        session.choices().pending().stream().filter(choice -> choice.owner().equals(viewer.id())
-                && session.phase() != MatchPhase.GAME_END).forEach(choice -> {
+        session.choices().pending().stream().filter(choice -> session.choices().visibleTo(viewer.id(), choice.id())).forEach(choice -> {
             var definition = choice.capability().definition();
+            var state = switch (choice.state()) {
+                case OPEN -> ChoiceViewState.AWAITING_INPUT;
+                case READY -> ChoiceViewState.ACCEPTED;
+                case RESOLVING -> ChoiceViewState.RESOLVING;
+                case RESOLVED -> throw new IllegalStateException("Resolved choice is not visible");
+            };
+            var target = choice.answer() instanceof PromptAnswer.Target accepted ? AbilityTargetData.from(accepted.value()) : null;
+            String timing = switch (choice.timing().effectDue()) {
+                case ChoiceEffectDue.AtBoundary ignored -> "gui.veiled.choice.before_night_actions";
+                case ChoiceEffectDue.InCascade ignored -> "gui.veiled.choice.in_current_cascade";
+                case ChoiceEffectDue.AtOccurrence ignored -> "gui.veiled.choice.at_scheduled_phase";
+                case ChoiceEffectDue.OnAcceptance ignored -> "gui.veiled.choice.on_acceptance";
+            };
             result.add(new PendingPromptView(ClientActionHandles.forSession(session).prompt(choice.id()), choice.owner(),
                 definition.id(), definition.nameTranslationKey(), definition.descriptionTranslationKey(),
                 ActionPresentationRegistry.forAbility(definition.id()).id(), choice.input().targetSpec(),
-                net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, definition.choiceRequirement(), Long.MAX_VALUE,
-                choice.state() == net.methanium.veiled.game.mechanics.choice.DeferredChoiceService.State.OPEN && !session.choices().boundaryClosed(),
-                definition.concepts()));
+                net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, definition.choiceRequirement(), choice.input().timeoutTick(),
+                session.choices().canAnswer(viewer.id(), choice.id(), session.currentTick()), definition.concepts(),
+                new ChoiceProgressView(state, target, timing)));
         });
         return List.copyOf(result);
     }

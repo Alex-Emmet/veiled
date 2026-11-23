@@ -87,7 +87,7 @@ public final class WorldConfigStore {
                 values.setProperty("performanceDetailedTracing", "false");
                 values.setProperty("navigationGraphSharing", "true");
                 values.setProperty("navigationPublicationMode", "REQUIRED");
-                values.setProperty("acousticSearchMode", "SYNCHRONOUS_INDEXED");
+                values.setProperty("acousticSearchMode", "ASYNCHRONOUS_INDEXED");
                 values.setProperty("geometryCacheSections", "1024");
                 values.setProperty("artifactRetentionBytes", "0");
                 values.setProperty("geometryWorkers", Integer.toString(limits.geometryWorkers()));
@@ -104,7 +104,7 @@ public final class WorldConfigStore {
             return new VeiledWorldConfig(level, spawn, newMapStem, budget, timeouts, scanMode, limits,
                 Boolean.parseBoolean(values.getProperty("navigationGraphSharing", "true")),
                 net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.valueOf(values.getProperty("navigationPublicationMode", "REQUIRED")),
-                net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.valueOf(values.getProperty("acousticSearchMode", "SYNCHRONOUS_INDEXED")),
+                net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.valueOf(values.getProperty("acousticSearchMode", "ASYNCHRONOUS_INDEXED")),
                 Integer.parseInt(values.getProperty("geometryCacheSections", "1024")),
                 Long.parseLong(values.getProperty("artifactRetentionBytes", "0")),
                 Long.parseLong(values.getProperty("shutdownBudgetMillis", Long.toString(VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS))));

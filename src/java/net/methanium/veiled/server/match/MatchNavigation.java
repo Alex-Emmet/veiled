@@ -32,7 +32,9 @@ public final class MatchNavigation {
         var players = session.players().stream().map(participant -> host.player(participant.id()))
             .filter(Objects::nonNull).filter(player -> player.level() == host.runtimeLevel()).toList();
         var access = data == null || players.isEmpty() ? new NavigationAccessSnapshot(0, false, Set.of())
-            : projector.forMembers(session, data.graph());
+            : data.paged() ? new NavigationAccessSnapshot(0, NavigationGuidancePolicy.permitted(session.phase()), Set.of(),
+                net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController.lockedPositions(host.runtimeLevel()))
+                : projector.forMembers(session, data.metadata().portals());
         delivery.tick(players, ignored -> access);
         var contexts = ServerRuntime.get(host.runtimeLevel().getServer()).spatialContexts();
         for (var player : players) {
@@ -43,6 +45,6 @@ public final class MatchNavigation {
                 guide ? assignment.target().target() : null);
         }
     }
-    public void request(ServerPlayer player, UUID id, long sequence, String hash) { delivery.request(player, id, sequence, hash); }
+    public void request(ServerPlayer player, UUID id, long sequence, String hash, long page) { delivery.request(player, id, sequence, hash, page); }
     public void forget(UUID player) { delivery.forget(player); }
 }

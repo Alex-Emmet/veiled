@@ -24,6 +24,7 @@ import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
+import net.methanium.veiled.game.mechanics.choice.ChoiceRecoveryReason;
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class PromptService {
@@ -68,7 +69,7 @@ public final class PromptService {
         if (pending == null) return completedAdministrativePrompt(id);
         beforeCommit.run();
         var answer = timeoutPolicy(pending.prompt(), pending.ability()).resolve(
-            new PromptTimeoutContext(session, pending.prompt(), pending.actor(), pending.ability(), true));
+            new PromptTimeoutContext(session, pending.prompt(), pending.actor(), pending.ability(), ChoiceRecoveryReason.ADMINISTRATOR));
         if (answer.isEmpty()) return AdminResult.rejected(
             AdminResult.Code.UNAVAILABLE, "recovery_not_configured");
         answers.put(id, answer.get());
@@ -155,11 +156,12 @@ public final class PromptService {
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (!current(prompt)) { answers.put(prompt.promptId(), new PromptAnswer.Skipped()); changed = true; continue; }
-            if (answers.containsKey(prompt.promptId()) || prompt.timeoutTick() > tick && !session.choices().boundaryClosed()) continue;
+            if (answers.containsKey(prompt.promptId()) || prompt.timeoutTick() > tick) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
             var timeoutAnswer = timeoutPolicy(prompt, ability).resolve(
-                new PromptTimeoutContext(session, prompt, actor, ability, session.choices().boundaryClosed()));
+                new PromptTimeoutContext(session, prompt, actor, ability, actor.connected()
+                    ? ChoiceRecoveryReason.DEADLINE : ChoiceRecoveryReason.DISCONNECT));
             if (timeoutAnswer.isEmpty()) continue;
             answers.put(prompt.promptId(), timeoutAnswer.get());
             session.audit("prompt_timeout", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());
@@ -209,7 +211,7 @@ public final class PromptService {
             var actor = session.player(prompt.player());
             var ability = session.findAbility(actor, prompt.abilityInstance());
             var answer = timeoutPolicy(prompt, ability).resolve(
-                new PromptTimeoutContext(session, prompt, actor, ability, true));
+                new PromptTimeoutContext(session, prompt, actor, ability, ChoiceRecoveryReason.ADMINISTRATOR));
             if (answer.isEmpty()) continue;
             answers.put(prompt.promptId(), answer.get());
             session.audit("prompt_force_recovery", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());

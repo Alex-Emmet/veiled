@@ -15,9 +15,13 @@ public record PreparedNavigationGraph(NavigationGraph graph, NavigationSpatialIn
     }
 
     public static PreparedNavigationGraph build(NavigationGraph graph) {
-        var spatial = NavigationSpatialIndex.build(graph);
-        var reverse = NavigationReverseIndex.build(graph);
-        var portals = NavigationPortalEdgeIndex.build(graph);
+        return build(graph, () -> {});
+    }
+
+    public static PreparedNavigationGraph build(NavigationGraph graph, Runnable checkpoint) {
+        var spatial = NavigationSpatialIndex.build(graph, checkpoint);
+        var reverse = NavigationReverseIndex.build(graph, checkpoint);
+        var portals = NavigationPortalEdgeIndex.build(graph, checkpoint);
         var shape = new IndexShape(graph.nodes().size(), spatial.bucketCount(), reverse.offsets().length,
             reverse.predecessors().length, portals.portalReferences(), portals.edgeCount(), graph.portals().size());
         return new PreparedNavigationGraph(graph, spatial, reverse, portals, shape);

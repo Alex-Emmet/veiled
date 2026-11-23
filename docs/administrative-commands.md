@@ -59,7 +59,7 @@ For an invalid inventory row, use `/veiled lobby inventory recovery inspect <inc
 
 Stop Minecraft before enrolling the target save. From a source checkout, run `./gradlew enrollPrimaryLobby --args="/path/to/save"` with Java 25. The command checks the Minecraft session lock and prints where the first installation will retain the original terrain. Back up the full save separately to retain player data and other world metadata.
 
-Use a save with the standard Overworld generation preset. The installer rejects custom generation definitions and replaces only the Overworld's `region`, `entities`, and `poi` directories. Each managed restart restores those directories from the installed release bundle. Players return to the release's authored spawn.
+Use a save whose Overworld can load the release's content and contains its vertical bounds. Superflat and custom generation presets are supported. Minecraft debug worlds substitute debug blocks for saved terrain and cannot host a public lobby. The installer replaces only the Overworld's `region`, `entities`, and `poi` directories. Each managed restart restores those directories from the installed release bundle. Players return to the release's authored spawn.
 
 For a stopped save, use `./gradlew primaryLobbyOffline --args="inspect /path/to/save"` to list deployment records and unclassified paths. The `verify` command checks retained release bundles and original terrain evidence. To decommission a save, first run `decommission-keep-current` with the save path to print its plan digest, then run it again with the digest as the third argument. This leaves the current terrain in place and preserves the global release selection.
 

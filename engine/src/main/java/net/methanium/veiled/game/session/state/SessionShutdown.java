@@ -8,6 +8,7 @@ import net.methanium.veiled.game.session.lifecycle.*;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 import net.methanium.veiled.debug.MatchAuditLog;
 import net.methanium.veiled.game.session.contract.MatchAuditOutput;
@@ -30,6 +31,8 @@ final class SessionShutdown {
     private boolean itemSystemsClosed;
     private final Set<UUID> releasedParticipants = new java.util.HashSet<>();
     private final Set<UUID> endedViews = new java.util.HashSet<>();
+    private final Set<UUID> failedViews = new java.util.HashSet<>();
+    private int participantCursor;
 
     SessionShutdown(GameSession session, MatchLifecycleController lifecycle, MatchAuditOutput auditStore, MatchAuditLog auditLog) {
         this.session = session;
@@ -39,6 +42,10 @@ final class SessionShutdown {
     }
 
     ShutdownProgress attemptShutdown() {
+        return attemptShutdown(() -> true);
+    }
+
+    ShutdownProgress attemptShutdown(BooleanSupplier mayStartParticipant) {
         if (closed) return new ShutdownProgress(true, true, null, null);
         RuntimeException worldFailure = null;
         if ((presentationStarted || session.outcome() != null) && !session.historySealed()) {
@@ -82,22 +89,29 @@ final class SessionShutdown {
                 worldFailure = appendFailure(worldFailure, exception);
             }
         }
-        for (GamePlayer gamePlayer : session.players()) {
-            UUID id = gamePlayer.id();
-            if (!releasedParticipants.contains(id)) {
+        var players = List.copyOf(session.players());
+        for (int checked = 0; checked < players.size(); checked++) {
+            UUID id = players.get(participantCursor).id();
+            boolean released = releasedParticipants.contains(id);
+            boolean viewEnded = endedViews.contains(id);
+            if ((!released || !viewEnded) && !mayStartParticipant.getAsBoolean()) break;
+            participantCursor = (participantCursor + 1) % players.size();
+            if (!released) {
                 try {
-                    session.host().releaseParticipant(id);
+                    if (!session.host().tryReleaseParticipant(id)) continue;
                     releasedParticipants.add(id);
                 } catch (RuntimeException exception) {
                     worldFailure = appendFailure(worldFailure, exception);
                     continue;
                 }
             }
-            if (!endedViews.contains(id)) {
+            if (!viewEnded) {
                 try {
                     session.views().sessionEnded(id);
                     endedViews.add(id);
+                    failedViews.remove(id);
                 } catch (RuntimeException exception) {
+                    failedViews.add(id);
                     worldFailure = appendFailure(worldFailure, exception);
                 }
             }
@@ -142,7 +156,8 @@ final class SessionShutdown {
 
     private boolean releaseCriticalComplete() {
         return journalClosed && transientStateCleared && presentationEnded && positionsCleared
-            && releasedParticipants.size() == session.players().size();
+            && releasedParticipants.size() == session.players().size()
+            && endedViews.size() + failedViews.size() == session.players().size();
     }
 
     DetachedMatchCleanup detachedCleanup() {

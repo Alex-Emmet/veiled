@@ -72,10 +72,9 @@ final class LethalEffectResolver {
         long ordinal = 0;
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
             for (var attempt : session.selectedRoles().takeRetaliations()) {
-                session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
-                    session.currentTick(), attempt.source(), java.util.UUID.nameUUIDFromBytes(attempt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-                    attempt.abilityId(), attempt.target(), attempt.attackKind(), attempt.sourceRole().team(), attempt.sourceRole().archetype()));
-                var routed = routeAttempt(new PendingLethal(ordinal++, attempt), cause, protections, redirects, contributionOwners);
+                var instance = UUID.nameUUIDFromBytes(attempt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                var routed = routeAttempt(new PendingLethal(ordinal++, recordLethalAttempt(attempt, instance)),
+                    cause, protections, redirects, contributionOwners);
                 if (routed != null) grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
             }
         }
@@ -83,13 +82,12 @@ final class LethalEffectResolver {
             for (var effect : session.committedEffects().takeDueLethals(session.round(),
                     net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.PROTECTION_AND_LETHAL)) {
                 var source = effect.source();
-                LethalAttempt attempt = new LethalAttempt(source.actor(), effect.target(), source.abilityId(),
-                    effect.attackKind(), effect.policy(), new LethalAttempt.SourceRole(source.roleId(), source.team(), source.archetype()));
+                var attempt = new LethalAttempt(source.actor(), effect.target(), source.abilityId(),
+                    effect.attackKind(), effect.policy(), new LethalAttempt.SourceRole(source.roleId(), source.team(), source.archetype()),
+                    source.executionId());
+                attempt = recordLethalAttempt(attempt, source.abilityInstanceId());
                 RoutedAttempt routed = routeAttempt(new PendingLethal(ordinal++, attempt), cause, protections, redirects, contributionOwners);
                 if (routed != null) grouped.computeIfAbsent(routed.victim(), ignored -> new ArrayList<>()).add(routed.attempt());
-                session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
-                    session.currentTick(), source.actor(), source.abilityInstanceId(), source.abilityId(),
-                    effect.target(), effect.attackKind(), source.team(), source.archetype()));
                 session.audit("lethal_attempt", source.actor() + ":" + effect.target() + ":" + effect.attackKind());
             }
         }
@@ -101,10 +99,7 @@ final class LethalEffectResolver {
                     ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted).withExecutionId(result.executionId());
                 owners.put(result.executionId(), result);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
-                        session.currentTick(), attempt.source(), result.ability().instanceId(),
-                        attempt.abilityId(), attempt.target(), attempt.attackKind(),
-                        attempt.sourceRole().team(), attempt.sourceRole().archetype()));
+                    attempt = recordLethalAttempt(attempt, result.ability().instanceId());
                 }
                 session.audit("lethal_attempt", attempt.source() + ":" + attempt.target() + ":" + attempt.attackKind());
                 if (attempt.attackKind() == net.methanium.veiled.game.mechanics.death.model.AttackKind.DEMON_NIGHT_KILL
@@ -151,6 +146,13 @@ final class LethalEffectResolver {
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL)
             session.selectedRoles().reactToAttacks();
         return events;
+    }
+
+    private LethalAttempt recordLethalAttempt(LethalAttempt attempt, UUID abilityInstance) {
+        var fact = session.ledger().lethalAttempt(session.factContext(), new NightLethalAttemptRecord(session.round(),
+            session.currentTick(), attempt.source(), abilityInstance, attempt.abilityId(), attempt.target(),
+            attempt.attackKind(), attempt.sourceRole().team(), attempt.sourceRole().archetype()));
+        return attempt.withFactId(fact.id());
     }
 
     private record PendingLethal(long ordinal, LethalAttempt attempt) {

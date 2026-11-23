@@ -22,7 +22,7 @@ public final class HostedServerContexts {
         if (CONTEXTS.size() > 1) throw new IllegalStateException("Only one managed voice server is supported per process");
         return CONTEXTS.isEmpty() ? null : CONTEXTS.values().iterator().next();
     }
-    public static synchronized void release(MinecraftServer server) {
+    private static void release(MinecraftServer server) {
         FAILURES.remove(server);
         var context = CONTEXTS.remove(server);
         if (context != null) {
@@ -34,7 +34,9 @@ public final class HostedServerContexts {
         }
     }
 
-    public static synchronized void releaseIfCurrent(MinecraftServer server, HostedServerContext expected) {
-        if (CONTEXTS.get(server) == expected) release(server);
+    static synchronized boolean releaseIfCurrent(MinecraftServer server, HostedServerContext expected) {
+        if (CONTEXTS.get(server) != expected) return false;
+        release(server);
+        return true;
     }
 }

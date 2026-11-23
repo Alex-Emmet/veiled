@@ -3,6 +3,8 @@ package net.methanium.veiled.presentation.journal.analysis;
 import java.util.IdentityHashMap;
 import net.methanium.veiled.game.history.HistoryView;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.life.LethalAttemptDeathLink;
+import net.methanium.veiled.game.history.output.FinalFactIndex;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
 import java.util.Map;
 import java.util.function.Function;
@@ -15,14 +17,18 @@ import net.methanium.veiled.game.history.meeting.VoteRecord;
 final class NarrativeFactIndex {
     private final IdentityHashMap<Object, RecordedFact<?>> facts = new IdentityHashMap<>();
     private final Map<Long, NominationRecord> nominationsById;
-    private final Map<Long, RecordedFact<?>> factsById = new java.util.HashMap<>();
+    private final FinalFactIndex finalFacts;
+    private final Map<Long, java.util.List<RecordedFact<LethalAttemptDeathLink>>> lethalDeaths = new java.util.HashMap<>();
     private final HistoryView ledger;
 
     NarrativeFactIndex(HistoryView ledger) {
         this.ledger = ledger;
-        for (var fact : ledger.timeline()) {
+        finalFacts = ledger instanceof FinalFactIndex index ? index : new FinalFactIndex(ledger.timeline());
+        for (var fact : finalFacts.timeline()) {
             facts.put(fact.value(), fact);
-            factsById.put(fact.id(), fact);
+            if (fact.value() instanceof LethalAttemptDeathLink link)
+                lethalDeaths.computeIfAbsent(link.attemptFactId(), ignored -> new java.util.ArrayList<>())
+                    .add(new RecordedFact<>(fact.id(), fact.context(), link));
         }
         nominationsById = ledger.nominations().stream().collect(Collectors.toUnmodifiableMap(
             NominationRecord::nominationId, Function.identity()));
@@ -41,9 +47,12 @@ final class NarrativeFactIndex {
     }
 
     RecordedFact<?> requireFact(long id) {
-        var fact = factsById.get(id);
-        if (fact == null) throw new IllegalStateException("Unknown ledger fact " + id);
-        return fact;
+        return finalFacts.fact(id).orElseThrow(() -> new IllegalStateException("Unknown ledger fact " + id));
+    }
+
+    java.util.Optional<RecordedFact<LethalAttemptDeathLink>> lethalDeath(long attempt) {
+        var links = lethalDeaths.get(attempt);
+        return links != null && links.size() == 1 ? java.util.Optional.of(links.getFirst()) : java.util.Optional.empty();
     }
 
     java.util.Optional<NightStatusApplicationRecord> statusApplication(QualificationBlockRecord block, UUID target) {

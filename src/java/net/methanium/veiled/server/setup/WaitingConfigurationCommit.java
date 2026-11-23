@@ -80,7 +80,6 @@ public final class WaitingConfigurationCommit {
 
     public void adoptHosted(WaitingConfig config, long revision) {
         initializeHosted(config, revision);
-        invalidate.run();
     }
 
     public CompletableFuture<Void> commit(WaitingConfig candidate, UUID operation, String digest) {

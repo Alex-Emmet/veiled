@@ -3,6 +3,7 @@ package net.methanium.veiled.server;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
 
+import net.methanium.veiled.server.hosting.HostedAdmissions;
 import net.methanium.veiled.server.hosting.map.HostedMapService;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
 
@@ -411,6 +412,7 @@ public final class GameManager {
     private ServerShutdownCompletion shutdownCompletion;
     private CompletableFuture<Void> configurationDrain;
     private DetachedStorageDrain detachedLobby;
+    private DetachedStorageDrain detachedApprovals;
 
     boolean shutdownSettled() {
         return shutdownCompletion != null && shutdownCompletion.isSettled();
@@ -439,6 +441,8 @@ public final class GameManager {
         var cleanup = shutdownOwner;
         var bootstrap = PrimaryLobbyBootstrap.find(server);
 
+        var approvalsAdmission = cleanup.run("approved-player admission", () -> detachedApprovals =
+            new DetachedStorageDrain("approved-player storage", HostedAdmissions.beginStorageShutdown(server)));
         cleanup.run("LAN listing", lanListing::clear);
         cleanup.run("participant network", participantNetwork::clear);
         cleanup.run("roster allocator", rosterAllocator::close);
@@ -455,8 +459,12 @@ public final class GameManager {
         cleanup.run("asset sends", assetSendScheduler::close);
         cleanup.run("waiting voice", waitingVoice::close);
         cleanup.run("package exports", packageExports::terminate);
-        cleanup.run("recaps", recaps::close);
         var match = cleanup.drain("match and editor storage", () -> shutdown.shutdown(deadline));
+        var detachedMatch = shutdown.detachedStorage();
+        cleanup.drain("recaps", () -> {
+            recaps.close();
+            return DrainOutcome.settled("recaps");
+        }, match);
         var evacuation = cleanup.run("runtime evacuation", scenes::evacuateRuntimes);
         var mapAdmission = cleanup.run("map storage admission", mapStorage::beginShutdown);
         var configurationAdmission = cleanup.run("waiting configuration admission",
@@ -498,7 +506,8 @@ public final class GameManager {
             return DrainOutcome.settled("waiting configuration storage");
         }, configurationAdmission);
         var worlds = cleanup.drain("world host", () -> worldHost.finishShutdown(deadline), worldAdmission, lobby, match, evacuation, maps, hosted);
-        if (bootstrap != null && detachedLobby == null) {
+        if (bootstrap != null && detachedLobby == null
+                && (detachedMatch == null || detachedMatch.current().isSettled())) {
             var prerequisites = cleanup.drain("primary save dependencies", () -> DrainOutcome.settled("primary save dependencies"),
                 tutorial, roster, lobby, maps, waiting, worlds, sceneAdmission);
             cleanup.drain("primary lobby installer", () -> bootstrap.finishShutdown(server, deadline, prerequisites));
@@ -509,10 +518,17 @@ public final class GameManager {
         cleanup.run("voice routes", () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server));
         if (cleanup.report().isSettled()) cleanup.run("next-tick tasks", () -> nextTick.clear(server));
 
-        var retained = List.of(tutorial, roster, lobby, maps, hosted, waiting, worlds, sceneAdmission).stream()
+        if (detachedApprovals != null) {
+            var approvalDrain = detachedApprovals.settled();
+            deadline.await(server, approvalDrain::isDone);
+        }
+        var retained = List.of(tutorial, roster, lobby, maps, hosted, waiting, worlds, sceneAdmission, approvalsAdmission).stream()
             .filter(outcome -> !outcome.isSettled()).toList();
         var report = cleanup.report();
-        var detached = detachedLobby == null ? List.<DrainOutcome>of() : List.of(detachedLobby.current());
+        var detached = new java.util.ArrayList<DrainOutcome>();
+        if (detachedLobby != null) detached.add(detachedLobby.current());
+        if (detachedMatch != null) detached.add(detachedMatch.current());
+        if (detachedApprovals != null) detached.add(detachedApprovals.current());
         if (report.isSettled() && detached.stream().allMatch(DrainOutcome::isSettled))
             Veiled.LOGGER.info("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
         else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
@@ -520,7 +536,11 @@ public final class GameManager {
             new IllegalStateException("Server shutdown still requires its owner thread: " + retained));
         if (finalPass && matchRuntime.active() != null && matchRuntime.active().portalStates() != null)
             matchRuntime.active().portalStates().release();
-        return detachedLobby == null ? CompletableFuture.completedFuture(null) : detachedLobby.settled();
+        var dependencies = new java.util.ArrayList<CompletableFuture<Void>>();
+        dependencies.add(detachedApprovals.settled());
+        if (detachedLobby != null) dependencies.add(detachedLobby.settled());
+        if (detachedMatch != null) dependencies.add(detachedMatch.settled());
+        return CompletableFuture.allOf(dependencies.toArray(CompletableFuture[]::new));
     }
 
     public void declineAutomaticObservation(ServerPlayer player) { automaticObservers.decline(player); }

@@ -1,6 +1,7 @@
 package net.methanium.veiled.server;
 
 import net.methanium.veiled.server.assembly.FailedConstructionCleanup;
+import net.methanium.veiled.server.hosting.HostedAdmissions;
 
 import net.methanium.veiled.server.diagnostic.*;
 
@@ -195,9 +196,9 @@ public final class ServerRuntime {
             if (diagnostics != null) diagnostics.close();
             try {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
-                net.methanium.veiled.server.hosting.HostedAdmissions.release(server);
                 net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
                 if (constructionSettled) settleStoppedServer(server, manager);
+                else HostedAdmissions.release(server);
                 tickStarted.remove(server);
                 if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                     net.methanium.veiled.Veiled.LOGGER.info(
@@ -246,15 +247,14 @@ public final class ServerRuntime {
         } catch (RuntimeException failure) {
             settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
         }
-        settled.whenComplete((ignored, failure) -> {
+        java.util.concurrent.CompletableFuture.allOf(settled, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
             if (failure != null) {
                 net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
                 return;
             }
             synchronized (MANAGERS) {
                 if (MANAGERS.get(server) != manager) return;
-                net.methanium.veiled.server.hosting.HostedServerContexts.releaseIfCurrent(server, context);
-                MANAGERS.remove(server, manager);
+                if (HostedAdmissions.finishRelease(server, context)) MANAGERS.remove(server, manager);
             }
         });
     }

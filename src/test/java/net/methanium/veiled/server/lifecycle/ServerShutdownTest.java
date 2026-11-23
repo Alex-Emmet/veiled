@@ -8,6 +8,10 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import org.junit.jupiter.api.Test;
 
 class ServerShutdownTest {
@@ -53,5 +57,33 @@ class ServerShutdownTest {
         assertTrue(voice.isSettled());
         assertTrue(lan.isSettled());
         assertFalse(cleanup.report().isSettled());
+    }
+
+    @Test
+    void detachedApprovalWriterKeepsProfileOwnershipAfterDeadline() throws Exception {
+        var writerEntered = new CountDownLatch(1);
+        var releaseWriter = new CountDownLatch(1);
+        var profileReleased = new AtomicBoolean();
+        try (var writer = new WorldIoExecutor("approved-player-shutdown-fixture", 1)) {
+            writer.run(() -> {
+                writerEntered.countDown();
+                releaseWriter.await();
+            });
+            assertTrue(writerEntered.await(2, TimeUnit.SECONDS));
+            var stopped = new DetachedStorageDrain("approved-player storage", writer.drain());
+            var profile = DetachedStorageDrain.releaseAfter("hosted profile", stopped.settled(), () -> profileReleased.set(true));
+            var expired = new ShutdownDeadline(0, () -> 0);
+
+            assertFalse(expired.await(null, stopped.settled()::isDone));
+            assertFalse(profileReleased.get());
+            assertFalse(writer.submit(() -> fail("Late approval write ran")).admitted());
+            assertFalse(writer.drain().isDone());
+
+            releaseWriter.countDown();
+            profile.settled().get(2, TimeUnit.SECONDS);
+            assertTrue(profileReleased.get());
+        } finally {
+            releaseWriter.countDown();
+        }
     }
 }

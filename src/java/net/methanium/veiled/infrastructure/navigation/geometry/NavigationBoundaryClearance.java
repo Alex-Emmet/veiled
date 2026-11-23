@@ -15,7 +15,8 @@ public final class NavigationBoundaryClearance {
     }
 
     public static BoundaryBox body(double x, double z) {
-        return new BoundaryBox(x - .3, z - .3, x + .3, z + .3);
+        double radius = WalkabilityEvaluator.STANDARD_BODY_WIDTH / 2;
+        return new BoundaryBox(x - radius, z - radius, x + radius, z + radius);
     }
 
     public static boolean allows(CompiledMovementPlan plan, Vec3 from, List<Vec3> passage) {

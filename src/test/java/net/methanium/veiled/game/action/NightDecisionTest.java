@@ -99,8 +99,7 @@ class NightDecisionTest {
         var mechanical = match.newAbilityInstance(soldier, match.content().ability("imp_kill"));
         soldier.abilities().add(mechanical);
         match.selectedRoles().presentLunatic(lunatic, "imp");
-        match.lunaticObservations().initialize();
-        SessionTestAccess.beginLaterNight(match, 0);
+        SessionTestAccess.beginLunaticNight(match);
 
         var views = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
         var choice = new AbilityTarget.PlayerTarget(match.players().getLast().id());

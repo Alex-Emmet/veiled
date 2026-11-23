@@ -14,6 +14,8 @@ import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.mechanics.status.StatusExpiry;
 import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.ending.MatchEndPreparation;
+import net.methanium.veiled.game.session.ending.MatchEndSchedule;
 
 public final class MatchLifecycleController {
     private final GameSession session;
@@ -55,6 +57,7 @@ public final class MatchLifecycleController {
 
     public long phaseTicksRemaining() {
         if (phase() == MatchPhase.NIGHT_SELECTION || phase() == MatchPhase.NIGHT_RESOLUTION) return -1L;
+        if (phase() == MatchPhase.GAME_END && phases.endTick() == Long.MAX_VALUE) return -1L;
         return phase() == MatchPhase.MEETING
             ? session.meeting().remainingTicks(currentTick) : phases.remaining(currentTick);
     }
@@ -132,6 +135,7 @@ public final class MatchLifecycleController {
         }
         session.positionController().tick(tick);
         if (session.prompts().tick(tick) && !morning.active()) session.views().publishAll();
+        if (session.choices().tick(tick) && !morning.active()) session.views().publishAll();
         session.resolution().pumpForTick(tick);
         nightResolver.resumePendingEvaluation(tick);
         if (phase() == MatchPhase.GAME_END) {
@@ -381,6 +385,7 @@ public final class MatchLifecycleController {
         session.prompts().discardForGameEnd();
         session.execution().discardForGameEnd();
         session.resolution().abandonForGameEnd();
+        session.choices().recordTerminalCancellations();
         morning.clear();
         initialNightPending = false;
         eveningPending = false;
@@ -389,37 +394,57 @@ public final class MatchLifecycleController {
         meetingEndPending = false;
         session.schedule().clear();
         session.nightDeferrals().clear();
-        long endDuration = session.config().gameEndTicks();
-        if (session.outcome() != null) {
-            endDuration = session.matchEnd().prepareFallback(endDuration, session.config().matchEnd(), currentTick);
-        } else if (session.matchEnd().terminationAdmitted() || endDuration >= Long.MAX_VALUE - currentTick) {
-            endDuration = 0;
+        boolean prepareLive = session.outcome() != null && !session.matchEnd().terminationAdmitted();
+        if (prepareLive) {
+            phases.beginOpenEnded(MatchPhase.GAME_END, currentTick);
+        } else {
+            long duration = session.config().gameEndTicks();
+            if (session.matchEnd().terminationAdmitted() || duration >= Long.MAX_VALUE - currentTick) duration = 0;
+            phases.begin(MatchPhase.GAME_END, currentTick, duration);
         }
-        phases.begin(MatchPhase.GAME_END, currentTick, endDuration);
         session.announceDeaths();
         session.presentation().revealAllLifeStates();
+        session.choices().revealConcealedSelections();
         session.positionController().clearLocks();
         session.sealRecapHistory();
-        if (!session.matchEnd().terminationAdmitted() && session.outcome() != null) {
-            try {
-                var plan = session.presentation().prepareMatchEnd();
-                if (plan == null) throw new IllegalStateException("Live match result is unavailable");
-                var timing = session.config().matchEnd();
-                var schedule = net.methanium.veiled.game.session.ending.MatchEndSchedule.create(
-                    session.config().gameEndTicks(), timing.resultHoldTicks(), timing.titleLeadTicks(),
-                    timing.entryGapTicks(), timing.finalHoldTicks(), plan.entryCount());
-                if (schedule.durationTicks() >= Long.MAX_VALUE - currentTick)
-                    throw new IllegalArgumentException("Match-end deadline is not finite");
-                session.matchEnd().install(plan, schedule, currentTick);
-                phases.setDeadline(currentTick, schedule.durationTicks());
-            } catch (RuntimeException failure) {
-                session.presentation().matchEndPreparationFailed(failure);
-            }
-        }
+        if (prepareLive) session.presentation().startMatchEndPreparation(session.historySnapshot());
         session.views().publishAll();
+        if (prepareLive) tickGameEnd(currentTick);
     }
 
     private void tickGameEnd(long tick) {
+        if (session.matchEnd().terminationAdmitted()) {
+            finished = true;
+            return;
+        }
+        if (session.outcome() != null && session.matchEnd().plan() == null) {
+            try {
+                var preparation = session.presentation().pollMatchEndPreparation();
+                if (preparation instanceof MatchEndPreparation.Pending) return;
+                var plan = switch (preparation) {
+                    case MatchEndPreparation.Ready ready -> ready.plan();
+                    case MatchEndPreparation.Failed failed -> {
+                        session.presentation().matchEndPreparationFailed(failed.failure());
+                        yield failed.fallback();
+                    }
+                    case null -> throw new IllegalStateException("Live match result is unavailable");
+                    default -> throw new IllegalStateException("Unexpected match-end preparation");
+                };
+                var timing = session.config().matchEnd();
+                var schedule = MatchEndSchedule.create(
+                    session.config().gameEndTicks(), timing.resultHoldTicks(), timing.titleLeadTicks(),
+                    timing.entryGapTicks(), timing.finalHoldTicks(), plan.entryCount());
+                if (schedule.durationTicks() >= Long.MAX_VALUE - tick)
+                    throw new IllegalArgumentException("Match-end deadline is not finite");
+                session.matchEnd().install(plan, schedule, tick);
+                phases.setDeadline(tick, schedule.durationTicks());
+            } catch (RuntimeException failure) {
+                session.presentation().matchEndPreparationFailed(failure);
+                finished = true;
+                return;
+            }
+            session.views().publishAll();
+        }
         if (phases.expired(tick)) finished = true;
     }
 }

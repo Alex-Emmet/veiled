@@ -78,8 +78,10 @@ public final class DedicatedLanAdvertising {
         String configured = settings.getProperty("interface", "").trim();
         if (bind != null && !bind.isBlank() && !bind.equals("0.0.0.0")) {
             InetAddress address = InetAddress.getByName(bind);
-            if (!(address instanceof java.net.Inet4Address) || address.isLoopbackAddress() || address.isAnyLocalAddress())
-                throw new IOException("LAN advertising requires a non-loopback IPv4 listener");
+            if (!(address instanceof java.net.Inet4Address) || address.isLoopbackAddress() || address.isAnyLocalAddress()) {
+                return null;
+            }
+
             NetworkInterface network = NetworkInterface.getByInetAddress(address);
             if (network == null || !configured.isEmpty() && !configured.equals(network.getName()))
                 throw new IOException("LAN interface does not match the game listener");

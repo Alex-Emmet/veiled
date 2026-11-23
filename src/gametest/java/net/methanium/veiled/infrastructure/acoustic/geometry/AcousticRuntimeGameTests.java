@@ -59,6 +59,8 @@ public final class AcousticRuntimeGameTests {
                 var open = level.getBlockState(door);
                 var closed = open.setValue(BlockStateProperties.OPEN, false);
                 runtime.blockChanging(door);
+                helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.DENY,
+                    "A pending door closure must revoke routing before the block changes");
                 level.setBlock(door, closed, 2);
                 runtime.tick(List.of(speaker, listener), AcousticMode.DAY);
                 var expected = net.methanium.veiled.infrastructure.acoustic.runtime.PortalRuntimeState.read(
@@ -73,11 +75,30 @@ public final class AcousticRuntimeGameTests {
                 runtime.release();
             }
         } finally {
-            for (var player : List.of(speaker, listener)) {
-                registry.disconnect(player);
-                player.discard();
-            }
+            disconnectPlayers(registry, speaker, listener);
         }
+        helper.succeed();
+    }
+
+    static void disconnectPlayers(VoiceRoutingRegistry registry, ServerPlayer... players) {
+        for (var player : players) {
+            registry.disconnect(player);
+            player.discard();
+        }
+    }
+
+    @GameTest
+    public void portableLanternPreservesAcousticCellType(GameTestHelper helper) {
+        var air = Blocks.AIR.defaultBlockState();
+        var lantern = net.methanium.veiled.block.VeiledBlocks.LANTERN.defaultBlockState();
+        var classifier = new AcousticClassifier();
+        helper.assertTrue(classifier.classify(lantern) == AcousticCellType.AIR, "Portable lantern must classify as air");
+        helper.assertTrue(net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.classify(air, lantern)
+            == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.NONE,
+            "Lantern placement must preserve acoustic geometry");
+        helper.assertTrue(net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.classify(lantern, air)
+            == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.NONE,
+            "Lantern removal must preserve acoustic geometry");
         helper.succeed();
     }
 
@@ -210,14 +231,16 @@ public final class AcousticRuntimeGameTests {
             helper.assertTrue(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).snapshot().proximity(ghost, observer) == net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision.ALLOW, "Observer in ghost's night room hears ghost");
             helper.assertTrue(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).snapshot().proximity(admin, observer) == net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision.ALLOW, "Observer route crosses night rooms");
             helper.assertTrue(ghost.isInvisible(), "Acoustics cannot change ghost presentation");
-            AcousticRuntime.geometryChanging(level, door);
             level.setBlock(door, Blocks.AIR.defaultBlockState(), 2);
             helper.assertFalse(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).snapshot().proximity(ghost, observer) == net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision.ALLOW, "Maintenance invalidates old permissions before world writes");
             observer.setPos(target.getX() + .5, target.getY(), target.getZ() + .5);
             runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.DAY);
-            helper.assertTrue(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).snapshot().proximity(ghost, observer) == net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision.ALLOW, "Day acoustics rebuild after administrative edits");
+            helper.assertFalse(runtime.portalState(door).valid(), "A missing registered door must remain invalid for routing");
+            helper.assertFalse(runtime.voiceSnapshot().canHear(ghost.getUUID(), observer.getUUID()),
+                "An invalid portal must block day observer routes");
             runtime.tick(List.of(ghost), List.of(observer), List.of(admin), AcousticMode.NIGHT);
-            helper.assertTrue(net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(level.getServer()).snapshot().proximity(ghost, observer) == net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision.ALLOW, "Observer route uses current physical geometry at night");
+            helper.assertFalse(runtime.voiceSnapshot().canHear(ghost.getUUID(), observer.getUUID()),
+                "An invalid portal must also block night observer routes");
             helper.assertTrue(runtime.topology().nightRooms() == topology.nightRooms(), "Published topology must stay unchanged");
         } finally {
             runtime.release();
@@ -271,6 +294,7 @@ public final class AcousticRuntimeGameTests {
                         + ", speaker=" + speaker.position() + ", listener=" + listener.position());
                     runtime.release();
                     while (!worker.isEmpty()) worker.removeFirst().run();
+                    helper.assertTrue(runtime.workersFinished().isDone(), "Retirement must settle queued worker inputs");
                     helper.assertFalse(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Shutdown clears permissions");
                     VeiledVoiceRouting.clear(); speaker.discard(); listener.discard();
                 });

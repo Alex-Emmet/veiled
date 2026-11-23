@@ -8,6 +8,7 @@ import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 import java.util.List;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import java.util.Objects;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.config.model.GameConfig;
@@ -30,9 +31,15 @@ public record MapDefinition(
     long artifactRevision,
     MapKind kind,
     SpatialMetadata spatial,
-    net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama
+    net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama,
+    PathNetworkDefinition paths
 ) {
-    public static final int CURRENT_SCHEMA = 9;
+    public static final int CURRENT_SCHEMA = 10;
+    public static final int HISTORICAL_SCHEMA = 9;
+
+    public static boolean supportsInstalledSchema(long schema) {
+        return schema == HISTORICAL_SCHEMA || schema == CURRENT_SCHEMA;
+    }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
             PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn,
@@ -40,7 +47,7 @@ public record MapDefinition(
             long revision, PositionRegion meetingArea, CartographyDefinition cartography, long artifactRevision,
             MapKind kind, SpatialMetadata spatial) {
         this(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds, daySpawn, playerSlots,
-            executionPositions, gameDefaults, revision, meetingArea, cartography, artifactRevision, kind, spatial, null);
+            executionPositions, gameDefaults, revision, meetingArea, cartography, artifactRevision, kind, spatial, null, PathNetworkDefinition.EMPTY);
     }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
@@ -94,6 +101,7 @@ public record MapDefinition(
     public MapDefinition {
         Objects.requireNonNull(kind);
         Objects.requireNonNull(spatial);
+        Objects.requireNonNull(paths);
         // Older documents used the metadata revision for every artifact.
         if (artifactRevision == 0) artifactRevision = revision;
         if (artifactRevision < 0 || artifactRevision > revision) throw new IllegalArgumentException("Invalid map artifact revision");
@@ -103,11 +111,11 @@ public record MapDefinition(
 
     public MapDefinition withArtifactRevision(long value) {
         return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama, paths);
     }
 
     public boolean sameGeometryAs(MapDefinition other) {
-        return other != null && kind == other.kind && sameDestinationsAs(other)
+        return other != null && kind == other.kind && paths.equals(other.paths) && sameDestinationsAs(other)
             && java.util.Objects.equals(id, other.id)
             && java.util.Objects.equals(worldTemplateId, other.worldTemplateId)
             && java.util.Objects.equals(playArea, other.playArea)

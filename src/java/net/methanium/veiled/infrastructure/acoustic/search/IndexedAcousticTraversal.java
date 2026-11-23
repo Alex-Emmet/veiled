@@ -1,12 +1,9 @@
 package net.methanium.veiled.infrastructure.acoustic.search;
 
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticConstants;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMedium;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.FaceMask;
-import net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind;
 import net.methanium.veiled.infrastructure.acoustic.runtime.PortalRuntimeState;
 import net.methanium.veiled.infrastructure.acoustic.runtime.PortalStateTracker;
 
@@ -19,7 +16,6 @@ public final class IndexedAcousticTraversal {
     private final java.util.Set<Long> loadedChunks;
     private final Int2ObjectOpenHashMap<net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor> descriptors = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<PortalRuntimeState> portals = new Int2ObjectOpenHashMap<>();
-    private final it.unimi.dsi.fastutil.ints.IntOpenHashSet penalized = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
     public IndexedAcousticTraversal(AcousticTopology topology, PortalStateTracker states) {
         this(topology, states, null);
     }
@@ -30,7 +26,6 @@ public final class IndexedAcousticTraversal {
             int index = topology.grid().index(portal.position());
             descriptors.put(index, portal);
             portals.put(index, states.stateAt(portal.position()));
-            if (portal.kind() != PortalKind.TRAPDOOR) penalized.add(index);
         }
     }
     public AcousticMedium mediumAt(int index, AcousticMode mode) {
