@@ -7,8 +7,10 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState;
 import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
+import net.methanium.veiled.presentation.recap.RecapPresentationRegistry;
 import net.methanium.veiled.presentation.recap.model.*;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
@@ -20,6 +22,7 @@ import net.methanium.veiled.network.view.gameplay.publicview.PublicActionView;
 
 /** Versioned value encoding. No class names, callbacks, or ledger objects cross the wire. */
 public final class RecapCodec {
+    private static final ValueEncoding NETWORK = ValueEncoding.NETWORK;
     private static final int MAGIC = 0x56524350;
     private RecapCodec() {}
 
@@ -37,61 +40,49 @@ public final class RecapCodec {
             }
         })) {
             out.writeInt(MAGIC); out.writeInt(RecapProtocol.SCHEMA_VERSION);
-            uuid(out, recap.matchId()); out.writeLong(recap.revision());
-            out.writeLong(recap.bounds().outcomeEvaluatedAfterFactId()); out.writeLong(recap.bounds().historyThroughFactId());
-            enumeration(out, recap.winningTeam()); out.writeBoolean(recap.aborted());
+            NETWORK.metadata(out, recap);
             count(out, recap.players().size(), RecapProtocol.MAX_PLAYERS);
-            for (var player : recap.players()) {
-                uuid(out, player.id()); text(out, player.name()); out.writeInt(player.seat());
-                text(out, player.startingRoleId()); text(out, player.finalRoleId()); enumeration(out, player.finalTeam());
-                out.writeBoolean(player.alive()); enumeration(out, player.result());
-            }
+            for (var player : recap.players()) NETWORK.player(out, player);
             count(out, recap.roles().size(), 512);
-            for (var role : recap.roles()) {
-                text(out, role.id()); text(out, role.nameKey()); text(out, role.timingKey());
-                text(out, role.descriptionKey()); text(out, role.afterDeathKey());
-                enumeration(out, role.defaultTeam()); enumeration(out, role.archetype()); text(out, role.displayArchetype());
-            }
+            for (var role : recap.roles()) NETWORK.role(out, role);
             count(out, recap.settings().size(), 512);
-            for (var setting : new TreeMap<>(recap.settings()).entrySet()) { text(out, setting.getKey()); text(out, setting.getValue()); }
-            message(out, recap.story().title(), 0);
+            for (var setting : new TreeMap<>(recap.settings()).entrySet()) {
+                NETWORK.setting(out, setting.getKey(), setting.getValue());
+            }
+            NETWORK.message(out, recap.story().title(), 0);
             count(out, recap.story().subtitles().size(), RecapProtocol.LIMITS.maxRows());
-            for (var subtitle : recap.story().subtitles()) { message(out, subtitle.message(), 0); ids(out, subtitle.supportingFactIds()); }
+            for (var subtitle : recap.story().subtitles()) {
+                NETWORK.message(out, subtitle.message(), 0);
+                ids(out, subtitle.supportingFactIds());
+            }
             count(out, recap.story().endingRuleIds().size(), 256);
-            for (var id : recap.story().endingRuleIds()) text(out, id);
+            for (var id : recap.story().endingRuleIds()) NETWORK.text(out, id);
             count(out, recap.story().contributions().size(), RecapProtocol.LIMITS.maxRows());
             for (var contribution : recap.story().contributions()) {
-                out.writeLong(contribution.eventId()); text(out, contribution.presentationId()); enumeration(out, contribution.kind());
-                out.writeBoolean(contribution.actor() != null);
-                if (contribution.actor() != null) identity(out, contribution.actor());
+                NETWORK.contribution(out, contribution);
                 count(out, contribution.subjects().size(), RecapProtocol.MAX_PLAYERS);
-                for (var subject : contribution.subjects()) identity(out, subject);
+                for (var subject : contribution.subjects()) NETWORK.identity(out, subject);
                 ids(out, contribution.evidenceFactIds());
             }
             count(out, recap.story().edges().size(), RecapProtocol.LIMITS.maxListEntries());
-            for (var edge : recap.story().edges()) {
-                out.writeLong(edge.fromEvent()); out.writeLong(edge.toEvent()); enumeration(out, edge.relationship());
-            }
+            for (var edge : recap.story().edges()) NETWORK.edge(out, edge);
             var plan = recap.story().titlePlan(); out.writeBoolean(plan != null);
             if (plan != null) {
-                text(out, plan.templateId()); ids(out, plan.orderedContributionIds());
+                NETWORK.text(out, plan.templateId()); ids(out, plan.orderedContributionIds());
                 count(out, plan.selectedEndingRuleIds().size(), 256);
-                for (var ending : plan.selectedEndingRuleIds()) text(out, ending);
+                for (var ending : plan.selectedEndingRuleIds()) NETWORK.text(out, ending);
                 ids(out, plan.supportingFactIds());
             }
             count(out, recap.rows().size(), RecapProtocol.LIMITS.maxRows());
             for (var row : recap.rows()) {
-                out.writeLong(row.rowId()); out.writeInt(row.section().round()); enumeration(out, row.section().kind());
-                out.writeLong(row.section().occurrence()); message(out, row.sentence(), 0);
-                messages(out, row.details(), 0); out.writeBoolean(row.ballot().isPresent());
+                NETWORK.timeline(out, row);
+                NETWORK.messages(out, row.details(), 0); out.writeBoolean(row.ballot().isPresent());
                 if (row.ballot().isPresent()) {
                     var ballot = row.ballot().orElseThrow(); out.writeLong(ballot.nominationId());
                     count(out, ballot.voters().size(), RecapProtocol.MAX_PLAYERS);
                     for (var voter : ballot.voters()) {
-                        uuid(out, voter.player()); enumeration(out, voter.status());
-                        out.writeBoolean(voter.shown() != null);
-                        if (voter.shown() != null) { enumeration(out, voter.shown()); enumeration(out, voter.counted()); }
-                        messages(out, voter.reasons(), 0);
+                        NETWORK.voter(out, voter);
+                        NETWORK.messages(out, voter.reasons(), 0);
                     }
                 }
                 ids(out, row.supportingFactIds());
@@ -194,36 +185,11 @@ public final class RecapCodec {
 
     private static void publicHistory(DataOutputStream out, FinalPublicHistory history) throws IOException {
         count(out, history.actions().size(), RecapProtocol.LIMITS.maxRows());
-        for (var action : history.actions()) {
-            out.writeInt(action.round());
-            out.writeLong(action.tick());
-            uuid(out, action.actorId());
-            text(out, action.presentationId());
-            enumeration(out, action.kind());
-            var target = action.target();
-            enumeration(out, target.kind());
-            count(out, target.players().size(), RecapProtocol.MAX_PLAYERS);
-            for (var player : target.players()) uuid(out, player);
-            optionalText(out, target.roleId());
-            count(out, target.guesses().size(), RecapProtocol.MAX_PLAYERS);
-            for (var guess : target.guesses()) {
-                uuid(out, guess.player());
-                text(out, guess.roleId());
-            }
-            optionalText(out, target.text());
-        }
+        for (var action : history.actions()) NETWORK.action(out, action);
         count(out, history.declarations().size(), RecapProtocol.LIMITS.maxRows());
-        for (var declaration : history.declarations()) {
-            out.writeLong(declaration.sequence());
-            out.writeInt(declaration.round());
-            text(out, declaration.titleTranslationKey());
-            text(out, declaration.subtitleTranslationKey());
-            text(out, declaration.argument());
-        }
+        for (var declaration : history.declarations()) NETWORK.declaration(out, declaration);
         count(out, history.deathAnnouncements().size(), RecapProtocol.LIMITS.maxRows());
-        for (var announcement : history.deathAnnouncements()) {
-            deathAnnouncement(out, announcement);
-        }
+        for (var announcement : history.deathAnnouncements()) NETWORK.deathAnnouncement(out, announcement);
     }
 
     private static FinalPublicHistory publicHistory(DataInputStream in) throws IOException {
@@ -256,15 +222,6 @@ public final class RecapCodec {
         return new FinalPublicHistory(actions, declarations, announcements);
     }
 
-    private static void deathAnnouncement(DataOutputStream out, PublicDeathAnnouncement value) throws IOException {
-        out.writeLong(value.sequence());
-        out.writeInt(value.round());
-        count(out, value.players().size(), RecapProtocol.MAX_PLAYERS);
-        for (var player : value.players()) uuid(out, player);
-        text(out, value.titleTranslationKey());
-        text(out, value.argument());
-    }
-
     private static PublicDeathAnnouncement deathAnnouncement(DataInputStream in) throws IOException {
         long sequence = in.readLong();
         int round = in.readInt();
@@ -273,65 +230,18 @@ public final class RecapCodec {
         return new PublicDeathAnnouncement(sequence, round, players, text(in), text(in));
     }
 
-    private static void optionalText(DataOutputStream out, String value) throws IOException {
-        out.writeBoolean(value != null);
-        if (value != null) text(out, value);
-    }
-
     private static String optionalText(DataInputStream in) throws IOException {
         return in.readBoolean() ? text(in) : null;
     }
 
-    private static void message(DataOutputStream out, RecapMessage value, int depth) throws IOException {
-        depth(depth);
-        if (depth == 0) net.methanium.veiled.presentation.recap.RecapPresentationRegistry.validate(value);
-        text(out, value.key()); count(out, value.arguments().size(), 32);
-        for (var arg : value.arguments()) {
-            switch (arg) {
-                case RecapMessage.Player player -> { out.writeByte(0); uuid(out, player.id()); }
-                case RecapMessage.Role role -> { out.writeByte(1); text(out, role.id()); }
-                case RecapMessage.Text literal -> { out.writeByte(2); text(out, literal.value()); }
-                case RecapMessage.Number number -> { out.writeByte(3); out.writeLong(number.value()); }
-                case RecapMessage.Nested nested -> { out.writeByte(4); message(out, nested.value(), depth + 1); }
-                case RecapMessage.Sequence sequence -> { out.writeByte(5); messages(out, sequence.values(), depth + 1); }
-                case RecapMessage.TeamRef team -> { out.writeByte(6); enumeration(out, team.value()); }
-                case RecapMessage.ArchetypeRef archetype -> { out.writeByte(7); enumeration(out, archetype.value()); }
-                case RecapMessage.TermRef term -> { out.writeByte(8); text(out, term.id()); }
-            }
-        }
-    }
-
     private static RecapMessage message(DataInputStream in, int depth) throws IOException {
-        depth(depth); String key = text(in);
-        List<RecapMessage.Argument> args = new ArrayList<>();
-        for (int n = count(in, 32); n > 0; n--) {
-            args.add(switch (in.readUnsignedByte()) {
-                case 0 -> new RecapMessage.Player(uuid(in));
-                case 1 -> new RecapMessage.Role(text(in));
-                case 2 -> new RecapMessage.Text(text(in));
-                case 3 -> new RecapMessage.Number(in.readLong());
-                case 4 -> new RecapMessage.Nested(message(in, depth + 1));
-                case 5 -> new RecapMessage.Sequence(messages(in, depth + 1));
-                case 6 -> new RecapMessage.TeamRef(enumeration(in, Team.values()));
-                case 7 -> new RecapMessage.ArchetypeRef(enumeration(in, net.methanium.veiled.game.content.role.definition.RoleArchetype.values()));
-                case 8 -> new RecapMessage.TermRef(text(in));
-                default -> throw new IllegalArgumentException("Unknown recap argument");
-            });
-        }
-        var message = new RecapMessage(key, args);
-        if (depth == 0) net.methanium.veiled.presentation.recap.RecapPresentationRegistry.validate(message);
-        return message;
+        return ValueEncoding.NETWORK.message(in, depth);
     }
 
-    private static void messages(DataOutputStream out, List<RecapMessage> values, int depth) throws IOException {
-        count(out, values.size(), RecapProtocol.LIMITS.maxListEntries());
-        for (var value : values) message(out, value, depth);
-    }
     private static List<RecapMessage> messages(DataInputStream in, int depth) throws IOException {
-        List<RecapMessage> result = new ArrayList<>();
-        for (int n = count(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) result.add(message(in, depth));
-        return List.copyOf(result);
+        return ValueEncoding.NETWORK.messages(in, depth);
     }
+
     private static void ids(DataOutputStream out, List<Long> values) throws IOException {
         count(out, values.size(), RecapProtocol.LIMITS.maxListEntries());
         for (long id : values) out.writeLong(id);
@@ -344,28 +254,27 @@ public final class RecapCodec {
         }
         return List.copyOf(result);
     }
-    private static void text(DataOutputStream out, String value) throws IOException {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        count(out, bytes.length, RecapProtocol.MAX_STRING_BYTES); out.write(bytes);
-    }
     private static String text(DataInputStream in) throws IOException {
         int length = count(in, RecapProtocol.MAX_STRING_BYTES);
         if (length > in.available()) throw new EOFException();
+        return utf8(in.readNBytes(length));
+    }
+
+    private static String utf8(byte[] bytes) throws IOException {
         return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(in.readNBytes(length))).toString();
+            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     }
-    private static void uuid(DataOutputStream out, UUID value) throws IOException { out.writeLong(value.getMostSignificantBits()); out.writeLong(value.getLeastSignificantBits()); }
-    private static UUID uuid(DataInputStream in) throws IOException { return new UUID(in.readLong(), in.readLong()); }
-    private static void identity(DataOutputStream out, HistoricalIdentity identity) throws IOException {
-        uuid(out, identity.player()); out.writeInt(identity.roleGeneration()); text(out, identity.actualRoleId());
-        text(out, identity.functionalRoleId()); text(out, identity.apparentRoleId()); enumeration(out, identity.effectiveTeam());
+
+    private static void uuid(DataOutputStream out, UUID value) throws IOException {
+        out.writeLong(value.getMostSignificantBits());
+        out.writeLong(value.getLeastSignificantBits());
     }
+    static UUID uuid(DataInputStream in) throws IOException { return new UUID(in.readLong(), in.readLong()); }
     private static HistoricalIdentity identity(DataInputStream in) throws IOException {
         var identity = new HistoricalIdentity(uuid(in), in.readInt(), text(in), text(in), text(in), enumeration(in, Team.values()));
         if (identity.roleGeneration() < 0) throw new IllegalArgumentException("Invalid historical generation");
         return identity;
     }
-    private static void enumeration(DataOutputStream out, Enum<?> value) throws IOException { out.writeByte(value.ordinal()); }
     private static <T> T enumeration(DataInputStream in, T[] values) throws IOException {
         int index = in.readUnsignedByte(); if (index >= values.length) throw new IllegalArgumentException("Invalid recap enum"); return values[index];
     }
@@ -376,5 +285,251 @@ public final class RecapCodec {
     }
     private static void depth(int depth) {
         if (depth > RecapProtocol.LIMITS.maxTextDepth()) throw new IllegalArgumentException("Recap text nesting exceeds limit");
+    }
+
+    enum ValueEncoding {
+        NETWORK,
+        ARCHIVE;
+
+        void metadata(DataOutputStream out, MatchRecap recap) throws IOException {
+            uuid(out, recap.matchId());
+            out.writeLong(recap.revision());
+            out.writeLong(recap.bounds().outcomeEvaluatedAfterFactId());
+            out.writeLong(recap.bounds().historyThroughFactId());
+            enumeration(out, recap.winningTeam());
+            out.writeBoolean(recap.aborted());
+        }
+
+        void player(DataOutputStream out, RecapPlayer player) throws IOException {
+            uuid(out, player.id());
+            text(out, player.name());
+            out.writeInt(player.seat());
+            text(out, player.startingRoleId());
+            text(out, player.finalRoleId());
+            enumeration(out, player.finalTeam());
+            out.writeBoolean(player.alive());
+            enumeration(out, player.result());
+        }
+
+        void role(DataOutputStream out, RecapRole role) throws IOException {
+            text(out, role.id());
+            text(out, role.nameKey());
+            text(out, role.timingKey());
+            text(out, role.descriptionKey());
+            text(out, role.afterDeathKey());
+            enumeration(out, role.defaultTeam());
+            enumeration(out, role.archetype());
+            text(out, role.displayArchetype());
+        }
+
+        void setting(DataOutputStream out, String key, String value) throws IOException {
+            text(out, key);
+            text(out, value);
+        }
+
+        void contribution(DataOutputStream out, ResultContribution contribution) throws IOException {
+            out.writeLong(contribution.eventId());
+            text(out, contribution.presentationId());
+            enumeration(out, contribution.kind());
+            out.writeBoolean(contribution.actor() != null);
+            if (contribution.actor() != null) identity(out, contribution.actor());
+        }
+
+        void edge(DataOutputStream out, ResultEdge edge) throws IOException {
+            out.writeLong(edge.fromEvent());
+            out.writeLong(edge.toEvent());
+            enumeration(out, edge.relationship());
+        }
+
+        void timeline(DataOutputStream out, RecapRow row) throws IOException {
+            out.writeLong(row.rowId());
+            out.writeInt(row.section().round());
+            enumeration(out, row.section().kind());
+            out.writeLong(row.section().occurrence());
+            message(out, row.sentence(), 0);
+        }
+
+        void voter(DataOutputStream out, BallotVoterView voter) throws IOException {
+            uuid(out, voter.player());
+            enumeration(out, voter.status());
+            out.writeBoolean(voter.shown() != null);
+            if (voter.shown() != null) {
+                enumeration(out, voter.shown());
+                enumeration(out, voter.counted());
+            }
+        }
+
+        void action(DataOutputStream out, PublicActionView action) throws IOException {
+            out.writeInt(action.round());
+            out.writeLong(action.tick());
+            uuid(out, action.actorId());
+            text(out, action.presentationId());
+            enumeration(out, action.kind());
+            var target = action.target();
+            enumeration(out, target.kind());
+            listSize(out, target.players().size(), RecapProtocol.MAX_PLAYERS);
+            for (var player : target.players()) uuid(out, player);
+            optionalText(out, target.roleId());
+            listSize(out, target.guesses().size(), RecapProtocol.MAX_PLAYERS);
+            for (var guess : target.guesses()) {
+                uuid(out, guess.player());
+                text(out, guess.roleId());
+            }
+            optionalText(out, target.text());
+        }
+
+        void declaration(DataOutputStream out, PublicDeclaration declaration) throws IOException {
+            out.writeLong(declaration.sequence());
+            out.writeInt(declaration.round());
+            text(out, declaration.titleTranslationKey());
+            text(out, declaration.subtitleTranslationKey());
+            text(out, declaration.argument());
+        }
+
+        void deathAnnouncement(DataOutputStream out, PublicDeathAnnouncement announcement) throws IOException {
+            out.writeLong(announcement.sequence());
+            out.writeInt(announcement.round());
+            listSize(out, announcement.players().size(), RecapProtocol.MAX_PLAYERS);
+            for (var player : announcement.players()) uuid(out, player);
+            text(out, announcement.titleTranslationKey());
+            text(out, announcement.argument());
+        }
+
+        void message(DataOutputStream out, RecapMessage value, int depth) throws IOException {
+            depth(depth);
+            if (this == NETWORK && depth == 0) RecapPresentationRegistry.validate(value);
+            text(out, value.key());
+            listSize(out, value.arguments().size(), 32);
+            for (var arg : value.arguments()) {
+                switch (arg) {
+                    case RecapMessage.Player player -> {
+                        out.writeByte(0);
+                        uuid(out, player.id());
+                    }
+                    case RecapMessage.Role role -> {
+                        out.writeByte(1);
+                        text(out, role.id());
+                    }
+                    case RecapMessage.Text literal -> {
+                        out.writeByte(2);
+                        text(out, literal.value());
+                    }
+                    case RecapMessage.Number number -> {
+                        out.writeByte(3);
+                        out.writeLong(number.value());
+                    }
+                    case RecapMessage.Nested nested -> {
+                        out.writeByte(4);
+                        message(out, nested.value(), depth + 1);
+                    }
+                    case RecapMessage.Sequence sequence -> {
+                        out.writeByte(5);
+                        messages(out, sequence.values(), depth + 1);
+                    }
+                    case RecapMessage.TeamRef team -> {
+                        out.writeByte(6);
+                        enumeration(out, team.value());
+                    }
+                    case RecapMessage.ArchetypeRef archetype -> {
+                        out.writeByte(7);
+                        enumeration(out, archetype.value());
+                    }
+                    case RecapMessage.TermRef term -> {
+                        out.writeByte(8);
+                        text(out, term.id());
+                    }
+                }
+            }
+        }
+
+        RecapMessage message(DataInputStream in, int depth) throws IOException {
+            depth(depth);
+            String key = text(in);
+            var args = new ArrayList<RecapMessage.Argument>();
+            for (int n = listSize(in, 32); n > 0; n--) {
+                args.add(switch (in.readUnsignedByte()) {
+                    case 0 -> new RecapMessage.Player(uuid(in));
+                    case 1 -> new RecapMessage.Role(text(in));
+                    case 2 -> new RecapMessage.Text(text(in));
+                    case 3 -> new RecapMessage.Number(in.readLong());
+                    case 4 -> new RecapMessage.Nested(message(in, depth + 1));
+                    case 5 -> new RecapMessage.Sequence(messages(in, depth + 1));
+                    case 6 -> new RecapMessage.TeamRef(enumeration(in, Team.class));
+                    case 7 -> new RecapMessage.ArchetypeRef(enumeration(in, RoleArchetype.class));
+                    case 8 -> new RecapMessage.TermRef(text(in));
+                    default -> throw new IllegalArgumentException("Unknown recap argument");
+                });
+            }
+            var message = new RecapMessage(key, args);
+            if (this == NETWORK && depth == 0) RecapPresentationRegistry.validate(message);
+            return message;
+        }
+
+        private List<RecapMessage> messages(DataInputStream in, int depth) throws IOException {
+            var result = new ArrayList<RecapMessage>();
+            for (int n = listSize(in, RecapProtocol.LIMITS.maxListEntries()); n > 0; n--) {
+                result.add(message(in, depth));
+            }
+            return List.copyOf(result);
+        }
+
+        private void messages(DataOutputStream out, List<RecapMessage> values, int depth) throws IOException {
+            listSize(out, values.size(), RecapProtocol.LIMITS.maxListEntries());
+            for (var value : values) message(out, value, depth);
+        }
+
+        void identity(DataOutputStream out, HistoricalIdentity identity) throws IOException {
+            uuid(out, identity.player());
+            out.writeInt(identity.roleGeneration());
+            text(out, identity.actualRoleId());
+            text(out, identity.functionalRoleId());
+            text(out, identity.apparentRoleId());
+            enumeration(out, identity.effectiveTeam());
+        }
+
+        void text(DataOutputStream out, String value) throws IOException {
+            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            listSize(out, bytes.length, RecapProtocol.MAX_STRING_BYTES);
+            out.write(bytes);
+        }
+
+        String text(DataInputStream in) throws IOException {
+            if (this == NETWORK) return RecapCodec.text(in);
+
+            int length = listSize(in, Integer.MAX_VALUE);
+            byte[] bytes = in.readNBytes(length);
+            if (bytes.length != length) throw new EOFException();
+            return utf8(bytes);
+        }
+
+        String optionalText(DataInputStream in) throws IOException {
+            return in.readBoolean() ? text(in) : null;
+        }
+
+        <E extends Enum<E>> E enumeration(DataInputStream in, Class<E> type) throws IOException {
+            return this == NETWORK ? RecapCodec.enumeration(in, type.getEnumConstants()) : Enum.valueOf(type, text(in));
+        }
+
+        int listSize(DataInputStream in, int networkMaximum) throws IOException {
+            return count(in, this == NETWORK ? networkMaximum : Integer.MAX_VALUE);
+        }
+
+        private void optionalText(DataOutputStream out, String value) throws IOException {
+            out.writeBoolean(value != null);
+            if (value != null) text(out, value);
+        }
+
+        private void enumeration(DataOutputStream out, Enum<?> value) throws IOException {
+            if (this == NETWORK) {
+                out.writeByte(value.ordinal());
+            } else {
+                text(out, value.name());
+            }
+        }
+
+        private void listSize(DataOutputStream out, int value, int networkMaximum) throws IOException {
+            if (this == NETWORK) checkedCount(value, networkMaximum);
+            out.writeInt(value);
+        }
     }
 }

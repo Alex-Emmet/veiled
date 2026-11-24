@@ -57,7 +57,9 @@ public final class ServerRuntime {
                     net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE))
                 handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.spatial_protocol"));
             else if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
-                    net.methanium.veiled.network.payload.spatial.BoundaryProtocolPayload.TYPE))
+                    net.methanium.veiled.network.payload.spatial.BoundaryProtocolPayload.TYPE)
+                    && !net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                        net.methanium.veiled.network.payload.spatial.BoundaryProtocolV2Payload.TYPE))
                 handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.boundary_protocol"));
         });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
@@ -238,12 +240,15 @@ public final class ServerRuntime {
 
     private static void settleStoppedServer(MinecraftServer server, GameManager manager) {
         var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+        var playerData = server.getPlayerList() == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
+            : net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server)
+                .veiled$persistence().drain().toCompletableFuture();
         java.util.concurrent.CompletableFuture<Void> settled;
         try {
             settled = manager == null
                 ? net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
-                    server, java.util.concurrent.CompletableFuture.completedFuture(null))
-                : manager.finishShutdown().settled();
+                    server, playerData)
+                : manager.finishShutdown(playerData).settled();
         } catch (RuntimeException failure) {
             settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
         }

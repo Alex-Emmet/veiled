@@ -6,6 +6,10 @@ import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.PlayArea;
+import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
+import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -46,7 +50,12 @@ public final class ObserverTestMatch implements AutoCloseable {
     public GameSession session() { return session; }
 
     public ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants) {
-        this(manager, level, spawn, participants, null);
+        this(manager, level, spawn, participants, null, null, null);
+    }
+
+    public ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants,
+            RosterConfiguration rosterConfiguration) {
+        this(manager, level, spawn, participants, null, null, rosterConfiguration);
     }
 
     ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned) {
@@ -55,13 +64,32 @@ public final class ObserverTestMatch implements AutoCloseable {
 
     ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned,
             net.methanium.veiled.map.cartography.model.CartographyDefinition cartography) {
+        this(manager, level, spawn, participants, owned, cartography, null);
+    }
+
+    ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, PlayArea pagedBoundary) {
+        this(manager, level, spawn, participants, null, null, null, pagedBoundary);
+    }
+
+    private ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned,
+            net.methanium.veiled.map.cartography.model.CartographyDefinition cartography, RosterConfiguration rosterConfiguration) {
+        this(manager, level, spawn, participants, owned, cartography, rosterConfiguration, null);
+    }
+
+    private ObserverTestMatch(GameManager manager, ServerLevel level, PositionRegion spawn, List<UUID> participants, RuntimeMap owned,
+            net.methanium.veiled.map.cartography.model.CartographyDefinition cartography, RosterConfiguration rosterConfiguration,
+            PlayArea pagedBoundary) {
         this.manager = manager;
         previous = manager.matchRuntime.active();
         var slots = participants.stream().map(id -> new PlayerSlot(spawn,
             new PositionRegion(spawn.x() + 20, spawn.y(), spawn.z(), 0, 0, 1))).toList();
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "observer-test", "Observer test", "test",
-            new CircularPlayArea(spawn.x(), spawn.z(), 32), VerticalPlayBounds.aroundPositions(spawn, spawn, slots, List.of(spawn)),
-            spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn, cartography);
+            pagedBoundary == null ? new CircularPlayArea(spawn.x(), spawn.z(), 32) : pagedBoundary,
+            VerticalPlayBounds.aroundPositions(spawn, spawn, slots, List.of(spawn)),
+            spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn, cartography, 1,
+            net.methanium.veiled.map.model.MapKind.MATCH, net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
+            net.methanium.veiled.map.navigation.PathNetworkDefinition.EMPTY,
+            pagedBoundary == null ? null : BoundaryGeometryContract.V2.compilerVersion());
         world = new RuntimeMap(definition, owned == null ? "observer-test-" + UUID.randomUUID() : owned.runtimeId(), level,
             owned == null ? WorldPurpose.MATCH : owned.purpose());
         int x = (int) Math.floor(spawn.x()), y = (int) Math.floor(spawn.y()), z = (int) Math.floor(spawn.z());
@@ -71,14 +99,20 @@ public final class ObserverTestMatch implements AutoCloseable {
         for (int i = 0; i < cells.length; i++) cells[i] = level.getBlockState(new net.minecraft.core.BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i)));
         var topology = AcousticTopologyCompiler.compile(definition, grid, Map.of(), cells);
         acoustics = new AcousticRuntime(level, topology);
-        var prepared = new PreparedMatchRuntime(world, acoustics, new RuntimePositionPlan(Map.of()));
-        var counts = new RosterCounts(participants.size(), 0, 0, 0);
-        var rolePool = manager.content.roles().values().stream()
-            .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
-            .map(RoleDefinition::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var mapBoundary = pagedBoundary == null ? null
+            : BoundaryCompiler.forContract(definition.boundaryContract()).compile(PlayerMovementPlan.mapVolume(definition));
+        var prepared = new PreparedMatchRuntime(world, acoustics, new RuntimePositionPlan(Map.of()), null,
+            java.util.concurrent.CompletableFuture.completedFuture(null), mapBoundary);
+        if (rosterConfiguration == null) {
+            var rolePool = manager.content.roles().values().stream()
+                .filter(role -> role.team() == Team.GOOD && role.archetype() == RoleArchetype.VILLAGER)
+                .map(RoleDefinition::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            rosterConfiguration = new RosterConfiguration(new RosterCounts(participants.size(), 0, 0, 0), rolePool);
+        }
         session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
-            new RosterConfiguration(counts, rolePool), participants, Set.copyOf(participants), Map.of(), prepared,
-            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
+            rosterConfiguration, participants, Set.copyOf(participants), Map.of(), prepared,
+            new RoleRoster(Map.of(), List.of(), rosterConfiguration.publicCounts()),
+            net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
         for (int i = 0; i < participants.size(); i++) {
             session.player(participants.get(i)).setRole(new RoleInstance(manager.content.role("soldier")));
             session.player(participants.get(i)).setSeatIndex(i);

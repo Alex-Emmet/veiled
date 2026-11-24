@@ -1,8 +1,12 @@
 package net.methanium.veiled.map.authoring;
 
+import java.util.ArrayList;
+import java.util.List;
+import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.navigation.PathPointPlacement;
+import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -17,16 +21,43 @@ final class MapEditorPathCommands {
     void create(ServerPlayer editor, MapEditorAction.CreatePathPoint action) {
         owner.editorWorlds.requireCurrent(editor);
         var point = new PathPoint(action.pointId(), action.x(), action.y(), action.z());
-        var feet = new Vec3(point.x(), point.y(), point.z());
         owner.mutate(editor, draft -> {
             var paths = draft.paths();
             if (paths.points().contains(point)) return;
-            double range = PathPointPlacement.RANGE + 6;
-            if (editor.getEyePosition().distanceToSqr(feet) > range * range
-                    || !PathPointPlacement.supported(editor.level(), PathPointPlacement.boundary(draft.playArea()), draft.verticalBounds(), feet))
-                throw VeiledOperationException.translated("error.veiled.map.path_point_invalid");
+
+            requirePlacement(editor, draft, point);
             draft.setPaths(paths.addPoint(point));
         });
+    }
+
+    void move(ServerPlayer editor, MapEditorAction.MovePathPoint action) {
+        owner.editorWorlds.requireCurrent(editor);
+        var moved = new PathPoint(action.pointId(), action.x(), action.y(), action.z());
+        owner.mutate(editor, draft -> {
+            var paths = draft.paths();
+            if (paths.requirePoint(moved.id()).equals(moved)) return;
+
+            requirePlacement(editor, draft, moved);
+            draft.setPaths(paths.withMovedPoint(moved));
+        });
+    }
+
+    void split(ServerPlayer editor, MapEditorAction.SplitPathLink action) {
+        owner.editorWorlds.requireCurrent(editor);
+        var inserted = new PathPoint(action.pointId(), action.x(), action.y(), action.z());
+        owner.mutate(editor, draft -> {
+            requirePlacement(editor, draft, inserted);
+            draft.setPaths(draft.paths().splitLink(action.linkId(), inserted, action.firstLinkId(), action.secondLinkId()));
+        });
+    }
+
+    private static void requirePlacement(ServerPlayer editor, MapDraft draft, PathPoint point) {
+        var feet = new Vec3(point.x(), point.y(), point.z());
+        double range = PathPointPlacement.RANGE + 6;
+        if (editor.getEyePosition().distanceToSqr(feet) > range * range
+                || !PathPointPlacement.supported(editor.level(), PathPointPlacement.boundary(draft.playArea(), draft.boundaryContract()), draft.verticalBounds(), feet)) {
+            throw VeiledOperationException.translated("error.veiled.map.path_point_invalid");
+        }
     }
 
     void connect(ServerPlayer editor, MapEditorAction.ConnectPathPoints action) {
@@ -47,6 +78,44 @@ final class MapEditorPathCommands {
     void deletePoint(ServerPlayer editor, MapEditorAction.DeletePathPoint action) {
         owner.editorWorlds.requireCurrent(editor);
         owner.mutate(editor, draft -> draft.setPaths(draft.paths().withoutPoint(action.pointId())));
+    }
+
+    void editBinding(ServerPlayer editor, MapEditorAction.EditPathBinding action) {
+        owner.editorWorlds.requireCurrent(editor);
+        owner.mutate(editor, draft -> {
+            var paths = draft.paths();
+            var destination = action.destination();
+            var existing = paths.destinationBindings().stream()
+                .filter(binding -> binding.destination().equals(destination)).findFirst().orElse(null);
+            if (action.mode() == MapEditorAction.EditPathBinding.Mode.AUTOMATIC) {
+                if (existing != null) draft.setPaths(paths.setBinding(destination, List.of()));
+                return;
+            }
+
+            boolean validTarget = SpatialDestinations.required(draft.build(0)).stream()
+                .map(DestinationKey::of).anyMatch(destination::equals);
+            if (!validTarget) throw VeiledOperationException.translated("error.veiled.map.path_binding_destination");
+
+            var approvals = new ArrayList<>(existing == null ? List.<java.util.UUID>of() : existing.pointIds());
+            switch (action.mode()) {
+                case REPLACE -> {
+                    paths.requirePoint(action.pointId());
+                    approvals.clear();
+                    approvals.add(action.pointId());
+                }
+                case ADD -> {
+                    paths.requirePoint(action.pointId());
+                    if (!approvals.contains(action.pointId())) approvals.add(action.pointId());
+                }
+                case REMOVE -> {
+                    if (!approvals.remove(action.pointId())) return;
+                    if (approvals.isEmpty())
+                        throw VeiledOperationException.translated("error.veiled.map.path_binding_last_point");
+                }
+                case AUTOMATIC -> throw new IllegalStateException("Automatic binding handled above");
+            }
+            draft.setPaths(paths.setBinding(destination, approvals));
+        });
     }
 
     void deleteLink(ServerPlayer editor, MapEditorAction.DeletePathLink action) {

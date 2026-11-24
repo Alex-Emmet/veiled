@@ -69,13 +69,6 @@ public final class PlayerConnectionCoordinator {
 
     private void refreshParticipationEvidence(Map<UUID, String> online) {
         if (tutorials == null) return;
-        var ids = new HashSet<>(online.keySet());
-        roster.entries().stream().filter(entry -> entry.state() == JoinState.EXPLICIT_YES)
-            .forEach(entry -> ids.add(entry.playerId()));
-        if (ids.size() > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER) {
-            tutorials.retainRequested(List.of());
-            return;
-        }
         tutorials.retainRequested(roster.snapshot(online).participants());
         online.keySet().forEach(tutorials::connected);
     }
@@ -310,7 +303,7 @@ public final class PlayerConnectionCoordinator {
     public WaitingRoster.Snapshot waitingRosterSnapshot() {
         var requested = requestedRosterSnapshot();
         var participants = requested.participants().stream().filter(match::eligibleForNextMatch).toList();
-        return new WaitingRoster.Snapshot(participants, requested.connectedParticipants().stream().filter(participants::contains)
+        return new WaitingRoster.Snapshot(participants, participants.stream().filter(requested.connectedParticipants()::contains)
             .collect(java.util.stream.Collectors.toUnmodifiableSet()), participants.stream().collect(java.util.stream.Collectors.toUnmodifiableMap(id -> id, this::knownPlayerName)));
     }
 

@@ -30,8 +30,8 @@ final class PathPassageGateTest {
 
         var piece = new CompiledPathPiece(from, TraversalType.WALK, from.distanceTo(to), List.of(to), List.of());
         var road = new PathPassage(false, 0, from, to, piece.cost(), 1, 1);
-        assertEquals(PathCostSearch.Availability.ALLOWED, gate(piece, Set.of(), null).check(road, new PathWork(1)));
-        assertEquals(PathCostSearch.Availability.BLOCKED, gate(piece, Set.of(), boundary).check(road, new PathWork(1)));
+        assertEquals(PathPassage.Availability.ALLOWED, gate(piece, Set.of(), null).check(road, new PathWork(1)));
+        assertEquals(PathPassage.Availability.BLOCKED, gate(piece, Set.of(), boundary).check(road, new PathWork(1)));
     }
 
     @Test
@@ -41,7 +41,7 @@ final class PathPassageGateTest {
         var to = new Vec3(4.5, 1, 5.5);
         var piece = new CompiledPathPiece(from, TraversalType.WALK, 2, List.of(to), List.of(door));
         var terminal = new PathPassage(true, 0, from, to, 2, 1, 1);
-        assertEquals(PathCostSearch.Availability.BLOCKED, gate(piece, Set.of(door), null).check(terminal, new PathWork(1)));
+        assertEquals(PathPassage.Availability.BLOCKED, gate(piece, Set.of(door), null).check(terminal, new PathWork(1)));
     }
 
     private static PathPassage.Gate gate(CompiledPathPiece piece, Set<BlockPos> blocked, CompiledMovementPlan boundary) {

@@ -34,6 +34,7 @@ public final class MapDraft {
     private CartographyDefinition cartography;
     private net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama;
     private final List<PlayerSlot> playerSlots = new ArrayList<>();
+    private Integer boundaryCompilerVersion;
     private final List<PositionRegion> executionPositions = new ArrayList<>();
 
     public MapDraft(String id, String displayName, String worldTemplateId, PlayArea playArea) {
@@ -75,6 +76,7 @@ public final class MapDraft {
             source.playArea(), source.gameDefaults(), source.kind());
         draft.spatial = source.spatial();
         draft.paths = source.paths();
+        draft.boundaryCompilerVersion = source.boundaryCompilerVersion();
         draft.daySpawn = source.daySpawn();
         draft.verticalBounds = source.verticalBounds();
         draft.meetingArea = source.meetingArea();
@@ -141,7 +143,8 @@ public final class MapDraft {
     public List<PlayerSlot> playerSlots() { return List.copyOf(playerSlots); }
     public List<PositionRegion> executionPositions() { return List.copyOf(executionPositions); }
     public MapDraftState snapshot() {
-        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults, meetingArea, cartography, kind, spatial, panorama, paths);
+        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions,
+            gameDefaults, meetingArea, cartography, kind, spatial, panorama, paths, boundaryCompilerVersion);
     }
 
     public MapDraft isolatedCopy() {
@@ -159,6 +162,7 @@ public final class MapDraft {
 
     public void restore(MapDraftState state) {
         if (state.kind() != kind) throw new IllegalArgumentException("Cannot change workspace map kind");
+        boundaryCompilerVersion = state.boundaryCompilerVersion();
         spatial = state.spatial();
         paths = state.paths();
         displayName = state.displayName();
@@ -225,7 +229,12 @@ public final class MapDraft {
 
     public MapDefinition build(long revision) {
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama, paths);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama, paths, boundaryCompilerVersion);
+    }
+
+    public net.methanium.veiled.position.boundary.BoundaryGeometryContract boundaryContract() {
+        return boundaryCompilerVersion == null ? net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1
+            : net.methanium.veiled.position.boundary.BoundaryGeometryContract.V2;
     }
 
     public MapDefinition build() { return build(0L); }

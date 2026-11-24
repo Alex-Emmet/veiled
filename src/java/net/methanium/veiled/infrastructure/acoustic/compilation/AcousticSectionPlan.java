@@ -1,23 +1,64 @@
 package net.methanium.veiled.infrastructure.acoustic.compilation;
 
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
-
-import java.util.ArrayList;
-import java.util.List;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 
 public final class AcousticSectionPlan {
     public record Key(int x, int y, int z) {}
+
     private AcousticSectionPlan() {}
-    public static List<Key> create(AcousticGrid grid, PlayArea area) {
-        int last = grid.cellCount() - 1;
-        var result = new ArrayList<Key>();
-        for (int x = grid.xAt(0) >> 4; x <= grid.xAt(last) >> 4; x++) {
-            for (int z = grid.zAt(0) >> 4; z <= grid.zAt(last) >> 4; z++) {
-                if (!area.intersectsChunk(x, z)) continue;
-                for (int y = grid.yAt(0) >> 4; y <= grid.yAt(last) >> 4; y++) result.add(new Key(x, y, z));
+
+    public static final class Cursor {
+        private final PlayArea area;
+        private final int minY, minZ, maxX, maxY, maxZ;
+        private final long totalSections;
+        private int x, y, z;
+        private long processed;
+        private boolean complete;
+
+        public Cursor(AcousticBounds bounds, PlayArea area) {
+            this.area = area;
+            x = bounds.minX() >> 4;
+            minY = y = bounds.minY() >> 4;
+            minZ = z = bounds.minZ() >> 4;
+            maxX = bounds.maxX() >> 4;
+            maxY = bounds.maxY() >> 4;
+            maxZ = bounds.maxZ() >> 4;
+            long columns = ((long) maxX - x + 1) * ((long) maxZ - minZ + 1);
+            long height = (long) maxY - minY + 1;
+            totalSections = columns > Long.MAX_VALUE / height ? -1 : columns * height;
+        }
+
+        public Key advance() {
+            if (complete) throw new IllegalStateException("Section cursor is complete");
+            if (y == minY && !area.intersectsChunk(x, z)) {
+                advanceProgress(maxY - minY + 1L);
+                nextColumn();
+                return null;
+            }
+            var key = new Key(x, y, z);
+            advanceProgress(1);
+            if (y == maxY) nextColumn();
+            else y++;
+            return key;
+        }
+
+        private void advanceProgress(long sections) {
+            processed = processed > Long.MAX_VALUE - sections ? Long.MAX_VALUE : processed + sections;
+        }
+
+        private void nextColumn() {
+            y = minY;
+            if (z < maxZ) z++;
+            else if (x == maxX) complete = true;
+            else {
+                z = minZ;
+                x++;
             }
         }
-        return List.copyOf(result);
+
+        public boolean complete() { return complete; }
+        public long processed() { return processed; }
+        public long totalSections() { return totalSections; }
     }
 }

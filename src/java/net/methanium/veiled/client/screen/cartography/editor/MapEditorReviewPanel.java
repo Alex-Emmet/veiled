@@ -115,7 +115,8 @@ final class MapEditorReviewPanel {
                 var details = Component.literal(issue.code() + " | " + issue.path());
                 label.add(details, x, y); y += font.split(details, 300).size() * font.lineHeight + 4;
             }
-            String action = issue.path().startsWith("gameDefaults.") ? "edit_setting"
+            String action = issue.pathSubject() instanceof net.methanium.veiled.map.validation.PathIssueSubject.Binding ? "path_binding.title"
+                : issue.path().startsWith("gameDefaults.") ? "edit_setting"
                 : issue.category().equals("cartography") && issue.cartography() != null ? "open_cartography"
                 : issue.location() != null ? "highlight_position"
                 : issue.target() != null || net.methanium.veiled.map.spatial.SpatialEditorTarget.fromPath(issue.path()) != null ? "open_location" : "inspect_definition";

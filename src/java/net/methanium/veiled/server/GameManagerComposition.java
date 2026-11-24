@@ -1,4 +1,5 @@
 package net.methanium.veiled.server;
+import net.methanium.veiled.server.spatial.PublishedCartographyService;
 import net.methanium.veiled.server.hosting.map.HostedMapService;
 import net.methanium.veiled.server.assembly.AssemblyRollback;
 import net.methanium.veiled.server.lifecycle.MatchRuntimeOwner;
@@ -339,7 +340,7 @@ public final class GameManagerComposition {
         ((MinecraftWorldHost) worldHost).configureScenes(scenes);
         var voice = new VoicePolicyService(server, observers);
         var sessions = new GameSessionFactory(server, hands, worldHost::enterLobby, context == null ? MatchAuditStore.defaultStore()
-            : new MatchAuditStore(context.storage().auditLogs()), voice, content, rosterAnalysis);
+            : new MatchAuditStore(context.storage().auditLogs()), voice, content);
         var editorRuntimes = editor.runtimes();
         var mapEditor = editor.editor();
         var exportOwner = packageExports;
@@ -509,7 +510,7 @@ public final class GameManagerComposition {
             worldHost, editorWorlds, previews, recaps, waitingVoice, configuration, lifecycle, tabs, connections,
             runtimeDiagnostics, matchAdministration));
         roomPresence.bind(WaitingRoomPorts.assemble(server, configuration, connections, setupAccess, matchMapSources,
-            matchPresets, observers, observerCoordinator, worldHost::waitingAnchor, waitingVoice, routedPacketSender,
+            matchPresets, observers, observerCoordinator, worldHost::waitingAnchor, waitingVoice, routedPacketSender, assetSendScheduler,
             matchRuntime, matchAccess, roomPresence, shutdown, hostedMaps, context != null,
             context == null ? null : context.owner(), stopping::get,
             lobbyRoomPort(server, publicLobby, scenes, roomPresence, stopState::get, tutorials, mapAdmin, previews, lobbyReleaseAdministration)));

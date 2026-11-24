@@ -169,7 +169,7 @@ public final class GameplayNetworking {
         ServerPlayNetworking.registerGlobalReceiver(NavigationGraphRequestPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());
             if (manager.participantNetwork().admit(context.server(), context.player(), READ))
-                manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(), payload.contextSequence(), payload.hash(), payload.page());
+                manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(), payload.contextSequence(), payload.hash(), payload.address());
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());

@@ -130,6 +130,7 @@ public final class RecapPresentationRegistry {
 
     private static Map<String, List<Type>> contracts() {
         Map<String, List<Type>> m = new HashMap<>();
+        add(m, "details_unavailable");
         add(m, "winning.good winning.bad winning.aborted vote.yes vote.no ending.unknown.title value.no_match history.board.threshold_failed history.board.not_placed history.information.unreliable ballot.reason.no_ghost_vote ballot.reason.devoured_unattributed ballot.reason.first_yes_cancelled_unattributed");
         String endings = "standard_good_no_instigator standard_bad_final_three mayor_no_execution trap_maker_attacked saint_executed heretic_execution goblin_execution fearmonger_execution prosecutor_execution martyr_executed demagogue_executions turncoat_execution klutz_chose_evil mastermind_execution good_twin_executed general_deadline hitman_contract_complete hunter_trophies devourer_threshold plaguebearer_infection";
         String modifiers = "scarlet_succession imp_succession greater_imp_succession hydra_succession fang_gu_jump snake_charm mastermind_hold mayor_hold twin_bond general_objective hitman_unfinished vendetta_aftermath execution_pardon execution_veto fool_survival death_deferred night_deferred ability_devoured borrowed_rule redirected_succession decisive_registration";

@@ -7,6 +7,7 @@ import net.methanium.veiled.game.session.state.*;
 
 import java.util.UUID;
 import java.util.List;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.session.state.MatchPhase;
 
 public record Observation(
@@ -30,7 +31,7 @@ public record Observation(
     public Observation {
         java.util.Objects.requireNonNull(subject);
         java.util.Objects.requireNonNull(validity);
-        plausibleValues = List.copyOf(plausibleValues);
+        plausibleValues = SegmentedList.freeze(plausibleValues);
     }
 
     public Observation(ObservationType type, UUID observer, InformationSubject subject,

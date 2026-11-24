@@ -141,16 +141,22 @@ public final class WorldPreparationService {
     public ChunkPreparationHandle prepareRequiredChunks(ServerLevel level, Set<Long> chunks) { return loadChunks(level, chunks); }
 
     LobbyChunkPlan planLobbyChunks(MapDefinition map, AcousticTopology topology) {
+        var portalChunks = new HashSet<Long>();
+        topology.forEachPortal(() -> {}, portal -> {
+            var position = portal.position();
+            portalChunks.add(ChunkPos.pack(position.getX() >> 4, position.getZ() >> 4));
+        });
+        return planLobbyChunks(map, portalChunks);
+    }
+
+    static LobbyChunkPlan planLobbyChunks(MapDefinition map, Set<Long> portalChunks) {
         var validation = new HashSet<>(TerrainProbe.validationChunks(map.daySpawn()));
         for (var location : map.spatial().locations()) {
             validation.addAll(TerrainProbe.validationChunks(location.target()));
         }
 
         var residency = new HashSet<>(TerrainProbe.standingChunks(map.daySpawn()));
-        for (var portal : topology.portals()) {
-            var position = portal.position();
-            residency.add(ChunkPos.pack(position.getX() >> 4, position.getZ() >> 4));
-        }
+        residency.addAll(portalChunks);
 
         return new LobbyChunkPlan(validation, residency, () -> {
             Set<Long> background = new HashSet<>();

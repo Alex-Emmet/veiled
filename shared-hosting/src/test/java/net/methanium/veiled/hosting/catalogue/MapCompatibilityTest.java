@@ -27,6 +27,27 @@ class MapCompatibilityTest {
             .map(MapCompatibility.Mismatch::category).toList());
     }
 
+    @Test void routedHostReadsPublishedNavigationFormats() {
+        var routed = new MapCompatibility("26.3", 10, 6, 7, "movement-v1", "build", "content",
+            List.of("minecraft:overworld"));
+
+        for (int version : List.of(3, 4, 5)) {
+            var historical = routed.withNavigationFormat(version);
+            assertTrue(historical.canLoadOn(routed));
+            assertTrue(historical.mismatches(routed).isEmpty());
+            assertFalse(routed.canLoadOn(historical));
+        }
+        assertFalse(routed.withNavigationFormat(6).canLoadOn(routed));
+        assertTrue(routed.canLoadOn(routed));
+
+        var sharded = routed.withNavigationFormat(6);
+        for (int version : List.of(3, 4, 5, 6, 7)) {
+            var published = routed.withNavigationFormat(version);
+            assertTrue(published.canLoadOn(sharded));
+            assertTrue(published.mismatches(sharded).isEmpty());
+        }
+    }
+
     @Test void distinguishesArtifactContractsFromExactBuildAndModProvenance() {
         var required=new MapCompatibility("26.3",9,4,2,"movement-v1","build-a","mods-a",List.of("minecraft:overworld"));
         var installed=new MapCompatibility("26.3",9,5,2,"movement-v1","build-b","mods-b",List.of("minecraft:overworld"));

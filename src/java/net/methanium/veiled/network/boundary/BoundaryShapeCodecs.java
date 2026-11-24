@@ -17,7 +17,7 @@ public final class BoundaryShapeCodecs {
 
     private BoundaryShapeCodecs() {}
 
-    public static void write(FriendlyByteBuf out, PlayArea area) {
+    public static void write(FriendlyByteBuf out, PlayArea area, boolean legacy) {
         switch (area) {
             case CircularPlayArea circle -> {
                 out.writeByte(CIRCLE);
@@ -35,7 +35,7 @@ public final class BoundaryShapeCodecs {
             case PolygonArea polygon -> {
                 out.writeByte(ORTHOGONAL_POLYGON);
                 int count = polygon.vertices().size();
-                requireVertexCount(count);
+                if (legacy) requireVertexCount(count);
                 out.writeVarInt(count);
                 for (MapPoint point : polygon.vertices()) {
                     out.writeDouble(point.x());
@@ -45,13 +45,15 @@ public final class BoundaryShapeCodecs {
         }
     }
 
-    public static PlayArea read(FriendlyByteBuf in) {
+    public static PlayArea read(FriendlyByteBuf in, boolean legacy) {
         return switch (in.readUnsignedByte()) {
             case CIRCLE -> new CircularPlayArea(finite(in), finite(in), finite(in));
             case RECTANGLE -> new RectangleArea(finite(in), finite(in), finite(in), finite(in));
             case ORTHOGONAL_POLYGON -> {
                 int count = in.readVarInt();
-                requireVertexCount(count);
+                if (legacy) requireVertexCount(count);
+                else if (count < 4 || count > in.readableBytes() / (2 * Double.BYTES))
+                    throw new IllegalArgumentException("Invalid boundary vertex count");
                 var points = new ArrayList<MapPoint>(count);
                 for (int index = 0; index < count; index++) points.add(new MapPoint(finite(in), finite(in)));
                 // The constructor rejects non-simple and non-orthogonal polygons.

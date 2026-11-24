@@ -12,6 +12,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import net.minecraft.core.BlockPos;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AcousticFieldSchedulerTest {
@@ -25,14 +26,14 @@ class AcousticFieldSchedulerTest {
         var chunks = Set.of(net.minecraft.world.level.ChunkPos.pack(grid.minX() >> 4, grid.minZ() >> 4));
         var profile = net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER;
         var traversal = new IndexedAcousticTraversal(topology, portals, chunks);
-        var key = new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, profile, 1, 0);
-        var request = new AcousticFieldRequest(key, grid, traversal);
+        var key = new AcousticFieldKey(BlockPos.ZERO, AcousticMedium.AIR, AcousticMode.DAY, profile, 1, 0);
+        var request = new AcousticFieldRequest(key, traversal);
         scheduler.request(request); scheduler.request(request);
         assertEquals(1, worker.size()); assertEquals(1, scheduler.pendingCount());
         worker.removeFirst().run();
         scheduler.cancelPending();
-        var reloaded = new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, profile, 3, 0);
-        scheduler.request(new AcousticFieldRequest(reloaded, grid, traversal));
+        var reloaded = new AcousticFieldKey(BlockPos.ZERO, AcousticMedium.AIR, AcousticMode.DAY, profile, 3, 0);
+        scheduler.request(new AcousticFieldRequest(reloaded, traversal));
         var finished = scheduler.workersFinished();
         assertFalse(finished.isDone());
         worker.removeFirst().run();
@@ -47,9 +48,12 @@ class AcousticFieldSchedulerTest {
         assertEquals(0, scheduler.completionBytes());
         assertEquals(1, results.size());
         assertEquals(reloaded, results.getFirst().key());
-        var reference = new IndexedAcousticPathfinder().search(grid, traversal, 0, AcousticMedium.AIR,
-            AcousticMode.DAY, profile, profile.maxCost());
-        for (int i = 0; i < grid.cellCount(); i++) assertEquals(reference.costAt(i), results.getFirst().field().costAt(i));
+        var reference = new IndexedAcousticPathfinder().search(traversal, BlockPos.ZERO, AcousticMedium.AIR,
+            AcousticMode.DAY, profile);
+        for (int i = 0; i < grid.cellCount(); i++) {
+            var pos = new BlockPos(grid.xAt(i), grid.yAt(i), grid.zAt(i));
+            assertEquals(reference.costAt(pos), results.getFirst().field().costAt(pos));
+        }
         scheduler.request(request); worker.removeFirst().run(); scheduler.release(); scheduler.drainCompleted();
         scheduler.request(request); assertTrue(worker.isEmpty()); assertEquals(1, results.size());
     }
@@ -57,7 +61,7 @@ class AcousticFieldSchedulerTest {
         var failures = new ArrayList<Throwable>();
         var scheduler = new AcousticFieldScheduler(task -> { throw new RejectedExecutionException(); },
             ignored -> fail("Rejected task completed"), failures::add);
-        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null, null));
+        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(BlockPos.ZERO, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null));
         assertEquals(0, scheduler.pendingCount()); assertEquals(1, failures.size());
     }
 
@@ -65,7 +69,7 @@ class AcousticFieldSchedulerTest {
         var worker = new ArrayDeque<Runnable>();
         var scheduler = new AcousticFieldScheduler(worker::add, ignored -> fail("Cancelled work published"),
             failure -> fail(failure), ignored -> fail("Cancelled work started"));
-        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null, null));
+        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(BlockPos.ZERO, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null));
         var finished = scheduler.workersFinished();
 
         scheduler.cancelPending();
@@ -92,7 +96,7 @@ class AcousticFieldSchedulerTest {
                     }
                 }
             });
-        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(0, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null, null));
+        scheduler.request(new AcousticFieldRequest(new AcousticFieldKey(BlockPos.ZERO, AcousticMedium.AIR, AcousticMode.DAY, 0, 0), null));
         var thread = Thread.startVirtualThread(worker.removeFirst());
 
         try {

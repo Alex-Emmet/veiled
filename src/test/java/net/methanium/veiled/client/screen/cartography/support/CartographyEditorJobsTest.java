@@ -4,15 +4,21 @@ import net.methanium.veiled.client.screen.*;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.methanium.veiled.map.cartography.CartographyFixtures;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import org.junit.jupiter.api.Test;
 
 class CartographyEditorJobsTest {
@@ -119,6 +125,37 @@ class CartographyEditorJobsTest {
         jobs.close();
         dispatchQueue.remove().run();
         assertEquals(0, callbacks.get());
+    }
+
+    @Test
+    void completedValidationAppliesOnlyToTheCurrentDocument() throws Exception {
+        var dispatch = new ArrayBlockingQueue<Runnable>(2);
+        var changed = new AtomicInteger();
+        var current = new AtomicBoolean(true);
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE,
+            List.of(CartographyFixtures.page("base"), CartographyFixtures.page("upper")));
+        try (var jobs = new CartographyEditorJobs(dispatch::add, executor(1))) {
+            var cache = new CartographyValidationCache(jobs, changed::incrementAndGet);
+            assertEquals(CartographyValidationCache.Status.PENDING, cache.update("map", 1, book, current::get).status());
+
+            var stale = dispatch.poll(2, TimeUnit.SECONDS);
+            assertNotNull(stale);
+            current.set(false);
+            stale.run();
+            assertEquals(0, changed.get());
+            assertEquals(CartographyValidationCache.Status.MISSING, cache.update("map", 2, null, current::get).status());
+
+            var pending = cache.update("map", 2, book, () -> true);
+            assertEquals(CartographyValidationCache.Status.PENDING, pending.status());
+            assertTrue(pending.invalidPages().isEmpty());
+            var completed = dispatch.poll(2, TimeUnit.SECONDS);
+            assertNotNull(completed);
+            completed.run();
+            var result = cache.update("map", 2, book, () -> true);
+            assertEquals(CartographyValidationCache.Status.READY, result.status());
+            assertEquals(Set.of("upper"), result.invalidPages());
+            assertEquals(1, changed.get());
+        }
     }
 
     private static ThreadPoolExecutor executor(int queueCapacity) {

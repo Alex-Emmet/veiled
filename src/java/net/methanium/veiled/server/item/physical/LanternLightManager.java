@@ -12,8 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.game.items.item.model.ItemKind;
-import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,32 +32,26 @@ public final class LanternLightManager {
 
     public void tick(GameSession session, ServerLevel level, Function<UUID, ServerPlayer> players) {
         java.util.Set<UUID> seen = new java.util.HashSet<>();
-        for (var participant : session.players()) {
-            UUID playerId = participant.id();
+        for (var holder : session.items().lanternHolders().entrySet()) {
+            UUID playerId = holder.getKey();
+            UUID lanternId = holder.getValue();
             ServerPlayer player = players.apply(playerId);
-            UUID lanternId = player == null || player.level() != level || player.isSpectator()
-                ? null : heldLantern(session, playerId);
-            if (lanternId == null) {
-                remove(playerId, level);
-                continue;
-            }
+            if (player == null || player.level() != level || player.isSpectator()) continue;
             seen.add(playerId);
             ActiveLanternLight previous = byPlayer.get(playerId);
             if (previous != null && previous.lanternItemId().equals(lanternId)
                     && previous.lightPosition().distManhattan(player.blockPosition()) <= 3
-                    && byPosition.containsKey(previous.lightPosition())) continue;
+                    && stillInstalled(level, previous.lightPosition())) continue;
             BlockPos desired = findAir(level, player.blockPosition());
             if (desired == null) {
                 remove(playerId, level);
                 continue;
             }
             if (previous != null && previous.lanternItemId().equals(lanternId)
-                    && previous.lightPosition().equals(desired)) continue;
+                    && previous.lightPosition().equals(desired) && stillInstalled(level, desired)) continue;
             if (!acquire(playerId, desired, level)) continue;
             byPlayer.put(playerId, new ActiveLanternLight(playerId, lanternId, desired.immutable()));
-            if (previous != null && previous.lightPosition().equals(desired)) {
-                byPlayer.put(playerId, new ActiveLanternLight(playerId, lanternId, desired.immutable()));
-            } else if (previous != null) {
+            if (previous != null && !previous.lightPosition().equals(desired)) {
                 release(playerId, previous.lightPosition(), level);
             }
         }
@@ -96,11 +88,9 @@ public final class LanternLightManager {
         return true;
     }
 
-    private UUID heldLantern(GameSession session, UUID playerId) {
-        return session.items().itemsHeldBy(playerId).stream().map(session.items()::require)
-            .filter(item -> item.kind() == ItemKind.LANTERN)
-            .filter(item -> item.location() instanceof ItemLocation.Held held && held.playerId().equals(playerId))
-            .map(item -> item.id()).findFirst().orElse(null);
+    private boolean stillInstalled(ServerLevel level, BlockPos position) {
+        var light = byPosition.get(position);
+        return light != null && level.getBlockState(position).equals(light.installedState());
     }
 
     private BlockPos findAir(ServerLevel level, BlockPos origin) {
@@ -109,7 +99,7 @@ public final class LanternLightManager {
                 for (int dx = -radius; dx <= radius; dx++) for (int dz = -radius; dz <= radius; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                     BlockPos candidate = origin.offset(dx, y, dz);
-                    if (level.getBlockState(candidate).isAir()) return candidate;
+                    if (level.getBlockState(candidate).isAir() || stillInstalled(level, candidate)) return candidate;
                 }
             }
         }

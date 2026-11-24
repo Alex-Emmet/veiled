@@ -213,16 +213,19 @@ final class RuntimeDimensionCloner {
         return waitingClones.isEmpty() && preparing.isEmpty();
     }
 
-    void retryCancelledReleases() {
+    boolean retryCancelledReleases() {
         RuntimeServerThread.require(server);
+        boolean advanced = true;
         for (var entry : java.util.Map.copyOf(cancelledReleases).entrySet()) {
             try {
-                if (runtimes.contains(entry.getKey(), entry.getValue())) runtimes.deleteWorld(entry.getKey());
+                if (runtimes.contains(entry.getKey(), entry.getValue()) && !runtimes.advanceDeleteWorld(entry.getKey())) continue;
                 cancelledReleases.remove(entry.getKey(), entry.getValue());
             } catch (RuntimeException failure) {
+                advanced = false;
                 Veiled.LOGGER.warn("Cancelled runtime {} cleanup will retry", entry.getKey(), failure);
             }
         }
+        return advanced;
     }
 
     boolean hasCancelledReleases() { return !cancelledReleases.isEmpty(); }

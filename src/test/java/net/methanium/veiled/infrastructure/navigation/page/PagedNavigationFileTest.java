@@ -54,11 +54,11 @@ final class PagedNavigationFileTest {
              var planner = new PagedNavigationPlanner(view, region(GOAL), START, false,
                  NavigationObstacles.EMPTY, null, Set.of(DOOR))) {
             var beforeStart = assertInstanceOf(NavigationSearchResult.AwaitingPages.class, planner.search(128));
-            assertEquals(Set.of(START_PAGE), beforeStart.pages());
+            assertEquals(Set.of(ShardedNavigationPage.Key.nodes(START_PAGE, 0)), beforeStart.pages());
 
             view.load(START_PAGE);
             var beforeGoal = assertInstanceOf(NavigationSearchResult.AwaitingPages.class, planner.search(128));
-            assertEquals(Set.of(GOAL_PAGE), beforeGoal.pages());
+            assertEquals(Set.of(ShardedNavigationPage.Key.nodes(GOAL_PAGE, 0)), beforeGoal.pages());
 
             view.load(GOAL_PAGE);
             var detour = assertInstanceOf(NavigationSearchResult.Found.class, planner.search(128)).route();
@@ -68,7 +68,7 @@ final class PagedNavigationFileTest {
             view.evict(START_PAGE);
             planner.access(Set.of());
             var waiting = assertInstanceOf(NavigationSearchResult.AwaitingPages.class, planner.search(128));
-            assertEquals(Set.of(START_PAGE), waiting.pages());
+            assertEquals(Set.of(ShardedNavigationPage.Key.nodes(START_PAGE, 0)), waiting.pages());
             assertTrue(planner.retainedUnits() >= retained);
 
             view.load(START_PAGE);
@@ -77,6 +77,29 @@ final class PagedNavigationFileTest {
             assertEquals(List.of(TraversalType.JUMP), shortcut.segments());
         }
         assertEquals(new NavigationAccounting.Usage(0, 0, 0), accounting.usage());
+    }
+
+    @Test void historicalRouteCanUseANodeBeyondTheShardedLocalLimit(@TempDir Path root) throws Exception {
+        var start = new NavigationNodeRef(START_PAGE, ShardedNavigationPage.NODES_PER_SHARD);
+        var nodes = new java.util.ArrayList<NavigationPage.Node>();
+        for (int i = 0; i < start.localId(); i++) {
+            nodes.add(new NavigationPage.Node(new NavigationNode(i, new Vec3(.25, 3.75, .25)), List.of(), List.of()));
+        }
+        var go = new NavigationPage.Arc(GOAL_REF, TraversalType.WALK, START.distanceTo(GOAL), List.of(GOAL), List.of());
+        var back = new NavigationPage.Arc(start, TraversalType.WALK, GOAL.distanceTo(START), List.of(START), List.of());
+        nodes.add(new NavigationPage.Node(new NavigationNode(start.localId(), START), List.of(go), List.of(GOAL_REF)));
+        var target = new NavigationPage.Node(new NavigationNode(GOAL_REF.localId(), GOAL), List.of(back), List.of(start));
+        var path = root.resolve("navigation.bin");
+        PagedNavigationFile.write(path, 1, List.of(new NavigationPage(START_PAGE, nodes),
+            new NavigationPage(GOAL_PAGE, List.of(target))), List.of(region(START), region(GOAL)), CHECKPOINT);
+
+        try (var artifact = PagedNavigationFile.open(path, CHECKPOINT); var view = new View(artifact, new NavigationAccounting());
+                var planner = new PagedNavigationPlanner(view, region(GOAL), START, false, NavigationObstacles.EMPTY, null, Set.of())) {
+            view.load(START_PAGE);
+            view.load(GOAL_PAGE);
+            var route = assertInstanceOf(NavigationSearchResult.Found.class, planner.search(128)).route();
+            assertEquals(List.of(START, GOAL), route.waypoints());
+        }
     }
 
     @Test void rejectsCorruptPageBytesAndReferences(@TempDir Path root) throws Exception {
@@ -146,7 +169,7 @@ final class PagedNavigationFileTest {
         }, CHECKPOINT);
 
         try (var artifact = PagedNavigationFile.open(file, CHECKPOINT)) {
-            assertEquals(PagedNavigationFile.FORMAT_VERSION, artifact.identity().formatVersion());
+            assertEquals(PagedNavigationFile.STRAIGHT_PATH_FORMAT, artifact.identity().formatVersion());
             artifact.validate(destinations, CHECKPOINT);
             artifact.validatePaths(input, CHECKPOINT);
             assertThrows(InvalidNavigationArtifactException.class, () ->
@@ -177,6 +200,29 @@ final class PagedNavigationFileTest {
         }
     }
 
+    @Test void routedValidationRejectsAValidPieceWithTheWrongPhysicalWitness(@TempDir Path root) throws Exception {
+        Path file = root.resolve("routed.bin");
+        PagedNavigationFile.write(file, 1, fixture(true), List.of(), CHECKPOINT);
+
+        var from = new CompiledPathNetwork.Point(new UUID(0, 1), START, START_REF);
+        var to = new CompiledPathNetwork.Point(new UUID(0, 2), DETOUR, DETOUR_REF);
+        var link = new PathLink(new UUID(0, 3), from.id(), to.id(), PathLink.Direction.FORWARD);
+        var definition = new PathNetworkDefinition(List.of(new PathPoint(from.id(), START.x, START.y, START.z),
+            new PathPoint(to.id(), DETOUR.x, DETOUR.y, DETOUR.z)), List.of(link));
+        var piece = new CompiledPathPiece(START, TraversalType.WALK, START.distanceTo(DETOUR), List.of(DETOUR), List.of());
+        PagedNavigationFile.sealRoutedPaths(file, definition, writer -> {
+            writer.points(List.of(from, to));
+            writer.routedConnection(link.id(), from, to, sink -> sink.accept(new PhysicalArcRef(START_REF, 0), piece));
+            return List.of();
+        }, CHECKPOINT);
+
+        try (var artifact = PagedNavigationFile.open(file, CHECKPOINT)) {
+            var failure = assertThrows(InvalidNavigationArtifactException.class,
+                () -> artifact.validatePaths(new NavigationValidationInput(List.of(), definition), CHECKPOINT));
+            assertEquals("Authored passage differs from its witnessed physical arc", failure.getMessage());
+        }
+    }
+
     private static NavigationPage densePage(int page) {
         var id = NavigationPageId.at(page, 0, 0);
         int x = id.x() * NavigationPageId.BLOCKS_PER_SIDE;
@@ -191,7 +237,7 @@ final class PagedNavigationFileTest {
 
     private static List<NavigationPage> fixture(boolean returnFromGoal) {
         var direct = new NavigationPage.Arc(GOAL_REF, TraversalType.JUMP, 2.5, List.of(GOAL), List.of(DOOR));
-        var around = new NavigationPage.Arc(DETOUR_REF, TraversalType.WALK, 2, List.of(DETOUR), List.of());
+        var around = new NavigationPage.Arc(DETOUR_REF, TraversalType.WALK, START.distanceTo(DETOUR), List.of(DETOUR), List.of());
         var onward = new NavigationPage.Arc(GOAL_REF, TraversalType.WALK, 5, List.of(GOAL), List.of());
         var back = new NavigationPage.Arc(START_REF, TraversalType.WALK, 3, List.of(START), List.of());
         var start = new NavigationPage.Node(new NavigationNode(0, START), List.of(direct, around),

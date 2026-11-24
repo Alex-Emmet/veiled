@@ -11,7 +11,22 @@ class AcousticSectionPlanTest {
     @Test void sparsePlanCoversCircleAtNegativeCoordinatesAndExcludesCorners() {
         var area = new CircularPlayArea(-32, -17, 40);
         var grid = new AcousticGrid(-72, 8, -17, 19, -57, 23);
-        var plan = new java.util.HashSet<>(AcousticSectionPlan.create(grid, area));
+        var cursor = new AcousticSectionPlan.Cursor(AcousticBounds.from(grid), area);
+        var ordered = new java.util.ArrayList<AcousticSectionPlan.Key>();
+        while (!cursor.complete()) {
+            var key = cursor.advance();
+            if (key != null) ordered.add(key);
+        }
+        var reference = new java.util.ArrayList<AcousticSectionPlan.Key>();
+        for (int x = -5; x <= 0; x++) {
+            for (int z = -4; z <= 1; z++) {
+                if (!area.intersectsChunk(x, z)) continue;
+                for (int y = -2; y <= 1; y++) reference.add(new AcousticSectionPlan.Key(x, y, z));
+            }
+        }
+        assertEquals(reference, ordered);
+        assertEquals(cursor.totalSections(), cursor.processed());
+        var plan = new java.util.HashSet<>(ordered);
         assertFalse(plan.contains(new AcousticSectionPlan.Key(-5, 0, -4)));
         for (int i = 0; i < grid.cellCount(); i++) {
             int x = grid.xAt(i), y = grid.yAt(i), z = grid.zAt(i);

@@ -53,7 +53,7 @@ class CartographyCodecTest {
             var entries=List.of(new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("remote","map","Map",null,
                     true,true,true,false,family,"Release 2",2,true),
                 new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("local","map","Map",null,true,true,false,false));
-            var catalogue=new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(),4,0,1,entries);
+            var catalogue=new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(),4,0,true,entries);
             PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer,catalogue);
             assertEquals(catalogue,PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
             assertFalse(buffer.isReadable());

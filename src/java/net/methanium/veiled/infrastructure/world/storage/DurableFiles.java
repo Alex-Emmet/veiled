@@ -2,10 +2,13 @@ package net.methanium.veiled.infrastructure.world.storage;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 
 /** Persistence barriers fail explicitly when the filesystem cannot provide them. */
 public final class DurableFiles {
@@ -76,21 +79,26 @@ public final class DurableFiles {
 
     public static void forceTree(Path root, IoCancellation cancellation) throws IOException {
         cancellation.check();
-        java.util.List<Path> ordered = new java.util.ArrayList<>();
-        try (var paths = Files.walk(root)) {
-            var entries = paths.iterator();
-            while (entries.hasNext()) {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes) {
                 cancellation.check();
-                ordered.add(entries.next());
+                return FileVisitResult.CONTINUE;
             }
-        }
-        cancellation.check();
-        ordered.sort(java.util.Comparator.reverseOrder());
-        for (Path path : ordered) {
-            cancellation.check();
-            if (Files.isDirectory(path)) forceDirectory(path);
-            else forceFile(path);
-        }
+
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
+                cancellation.check();
+                if (!attributes.isRegularFile()) throw new IOException("Cannot force non-regular file " + path);
+                forceFile(path);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path path, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                cancellation.check();
+                forceDirectory(path);
+                return FileVisitResult.CONTINUE;
+            }
+        });
         cancellation.check();
     }
 }

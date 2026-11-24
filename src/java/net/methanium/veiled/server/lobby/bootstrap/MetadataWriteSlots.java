@@ -14,7 +14,7 @@ final class MetadataWriteSlots {
     private static final Set<String> ROOT_TARGETS = Set.of("owner.json", "installed.json", "last-ready.json",
         "last-stable.json", "deployment-index.json", "metadata-migration.json", "offline-restore.json");
     private static final Set<String> TRANSACTION_TARGETS = Set.of("transaction.json", "cleanup.json", "staging-plan.json");
-    private static final Set<String> BUNDLE_TARGETS = Set.of("intent.json", "copy-plan.json");
+    private static final Set<String> BUNDLE_TARGETS = Set.of("intent.json", "copy-plan.json", LobbyCopyProgress.FILE);
 
     private MetadataWriteSlots() {}
 
@@ -88,7 +88,7 @@ final class MetadataWriteSlots {
             return ROOT_TARGETS.contains(name) ? parent : null;
         }
         if ((parent.getFileName().toString().equals("staging-plan-pages")
-                || parent.getFileName().toString().equals("copy-plan-pages")) && name.matches("[0-9]{1,4}\\.json")) {
+                || parent.getFileName().toString().equals("copy-plan-pages")) && LobbyCopyPlanStore.isPageName(name)) {
             String directory = parent.getFileName().toString();
             String descriptor = directory.replace("-pages", ".json");
             return ownedRoot(parent.resolveSibling(descriptor));

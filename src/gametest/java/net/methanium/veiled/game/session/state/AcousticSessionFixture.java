@@ -10,6 +10,7 @@ public final class AcousticSessionFixture {
         switch (phase) {
             case FREE_DAY -> session.beginFreeDayForTesting(0);
             case MEETING -> session.beginMeetingForTesting(0);
+            case NIGHT_SELECTION -> session.beginLaterNightForTesting(session.currentTick());
             case RETURN_HOME -> {
                 // Exercise the projection without launching an unrelated meeting/role resolution.
                 try {

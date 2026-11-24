@@ -6,6 +6,7 @@ import net.methanium.veiled.client.editor.*;
 import net.methanium.veiled.client.screen.book.reference.RoleBookTextRenderer;
 
 import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.navigation.PathEditorTool;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.minecraft.client.Minecraft;
@@ -108,9 +109,10 @@ final class MapEditorGeometryPanel {
             y += font.split(summary, 300).size() * font.lineHeight + 6;
         }
         if (view.playArea() != null) {
-            var contract = net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1;
+            var contract = view.playArea().contract();
             var summary = Component.translatable("screen.veiled.map_editor.boundary_clearance",
                 view.playArea().shape() instanceof net.methanium.veiled.map.model.geometry.CircularPlayArea
+                    && contract.equals(net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1)
                     ? contract.maxCircleInwardError() : 0, .6);
             port.label(summary, x, y);
             y += font.split(summary, 300).size() * font.lineHeight + 6;
@@ -173,12 +175,21 @@ final class MapEditorGeometryPanel {
                 minecraft.player.getYRot(), minecraft.player.getXRot()));
         }).bounds(x + 155, y, 145, 20).build());
         y += 26;
-        port.add(Button.builder(Component.translatable(net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()
+        port.add(Button.builder(Component.translatable(PathEditorTool.enabled()
             ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"), button -> {
             ClientMapEditorState.togglePathTool();
-            button.setMessage(Component.translatable(net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()
+            button.setMessage(Component.translatable(PathEditorTool.enabled()
                 ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"));
         }).bounds(x, y, 145, 20).build());
+        y += 26;
+        port.add(Button.builder(Component.translatable("screen.veiled.map_editor.move_path_point"), button -> {
+            port.close();
+            PathEditorTool.startEdit(PathEditorTool.Mode.MOVE);
+        }).bounds(x, y, 145, 20).build());
+        port.add(Button.builder(Component.translatable("screen.veiled.map_editor.split_path_link"), button -> {
+            port.close();
+            PathEditorTool.startEdit(PathEditorTool.Mode.SPLIT);
+        }).bounds(x + 155, y, 145, 20).build());
         return y + 26;
     }
 

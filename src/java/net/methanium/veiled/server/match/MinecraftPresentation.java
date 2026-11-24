@@ -13,7 +13,6 @@ import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 import net.methanium.veiled.game.session.ending.MatchEndPresentation;
 import net.methanium.veiled.presentation.journal.storage.MatchJournal;
 import net.methanium.veiled.presentation.journal.storage.PendingNarrativeProjection;
-import net.methanium.veiled.presentation.recap.MatchRecapProjector;
 import net.methanium.veiled.presentation.recap.ending.MatchEndPlan;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.presentation.recap.FinalMatchProjection;
@@ -132,7 +131,7 @@ public final class MinecraftPresentation implements MatchPresentation {
         } catch (RuntimeException failure) {
             var cause = failure instanceof CompletionException && failure.getCause() instanceof RuntimeException underlying
                 ? underlying : failure;
-            matchEndPlan = MatchEndPlan.fallback(new MatchRecapProjector().summary(finalHistory.result()));
+            matchEndPlan = MatchEndPlan.fallback(finalHistory.result());
             return new MatchEndPreparation.Failed(cause, receipt(matchEndPlan));
         }
     }

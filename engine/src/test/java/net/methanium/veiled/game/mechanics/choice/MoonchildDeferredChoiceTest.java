@@ -69,21 +69,24 @@ class MoonchildDeferredChoiceTest {
         assertEquals(1, session.ledger().publicActions().size());
     }
 
-    @Test void deadlineAndDisconnectRecoverExactlyOnce() {
-        for (boolean disconnect : List.of(false, true)) {
-            var session = nightDeath("moonchild", "imp", "monk", "chef", "soldier", "slayer");
-            var choice = session.choices().pending().getFirst();
-            if (disconnect) session.player(choice.owner()).setConnected(false);
-            var deadline = (ChoiceInputClose.AtDeadline) choice.timing().inputClose();
-            long tick = disconnect ? session.currentTick() : deadline.tick();
-            session.tick(tick);
-            for (int followup = 1; followup < 4; followup++) session.tick(tick + followup);
+    @Test void lateChoiceWaitsWhileConnectedAndRecoversExactlyOnceOnDisconnect() {
+        var session = nightDeath("moonchild", "imp", "monk", "chef", "soldier", "slayer");
+        var choice = session.choices().pending().getFirst();
+        long tick = session.currentTick() + session.config().triggeredPromptTimeoutTicks() * 2 + 1;
+        session.tick(tick);
+        assertTrue(session.choices().canAnswer(choice.owner(), choice.id(), tick));
+        assertEquals(Long.MAX_VALUE, choice.input().timeoutTick());
+        assertTrue(commitments(session).isEmpty());
 
-            assertEquals(DeferredChoiceService.State.RESOLVED, choice.state());
-            assertEquals(1, commitments(session).size());
-            assertEquals(disconnect ? ChoiceRecoveryReason.DISCONNECT : ChoiceRecoveryReason.DEADLINE,
-                commitments(session).getFirst().recoveryReason());
-        }
+        session.player(choice.owner()).setConnected(false);
+        for (int followup = 1; followup < 5; followup++) session.tick(tick + followup);
+
+        assertEquals(DeferredChoiceService.State.RESOLVED, choice.state());
+        assertEquals(1, commitments(session).size());
+        var commitment = commitments(session).getFirst();
+        assertEquals(ChoiceRecoveryReason.DISCONNECT, commitment.recoveryReason());
+        var selected = assertInstanceOf(net.methanium.veiled.game.mechanics.prompt.PromptAnswer.Target.class, choice.answer());
+        assertNotEquals(choice.owner(), selected.value().explicitPlayers().getFirst());
     }
 
     @Test void chainedNightDeathGetsItsOwnInputInTheSameCascade() {

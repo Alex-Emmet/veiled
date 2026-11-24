@@ -33,6 +33,10 @@ final class PrimaryLobbyAttempt {
     volatile String checkpoint = "none";
     private WorldIoExecutor.CancellableSubmission<?> active;
 
+    PrimaryLobbyAttempt(Duration settlementTimeout) {
+        this(null, settlementTimeout);
+    }
+
     PrimaryLobbyAttempt(Duration phaseTimeout, Duration settlementTimeout) {
         this.phaseTimeout = phaseTimeout;
         this.settlementTimeout = settlementTimeout;
@@ -47,7 +51,9 @@ final class PrimaryLobbyAttempt {
             return result;
         }, cancellation::request);
         active = submission;
-        return submission.completion().get(phaseTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        return phaseTimeout == null
+            ? submission.completion().get()
+            : submission.completion().get(phaseTimeout.toNanos(), TimeUnit.NANOSECONDS);
     }
 
     CompletableFuture<Void> settleFailure() {

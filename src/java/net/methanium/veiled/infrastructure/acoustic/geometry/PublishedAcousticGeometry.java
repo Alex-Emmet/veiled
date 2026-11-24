@@ -36,24 +36,28 @@ public final class PublishedAcousticGeometry {
         portalsByIndex = Map.copyOf(lookup);
     }
 
-    AcousticGrid grid() { return grid; }
+    PortalDescriptor portalAt(int index) { return portalsByIndex.get(index); }
 
     public AcousticMedium mediumAt(int index) {
         if (index < 0 || index >= grid.cellCount()) return null;
-        return switch (grid.typeAt(index)) {
+        return medium(grid.typeAt(index), portalsByIndex.get(index), includeDoorways);
+    }
+
+    static AcousticMedium medium(AcousticCellType type, PortalDescriptor portal, boolean includeDoorways) {
+        return switch (type) {
             case AIR -> AcousticMedium.AIR;
             case WATER -> AcousticMedium.WATER;
-            case PORTAL -> {
-                var portal = portalsByIndex.get(index);
-                yield portal != null && (includeDoorways || portal.kind() == PortalKind.TRAPDOOR) ? portal.medium() : null;
-            }
+            case PORTAL -> portal != null && (includeDoorways || portal.kind() == PortalKind.TRAPDOOR) ? portal.medium() : null;
             default -> null;
         };
     }
 
     public FaceMask blockedFacesAt(int index) {
-        if (mediumAt(index) == null) return FaceMask.ALL;
-        var portal = portalsByIndex.get(index);
+        return blockedFaces(mediumAt(index), portalsByIndex.get(index));
+    }
+
+    static FaceMask blockedFaces(AcousticMedium medium, PortalDescriptor portal) {
+        if (medium == null) return FaceMask.ALL;
         if (portal != null && portal.decorative()) return FaceMask.NONE;
         if (portal != null && portal.kind() == PortalKind.DOOR) {
             // The door voxel's free volume joins the room on the closed panel's free side.
@@ -77,7 +81,7 @@ public final class PublishedAcousticGeometry {
         validateRooms(rooms, () -> {});
     }
 
-    void validateRooms(NightRoomIndex rooms, Runnable checkpoint) {
+    public void validateRooms(NightRoomIndex rooms, Runnable checkpoint) {
         var expected = NightRoomIndexBuilder.buildAll(grid, this, checkpoint);
         var forward = new HashMap<Integer, Integer>();
         var reverse = new HashMap<Integer, Integer>();

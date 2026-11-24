@@ -3,9 +3,12 @@ package net.methanium.veiled.server.lobby.bootstrap;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.hosting.catalogue.archive.SortedPathInventory;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -15,6 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Comparator;
 import java.util.HexFormat;
 
 final class PrimaryLobbyFiles {
@@ -113,40 +117,48 @@ final class PrimaryLobbyFiles {
         checkDirectories(root);
         if (!exists(root)) return null;
 
-        var entries = new java.util.ArrayList<Path>();
-        try (var paths = Files.walk(root)) {
-            var iterator = paths.iterator();
-            while (iterator.hasNext()) {
-                cancellation.check();
-                entries.add(iterator.next());
-            }
-        }
-        cancellation.check();
-        entries.sort(java.util.Comparator.naturalOrder());
+        Path absolute = root.toAbsolutePath();
         var digest = PackageHashes.sha256Digest();
         byte[] buffer = new byte[64 * 1024];
-        for (Path path : entries) {
-            cancellation.check();
-            byte[] name = root.relativize(path).toString().getBytes(StandardCharsets.UTF_8);
-            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(name.length).array());
-            digest.update(name);
-            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                digest.update((byte) 0);
-                continue;
-            }
-            if (!Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
-                throw new IOException("Unsafe primary lobby snapshot entry " + path);
-            }
-            digest.update((byte) 1);
-            digest.update(ByteBuffer.allocate(Long.BYTES).putLong(Files.size(path)).array());
-            try (var stream = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-                for (int size; (size = stream.read(buffer)) != -1;) {
-                    cancellation.check();
-                    digest.update(buffer, 0, size);
-                }
+        try (var inventory = new SortedPathInventory(Comparator.comparing(PrimaryLobbyFiles::uriPath), cancellation::check);
+                var entries = orderedPaths(absolute, inventory, cancellation)) {
+            for (String entry; (entry = entries.next()) != null;) {
+                Path path = uriPath(entry);
+                digestEntry(digest, absolute, path, buffer, cancellation);
             }
         }
         cancellation.check();
         return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static SortedPathInventory.Cursor orderedPaths(Path root, SortedPathInventory inventory,
+            IoCancellation cancellation) throws IOException {
+        FileTreeOps.visit(root, cancellation, path -> inventory.add(path.toUri().toASCIIString()));
+        return inventory.finish();
+    }
+
+    private static Path uriPath(String name) { return Path.of(URI.create(name)); }
+
+    private static void digestEntry(java.security.MessageDigest digest, Path root, Path path, byte[] buffer,
+            IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        byte[] name = root.relativize(path).toString().getBytes(StandardCharsets.UTF_8);
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(name.length).array());
+        digest.update(name);
+        var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attributes.isDirectory()) {
+            digest.update((byte) 0);
+            return;
+        }
+        if (!attributes.isRegularFile()) throw new IOException("Unsafe primary lobby snapshot entry " + path);
+
+        digest.update((byte) 1);
+        digest.update(ByteBuffer.allocate(Long.BYTES).putLong(attributes.size()).array());
+        try (var stream = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            for (int size; (size = stream.read(buffer)) != -1;) {
+                cancellation.check();
+                digest.update(buffer, 0, size);
+            }
+        }
     }
 }

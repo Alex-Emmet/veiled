@@ -50,7 +50,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
     public MapEditorActionPayload(UUID sessionId, long revision, MapEditorAction action) {
         this(sessionId, revision, UUID.randomUUID(), action);
     }
-    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action_v3"));
+    public static final Type<MapEditorActionPayload> TYPE = new Type<>(Veiled.id("map_editor_action_v4"));
     public static final StreamCodec<RegistryFriendlyByteBuf, MapEditorActionPayload> CODEC =
         StreamCodec.of(MapEditorActionPayload::write, MapEditorActionPayload::read);
 
@@ -65,7 +65,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         START_WORLD_BRUSH, CONTROL_WORLD_BRUSH, SET_PLAY_AREA, MOVE_MAP_PAGE, DUPLICATE_MAP_PAGE, SET_MAP_PALETTE,
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
         PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE,
-        CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK
+        CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
+        MOVE_PATH_POINT, SPLIT_PATH_LINK
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -145,6 +146,25 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.DeletePathLink value -> {
                 buffer.writeEnum(Kind.DELETE_PATH_LINK);
                 buffer.writeUUID(value.linkId());
+            }
+            case MapEditorAction.EditPathBinding value -> {
+                buffer.writeEnum(Kind.EDIT_PATH_BINDING);
+                PathNetworkViewCodec.writeDestination(buffer, value.destination());
+                buffer.writeEnum(value.mode());
+                if (value.pointId() != null) buffer.writeUUID(value.pointId());
+            }
+            case MapEditorAction.MovePathPoint value -> {
+                buffer.writeEnum(Kind.MOVE_PATH_POINT);
+                buffer.writeUUID(value.pointId());
+                Vec3.STREAM_CODEC.encode(buffer, new Vec3(value.x(), value.y(), value.z()));
+            }
+            case MapEditorAction.SplitPathLink value -> {
+                buffer.writeEnum(Kind.SPLIT_PATH_LINK);
+                buffer.writeUUID(value.linkId());
+                buffer.writeUUID(value.pointId());
+                buffer.writeUUID(value.firstLinkId());
+                buffer.writeUUID(value.secondLinkId());
+                Vec3.STREAM_CODEC.encode(buffer, new Vec3(value.x(), value.y(), value.z()));
             }
             case MapEditorAction.Place action -> { buffer.writeEnum(Kind.PLACE); EditorTargetCodec.write(buffer, action.target()); }
             case MapEditorAction.Clear action -> { buffer.writeEnum(Kind.CLEAR); EditorTargetCodec.write(buffer, action.target()); }
@@ -272,6 +292,25 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 buffer.readUUID(), buffer.readUUID(), buffer.readUUID(), PathNetworkViewCodec.readDirection(buffer));
             case DELETE_PATH_POINT -> new MapEditorAction.DeletePathPoint(buffer.readUUID());
             case DELETE_PATH_LINK -> new MapEditorAction.DeletePathLink(buffer.readUUID());
+            case EDIT_PATH_BINDING -> {
+                var destination = PathNetworkViewCodec.readDestination(buffer);
+                var mode = buffer.readEnum(MapEditorAction.EditPathBinding.Mode.class);
+                var point = mode == MapEditorAction.EditPathBinding.Mode.AUTOMATIC ? null : buffer.readUUID();
+                yield new MapEditorAction.EditPathBinding(destination, mode, point);
+            }
+            case MOVE_PATH_POINT -> {
+                var point = buffer.readUUID();
+                var feet = Vec3.STREAM_CODEC.decode(buffer);
+                yield new MapEditorAction.MovePathPoint(point, feet.x(), feet.y(), feet.z());
+            }
+            case SPLIT_PATH_LINK -> {
+                var link = buffer.readUUID();
+                var point = buffer.readUUID();
+                var first = buffer.readUUID();
+                var second = buffer.readUUID();
+                var feet = Vec3.STREAM_CODEC.decode(buffer);
+                yield new MapEditorAction.SplitPathLink(link, point, first, second, feet.x(), feet.y(), feet.z());
+            }
             case RECOVER_SAVE -> new MapEditorAction.RecoverSave();
             case SAVE_AND_EXIT -> new MapEditorAction.SaveAndExit();
             case CANCEL -> new MapEditorAction.Cancel();

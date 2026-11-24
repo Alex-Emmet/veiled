@@ -27,7 +27,7 @@ class CartographyEditClientTest {
             new CartographyEditorSummary(configured, "base", List.of(), revision), net.methanium.veiled.map.model.MapKind.MATCH,
             net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
             net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null,
-            net.methanium.veiled.map.navigation.PathNetworkDefinition.EMPTY);
+            net.methanium.veiled.network.view.cartography.PathSourceRef.EMPTY);
     }
 
     @Test void missingAcknowledgementTriggersRecoveryWithoutClearingPending() {

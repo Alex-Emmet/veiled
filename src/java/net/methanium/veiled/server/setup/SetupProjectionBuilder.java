@@ -382,20 +382,21 @@ public final class SetupProjectionBuilder {
                 case ROLE -> role++;
             }
         }
-        var participants = source.waitingPlayerStatuses().stream().map(player ->
+        var participants = source.waitingPlayerStatuses().stream()
+            .limit(net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE).map(player ->
             new net.methanium.veiled.network.view.setup.room.LobbyParticipantView(player.playerId(), player.name(),
                 player.state(), player.online(), player.included())).toList();
         var selectedMap = waitingConfig().mapId() == null ? null : source.matchMap(waitingConfig().mapId());
         var defaultLocator = selectedMap == null ? net.methanium.veiled.config.model.LocatorBarMode.DOTS
             : selectedMap.gameDefaults().locatorBarMode();
         var locatorOverride = waitingConfig().gameOverrides().locatorBarMode();
-        boolean overflow = participants.size() > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_ROSTER;
-        var issues = overflow ? List.of(projectIssue(new ValidationIssue(IssueSeverity.ERROR, "room.roster.overflow",
-            "players", List.of(Integer.toString(participants.size())))))
-            : source.startIssues().stream().map(SetupProjectionBuilder::projectIssue).toList();
-        var visibleParticipants = overflow
-            ? List.<net.methanium.veiled.network.view.setup.room.LobbyParticipantView>of() : participants;
-        return new MatchSetupView(revision, summary, waitingConfig().mapId(), total, timing, rules, advanced, role, visibleParticipants,
+        var validation = source.startIssues();
+        int issueLimit = net.methanium.veiled.network.codec.setup.RoomProtocolLimits.MAX_SETUP_COLLECTION;
+        var prioritized = validation.size() <= issueLimit ? validation.stream()
+            : java.util.stream.Stream.concat(validation.stream().filter(issue -> issue.severity() == IssueSeverity.ERROR),
+                validation.stream().filter(issue -> issue.severity() != IssueSeverity.ERROR));
+        var issues = prioritized.limit(issueLimit).map(SetupProjectionBuilder::projectIssue).toList();
+        return new MatchSetupView(revision, summary, waitingConfig().mapId(), total, timing, rules, advanced, role, participants,
             maps, issues,
             locatorOverride == null ? defaultLocator : locatorOverride, defaultLocator, locatorOverride != null);
     }

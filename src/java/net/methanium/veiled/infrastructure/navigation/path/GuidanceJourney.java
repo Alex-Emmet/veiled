@@ -13,7 +13,7 @@ public final class GuidanceJourney {
     private static final int WINDOW_SEGMENTS = 256;
     private static final int OVERLAP_SEGMENTS = 4;
 
-    private record Cursor(int entry, int passage, int chunk, int piece) {}
+    private record Cursor(int entry, int passage, long chunk, int piece) {}
 
     public static final class Window {
         private final NavigationRoute route;
@@ -54,7 +54,8 @@ public final class GuidanceJourney {
         private final List<Vec3> points = new ArrayList<>();
         private final List<TraversalType> types = new ArrayList<>();
         private final long startSegment;
-        private int entryEdge, passageIndex, chunk, piece;
+        private int entryEdge, passageIndex, piece;
+        private long chunk;
         private PathAssetKey awaiting;
 
         WindowBuilder(Window previous) {
@@ -92,21 +93,23 @@ public final class GuidanceJourney {
                     chunk = piece = 0;
                     continue;
                 }
-                var pieces = passage.acquire(assets, chunk);
-                if (pieces == null) {
-                    awaiting = passage.key(chunk);
-                    return null;
-                }
-                while (piece < pieces.size()) {
-                    var part = pieces.get(piece);
-                    if (types.size() + part.passage().size() > WINDOW_SEGMENTS) return finish(false);
-                    if (!work.take()) return null;
-                    if (!points.getLast().equals(part.from())) throw new IOException("Discontinuous journey passage");
-                    for (var point : part.passage()) {
-                        points.add(point);
-                        types.add(part.traversal());
+                try (var lease = passage.acquire(assets, chunk)) {
+                    if (lease == null) {
+                        awaiting = passage.key(chunk);
+                        return null;
                     }
-                    piece++;
+                    var pieces = lease.value();
+                    while (piece < pieces.size()) {
+                        var part = pieces.get(piece);
+                        if (types.size() + part.passage().size() > WINDOW_SEGMENTS) return finish(false);
+                        if (!work.take()) return null;
+                        if (!points.getLast().equals(part.from())) throw new IOException("Discontinuous journey passage");
+                        for (var point : part.passage()) {
+                            points.add(point);
+                            types.add(part.traversal());
+                        }
+                        piece++;
+                    }
                 }
                 piece = 0;
                 chunk++;

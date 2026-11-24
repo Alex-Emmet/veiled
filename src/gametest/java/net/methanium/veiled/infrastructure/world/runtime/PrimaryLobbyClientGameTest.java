@@ -446,14 +446,20 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
 
     private static TestWorldSave buildSource(ClientGameTestContext test) {
         try (var source = test.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> settings.setSeed("1")).create()) {
-            test.waitFor(client -> {
-                var room = ClientRoomState.view();
-                return room != null && room.lobbyStatus().stream().anyMatch(view ->
-                    view.destination() == LobbyStatusView.Destination.FALLBACK
-                        && view.tutorialAdmission() == LobbyStatusView.TutorialAdmission.NOT_REQUIRED)
-                    && room.players().stream().anyMatch(row -> row.playerId().equals(client.player.getUUID())
-                        && row.presence() == LobbyPresence.FALLBACK_WAITING && !row.maySetReady());
-            });
+            try {
+                test.waitFor(client -> {
+                    var room = ClientRoomState.view();
+                    var own = room == null ? null : room.roster().own();
+                    return room != null && room.lobbyStatus().stream().anyMatch(view ->
+                        view.destination() == LobbyStatusView.Destination.FALLBACK
+                            && view.tutorialAdmission() == LobbyStatusView.TutorialAdmission.NOT_REQUIRED)
+                        && own != null && own.playerId().equals(client.player.getUUID())
+                        && own.presence() == LobbyPresence.FALLBACK_WAITING && !own.maySetReady();
+                });
+            } catch (AssertionError missing) {
+                var current = test.computeOnClient(client -> ClientRoomState.view());
+                throw new AssertionError("Fallback room did not become ready. Last projection " + current, missing);
+            }
             test.runOnClient(client -> {
                 var menu = client.player.containerMenu;
                 var book = new BookAndLetterScreen<>(menu, client.player);

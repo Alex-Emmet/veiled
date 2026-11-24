@@ -8,14 +8,14 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
     // Build and content fingerprints describe provenance, not the serialized map formats.
     public boolean canLoadOn(MapCompatibility installed) {
         return minecraftVersion.equals(installed.minecraftVersion) && canLoadSchemaOn(installed)
-            && acousticFormat==installed.acousticFormat && canLoadNavigationOn(installed)
+            && canLoadAcousticsOn(installed) && canLoadNavigationOn(installed)
             && movementProfile.equals(installed.movementProfile) && requiredStemIds.equals(installed.requiredStemIds);
     }
     public List<Mismatch> mismatches(MapCompatibility installed) {
         var result=new java.util.ArrayList<Mismatch>();
         if (!minecraftVersion.equals(installed.minecraftVersion)) result.add(new Mismatch("minecraft",minecraftVersion,installed.minecraftVersion));
         if (!canLoadSchemaOn(installed)) result.add(new Mismatch("map_schema",Integer.toString(mapSchema),Integer.toString(installed.mapSchema)));
-        if (acousticFormat!=installed.acousticFormat) result.add(new Mismatch("acoustics",Integer.toString(acousticFormat),Integer.toString(installed.acousticFormat)));
+        if (!canLoadAcousticsOn(installed)) result.add(new Mismatch("acoustics",Integer.toString(acousticFormat),Integer.toString(installed.acousticFormat)));
         if (!canLoadNavigationOn(installed)) result.add(new Mismatch("navigation",Integer.toString(navigationFormat),Integer.toString(installed.navigationFormat)));
         if (!movementProfile.equals(installed.movementProfile)) result.add(new Mismatch("movement",movementProfile,installed.movementProfile));
         if (!veiledBuildFingerprint.equals(installed.veiledBuildFingerprint)) result.add(new Mismatch("build",veiledBuildFingerprint,installed.veiledBuildFingerprint));
@@ -26,12 +26,32 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
     }
 
     private boolean canLoadSchemaOn(MapCompatibility installed) {
-        return mapSchema == installed.mapSchema || mapSchema == 9 && installed.mapSchema == 10;
+        if (mapSchema == installed.mapSchema) return true;
+        return switch (installed.mapSchema) {
+            case 10 -> mapSchema == 9;
+            case 11 -> mapSchema == 9 || mapSchema == 10;
+            default -> false;
+        };
+    }
+
+    private boolean canLoadAcousticsOn(MapCompatibility installed) {
+        return acousticFormat == installed.acousticFormat || installed.acousticFormat == 12 && acousticFormat == 11;
+    }
+
+    public MapCompatibility withAcousticFormat(int format) {
+        return new MapCompatibility(minecraftVersion, mapSchema, format, navigationFormat, movementProfile,
+            veiledBuildFingerprint, registryProfileFingerprint, requiredStemIds);
     }
 
     private boolean canLoadNavigationOn(MapCompatibility installed) {
-        return navigationFormat == installed.navigationFormat || navigationFormat == 3 && installed.navigationFormat == 4
-            || (navigationFormat == 3 || navigationFormat == 4) && installed.navigationFormat == 5;
+        if (navigationFormat == installed.navigationFormat) return true;
+        return switch (installed.navigationFormat) {
+            case 4 -> navigationFormat == 3;
+            case 5 -> navigationFormat == 3 || navigationFormat == 4;
+            case 6 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5 || navigationFormat == 7;
+            case 7 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5;
+            default -> false;
+        };
     }
 
     public MapCompatibility withNavigationFormat(int format) {

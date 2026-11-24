@@ -82,14 +82,13 @@ public final class MatchRecapProjector {
         boolean aborted = decision == null;
         Team winner = aborted ? Team.NEUTRAL : decision.outcome().winningTeam();
         var players = snapshot.players().stream().map(player -> {
-            PersonalResult result = aborted || winner == Team.NEUTRAL || player.team() == Team.NEUTRAL ? PersonalResult.NO_CONTEST
-                : player.team() == winner ? PersonalResult.WIN : PersonalResult.LOSS;
+            PersonalResult result = PersonalResult.forTeams(player.team(), winner);
             return new RecapPlayer(player.id(), player.name(), player.seat(), player.startingRole(), player.finalRole(),
                 player.team(), player.alive(), result);
         }).toList();
         var roles = snapshot.roles().stream().map(role -> new RecapRole(role.id(), role.nameKey(), role.timingKey(),
             role.abilityKey(), role.afterDeathKey(), role.team(), role.archetype(), role.displayedArchetype())).toList();
-        return new MatchRecap(snapshot.matchId(), 1, new RecapBounds(snapshot.evaluatedAfterFactId(), snapshot.throughFactId()),
+        return new MatchRecap(snapshot.matchId(), MatchRecap.INITIAL_REVISION, new RecapBounds(snapshot.evaluatedAfterFactId(), snapshot.throughFactId()),
             winner, aborted, players, new VictoryStoryProjector().project(decision, snapshot.outcomeFactId()),
             List.of(), roles, snapshot.settings());
     }

@@ -31,13 +31,34 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 public final class VoiceRenderCoordinator implements AutoCloseable {
     private static final ClientPerformancePolicy POLICY = ClientPerformancePolicy.DEFAULT;
+    private static final int CURSOR_SLOTS = Math.max(1, Integer.getInteger("veiled.voice.cursorSlots", 4));
+    private static final int CURSOR_ENTRIES = Math.max(1, Integer.getInteger("veiled.voice.cursorEntries", 262144));
     public record Diagnostic(VoicePathSolver.Status status, VoicePath path, long revision,
                              int expandedNodes, long solveNanos, double speakerAlignment,
                              double listenerAlignment, String cache) {}
     private record Request(UUID speaker, long generation, long lease, long revision, Vec3 source, Vec3 listener,
-                           VoiceGeometrySnapshot geometry, VoicePath previous, AcousticListeningProfile profile, long endpointsObservedNanos,
+                           VoiceGeometrySnapshot geometry, AcousticListeningProfile profile, long endpointsObservedNanos,
                            long geometryCapturedNanos) {}
-    private record Completed(Request request, VoicePathSolver.Result result, long finishedNanos) {}
+    private record Search(Request request, VoicePathSolver.Cursor cursor) {}
+    private record Completed(Search search, VoicePathSolver.Step step, long finishedNanos) {}
+    private record Wait(Vec3 source, Vec3 listener, BlockPos from, BlockPos through) {
+        Wait(Request request) {
+            this(request.source(), request.listener(), request.geometry().origin(),
+                request.geometry().origin().offset(request.geometry().width() - 1, request.geometry().height() - 1,
+                    request.geometry().depth() - 1));
+        }
+
+        boolean contains(BlockPos cell) {
+            return cell.getX() >= from.getX() && cell.getX() <= through.getX()
+                && cell.getY() >= from.getY() && cell.getY() <= through.getY()
+                && cell.getZ() >= from.getZ() && cell.getZ() <= through.getZ();
+        }
+
+        boolean overlapsChunk(int x, int z) {
+            return x >= (from.getX() >> 4) && x <= (through.getX() >> 4)
+                && z >= (from.getZ() >> 4) && z <= (through.getZ() >> 4);
+        }
+    }
     private final VoiceSpatialState state;
     private final VoiceSpatialSettings settings;
     private final VoicePathCache cache = new VoicePathCache();
@@ -47,6 +68,8 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
     private final Map<UUID, String> invalidation = new HashMap<>();
     private final Map<UUID, Long> lastScheduled = new HashMap<>();
     private final Map<UUID, Integer> paddingBySpeaker = new HashMap<>();
+    private final Map<UUID, Search> yielded = new HashMap<>();
+    private final Map<UUID, Wait> waiting = new HashMap<>();
     private Set<UUID> currentSpeakers = Set.of();
     private final Map<UUID, VoiceRenderParameters> acceptedPresentation = new HashMap<>();
     private final VoiceVisibilityChecks visibility = new VoiceVisibilityChecks();
@@ -115,6 +138,12 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         for (UUID id : ordered) {
             Vec3 source = active.get(id).getEyePosition();
             sources.put(id, source);
+            var search = yielded.get(id);
+            if (search != null && !nearby(search.request().source(), search.request().listener(), source, listener)) {
+                yielded.remove(id);
+            }
+            var wait = waiting.get(id);
+            if (wait != null && !nearby(wait.source(), wait.listener(), source, listener)) waiting.remove(id);
             if (drained && !profile.transmitsThroughPortalPanels()) {
                 visibility.observe(id, source, listener, endpointsObserved, leases.get(id));
             }
@@ -127,6 +156,8 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             var speaker = active.get(id);
             Vec3 source = sources.get(id);
             if (visibility.current(id, source, listener, leases.get(id)) == VoiceVisibilityChecks.Visibility.CLEAR) {
+                yielded.remove(id);
+                waiting.remove(id);
                 double length = source.distanceTo(listener);
                 double directional = VoiceDirectionality.combinedGain(source, speaker.getLookAngle(), listener,
                     listenerForward, listener, source, settings.direction());
@@ -135,20 +166,17 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
                 continue;
             }
             var entry = cache.get(id);
-            int padding = paddingBySpeaker.getOrDefault(id, settings.capturePadding());
-            boolean expandBoundary = entry != null && entry.result().boundaryReached()
-                && padding < Math.max(settings.capturePadding(), settings.maximumSpan() / 2);
             boolean valid = entry != null && entry.matches(generation, source, listener, settings.movementThreshold())
-                && !invalidation.containsKey(id) && !expandBoundary && endpointsClear(entry, source, listener, profile);
-            if (!valid) needingWork.put(id, source);
-            else cacheHits++;
+                && !invalidation.containsKey(id) && endpointsClear(entry, source, listener, profile);
+            if (!valid && !waiting.containsKey(id)) needingWork.put(id, source);
+            if (valid) cacheHits++;
+            if (valid) yielded.remove(id);
             if (!valid && profile.transmitsThroughPortalPanels()) continue;
             // Keep the accepted source stationary while a replacement is calculated.
             // The audio adapter fades between accepted topologies instead of panning through a wall.
             if (entry == null || entry.worldGeneration() != generation
                     || invalidation.containsKey(id) && !invalidation.get(id).equals("movement")) continue;
             var path = entry.result().path();
-            if (path == null && entry.result().status() == VoicePathSolver.Status.INCOMPLETE) continue;
             Vec3 apparent = path == null || path.direct() ? source : path.apparentSource();
             Vec3 first = path == null || path.direct() ? listener : path.firstWaypoint();
             double length = path == null || path.direct() ? source.distanceTo(listener)
@@ -158,7 +186,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
                 listenerForward, first, apparent, settings.direction());
             published.put(id, new VoiceRenderParameters(apparent, Math.max(0, length),
                 path == null ? settings.obstructedGain() : path.transmissionGain(), directional,
-                entry.geometryRevision(), path == null ? -1 : path.routeId(), path == null ? "incomplete" : path.routeKey(),
+                entry.geometryRevision(), path == null ? -1 : path.routeId(), path == null ? "blocked" : path.routeKey(),
                 entry.endpointsObservedNanos(), entry.geometryCapturedNanos(), path == null || !path.crossedPanels().isEmpty()));
             if (settings.debug()) diagnostics.put(id, new Diagnostic(entry.result().status(), path, entry.geometryRevision(),
                 entry.result().expandedNodes(), entry.result().solveNanos(),
@@ -169,11 +197,15 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         acceptedPresentation.clear();
         acceptedPresentation.putAll(published);
         state.publish(published);
-        UUID nextSpeaker = leastRecentlyScheduled(needingWork.keySet(), lastScheduled);
+        Set<UUID> eligible = yielded.size() < CURSOR_SLOTS ? needingWork.keySet() : yielded.keySet();
+        UUID nextSpeaker = leastRecentlyScheduled(eligible, lastScheduled);
         Vec3 nextSource = nextSpeaker == null ? null : needingWork.get(nextSpeaker);
         if (drained && capture == null && pending == null && nextSpeaker != null) {
+            var search = yielded.remove(nextSpeaker);
             var previous = cache.get(nextSpeaker);
-            if (previous != null && !previous.result().boundaryReached() && !invalidation.containsKey(nextSpeaker)
+            if (search != null) {
+                submit(search);
+            } else if (previous != null && !paddingBySpeaker.containsKey(nextSpeaker) && !invalidation.containsKey(nextSpeaker)
                     && interior(previous.scene(), nextSource) && interior(previous.scene(), listener)) {
                 submit(nextSpeaker, nextSource, listener, previous.scene(), previous.result().path(),
                     endpointsObserved, previous.geometryCapturedNanos());
@@ -201,6 +233,8 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         invalidation.keySet().retainAll(speakers);
         lastScheduled.keySet().retainAll(speakers);
         paddingBySpeaker.keySet().retainAll(speakers);
+        yielded.keySet().retainAll(speakers);
+        waiting.keySet().retainAll(speakers);
         acceptedPresentation.keySet().retainAll(speakers);
         visibility.retain(speakers);
     }
@@ -268,19 +302,23 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
 
     Future<?> submit(UUID speaker, Vec3 source, Vec3 listener, VoiceGeometrySnapshot geometry, VoicePath previous,
             long endpointsObservedNanos, long geometryCapturedNanos) {
-        var request = new Request(speaker, generation, leases.get(speaker), revision, source, listener, geometry, previous, profile,
+        var request = new Request(speaker, generation, leases.get(speaker), revision, source, listener, geometry, profile,
             endpointsObservedNanos, geometryCapturedNanos);
+        return submit(new Search(request, new VoicePathSolver.Cursor(geometry, source, listener, previous,
+            settings.routeHysteresis(), profile)));
+    }
+
+    private Future<?> submit(Search search) {
+        var request = search.request();
         pendingRequest = request;
         long submitted = System.nanoTime();
         int maximumNodes = settings.maximumExpandedNodes();
-        double hysteresis = settings.routeHysteresis();
         pending = worker.submit(() -> {
             long started = System.nanoTime();
             VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_QUEUE, started - submitted);
             try {
-                var result = new VoicePathSolver().solve(request.geometry(), request.source(), request.listener(),
-                    maximumNodes, request.previous(), hysteresis, request.profile());
-                return new Completed(request, result, System.nanoTime());
+                var step = search.cursor().advance(maximumNodes, CURSOR_ENTRIES);
+                return new Completed(search, step, System.nanoTime());
             } finally { VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_EXECUTION, System.nanoTime() - started); }
         });
         return pending;
@@ -290,23 +328,10 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         if (pending == null || !pending.isDone()) return;
         try {
             var completed = pending.get();
-            var request = completed.request();
+            var request = completed.search().request();
             VoiceTelemetry.record(VoiceTelemetry.Interval.SOLVE_APPLY, System.nanoTime() - completed.finishedNanos());
             if (request.generation() == generation && request.profile() == profile && owns(request)) {
-                cache.put(request.speaker(), new VoicePathCache.Entry(generation, request.revision(), request.source(), request.listener(),
-                    request.geometry(), completed.result(), request.geometryCapturedNanos(), request.endpointsObservedNanos()));
-                VoiceTelemetry.count(VoiceTelemetry.Decision.SOLVE_ACCEPTED, false);
-                if (completed.result().boundaryReached()) {
-                    int currentPadding = paddingBySpeaker.getOrDefault(request.speaker(), settings.capturePadding());
-                    int maximumPadding = Math.max(settings.capturePadding(), settings.maximumSpan() / 2);
-                    paddingBySpeaker.put(request.speaker(), Math.min(maximumPadding,
-                        currentPadding + Math.max(2, settings.capturePadding())));
-                } else {
-                    paddingBySpeaker.remove(request.speaker());
-                }
-                invalidation.remove(request.speaker());
-                if (settings.debug()) diagnostics.put(request.speaker(), new Diagnostic(completed.result().status(),
-                    completed.result().path(), request.revision(), completed.result().expandedNodes(), completed.result().solveNanos(), 0, 0, "miss"));
+                acceptSearch(completed);
             } else VoiceTelemetry.count(request.generation() != generation ? VoiceTelemetry.Decision.SOLVE_STALE_GENERATION
                 : currentSpeakers.contains(request.speaker()) ? VoiceTelemetry.Decision.SOLVE_STALE_GEOMETRY
                 : VoiceTelemetry.Decision.SOLVE_ABSENT_SPEAKER, false);
@@ -334,6 +359,40 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         pendingRequest = null;
     }
 
+    private void acceptSearch(Completed completed) {
+        var request = completed.search().request();
+        var step = completed.step();
+        UUID speaker = request.speaker();
+        switch (step.progress()) {
+            case COMPLETE -> {
+                cache.put(speaker, new VoicePathCache.Entry(generation, request.revision(), request.source(), request.listener(),
+                    request.geometry(), step.result(), request.geometryCapturedNanos(), request.endpointsObservedNanos()));
+                VoiceTelemetry.count(VoiceTelemetry.Decision.SOLVE_ACCEPTED, false);
+                paddingBySpeaker.remove(speaker);
+                invalidation.remove(speaker);
+            }
+            case YIELDED -> yielded.put(speaker, completed.search());
+            case WAITING_FOR_GEOMETRY -> {
+                int padding = paddingBySpeaker.getOrDefault(speaker, settings.capturePadding());
+                int maximumPadding = Math.max(settings.capturePadding(), settings.maximumSpan() / 2);
+                if (step.result().boundaryReached() && padding < maximumPadding) {
+                    paddingBySpeaker.put(speaker, Math.min(maximumPadding, padding + Math.max(2, settings.capturePadding())));
+                } else {
+                    waiting.put(speaker, new Wait(request));
+                }
+            }
+            case RESOURCE_LIMIT -> waiting.put(speaker, new Wait(request));
+            case CANCELLED -> VoiceTelemetry.count(VoiceTelemetry.Decision.SOLVE_CANCELLED, false);
+        }
+        if (settings.debug()) diagnostics.put(speaker, new Diagnostic(step.result().status(), step.result().path(),
+            request.revision(), step.result().expandedNodes(), step.result().solveNanos(), 0, 0, step.progress().name()));
+    }
+
+    private boolean nearby(Vec3 originalSource, Vec3 originalListener, Vec3 source, Vec3 listener) {
+        double square = settings.movementThreshold() * settings.movementThreshold();
+        return originalSource.distanceToSqr(source) < square && originalListener.distanceToSqr(listener) < square;
+    }
+
     private boolean owns(Request request) {
         return Objects.equals(leases.get(request.speaker()), request.lease());
     }
@@ -346,6 +405,7 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         if (dirtyGeometry.blockChanged(generation, position, cells -> fenceAffected(
                 scene -> cells.stream().anyMatch(scene::contains),
                 current -> cells.stream().anyMatch(current::contains),
+                wait -> cells.stream().anyMatch(wait::contains),
                 id -> cells.stream().anyMatch(cell -> visibility.contains(id, cell))))) {
             fence(currentSpeakers);
         }
@@ -356,13 +416,14 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         if (dirtyGeometry.chunkChanged(generation, x, z, () -> fenceAffected(
                 scene -> scene.overlapsChunk(x, z),
                 current -> current.overlapsChunk(x, z),
+                wait -> wait.overlapsChunk(x, z),
                 id -> visibility.overlapsChunk(id, x, z)))) {
             fence(currentSpeakers);
         }
     }
 
     private void fenceAffected(Predicate<VoiceGeometrySnapshot> sceneAffected,
-            Predicate<VoiceSceneCapture> captureAffected, Predicate<UUID> visibilityAffected) {
+            Predicate<VoiceSceneCapture> captureAffected, Predicate<Wait> waitAffected, Predicate<UUID> visibilityAffected) {
         Set<UUID> affected = new HashSet<>();
         if (capture != null && captureAffected.test(capture)) affected.add(capturingSpeaker);
         if (pendingRequest != null && owns(pendingRequest) && sceneAffected.test(pendingRequest.geometry())) {
@@ -370,7 +431,10 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         }
         for (UUID id : currentSpeakers) {
             var entry = cache.get(id);
-            if ((entry != null && sceneAffected.test(entry.scene())) || visibilityAffected.test(id)) affected.add(id);
+            var search = yielded.get(id);
+            var wait = waiting.get(id);
+            if ((entry != null && sceneAffected.test(entry.scene())) || (search != null && sceneAffected.test(search.request().geometry()))
+                    || (wait != null && waitAffected.test(wait)) || visibilityAffected.test(id)) affected.add(id);
         }
         fence(affected);
     }
@@ -384,6 +448,8 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
             acceptedPresentation.remove(id);
             diagnostics.remove(id);
             cache.remove(id);
+            yielded.remove(id);
+            waiting.remove(id);
             visibility.invalidate(id);
             invalidation.put(id, "geometry");
         }
@@ -417,6 +483,8 @@ public final class VoiceRenderCoordinator implements AutoCloseable {
         invalidation.clear();
         lastScheduled.clear();
         paddingBySpeaker.clear();
+        yielded.clear();
+        waiting.clear();
         acceptedPresentation.clear();
         visibility.clear();
         dirtyGeometry.reset(generation);

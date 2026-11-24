@@ -19,8 +19,17 @@ public record DoorRoomSides(AcousticRoomId interior, AcousticRoomId exterior) {
     }
 
     public static DoorRoomSides resolve(AcousticTopology topology, BlockPos lowerPos) {
-        PortalDescriptor lower = topology.portalAt(lowerPos);
-        PortalDescriptor upper = topology.portalAt(lowerPos.above());
+        return resolve(lowerPos, topology::portalAt, topology::roomAt);
+    }
+
+    public static DoorRoomSides resolveOnWorker(AcousticTopology topology, BlockPos lowerPos) {
+        return resolve(lowerPos, topology::portalOnWorker, topology::roomOnWorker);
+    }
+
+    private static DoorRoomSides resolve(BlockPos lowerPos, java.util.function.Function<BlockPos, PortalDescriptor> portalAt,
+            java.util.function.Function<BlockPos, AcousticRoomId> roomAt) {
+        PortalDescriptor lower = portalAt.apply(lowerPos);
+        PortalDescriptor upper = portalAt.apply(lowerPos.above());
         if (lower == null || lower.kind() != PortalKind.DOOR || lower.doorHalf() != DoubleBlockHalf.LOWER
                 || upper == null || upper.kind() != PortalKind.DOOR || upper.doorHalf() != DoubleBlockHalf.UPPER
                 || lower.referenceFace() != upper.referenceFace() || lower.closedPanelFace() != upper.closedPanelFace())
@@ -29,15 +38,15 @@ public record DoorRoomSides(AcousticRoomId interior, AcousticRoomId exterior) {
         SetBuilder exteriors = new SetBuilder();
         Direction exterior = lower.referenceFace();
         for (BlockPos pos : List.of(lowerPos, lowerPos.above())) {
-            interiors.add(topology.nightRooms().roomAt(pos.relative(exterior.getOpposite())));
-            exteriors.add(topology.nightRooms().roomAt(pos.relative(exterior)));
+            interiors.add(roomAt.apply(pos.relative(exterior.getOpposite())));
+            exteriors.add(roomAt.apply(pos.relative(exterior)));
         }
         if (interiors.values.size() != 1 || exteriors.values.size() != 1)
             throw new IllegalArgumentException("Ambiguous door rooms at " + lowerPos);
         DoorRoomSides result = new DoorRoomSides(interiors.values.iterator().next(), exteriors.values.iterator().next());
         for (PortalDescriptor portal : List.of(lower, upper)) {
             AcousticRoomId expected = portal.closedPanelFace() == exterior ? result.interior() : result.exterior();
-            if (!expected.equals(topology.nightRooms().roomAt(portal.position())))
+            if (!expected.equals(roomAt.apply(portal.position())))
                 throw new IllegalStateException("Door free space belongs to wrong room at " + portal.position());
         }
         return result;

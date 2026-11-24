@@ -5,7 +5,7 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,6 +17,9 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTargetValidator
 import net.methanium.veiled.game.mechanics.ability.target.TargetRule;
 import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.ability.target.TargetFeasibility.State;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 
 class AbilityTargetAvailabilityTest {
     @Test
@@ -30,17 +33,43 @@ class AbilityTargetAvailabilityTest {
     }
 
     @Test
-    void unsatisfiableCustomRuleHasBoundedWorstCaseWork() {
+    void aWitnessBeyondTheFormerLimitRemainsPendingUntilFound() {
         var session = TestSessionFactory.createConfiguredRoles(TestSessionFactory.allRoleIds().stream().sorted()
-            .limit(20).toArray(String[]::new));
-        var actor = session.playersBySeat().getFirst();
+            .limit(18).toArray(String[]::new));
+        var seats = session.playersBySeat();
+        var actor = seats.getFirst();
+        var last = seats.subList(12, 18).stream().map(player -> player.id()).toList();
         var validations = new AtomicInteger();
-        TargetRule impossible = (context, target) -> { validations.incrementAndGet(); return false; };
-        var ability = eventAbility("impossible", impossible);
+        var ability = eventAbility("late_witness", (context, target) -> {
+            validations.incrementAndGet();
+            return ((AbilityTarget.PlayerListTarget) target).players().equals(last);
+        });
+        var spec = TargetSpec.exactlyPlayers(6, true, true);
+        var search = AbilityTargetValidator.beginFeasibility(session, actor, ability, spec);
 
-        assertFalse(AbilityTargetValidator.hasLegalTarget(session, actor, ability,
-            TargetSpec.exactlyPlayers(10, true, true)));
-        org.junit.jupiter.api.Assertions.assertTrue(validations.get() <= 10_000);
+        assertEquals(State.PENDING, search.advance(new ResolutionWorkBudget(0)));
+        assertEquals(State.PENDING, search.advance(new ResolutionWorkBudget(10_000)));
+        assertEquals(10_000, validations.get());
+        assertEquals(State.YES, search.advance(new ResolutionWorkBudget(20_000)));
+        assertTrue(AbilityTargetValidator.hasLegalTarget(session, actor, ability, spec));
+    }
+
+    @Test
+    void lifeChangesInvalidateTheCursorAndItsWitness() {
+        var session = fivePlayerSession();
+        var seats = session.playersBySeat();
+        var actor = seats.getFirst();
+        var witness = seats.getLast();
+        var ability = eventAbility("life_change", (context, target) ->
+            ((AbilityTarget.PlayerListTarget) target).players().equals(java.util.List.of(witness.id())));
+        var spec = TargetSpec.exactlyPlayers(1, true, false);
+        var search = AbilityTargetValidator.beginFeasibility(session, actor, ability, spec);
+
+        assertEquals(State.PENDING, search.advance(new ResolutionWorkBudget(1)));
+        witness.markDead();
+        assertEquals(State.NO, search.advance(new ResolutionWorkBudget(10)));
+        witness.revive();
+        assertEquals(State.YES, search.advance(new ResolutionWorkBudget(10)));
     }
 
     private static AbilityInstance eventAbility(String id, TargetRule rule) {

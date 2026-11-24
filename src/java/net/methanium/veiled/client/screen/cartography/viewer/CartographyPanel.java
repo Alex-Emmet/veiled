@@ -2,6 +2,8 @@ package net.methanium.veiled.client.screen.cartography.viewer;
 
 import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.map.cartography.validation.*;
+import net.methanium.veiled.client.screen.cartography.support.CartographyEditorJobs;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 import net.methanium.veiled.client.screen.cartography.workspace.CartographyPageList;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
@@ -42,6 +44,8 @@ public final class CartographyPanel extends ReferencePanel {
     private UiRect previousViewport;
     private Button backButton;
     private final CartographyPageList pages = new CartographyPageList();
+    private CartographyEditorJobs validationJobs;
+    private CartographyValidationCache validation;
     private boolean showPages, showHotspots, rebuildPages;
     private CartographyViewerLayout layout;
     private int connectionOffset;
@@ -69,9 +73,8 @@ public final class CartographyPanel extends ReferencePanel {
 
     public CartographyPanel(Screen shell) { this(new GameplaySource(), shell, null); }
     public static CartographyPanel catalogue(CartographyDefinition document, String previewDigest, Screen returnScreen) {
-        CartographyValidator.requireValid(Objects.requireNonNull(document));
         net.methanium.veiled.hosting.catalogue.archive.PackagePaths.requireHash(previewDigest);
-        return new CartographyPanel(new CatalogueSource(document, previewDigest), null, returnScreen);
+        return new CartographyPanel(new CatalogueSource(Objects.requireNonNull(document), previewDigest), null, returnScreen);
     }
 
     private record CatalogueSource(CartographyDefinition document, String identity) implements CartographyViewSource {
@@ -195,9 +198,15 @@ public final class CartographyPanel extends ReferencePanel {
             var bounds = pageBounds(); var connections = embedded ? bounds : connectionBounds();
             var document = book();
             var pageListBounds = embedded ? bounds : new UiRect(bounds.left(), bounds.top(), bounds.right(), connections.top() - 4);
-            if (!embedded || !showConnections) pages.build(pageListBounds, font, document, pageId,
-                CartographyValidationCache.invalidPages(identity, System.identityHashCode(document), document),
-                widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null);
+            if (!embedded || !showConnections) {
+                if (validation == null) {
+                    validationJobs = new CartographyEditorJobs(minecraft);
+                    validation = new CartographyValidationCache(validationJobs, () -> rebuildPages = true);
+                }
+                var result = validation.update(identity, 0, document, () -> source.available() && book() == document);
+                pages.build(pageListBounds, font, document, pageId, result,
+                    widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null);
+            }
             var links = connections(book(), pageId);
             int header = embedded ? 0 : 20;
             int visible = embedded && !showConnections ? 0 : Math.max(0, (connections.height() - header) / 22);
@@ -386,6 +395,14 @@ public final class CartographyPanel extends ReferencePanel {
         }
     }
     @Override public void onClose() { if (shell != this) shell.onClose(); else minecraft.gui.setScreen(returnScreen); }
+    @Override public void removed() {
+        if (validationJobs != null) {
+            validationJobs.close();
+            validationJobs = null;
+            validation = null;
+        }
+        super.removed();
+    }
     @Override public void extractBackground(GuiGraphicsExtractor g, int x, int y, float delta) {}
     @Override public boolean isPauseScreen() { return false; }
 

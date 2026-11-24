@@ -15,7 +15,6 @@ import java.nio.file.*;
 import java.nio.channels.FileChannel;
 import java.util.List;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
-import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -46,7 +45,7 @@ public final class NavigationArtifactStore {
     public boolean hasSupportedFormat(String template, long revision, boolean requiresPaths) {
         try {
             int format = format(path(template, revision));
-            return !requiresPaths || format == PagedNavigationFile.FORMAT_VERSION;
+            return !requiresPaths || PagedNavigationFile.supportsPaths(format);
         } catch (IOException unreadable) {
             return false;
         }
@@ -116,6 +115,9 @@ public final class NavigationArtifactStore {
             var path = path(template, revision);
             file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
             int format = format(file);
+            if (format != PagedNavigationFile.SHARDED_ROUTED_FORMAT
+                    && !input.boundary().equals(net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1))
+                throw new InvalidNavigationArtifactException("Historical navigation has no boundary compilation fingerprint");
             NavigationMetadata metadata;
             PagedNavigationFile paged = null;
             if (PagedNavigationFile.supports(format)) {
@@ -155,23 +157,23 @@ public final class NavigationArtifactStore {
         }
     }
 
-    public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, Runnable checkpoint) throws IOException {
+    public StagedShardedPhysicalNavigation prepareShardedPhysical(CapturedMapGeometry geometry, Runnable checkpoint)
+            throws IOException {
+        return StagedShardedPhysicalNavigation.prepare(stagingDirectory(), geometry, checkpoint);
+    }
+
+    private Path stagingDirectory() throws IOException {
         requireWritable();
         var staging = root.resolve(".staging");
         DurableFiles.createDirectories(staging);
+        return staging;
+    }
+
+    public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, Runnable checkpoint) throws IOException {
+        var staging = stagingDirectory();
         var path = Files.createTempFile(staging, "navigation-", ".bin");
-        try {
-            PagedNavigationCompiler.compile(geometry, path, checkpoint);
-            var input = NavigationValidationInput.from(geometry.definition());
-            List<ValidationIssue> issues;
-            try (var physical = PagedNavigationFile.open(path, checkpoint)) {
-                issues = PagedNavigationFile.sealPaths(path, input.paths(), output -> input.hasPaths()
-                    ? PathNetworkCompiler.compileTo(geometry, physical, checkpoint, output) : List.of(), checkpoint);
-            }
-            try (var sealed = PagedNavigationFile.open(path, checkpoint)) {
-                sealed.validatePaths(input, checkpoint);
-            }
-            return new StagedNavigationArtifact(path, geometry.definition().artifactRevision(), issues, input);
+        try (var physical = StagedShardedPhysicalNavigation.prepare(staging, geometry, checkpoint)) {
+            return physical.seal(path, checkpoint);
         } catch (Throwable failure) {
             try { Files.deleteIfExists(path); }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }

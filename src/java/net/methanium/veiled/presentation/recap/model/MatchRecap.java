@@ -8,6 +8,8 @@ import net.methanium.veiled.game.content.role.definition.Team;
 public record MatchRecap(UUID matchId, long revision, RecapBounds bounds, Team winningTeam,
         boolean aborted, List<RecapPlayer> players, VictoryStory story, List<RecapRow> rows,
         List<RecapRole> roles, java.util.Map<String, String> settings, FinalPublicHistory publicHistory) {
+    public static final long INITIAL_REVISION = 1;
+
     public MatchRecap(UUID matchId, long revision, RecapBounds bounds, Team winningTeam, boolean aborted,
             List<RecapPlayer> players, VictoryStory story, List<RecapRow> rows) {
         this(matchId, revision, bounds, winningTeam, aborted, players, story, rows, List.of(), java.util.Map.of());

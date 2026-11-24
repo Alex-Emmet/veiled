@@ -27,11 +27,15 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetAddress;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
@@ -76,11 +80,12 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     private record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence) {}
 
     @Override public void runTest(ClientGameTestContext test) {
-        verifyGuidance(test, false);
-        verifyGuidance(test, true);
+        verifyGuidance(test, false, true);
+        verifyGuidance(test, true, false);
+        verifyGuidance(test, true, true);
     }
 
-    private static void verifyGuidance(ClientGameTestContext test, boolean authored) {
+    private static void verifyGuidance(ClientGameTestContext test, boolean authored, boolean sharded) {
         try (var world = test.worldBuilder().createServer(TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
             UUID id = test.computeOnClient(client -> client.player.getUUID());
@@ -91,8 +96,17 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var accounting = new NavigationAccounting();
             var destinations = List.of(region(fixture.start()), region(fixture.goal()));
             var roadBend = fixture.crossing().add(0, 0, 1);
-            PagedNavigationFile.write(artifactPath, REVISION, fixturePages(fixture, roadBend), destinations, CHECKPOINT);
-            var paths = authored ? sealRoad(artifactPath, fixture, roadBend) : PathNetworkDefinition.EMPTY;
+            var pages = fixturePages(fixture, roadBend);
+            String identity = null;
+            if (sharded) {
+                java.nio.file.Files.createDirectories(artifactPath.getParent());
+                identity = ShardedNavigationFile.write(artifactPath, sink -> writeShards(pages, sink), CHECKPOINT);
+            } else {
+                PagedNavigationFile.write(artifactPath, REVISION, pages, destinations, CHECKPOINT);
+            }
+            var paths = authored ? sealRoad(artifactPath, identity, destinations, fixture, roadBend) : PathNetworkDefinition.EMPTY;
+            if (sharded && !authored) PagedNavigationFile.sealShardedPaths(artifactPath, identity, REVISION,
+                new NavigationValidationInput(destinations, paths), ignored -> List.of(), CHECKPOINT);
             var expectedRoute = List.of(fixture.start(), authored ? roadBend : fixture.crossing(), fixture.goal());
 
             try (var worker = new WorldIoExecutor("paged-navigation-test", 4);
@@ -117,9 +131,10 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                     });
 
                     var goalPage = NavigationPageId.containing(fixture.goal());
-                    var path = new PathAssetKey.ConnectionChunk(0, 0);
-                    var late = authored ? artifact.transferPath(path, CHECKPOINT) : artifact.transfer(goalPage, CHECKPOINT);
-                    long lateAddress = authored ? PathAssetAddress.encode(path) : goalPage.value();
+                    PathAssetKey path = sharded ? new RoadAssetKey.Geometry(0, 0) : new PathAssetKey.ConnectionChunk(0, 0);
+                    var goalShard = ShardedNavigationPage.Key.nodes(goalPage, 0);
+                    var late = authored ? artifact.transferPath(path, CHECKPOINT) : artifact.transfer(goalShard, CHECKPOINT);
+                    var lateAddress = authored ? NavigationTransferAddress.authored(path) : new NavigationTransferAddress(goalShard);
                     var replacement = SpatialContextId.create();
                     world.runOnServer(server -> {
                         var player = server.getPlayerList().getPlayer(id);
@@ -197,7 +212,23 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             new NavigationPage(cRef.page(), List.of(fromGoal)));
     }
 
-    private static PathNetworkDefinition sealRoad(Path file, Fixture fixture, Vec3 bend) throws IOException {
+    private static void writeShards(List<NavigationPage> pages, ShardedNavigationFile.PageSink sink) throws IOException {
+        for (var page : pages) {
+            sink.append(new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(page.id(), 0),
+                page.nodes().stream().map(node -> new ShardedNavigationPage.Node(
+                    node.geometry(), node.outgoing().size(), node.incoming().size())).toList()));
+            for (var node : page.nodes()) {
+                var ref = new NavigationNodeRef(page.id(), node.geometry().id());
+                sink.append(new ShardedNavigationPage.Outgoing(
+                    ShardedNavigationPage.Key.adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, 0), node.outgoing()));
+                sink.append(new ShardedNavigationPage.Incoming(
+                    ShardedNavigationPage.Key.adjacency(ref, ShardedNavigationPage.Kind.INCOMING, 0), node.incoming()));
+            }
+        }
+    }
+
+    private static PathNetworkDefinition sealRoad(Path file, String physicalIdentity, List<PositionRegion> destinations,
+            Fixture fixture, Vec3 bend) throws IOException {
         var start = roadPoint(1, fixture.start(), 0);
         var middle = roadPoint(2, bend, 2);
         var end = roadPoint(3, fixture.goal(), 0);
@@ -208,14 +239,27 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var pos = point.position();
             return new PathPoint(point.id(), pos.x, pos.y, pos.z);
         }).toList(), List.of(first, second));
-        PagedNavigationFile.sealPaths(file, paths, writer -> {
-            writer.points(points);
-            writer.connection(road(first, start, middle));
-            writer.connection(road(second, middle, end));
-            var target = region(fixture.goal());
-            writer.terminal(new CompiledPathNetwork.Terminal(end.id(), DestinationKey.of(target), target, end.position(), List.of()));
-            return List.of();
-        }, CHECKPOINT);
+        var target = region(fixture.goal());
+        if (physicalIdentity != null) {
+            PagedNavigationFile.sealShardedPaths(file, physicalIdentity, REVISION,
+                new NavigationValidationInput(destinations, paths), writer -> {
+                    writer.points(points);
+                    writer.routedConnection(first.id(), start, middle, sink ->
+                        sink.accept(new PhysicalArcRef(start.binding(), 1), roadPiece(start, middle)));
+                    writer.routedConnection(second.id(), middle, end, sink ->
+                        sink.accept(new PhysicalArcRef(middle.binding(), 1), roadPiece(middle, end)));
+                    writer.routedTerminal(end, DestinationKey.of(target), target, ignored -> {});
+                    return List.of();
+                }, CHECKPOINT);
+        } else {
+            PagedNavigationFile.sealPaths(file, paths, writer -> {
+                writer.points(points);
+                writer.connection(new CompiledPathNetwork.Connection(first.id(), start.id(), middle.id(), List.of(roadPiece(start, middle))));
+                writer.connection(new CompiledPathNetwork.Connection(second.id(), middle.id(), end.id(), List.of(roadPiece(middle, end))));
+                writer.terminal(new CompiledPathNetwork.Terminal(end.id(), DestinationKey.of(target), target, end.position(), List.of()));
+                return List.of();
+            }, CHECKPOINT);
+        }
         return paths;
     }
 
@@ -224,11 +268,10 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             new NavigationNodeRef(NavigationPageId.containing(position), localId));
     }
 
-    private static CompiledPathNetwork.Connection road(PathLink link, CompiledPathNetwork.Point from, CompiledPathNetwork.Point to) {
+    private static CompiledPathPiece roadPiece(CompiledPathNetwork.Point from, CompiledPathNetwork.Point to) {
         var start = from.position();
         var end = to.position();
-        var piece = new CompiledPathPiece(start, TraversalType.WALK, start.distanceTo(end), List.of(end), List.of());
-        return new CompiledPathNetwork.Connection(link.id(), from.id(), to.id(), List.of(piece));
+        return new CompiledPathPiece(start, TraversalType.WALK, start.distanceTo(end), List.of(end), List.of());
     }
 
     private static NavigationPage.Arc walk(NavigationNode from, NavigationNode to, NavigationNodeRef target) {

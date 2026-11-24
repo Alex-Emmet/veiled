@@ -10,14 +10,20 @@ public final class NavigationGoalCursor {
     private NavigationPageId next;
 
     NavigationGoalCursor(PositionRegion target) {
-        double radius = target.radius(), vertical = target.target().verticalTolerance();
-        var lower = NavigationPageId.containing(new Vec3(Math.clamp(target.x() - radius, -30_000_000, 30_000_000),
-            Math.clamp(target.y() - vertical, -4096, 4096), Math.clamp(target.z() - radius, -30_000_000, 30_000_000)));
-        var upper = NavigationPageId.containing(new Vec3(Math.clamp(target.x() + radius, -30_000_000, 30_000_000),
-            Math.clamp(target.y() + vertical, -4096, 4096), Math.clamp(target.z() + radius, -30_000_000, 30_000_000)));
+        this(bounds(target, -1), bounds(target, 1));
+    }
+
+    public NavigationGoalCursor(NavigationPageId lower, NavigationPageId upper) {
         minimum = new int[] {lower.x(), lower.z(), lower.y()};
         maximum = new int[] {upper.x(), upper.z(), upper.y()};
-        next = lower;
+        if (lower.x() <= upper.x() && lower.y() <= upper.y() && lower.z() <= upper.z()) next = lower;
+    }
+
+    private static NavigationPageId bounds(PositionRegion target, int sign) {
+        double radius = sign * target.radius();
+        double vertical = sign * target.target().verticalTolerance();
+        return NavigationPageId.containing(new Vec3(Math.clamp(target.x() + radius, -30_000_000, 30_000_000),
+            Math.clamp(target.y() + vertical, -4096, 4096), Math.clamp(target.z() + radius, -30_000_000, 30_000_000)));
     }
 
     public NavigationPageId page() { return next; }

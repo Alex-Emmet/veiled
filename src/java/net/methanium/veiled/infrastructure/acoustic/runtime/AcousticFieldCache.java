@@ -10,7 +10,8 @@ import java.util.concurrent.Executor;
 import java.util.function.Predicate;
 import net.methanium.veiled.debug.performance.PerformanceGauge;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.search.AcousticPagesPending;
+import net.minecraft.core.BlockPos;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldKey;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldRequest;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldResult;
@@ -44,8 +45,8 @@ final class AcousticFieldCache {
             this::ready, failure -> net.methanium.veiled.Veiled.LOGGER.debug("Acoustic field search unavailable", failure)) : null;
     }
 
-    AcousticFieldKey key(int index, AcousticLocation location, AcousticMode mode, AcousticListeningProfile profile, long revision) {
-        return new AcousticFieldKey(index, location.medium(), mode, profile, generation, revision);
+    AcousticFieldKey key(AcousticLocation location, AcousticMode mode, AcousticListeningProfile profile, long revision) {
+        return new AcousticFieldKey(location.pos(), location.medium(), mode, profile, generation, revision);
     }
 
     void invalidate(boolean clearFields, boolean geometryChanged) {
@@ -61,15 +62,14 @@ final class AcousticFieldCache {
         activeFields.clear();
     }
 
-    AcousticFieldRequest request(AcousticFieldKey key, AcousticGrid grid, IndexedAcousticTraversal traversal,
-            Set<Integer> listenerCells) {
-        return new AcousticFieldRequest(key, grid, traversal, listenerCells, optionalLimit);
+    AcousticFieldRequest request(AcousticFieldKey key, IndexedAcousticTraversal traversal, Set<BlockPos> listenerCells) {
+        return new AcousticFieldRequest(key, traversal, listenerCells, optionalLimit);
     }
 
-    static Set<Integer> listenerCells(AcousticGrid grid, Map<UUID, AcousticLocation> locations, Predicate<UUID> listener) {
-        var cells = new HashSet<Integer>();
+    static Set<BlockPos> listenerCells(Map<UUID, AcousticLocation> locations, Predicate<UUID> listener) {
+        var cells = new HashSet<BlockPos>();
         locations.forEach((id, location) -> {
-            if (listener.test(id)) cells.add(grid.index(location.pos()));
+            if (listener.test(id)) cells.add(location.pos());
         });
         return Set.copyOf(cells);
     }
@@ -77,16 +77,17 @@ final class AcousticFieldCache {
     Map<AcousticFieldKey, IndexedAcousticDistanceField> plan(java.util.Collection<AcousticFieldRequest> requests, long revision) {
         var byKey = new HashMap<AcousticFieldKey, AcousticFieldRequest>();
         for (var request : requests) {
-            if (request.key().geometryGeneration() != generation || request.key().portalRevision() != revision)
+            if (request.key().geometryGeneration() != generation || request.key().portalRevision() != revision
+                    || request.traversal().portalRevision() != revision)
                 throw new IllegalArgumentException("Stale acoustic plan");
-            if (request.key().sourceIndex() < 0 || request.key().sourceIndex() >= request.grid().cellCount())
-                throw new IllegalArgumentException("Invalid acoustic source index");
+            if (!request.traversal().contains(request.key().source()))
+                throw new IllegalArgumentException("Invalid acoustic source position");
             byKey.merge(request.key(), request, (first, second) -> {
                 if (first.listenerCells().equals(second.listenerCells())) return first;
 
                 var listeners = new HashSet<>(first.listenerCells());
                 listeners.addAll(second.listenerCells());
-                return request(first.key(), first.grid(), first.traversal(), listeners);
+                return request(first.key(), first.traversal(), listeners);
             });
         }
         this.revision = revision;
@@ -105,7 +106,7 @@ final class AcousticFieldCache {
             scheduler.drainCompleted();
         }
         boolean admitMissing = true;
-        for (var key : current.stream().sorted(java.util.Comparator.comparingInt(AcousticFieldKey::sourceIndex)
+        for (var key : current.stream().sorted(java.util.Comparator.comparing(AcousticFieldKey::source)
                 .thenComparing(AcousticFieldKey::medium).thenComparing(AcousticFieldKey::profile)
                 .thenComparing(AcousticFieldKey::mode).thenComparingInt(AcousticFieldKey::maxCost)).toList()) {
             this.requests++;
@@ -129,7 +130,11 @@ final class AcousticFieldCache {
                     admitMissing = admitMissing && scheduler.request(request);
                     continue;
                 }
-                field = pathfinder.search(request);
+                try {
+                    field = pathfinder.search(request);
+                } catch (AcousticPagesPending pending) {
+                    continue;
+                }
                 recordSearch(field);
             }
             activeFields.put(key, field);

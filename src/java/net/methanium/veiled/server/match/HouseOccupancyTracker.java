@@ -1,9 +1,9 @@
 package net.methanium.veiled.server.match;
 
-import net.methanium.veiled.game.session.state.*;
-
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -12,15 +12,23 @@ public final class HouseOccupancyTracker {
     private static final Map<ServerPlayer, Boolean> teleports = new WeakHashMap<>();
     public static void teleported(ServerPlayer player) { teleports.put(player, true); }
 
+    private List<GamePlayer> seats;
+    private HouseRegionIndex houses;
+
     public void tick(GameSession session, MinecraftMatchHost host) {
-        for (var visitor : session.playersBySeat()) {
+        var current = session.playersBySeat();
+        if (seats != current) {
+            houses = new HouseRegionIndex(session, current);
+            seats = current;
+        }
+
+        for (var visitor : current) {
             var player = host.player(visitor.id());
             if (player == null || player.level() != host.runtimeLevel()) {
                 session.houseEntries().forget(visitor.id());
                 continue;
             }
-            var owner = session.playersBySeat().stream().filter(candidate -> session.slot(candidate).house().target()
-                .contains(player.getX(), player.getY(), player.getZ())).map(candidate -> candidate.id()).findFirst().orElse(null);
+            var owner = houses.owner(player.getX(), player.getY(), player.getZ());
             session.houseEntries().sample(visitor.id(), owner, teleports.remove(player) == null);
         }
     }

@@ -236,7 +236,7 @@ public final class MapEditorService {
             document.canUndo(), document.canRedo(), definition, validation,
             session.workspace().participants().stream().map(participant -> editorName(session.workspace(), participant.administrator())).toList(),
             session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor(), document.cartographyRevision(),
-            document.canUndoCartography(), document.canRedoCartography(), evidence, session.workspace().progress());
+            document.canUndoCartography(), document.canRedoCartography(), evidence, session.workspace().progress(), document.pathSourceRevision());
     }
 
     private String editorName(MapEditorWorkspace workspace, UUID administrator) {
@@ -263,6 +263,9 @@ public final class MapEditorService {
             case MapEditorAction.ConnectPathPoints value -> paths.connect(admin, value);
             case MapEditorAction.DeletePathPoint value -> paths.deletePoint(admin, value);
             case MapEditorAction.DeletePathLink value -> paths.deleteLink(admin, value);
+            case MapEditorAction.MovePathPoint value -> paths.move(admin, value);
+            case MapEditorAction.SplitPathLink value -> paths.split(admin, value);
+            case MapEditorAction.EditPathBinding value -> paths.editBinding(admin, value);
             case MapEditorAction.Place value -> geometry.place(admin, value.target());
             case MapEditorAction.Clear value -> geometry.clearTarget(admin, value.target());
             case MapEditorAction.Goto value -> gotoMarker(admin, value.target());
@@ -352,7 +355,7 @@ public final class MapEditorService {
     public synchronized void forgetIdleWorkspace(MapEditorWorkspace workspace) {
         if (!workspace.participants().isEmpty() || workspace.state() == MapEditorWorkspace.State.SAVING)
             throw new IllegalStateException("Workspace still in use");
-        workspaces.remove(workspace.mapId(), workspace);
+        if (workspaces.remove(workspace.mapId(), workspace)) workspace.clearPathPreview();
     }
 
     public synchronized MapEditorWorkspace workspace(UUID id) {
@@ -378,9 +381,9 @@ public final class MapEditorService {
         workspace.detach(session.administrator());
         if (workspace.participants().isEmpty() && workspace.state() != MapEditorWorkspace.State.SAVING
                 && (workspace.progress() == null || workspace.progress().finalization()
-                    != net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Finalization.RECOVERY_REQUIRED))
-            workspaces.remove(workspace.mapId(), workspace);
-        else publishWorkspaceChanged(workspace);
+                    != net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Finalization.RECOVERY_REQUIRED)) {
+            forgetIdleWorkspace(workspace);
+        } else publishWorkspaceChanged(workspace);
     }
 
     private static void requireValidId(String id) {

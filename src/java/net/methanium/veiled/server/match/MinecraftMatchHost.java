@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.server.item.inventory.*;
 import net.methanium.veiled.server.item.physical.*;
@@ -17,6 +18,9 @@ import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 
 import java.util.UUID;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.contract.MatchHost;
 import net.methanium.veiled.game.session.contract.MatchPresentation;
@@ -31,6 +35,8 @@ import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.server.runtime.InventoryPolicy;
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.connection.PlayerPersistenceAnchor;
+import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.PlayerSaveReceipt;
+import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
 import net.methanium.veiled.server.connection.PlayerSafetyPolicy;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy;
 import net.methanium.veiled.server.item.ItemStackAdapter;
@@ -76,7 +82,9 @@ public final class MinecraftMatchHost implements MatchHost {
         new net.methanium.veiled.server.item.physical.MatchItemCoordinator(this);
     private final net.methanium.veiled.server.item.physical.LanternLightManager lanternLights =
         new net.methanium.veiled.server.item.physical.LanternLightManager();
-    private final Map<UUID, Long> nextDeliveryAttempt = new java.util.HashMap<>();
+    private static final int DELIVERY_ATTEMPTS_PER_TICK = 16;
+    private final Map<PositionRegion, java.util.List<net.minecraft.core.BlockPos>> deliveryFloors = new java.util.HashMap<>();
+    private final Map<UUID, PlayerSaveReceipt> participantCheckpoints = new java.util.HashMap<>();
     private long nextPreparationAttempt;
 
     @Override
@@ -143,16 +151,14 @@ public final class MinecraftMatchHost implements MatchHost {
 
     private void retryItemDeliveries(GameSession session) {
         if (session.paused()) return;
-        long now = server.getTickCount();
-        var pending = session.items().pendingDeliveries();
-        nextDeliveryAttempt.keySet().removeIf(itemId -> !pending.contains(itemId));
-        for (UUID itemId : pending) {
-            if (now < nextDeliveryAttempt.getOrDefault(itemId, 0L)) continue;
-            deliverMatchItem(session, session.items().require(itemId));
-            if (session.items().require(itemId).location() instanceof ItemLocation.Delivery) {
-                nextDeliveryAttempt.put(itemId, now + 20);
-            } else {
-                nextDeliveryAttempt.remove(itemId);
+        long now = session.currentTick();
+        for (int attempt = 0; attempt < DELIVERY_ATTEMPTS_PER_TICK; attempt++) {
+            var item = session.items().pollDelivery(now);
+            if (item == null) return;
+            try {
+                deliverMatchItem(session, item);
+            } finally {
+                session.items().retryDelivery(item, net.methanium.veiled.game.session.random.TickMath.deadline(now, 20));
             }
         }
     }
@@ -269,33 +275,42 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private net.minecraft.core.BlockPos findSafeHouseFloor(PositionRegion house) {
-        var anchor = house.anchor();
-        int centerX = net.minecraft.util.Mth.floor(anchor.x());
-        int centerY = net.minecraft.util.Mth.floor(anchor.y());
-        int centerZ = net.minecraft.util.Mth.floor(anchor.z());
-        for (int radius = 0; radius <= Math.min(6, Math.ceil(house.radius())); radius++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius
-                            || !house.horizontalRegion().contains(centerX + dx + 0.5, centerZ + dz + 0.5)) continue;
-                    for (int dy = 0; dy >= -3; dy--) {
-                        var floor = new net.minecraft.core.BlockPos(centerX + dx, centerY + dy, centerZ + dz);
-                        var above = floor.above();
-                        var second = above.above();
-                        if (runtimeLevel().getBlockState(floor).isFaceSturdy(runtimeLevel(), floor,
-                                    net.minecraft.core.Direction.UP)
-                                && runtimeLevel().getBlockState(above).getCollisionShape(runtimeLevel(), above).isEmpty()
-                                && runtimeLevel().getBlockState(second).getCollisionShape(runtimeLevel(), second).isEmpty()) {
-                            return above;
-                        }
-                    }
-                }
+        var level = runtimeLevel();
+        for (var floor : deliveryFloors.computeIfAbsent(house, MinecraftMatchHost::deliveryFloorCandidates)) {
+            if (!level.hasChunk(floor.getX() >> 4, floor.getZ() >> 4)) continue;
+            var above = floor.above();
+            var second = above.above();
+            if (level.getBlockState(floor).isFaceSturdy(level, floor, net.minecraft.core.Direction.UP)
+                    && level.getBlockState(above).getCollisionShape(level, above).isEmpty()
+                    && level.getBlockState(second).getCollisionShape(level, second).isEmpty()) {
+                return above;
             }
         }
         return null;
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, long page) {
+    private static java.util.List<net.minecraft.core.BlockPos> deliveryFloorCandidates(PositionRegion house) {
+        var anchor = house.anchor();
+        int centerX = net.minecraft.util.Mth.floor(anchor.x());
+        int centerY = net.minecraft.util.Mth.floor(anchor.y());
+        int centerZ = net.minecraft.util.Mth.floor(anchor.z());
+        var region = house.horizontalRegion();
+        var candidates = new java.util.ArrayList<net.minecraft.core.BlockPos>();
+        for (int radius = 0; radius <= Math.min(6, Math.ceil(house.radius())); radius++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius
+                            || !region.contains(centerX + dx + 0.5, centerZ + dz + 0.5)) continue;
+                    for (int dy = 0; dy >= -3; dy--) {
+                        candidates.add(new net.minecraft.core.BlockPos(centerX + dx, centerY + dy, centerZ + dz));
+                    }
+                }
+            }
+        }
+        return java.util.List.copyOf(candidates);
+    }
+
+    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
         if (navigation != null) navigation.request(player, context, sequence, hash, page);
     }
 
@@ -344,6 +359,7 @@ public final class MinecraftMatchHost implements MatchHost {
 
     private RuntimeMap runtimeMap() { return runtime.world(); }
     public net.methanium.veiled.map.model.MapDefinition runtimeDefinition() { return runtime.world().definition(); }
+    public net.methanium.veiled.position.boundary.CompiledBoundaryVolume mapBoundary() { return runtime.mapBoundary(); }
     public ServerLevel runtimeLevel() { return runtime.world().level(); }
     public AcousticRuntime acoustics() { return runtime.acoustics(); }
     @Override
@@ -479,29 +495,55 @@ public final class MinecraftMatchHost implements MatchHost {
         if (!tryReleaseParticipant(id)) throw new IllegalStateException("Participant destination remains pending");
     }
 
+    public Optional<CompletableFuture<?>> releaseProgress() {
+        if (participantCheckpoints.isEmpty()) return Optional.empty();
+        return Optional.of(CompletableFuture.anyOf(participantCheckpoints.values().stream()
+            .map(receipt -> receipt.workerFinished().toCompletableFuture())
+            .toArray(CompletableFuture[]::new)));
+    }
+
     @Override
     public boolean tryReleaseParticipant(UUID id) {
+        var storage = MinecraftPlayerDataSave.forServer(server);
+        var persistence = storage.veiled$persistence();
+        var checkpoint = participantCheckpoints.get(id);
+        ServerPlayer player = player(id);
+        if (checkpoint != null) {
+            if (!checkpoint.workerFinished().toCompletableFuture().isDone()) return false;
+            try {
+                checkpoint.committed().toCompletableFuture().join();
+            } catch (CompletionException failure) {
+                participantCheckpoints.put(id, persistence.retry(checkpoint));
+                throw failure;
+            }
+            participantCheckpoints.remove(id);
+            if (player == null || (checkpoint.identity().connectionGeneration() == storage.veiled$connectionGeneration(player)
+                    && permanentPlacement(player))) return true;
+        }
+        if (player != null && player.connection != null && !persistence.canSubmitRelease()) return false;
+
         lanternLights.removePlayer(id, runtimeLevel());
         if (navigation != null) navigation.forget(id);
-        ServerPlayer player = player(id);
         if (player == null) return true;
         PlayerSafetyPolicy.enforce(player);
         InventoryPolicy.clear(player);
         player.setGameMode(GameType.ADVENTURE);
         lobbyEntry.accept(player);
         ServerPlayer current = player(id);
-        if (current != player) return current == null;
-        if (net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds.isRuntime(player.level())
-                || server.getLevel(player.level().dimension()) != player.level()) return false;
-        if (player.connection != null) {
-            var storage = ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
-                .veiled$playerDataStorage();
-            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                    net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_SAVE)) {
-                ((net.methanium.veiled.server.connection.CheckedPlayerDataSave) storage).veiled$saveChecked(player);
-            }
+        if (current != player) return false;
+        if (!permanentPlacement(player)) return false;
+        if (player.connection == null) return true;
+
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.PARTICIPANT_SAVE)) {
+            storage.veiled$submit(player, SavePurpose.RELEASE).ifPresent(receipt -> participantCheckpoints.put(id, receipt));
         }
-        return true;
+        return false;
+    }
+
+    private boolean permanentPlacement(ServerPlayer player) {
+        return !net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds.isRuntime(player.level())
+            && server.getLevel(player.level().dimension()) == player.level();
     }
 
     @Override

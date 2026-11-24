@@ -51,6 +51,11 @@ public final class ClientSpatialState {
         if (generation != net.methanium.veiled.client.boundary.ClientBoundaryState.generation())
             ClientNavigationService.boundaryChanged();
     }
+    public static void receive(BoundaryUpdate next, net.methanium.veiled.position.boundary.CompiledMovementPlan plan) {
+        if (net.methanium.veiled.client.boundary.ClientBoundaryState.receiveCompiled(context, next, plan))
+            ClientNavigationService.boundaryChanged();
+    }
+
     public static void disconnected() {
         closeScope();
         connectionEpoch++; sequence = 0; context.disconnected(); guidance.clear();

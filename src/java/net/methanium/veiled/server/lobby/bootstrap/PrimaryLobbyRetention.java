@@ -184,18 +184,13 @@ final class PrimaryLobbyRetention {
         if (Files.notExists(planPath, LinkOption.NOFOLLOW_LINKS)) return false;
 
         var candidate = record.progress().candidate();
-        var plan = LobbyCopyPlanStore.read(planPath, cancellation);
-        if (!plan.saveOwnerId().equals(record.saveOwnerId()) || !plan.operationId().equals(candidate.installationId())
-                || !plan.identity().equals(candidate.identity())) {
-            throw invalid("Foreign primary lobby staging plan " + planPath);
-        }
         try (var claim = bundles.open(record.saveOwnerId(), candidate.identity(), cancellation)) {
             var bundle = claim.bundle();
-            var dimension = bundle.terrain();
-            var expected = LobbyCopyPlan.terrain(record.saveOwnerId(), candidate.installationId(), bundle, dimension, cancellation);
-            if (!plan.equals(expected)) throw invalid("Staging plan differs from the sealed terrain " + planPath);
-
-            plan.requirePartial(transaction.resolve("staging"), dimension, cancellation);
+            try (var expected = LobbyTerrainInventory.open(record.saveOwnerId(), candidate.installationId(), bundle,
+                    bundle.terrain(), cancellation)) {
+                LobbyCopyPlanStore.requireMatches(planPath, expected, cancellation);
+                expected.verifyCopy(transaction.resolve("staging"), false);
+            }
         }
         return true;
     }

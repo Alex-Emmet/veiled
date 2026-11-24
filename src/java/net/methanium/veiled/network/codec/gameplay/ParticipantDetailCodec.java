@@ -19,6 +19,7 @@ import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.BadTeamMemberView;
 import net.methanium.veiled.network.view.gameplay.participant.LunaticDecisionView;
 import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceDeadlineView;
 import net.methanium.veiled.network.view.gameplay.participant.ChoiceProgressView;
 import net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -113,6 +114,12 @@ final class ParticipantDetailCodec {
             out.writeEnum(progress.state());
             optional(out, progress.acceptedTarget(), AbilityTargetCodec.CODEC::encode);
             BoundedCodecPrimitives.string(out, progress.timingTranslationKey());
+            optional(out, progress.inputDeadline(), (deadlineOut, deadline) -> {
+                deadlineOut.writeLong(deadline.sampledTick());
+                deadlineOut.writeLong(deadline.remainingTicks());
+                deadlineOut.writeBoolean(deadline.running());
+                BoundedCodecPrimitives.string(deadlineOut, deadline.expiryTranslationKey());
+            });
         });
     }
 
@@ -123,7 +130,9 @@ final class ParticipantDetailCodec {
             buffer.readEnum(PromptVisibility.class), buffer.readEnum(ChoiceRequirement.class),
             buffer.readLong(), buffer.readBoolean(), RuleConceptCodec.read(buffer),
             optional(buffer, in -> new ChoiceProgressView(in.readEnum(ChoiceViewState.class),
-                optional(in, AbilityTargetCodec.CODEC::decode), BoundedCodecPrimitives.string(in))));
+                optional(in, AbilityTargetCodec.CODEC::decode), BoundedCodecPrimitives.string(in),
+                optional(in, deadlineIn -> new ChoiceDeadlineView(deadlineIn.readLong(), deadlineIn.readLong(),
+                    deadlineIn.readBoolean(), BoundedCodecPrimitives.string(deadlineIn))))));
     }
 
     static void badTeamMember(RegistryFriendlyByteBuf buffer, BadTeamMemberView value) {

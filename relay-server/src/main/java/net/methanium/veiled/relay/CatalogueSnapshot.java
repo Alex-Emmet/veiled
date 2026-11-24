@@ -14,6 +14,7 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
 final class CatalogueSnapshot {
     private static final long MAX_ENCODED_BYTES = 64L * 1024 * 1024;
+    private static final int PAGE_FAMILIES = 16;
 
     static final class Index {
         private final byte[] bytes;
@@ -29,13 +30,22 @@ final class CatalogueSnapshot {
     }
 
     private record Profile(Index legacy, Index current) {}
+    record Page(Index index, String nextCursor) {}
 
     private final Index families;
+    private final List<MapFamily> orderedFamilies;
+    private final Map<String, MapFamily> familiesByRelease;
     private final Profile unfiltered;
     private final Profile empty;
     private final Map<String, Profile> profiles;
+    private final CatalogueSnapshot historical;
+    private final long encodedBytes;
 
     CatalogueSnapshot(List<MapFamily> families, List<MapRelease> releases) throws IOException {
+        this(families, releases, true);
+    }
+
+    private CatalogueSnapshot(List<MapFamily> families, List<MapRelease> releases, boolean includeHistorical) throws IOException {
         var entries = new LinkedHashMap<String, MapRelease>();
         var compatibility = new LinkedHashMap<String, List<MapRelease>>();
         for (var release : releases) {
@@ -44,16 +54,19 @@ final class CatalogueSnapshot {
             compatibility.computeIfAbsent(key, ignored -> new ArrayList<>()).add(release);
         }
 
-        var indexedIds = new java.util.HashSet<String>();
+        var indexedFamilies = new LinkedHashMap<String, MapFamily>();
         for (var family : families) {
             for (var indexed : family.releases()) {
                 var release = indexed.release();
-                if (!indexedIds.add(release.releaseId()) || !release.equals(entries.get(release.releaseId()))) {
+                if (indexedFamilies.putIfAbsent(release.releaseId(), family) != null
+                        || !release.equals(entries.get(release.releaseId()))) {
                     throw new IOException("Inconsistent family release identity");
                 }
             }
         }
 
+        orderedFamilies = List.copyOf(families);
+        familiesByRelease = Map.copyOf(indexedFamilies);
         this.families = new Index(CatalogueIndexEncoding.families(families));
         unfiltered = encodeProfile(releases);
         empty = encodeProfile(List.of());
@@ -66,9 +79,45 @@ final class CatalogueSnapshot {
             groups.put(entry.getKey(), profile);
         }
         profiles = Map.copyOf(groups);
+        historical = includeHistorical && releases.stream().anyMatch(release -> release.wireVersion() == 3)
+            ? historical(families, releases) : this;
+        encodedBytes = bytes + (historical == this ? 0 : historical.encodedBytes);
+        if (encodedBytes > MAX_ENCODED_BYTES) throw new IOException("Catalogue snapshot byte limit");
+    }
+
+    CatalogueSnapshot historical() { return historical; }
+
+    private static CatalogueSnapshot historical(List<MapFamily> families, List<MapRelease> releases) throws IOException {
+        var olderFamilies = new ArrayList<MapFamily>();
+        for (var family : families) {
+            var legacy = family.releases().stream().filter(indexed -> indexed.release().wireVersion() < 3).toList();
+            if (!legacy.isEmpty()) olderFamilies.add(new MapFamily(family.key(), family.displayName(), legacy));
+        }
+        var olderReleases = releases.stream().filter(release -> release.wireVersion() < 3).toList();
+        return new CatalogueSnapshot(olderFamilies, olderReleases, false);
     }
 
     Index families() { return families; }
+
+    Page familyPage(String cursor) throws IOException {
+        String snapshot = families.etag().substring(1, families.etag().length() - 1);
+        int offset = 0;
+        if (cursor != null) {
+            if (!cursor.matches("[a-f0-9]{64}\\.[0-9]{1,10}")) throw new IllegalArgumentException("Invalid catalogue cursor");
+            if (!cursor.startsWith(snapshot + ".")) return null;
+            offset = Integer.parseInt(cursor.substring(65));
+            if (offset <= 0 || offset >= orderedFamilies.size() || offset % PAGE_FAMILIES != 0)
+                throw new IllegalArgumentException("Invalid catalogue cursor offset");
+        }
+        int end = offset + Math.min(PAGE_FAMILIES, orderedFamilies.size() - offset);
+        var index = new Index(CatalogueIndexEncoding.families(orderedFamilies.subList(offset, end)));
+        return new Page(index, end == orderedFamilies.size() ? null : snapshot + "." + end);
+    }
+
+    Index familyForRelease(String releaseId) throws IOException {
+        var family = familiesByRelease.get(releaseId);
+        return family == null ? null : new Index(CatalogueIndexEncoding.families(List.of(family)));
+    }
 
     Index releases(boolean legacy, String compatibility) {
         var profile = compatibility == null ? unfiltered : profiles.getOrDefault(compatibility, empty);

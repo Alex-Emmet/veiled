@@ -51,12 +51,9 @@ public final class ServerLanListingProjection {
             ((HostingCommonConnectionAccess) player.connection).veiled$connection().isConnected()).toList();
         int connected = players.size();
         int limit = server.getPlayerList().getMaxPlayers();
-        int local = (int) players.stream().filter(player ->
-            ((HostingCommonConnectionAccess) player.connection).veiled$connection().isMemoryConnection()).count();
         var load = hosted == null ? null : HostedAdmissions.lanLoad(server);
-        int capacity = load == null ? limit : Math.min(limit, load.externalEntryLimit() + local);
         int free = load == null ? Math.max(0, limit - connected) : Math.max(0,
-            Math.min(limit - connected, load.externalEntryLimit() - load.occupiedExternalEntries()));
+            Math.min(limit - connected, load.activeExternalConnections() - load.occupiedActiveConnections()));
         var advertisement = hosted == null ? null : hosted.advertisement().get();
         if (hosted != null && advertisement == null) { clear(); return; }
         var route = hosted == null ? new LanRoute.Dedicated(roomEpoch.get())
@@ -76,7 +73,7 @@ public final class ServerLanListingProjection {
         var current = published.get();
         var candidate = new LanListing(route, revision, name, hosted == null ? Optional.empty() : Optional.of(listingName(advertisement.displayName(), "Map")),
             HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()), readiness,
-            new LanPopulation(connected, capacity, free), arrival, accepting);
+            new LanPopulation(connected, limit, free), arrival, accepting);
         if (!candidate.equals(current)) {
             candidate = new LanListing(route, ++revision, name, candidate.mapName(), candidate.compatibility(), readiness,
                 candidate.population(), arrival, accepting);

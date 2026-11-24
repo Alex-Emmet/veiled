@@ -39,16 +39,22 @@ class PublishedMapCommitTest {
         var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
         var previous = MapFixtures.map("village", 7);
         maps.save(previous);
+        artifacts.save("village", 7, AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0)));
         var draft = MapDraft.from(previous); draft.setDisplayName("Renamed village");
         var next = draft.build(8).withArtifactRevision(7);
         assertTrue(next.sameGeometryAs(previous));
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
-            (proxy, method, arguments) -> { throw new AssertionError("Metadata save called " + method.getName()); });
+            (proxy, method, arguments) -> {
+                if (method.getName().equals("submitArtifact")) return MapFixtures.submitArtifact(arguments);
+                throw new AssertionError("Metadata save called " + method.getName());
+            });
         MapRevisionCommitter.requireComplete(new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
             (reservation, id) -> java.util.concurrent.CompletableFuture.completedFuture(false),
-            net.methanium.veiled.map.publication.PublicationFaultInjector.NONE).commitMetadataAsync(next,
+            net.methanium.veiled.map.publication.PublicationFaultInjector.NONE).commitMetadataAsync(next, previous,
             MapSaveTransaction.SaveKind.PUBLISHED, testMetadata(next, () -> {
-                assertEquals(7, transactions.loadAll().getFirst().targetDefinition().artifactRevision());
+                var tx = transactions.loadAll().getFirst();
+                assertEquals(7, tx.targetDefinition().artifactRevision());
+                assertNotNull(tx.acousticReceipt());
                 maps.save(next);
             })).join());
         assertEquals(next, new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService()).require("village"));
@@ -94,7 +100,8 @@ class PublishedMapCommitTest {
         var pending = new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
             (reservation, id) -> java.util.concurrent.CompletableFuture.completedFuture(false),
             net.methanium.veiled.map.publication.PublicationFaultInjector.NONE).commitMetadataAsync(
-            draft.build(2).withArtifactRevision(1), MapSaveTransaction.SaveKind.PUBLISHED, testMetadata(draft.build(2).withArtifactRevision(1), () -> fail("Missing artifacts committed metadata")));
+            draft.build(2).withArtifactRevision(1), draft.build(1), MapSaveTransaction.SaveKind.PUBLISHED,
+            testMetadata(draft.build(2).withArtifactRevision(1), () -> fail("Missing artifacts committed metadata")));
         assertThrows(java.util.concurrent.CompletionException.class, () -> MapRevisionCommitter.requireComplete(pending.join()));
         assertTrue(transactions.loadAll().isEmpty());
     }
@@ -150,6 +157,41 @@ class PublishedMapCommitTest {
             .commitPublished(null, MapFixtures.map("village", 7), topology, testMetadata(MapFixtures.map("village", 7), () -> { throw new IllegalStateException("map write failed"); })));
         assertTrue(artifacts.exists("village", 7));
         assertEquals(MapSaveTransaction.Stage.ACOUSTICS_PUBLISHED, transactions.loadAll().getFirst().stage());
+    }
+
+    @Test void unreadableAcousticsCannotAdvancePublication() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var templates = new net.methanium.veiled.infrastructure.world.template.WorldTemplateStore(root.resolve("templates"));
+        var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
+        var previous = MapFixtures.map("village", 6);
+        maps.save(previous);
+        var definition = MapFixtures.map("village", 7);
+        var grid = new AcousticGrid(0, 0, 0, 0, 0, 0);
+        var rooms = AcousticTestGrid.rooms(grid);
+        AcousticTestGrid.set(grid, net.minecraft.core.BlockPos.ZERO,
+            net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType.AIR);
+        var topology = new AcousticTopology(grid, rooms, java.util.List.of(), java.util.List.of());
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> switch (method.getName()) {
+                case "submitArtifact" -> MapFixtures.submitArtifact(arguments);
+                case "publishEditorWorldAsync", "publishMatchTemplateAsync" -> java.util.concurrent.CompletableFuture.completedFuture(null);
+                default -> throw new AssertionError("Unreadable publication called " + method.getName());
+            });
+        var committer = new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
+            (reservation, id) -> storage.submit(reservation, () -> {
+                assertEquals(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED, transactions.loadAll().getFirst().stage());
+                var recovery = new MapSaveRecovery(maps, templates, artifacts, transactions);
+                recovery.recover(id);
+                return !recovery.blocksMap(id);
+            }), net.methanium.veiled.map.publication.PublicationFaultInjector.NONE);
+        var outcome = committer.commitPublishedAsync(null, definition, topology,
+            testMetadata(definition, () -> fail("Unreadable acoustics committed metadata"))).join();
+
+        assertInstanceOf(net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted.class, outcome);
+        assertEquals(previous, maps.get("village"));
+        assertFalse(artifacts.exists("village", 7));
+        assertTrue(transactions.loadAll().isEmpty());
     }
 
     @Test void asynchronousCopyFailureRecoversWithoutReplacingThePreviousRevision() {

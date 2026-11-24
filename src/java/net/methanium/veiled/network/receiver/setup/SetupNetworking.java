@@ -132,6 +132,8 @@ public final class SetupNetworking {
 
     public static void registerTypes() {
         LobbyAdministrationNetworking.registerTypes();
+        PayloadTypeRegistry.serverboundPlay().register(RoomRosterPayload.Request.TYPE, RoomRosterPayload.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RoomRosterPayload.Page.TYPE, RoomRosterPayload.Page.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload.TYPE,
             net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Command.TYPE,net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Command.CODEC);
@@ -183,6 +185,8 @@ public final class SetupNetworking {
 
     public static void registerServer() {
         LobbyAdministrationNetworking.registerServer();
+        ServerPlayNetworking.registerGlobalReceiver(RoomRosterPayload.Request.TYPE,
+            (payload, context) -> ServerRuntime.get(context.server()).roomPresence().requestRoster(context.player(), payload));
         ParticipantRequestRoute.READY.register((p, c) -> ServerRuntime.get(c.server()).roomPresence().publishReady(c.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Command.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().command(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.PanoramaProtocol.Upload.TYPE,(p,c) -> ServerRuntime.get(c.server()).panoramaService().upload(c.player(),p));

@@ -80,6 +80,37 @@ class PortalRuntimeTest {
         assertEquals(before, tracker.revision());
     }
 
+    @Test void dirtyPortalBurstKeepsTheOverlayPendingUntilTheSliceCompletes() {
+        var descriptors = java.util.stream.IntStream.range(0, 80).mapToObj(index ->
+            new PortalDescriptor(new BlockPos(index * 2, 0, 0), PortalKind.FENCE_GATE,
+                net.minecraft.core.Direction.EAST, AcousticMedium.AIR)).toList();
+        var reads = new java.util.ArrayList<BlockPos>();
+        var open = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var tracker = new PortalStateTracker(descriptors, portal -> {
+            reads.add(portal.position());
+            return open.get() ? new PortalRuntimeState(true, FaceMask.NONE, AcousticMedium.AIR) : PortalRuntimeState.invalid();
+        });
+        tracker.updateDirty();
+        reads.clear();
+        var previous = tracker.snapshot();
+        open.set(false);
+
+        for (var portal : descriptors) tracker.markDirty(portal.position());
+        for (var portal : descriptors) tracker.markDirty(portal.position());
+        tracker.tick();
+
+        assertEquals(64, reads.size());
+        assertFalse(tracker.stateAt(descriptors.getLast().position()).valid());
+        assertThrows(IllegalStateException.class, tracker::snapshot);
+
+        tracker.tick();
+        var last = descriptors.getLast().position();
+        assertFalse(tracker.stateAt(last).valid());
+        assertEquals(0, tracker.snapshot().size());
+        assertEquals(descriptors.size(), previous.size());
+        assertTrue(previous.stateAt(last.asLong()).valid());
+    }
+
     @Test void urgentChangesPrecedeBoundedReconciliationAndFallbackRecoversMissedEvents() {
         int size = 1_400;
         var portals = java.util.stream.IntStream.range(0, size).mapToObj(index ->

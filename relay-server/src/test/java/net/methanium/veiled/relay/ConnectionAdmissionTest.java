@@ -22,9 +22,9 @@ class ConnectionAdmissionTest {
         var reservation=second.promoteGuest(new PeerId(UUID.randomUUID()),1); assertNotNull(reservation);
         assertTrue(data.attach(reservation,TicketPurpose.GUEST_GAME_ATTACH,1));
         var hostData=admission.acquire(other,true,1); assertNotNull(hostData); assertTrue(hostData.attach(reservation,TicketPurpose.HOST_GAME_ATTACH,1));
-        assertArrayEquals(new int[]{0,0,1,1,2},admission.counts());
+        assertArrayEquals(new long[]{0,0,1,1,2},admission.counts());
         data.close(); data.close(); hostData.close(); reservation.close(); reservation.close(); second.close(); first.close(); first.close();
-        assertArrayEquals(new int[]{0,0,0,0,0},admission.counts());
+        assertArrayEquals(new long[]{0,0,0,0,0},admission.counts());
     }
     @Test void expiryWinsPromotionAndRetainsPendingCapacityUntilSocketCleanup() throws Exception {
         var admission=new ConnectionAdmission(1,1,1,1,10); var source=InetAddress.getLoopbackAddress();

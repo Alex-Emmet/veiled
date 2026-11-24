@@ -3,6 +3,7 @@ import net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.
 import net.methanium.veiled.client.screen.cartography.support.CartographyColorButton;
 import net.methanium.veiled.client.screen.cartography.support.CartographyDocumentSize;
 import net.methanium.veiled.client.screen.cartography.support.CartographyEditorJobs;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 import net.methanium.veiled.client.screen.cartography.support.CartographyGridOpacitySlider;
 import net.methanium.veiled.client.screen.cartography.support.CartographyHeaderActionsScreen;
 import net.methanium.veiled.client.screen.cartography.support.CartographyLinksScreen;
@@ -129,7 +130,8 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         inspectorWidgets, tools, paint, settingsInspector, pageInspector, elementInspector, regionInspector, projectionInspector);
     private WorldXZ pendingWorldFocus;
     private String error = "";
-    private final CartographyCanvasToolbar toolbar = new CartographyCanvasToolbar(new CartographyCanvasToolbar.Port() {
+    private final CartographyValidationCache validation = new CartographyValidationCache(jobs, () -> rebuildPages = true);
+    private final CartographyCanvasToolbar toolbar = new CartographyCanvasToolbar(validation, new CartographyCanvasToolbar.Port() {
         public <T extends net.minecraft.client.gui.components.AbstractWidget> T add(T widget) { return addRenderableWidget(widget); }
         public net.minecraft.client.gui.Font font() { return font; }
         public void close() { onClose(); }
@@ -403,7 +405,9 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
             gesture.cancel();
             jobs.cancelAll();
             documentSize.reset();
+            validation.reset();
         }
+        if (!ClientMapEditorState.cartographyReady()) validation.reset();
         var appliedWindow = geometryPreview.applyPendingPageWindow();
         if (appliedWindow != null && viewport.transform != null) {
             viewport.transform = viewport.transform.pan(appliedWindow.left() * viewport.transform.scale(), appliedWindow.top() * viewport.transform.scale());
@@ -514,6 +518,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         gesture.cancel();
         geometryPreview.dispose();
         documentSize.dispose();
+        validation.reset();
         jobs.close();
     }
     @Override public void onClose() {
@@ -522,5 +527,9 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         geometryPreview.cancel();
         documentSize.cancel();
         super.onClose();
+    }
+    @Override public void removed() {
+        validation.reset();
+        super.removed();
     }
 }

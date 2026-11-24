@@ -3,10 +3,14 @@ package net.methanium.veiled.client.editor.navigation;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.minecraft.world.phys.AABB;
@@ -16,13 +20,19 @@ final class PathEditorGeometry {
     static final double AIM_LIFT = .18;
     private static final double SURFACE_CLEARANCE = .02;
 
-    record Segment(Vec3 from, Vec3 to, PathLink.Direction direction) {}
-
-    record Entry(UUID id, Vec3 from, Vec3 to, Segment segment) {
-        AABB bounds() { return new AABB(from, to).expandTowards(0, AIM_LIFT, 0); }
+    record PieceKey(UUID linkId, UUID fromId, long index) {}
+    record SegmentKey(PieceKey piece, int index) {}
+    record Segment(Vec3 from, Vec3 to, boolean arrow, SegmentKey key) {
+        boolean compiled() { return key != null; }
     }
 
-    private record Node(AABB bounds, List<Entry> entries, Node left, Node right) {
+    record Entry(UUID id, Vec3 from, Vec3 to, Segment segment, AABB bounds) {
+        Entry(UUID id, Vec3 from, Vec3 to, Segment segment) {
+            this(id, from, to, segment, new AABB(from, to).inflate(.12).expandTowards(0, AIM_LIFT, 0));
+        }
+    }
+
+    record Node(AABB bounds, List<Entry> entries, Node left, Node right) {
         static Node build(List<Entry> entries) {
             if (entries.isEmpty()) return null;
             AABB bounds = entries.getFirst().bounds();
@@ -40,24 +50,42 @@ final class PathEditorGeometry {
         }
 
         void query(Vec3 from, Vec3 to, double width, Consumer<Entry> visit) {
-            var padded = bounds.inflate(width);
-            if (!padded.contains(from) && padded.clip(from, to).isEmpty()) return;
-            entries.forEach(visit);
+            if (!intersects(bounds, from, to, width)) return;
+            for (var entry : entries) {
+                if (intersects(entry.bounds(), from, to, width)) visit.accept(entry);
+            }
             if (left != null) {
                 left.query(from, to, width, visit);
                 right.query(from, to, width, visit);
             }
         }
+
+        void visible(Predicate<AABB> visible, Consumer<Entry> visit) {
+            if (!visible.test(bounds)) return;
+            for (var entry : entries) {
+                if (visible.test(entry.bounds())) visit.accept(entry);
+            }
+            if (left != null) {
+                left.visible(visible, visit);
+                right.visible(visible, visit);
+            }
+        }
+
+        private static boolean intersects(AABB bounds, Vec3 from, Vec3 to, double width) {
+            var padded = bounds.inflate(width);
+            return padded.contains(from) || padded.clip(from, to).isPresent();
+        }
     }
 
     private final Map<UUID, Vec3> points;
-    private final Map<UUID, Segment> links;
-    private final Map<UUID, List<Segment>> incident = new HashMap<>();
+    private final Map<UUID, PathLink> links;
+    private final Map<UUID, Set<UUID>> incident;
     private final Node index;
 
     PathEditorGeometry(PathNetworkDefinition paths) {
         var pointPositions = new HashMap<UUID, Vec3>();
-        var linkSegments = new HashMap<UUID, Segment>();
+        var sourceLinks = new HashMap<UUID, PathLink>();
+        var incidentLinks = new HashMap<UUID, Set<UUID>>();
         var entries = new ArrayList<Entry>();
         for (var point : paths.points()) {
             Vec3 handle = onSurface(new Vec3(point.x(), point.y(), point.z()));
@@ -67,22 +95,57 @@ final class PathEditorGeometry {
         for (var link : paths.links()) {
             var from = pointPositions.get(link.fromId());
             var to = pointPositions.get(link.toId());
-            var segment = new Segment(from, to, link.direction());
-            linkSegments.put(link.id(), segment);
-            incident.computeIfAbsent(link.fromId(), unused -> new ArrayList<>()).add(segment);
-            incident.computeIfAbsent(link.toId(), unused -> new ArrayList<>()).add(segment);
-            entries.add(new Entry(link.id(), from, to, segment));
+            var chord = new Segment(from, to, link.direction() == PathLink.Direction.FORWARD, null);
+            sourceLinks.put(link.id(), link);
+            incidentLinks.computeIfAbsent(link.fromId(), unused -> new HashSet<>()).add(link.id());
+            incidentLinks.computeIfAbsent(link.toId(), unused -> new HashSet<>()).add(link.id());
+            entries.add(new Entry(link.id(), from, to, chord));
         }
         points = Map.copyOf(pointPositions);
-        links = Map.copyOf(linkSegments);
+        links = Map.copyOf(sourceLinks);
+        incidentLinks.replaceAll((unused, ids) -> Set.copyOf(ids));
+        incident = Map.copyOf(incidentLinks);
         index = Node.build(entries);
+    }
+
+    Node compiledPage(List<Piece> pieces) {
+        var entries = new ArrayList<Entry>();
+        for (var piece : pieces) {
+            var link = links.get(piece.linkId());
+            if (link == null) throw new IllegalArgumentException("Unknown preview link");
+            boolean forward = piece.fromId().equals(link.fromId());
+            if (!forward && (link.direction() != PathLink.Direction.BOTH || !piece.fromId().equals(link.toId())))
+                throw new IllegalArgumentException("Unknown preview direction");
+
+            var vertices = piece.vertices();
+            var previous = onSurface(vertices.getFirst());
+            if (piece.index() == 0 && !previous.equals(points.get(piece.fromId()))
+                    || piece.index() == piece.total() - 1
+                        && !onSurface(vertices.getLast()).equals(points.get(forward ? link.toId() : link.fromId())))
+                throw new IllegalArgumentException("Preview endpoints do not match the authored link");
+
+            var key = new PieceKey(piece.linkId(), piece.fromId(), piece.index());
+            for (int i = 1; i < vertices.size(); i++) {
+                var next = onSurface(vertices.get(i));
+                if (!next.equals(previous)) {
+                    var segment = new Segment(previous, next, piece.index() == piece.total() / 2 && i == 1, new SegmentKey(key, i));
+                    entries.add(new Entry(link.id(), previous, next, segment));
+                }
+                previous = next;
+            }
+        }
+        return Node.build(entries);
     }
 
     static Vec3 onSurface(Vec3 feet) { return feet.add(0, SURFACE_CLEARANCE, 0); }
 
     Map<UUID, Vec3> points() { return points; }
-    Map<UUID, Segment> links() { return links; }
-    List<Segment> incident(UUID point) { return incident.getOrDefault(point, List.of()); }
+    Map<UUID, PathLink> links() { return links; }
+    Set<UUID> incident(UUID point) { return incident.getOrDefault(point, Set.of()); }
+
+    void visible(Predicate<AABB> visible, Consumer<Entry> visit) {
+        if (index != null) index.visible(visible, visit);
+    }
 
     void query(Vec3 from, Vec3 to, double width, Consumer<Entry> visit) {
         if (index != null) index.query(from, to, width, visit);

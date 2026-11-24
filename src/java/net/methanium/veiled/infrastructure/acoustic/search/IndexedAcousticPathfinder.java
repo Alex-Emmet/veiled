@@ -1,63 +1,108 @@
 package net.methanium.veiled.infrastructure.acoustic.search;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticConstants;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMedium;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
-
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.methanium.veiled.debug.performance.*;
 
 public final class IndexedAcousticPathfinder {
     private static final Direction[] DIRECTIONS = Direction.values();
 
     public IndexedAcousticDistanceField search(AcousticFieldRequest request) {
-        var key = request.key();
-        var field = search(request.grid(), request.traversal(), key.sourceIndex(), key.medium(), key.mode(), key.profile(), key.maxCost());
-        if (request.listenerCells().isEmpty() || field.estimatedBytes() <= request.projectionThreshold()) return field;
-        return field.project(request.listenerCells());
+        return search(request, false);
     }
 
-    public IndexedAcousticDistanceField search(AcousticGrid grid, IndexedAcousticTraversal traversal, int source,
-            AcousticMedium medium, AcousticMode mode) {
-        return search(grid, traversal, source, medium, mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);
+    IndexedAcousticDistanceField searchOnWorker(AcousticFieldRequest request) {
+        return search(request, true);
     }
-    public IndexedAcousticDistanceField search(AcousticGrid grid, IndexedAcousticTraversal traversal, int source,
-            AcousticMedium medium, AcousticMode mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile) {
-        return search(grid, traversal, source, medium, mode, profile, profile.maxCost());
-    }
-    public IndexedAcousticDistanceField search(AcousticGrid grid, IndexedAcousticTraversal traversal, int source,
-            AcousticMedium medium, AcousticMode mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile,
-            int maxCost) {
-        if (maxCost < 0 || maxCost > 256) throw new IllegalArgumentException("Invalid acoustic search budget");
+
+    private IndexedAcousticDistanceField search(AcousticFieldRequest request, boolean workerReads) {
+        var key = request.key();
+        var traversal = request.traversal();
+        var listeners = request.listenerCells();
         try (var ignored = PerformanceTimer.start(PerformanceStage.ACOUSTIC_RUNTIME_SEARCH)) {
-            var distances = new Int2IntOpenHashMap();
-            distances.defaultReturnValue(AcousticConstants.IMPASSABLE);
-            if (source < 0 || traversal.mediumAt(source, mode, profile) != medium) return new IndexedAcousticDistanceField(grid, distances);
-            // High bits sort by cost. The low bits carry the stable cell index, with no queued Node allocation.
-            var queue = new LongHeapPriorityQueue();
-            distances.put(source, 0);
-            queue.enqueue(Integer.toUnsignedLong(source));
-            int visited = 0;
-            while (!queue.isEmpty()) {
-                if ((visited++ & 1023) == 0 && Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
-                long current = queue.dequeueLong();
-                int index = (int) current, cost = (int) (current >>> 32);
-                if (cost != distances.get(index)) continue;
-                for (var direction : DIRECTIONS) {
-                    int next = grid.neighbor(index, direction);
-                    if (next < 0) continue;
-                    int edge = traversal.traversalCost(index, next, direction, medium, mode, profile);
-                    if (edge == AcousticConstants.IMPASSABLE) continue;
-                    int total = cost + edge;
-                    if (total > maxCost || total >= distances.get(next)) continue;
-                    distances.put(next, total);
-                    queue.enqueue(((long) total << 32) | Integer.toUnsignedLong(next));
+            var distances = costs();
+            if (!traversal.contains(key.source())
+                    || traversal.policy(key.source(), key.mode(), key.profile(), workerReads).medium() != key.medium())
+                return new IndexedAcousticDistanceField(distances);
+
+            var queues = new LongArrayFIFOQueue[key.maxCost() + 1];
+            var remaining = new LongOpenHashSet(listeners.size());
+            for (var listener : listeners) remaining.add(listener.asLong());
+            var listenerCosts = costs();
+            long start = key.source().asLong();
+            distances.put(start, 0);
+            enqueue(queues, 0, start);
+            int popped = 0;
+            int settled = 0;
+            for (int cost = 0; cost < queues.length; cost++) {
+                var queue = queues[cost];
+                if (queue == null) continue;
+                while (!queue.isEmpty()) {
+                    if ((popped++ & 1023) == 0 && Thread.currentThread().isInterrupted()) throw new CancellationException();
+                    long address = queue.dequeueLong();
+                    if (cost != distances.get(address)) continue;
+                    settled++;
+                    if (remaining.remove(address)) listenerCosts.put(address, cost);
+                    if (!listeners.isEmpty() && remaining.isEmpty()) {
+                        var full = new IndexedAcousticDistanceField(distances);
+                        var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners);
+                        if (full.estimatedBytes() > request.projectionThreshold() && projected.estimatedBytes() < full.estimatedBytes())
+                            return projected;
+                    }
+                    expand(traversal, key, BlockPos.of(address), cost, queues, distances, workerReads);
                 }
+                queues[cost] = null;
             }
-            return new IndexedAcousticDistanceField(grid, distances);
+            var full = new IndexedAcousticDistanceField(distances);
+            if (listeners.isEmpty() || full.estimatedBytes() <= request.projectionThreshold()) return full;
+            var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners);
+            return projected.estimatedBytes() < full.estimatedBytes() ? projected : full;
         }
+    }
+
+    public IndexedAcousticDistanceField search(IndexedAcousticTraversal traversal, BlockPos source, AcousticMedium medium,
+            AcousticMode mode, AcousticListeningProfile profile) {
+        return search(new AcousticFieldRequest(new AcousticFieldKey(source, medium, mode, profile, 0, 0), traversal));
+    }
+
+    private static void expand(IndexedAcousticTraversal traversal, AcousticFieldKey key, BlockPos from, int cost,
+            LongArrayFIFOQueue[] queues, Long2IntOpenHashMap distances, boolean workerReads) {
+        if (cost == key.maxCost()) return;
+        var fromPolicy = traversal.policy(from, key.mode(), key.profile(), workerReads);
+        for (var direction : DIRECTIONS) {
+            var next = from.relative(direction);
+            if (!traversal.contains(next)) continue;
+            long address = next.asLong();
+            if (distances.get(address) <= cost + AcousticConstants.STEP_COST) continue;
+            var toPolicy = traversal.policy(next, key.mode(), key.profile(), workerReads);
+            int edge = AcousticCellPolicy.edgeCost(fromPolicy, toPolicy, direction, key.medium());
+            if (edge == AcousticConstants.IMPASSABLE) continue;
+            int total = cost + edge;
+            if (total > key.maxCost() || total >= distances.get(address)) continue;
+            distances.put(address, total);
+            enqueue(queues, total, address);
+        }
+    }
+
+    private static Long2IntOpenHashMap costs() {
+        var costs = new Long2IntOpenHashMap();
+        costs.defaultReturnValue(AcousticConstants.IMPASSABLE);
+        return costs;
+    }
+
+    private static void enqueue(LongArrayFIFOQueue[] queues, int cost, long address) {
+        if (queues[cost] == null) queues[cost] = new LongArrayFIFOQueue();
+        queues[cost].enqueue(address);
     }
 }

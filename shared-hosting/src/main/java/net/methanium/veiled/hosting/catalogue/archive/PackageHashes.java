@@ -2,9 +2,11 @@ package net.methanium.veiled.hosting.catalogue.archive;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.DigestOutputStream;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
@@ -30,14 +32,21 @@ public final class PackageHashes {
 
     public static Content inspect(InputStream input, Checkpoint checkpoint) throws IOException {
         var digest = sha256Digest();
+        var discarded = new DigestOutputStream(OutputStream.nullOutputStream(), digest);
+        long bytes = copy(input, discarded, checkpoint);
+        return new Content(bytes, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    static long copy(InputStream input, OutputStream output, Checkpoint checkpoint) throws IOException {
         long bytes = 0;
         byte[] buffer = new byte[64 * 1024];
         for (int count; (count = input.read(buffer)) != -1;) {
             checkpoint.check();
-            digest.update(buffer, 0, count);
+            if (count > Long.MAX_VALUE - bytes) throw new IOException("Package byte count overflow");
+            output.write(buffer, 0, count);
             bytes += count;
         }
-        return new Content(bytes, HexFormat.of().formatHex(digest.digest()));
+        return bytes;
     }
 
     public static String sha256(Path file) throws IOException {

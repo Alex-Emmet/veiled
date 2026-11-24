@@ -41,4 +41,5 @@ public final class MapViewerScreen extends PanelInventoryScreen<net.minecraft.wo
     }
     @Override public boolean isPauseScreen() { return false; }
     @Override public void onClose() { minecraft.gui.setScreen(back); }
+    @Override public void removed() { panel.removed(); super.removed(); }
 }

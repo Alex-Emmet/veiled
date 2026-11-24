@@ -34,6 +34,7 @@ import net.methanium.veiled.network.view.setup.room.*;
 import net.methanium.veiled.network.view.cartography.*;
 import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
+import net.methanium.veiled.presentation.recap.model.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MatchReferenceClientGameTest implements FabricClientGameTest {
@@ -99,6 +100,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
             });
             verifyTransferredRecap(context, world);
+            verifyPagedRecap(context, world);
         }
     }
 
@@ -117,25 +119,12 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             return new net.methanium.veiled.presentation.recap.model.MatchRecap(match, 1,
                 new net.methanium.veiled.presentation.recap.model.RecapBounds(1, 1), net.methanium.veiled.game.content.role.definition.Team.GOOD, false, List.of(player),
                 new net.methanium.veiled.presentation.recap.model.VictoryStory(net.methanium.veiled.presentation.recap.model.RecapMessage.of(
-                    "result.veiled.ending.standard_good_no_instigator.title"), List.of(), List.of("standard_good_no_instigator")), List.of(
-                    new net.methanium.veiled.presentation.recap.model.RecapRow(1, new net.methanium.veiled.presentation.recap.model.RecapSectionId(0,
-                        net.methanium.veiled.presentation.recap.model.RecapSectionKind.STARTING, 1),
-                        net.methanium.veiled.presentation.recap.model.RecapMessage.of("result.veiled.history.start.actual",
-                            new net.methanium.veiled.presentation.recap.model.RecapMessage.Player(player.id()), new net.methanium.veiled.presentation.recap.model.RecapMessage.Role("chef")),
-                         List.of(), java.util.Optional.empty(), List.of(1L))),
+                    "result.veiled.ending.standard_good_no_instigator.title"), List.of(), List.of("standard_good_no_instigator")), historyRows(player.id()),
                   List.of(new net.methanium.veiled.presentation.recap.model.RecapRole("chef", "role.veiled.chef.name", "timing.veiled.starting",
                      "role.veiled.chef.ability", "", net.methanium.veiled.game.content.role.definition.Team.GOOD,
                       net.methanium.veiled.game.content.role.definition.RoleArchetype.VILLAGER, "VILLAGER")), java.util.Map.of("chance.mayor_redirect", "1/7"));
           });
-          world.getServer().runOnServer(server -> {
-              try {
-                  var delivery = net.methanium.veiled.server.ServerRuntime.get(server).recaps();
-                  var field = delivery.getClass().getDeclaredField("archive");
-                  field.setAccessible(true);
-                  ((net.methanium.veiled.server.recap.MatchRecapArchive) field.get(delivery))
-                      .capture(key, data, java.util.Set.of(data.players().getFirst().id()));
-              } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-          });
+          captureArchive(world, key, data);
           context.runOnClient(client -> {
             byte[] bytes = net.methanium.veiled.network.recap.RecapCodec.encode(data);
             String hash;
@@ -187,6 +176,11 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             if (!renderer.markup("[[chance:mayor_redirect|May]]").getString().contains("1/7")) throw new AssertionError("Historical chance used build constants");
             var evil = renderer.reference(new RecapLink.Team(net.methanium.veiled.game.content.role.definition.Team.BAD), null);
             if (!(renderer.resolve(evil.getStyle().getInsertion()) instanceof RecapLink.Team)) throw new AssertionError("Evil team reference lost its typed link");
+          });
+          verifyHistoryScroll(context, key);
+          context.runOnClient(client -> {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            var screen = (MatchRecapScreen) client.gui.screen();
             var child = new RecapReferenceScreen(screen, new RecapLink.Role("chef"));
             RoomNavigation.openChild(child);
             net.methanium.veiled.client.recap.ClientMatchRecapStore.tick();
@@ -250,6 +244,113 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             net.methanium.veiled.client.recap.ClientMatchRecapStore.clear(); client.gui.setScreen(null);
           });
         }
+    }
+
+    private static void verifyPagedRecap(ClientGameTestContext context,
+            net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext world) {
+        var key = new RecapKey(context.computeOnClient(client -> ClientRoomState.view().roomEpoch()), UUID.randomUUID());
+        UUID player = context.computeOnClient(client -> client.player.getUUID());
+        var team = net.methanium.veiled.game.content.role.definition.Team.GOOD;
+        var players = new java.util.ArrayList<RecapPlayer>();
+        players.add(new RecapPlayer(player, "Page viewer", 0, "chef", "chef", team, true, PersonalResult.WIN));
+        for (int seat = 1; seat <= net.methanium.veiled.network.recap.RecapProtocol.MAX_PLAYERS; seat++) {
+            players.add(new RecapPlayer(new UUID(0, seat), "Player " + seat, seat, "chef", "chef", team, true, PersonalResult.WIN));
+        }
+        var data = new MatchRecap(key.matchId(), MatchRecap.INITIAL_REVISION, new RecapBounds(1, 1), team, false,
+            players, new VictoryStory(RecapMessage.of("result.veiled.ending.standard_good_no_instigator.title"),
+                List.of(), List.of("standard_good_no_instigator")), historyRows(player));
+        captureArchive(world, key, data);
+        context.waitFor(client -> {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            if (entry != null && entry.failed()) throw new AssertionError("Oversized recap did not negotiate archive pages");
+            return entry != null && entry.paged();
+        });
+        context.runOnClient(client -> {
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.open(key);
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            entry.page = net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY;
+        });
+        context.waitFor(client -> {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            if (entry.failed()) throw new AssertionError("Recap page transfer failed");
+            return entry.recap.rows().size() >= 16;
+        });
+        context.runOnClient(client -> {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            if (entry.recap.rows().getFirst().rowId() != 1 || entry.recap.players().size() >= players.size())
+                throw new AssertionError("Recap did not produce a bounded history window");
+            entry.loadMore();
+        });
+        context.waitFor(client -> {
+            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            if (entry.failed()) throw new AssertionError("Recap continuation page failed");
+            return entry.recap.rows().getLast().rowId() >= 32;
+        });
+        context.runOnClient(client -> {
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
+            client.gui.setScreen(null);
+        });
+    }
+
+    private static void captureArchive(net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext world,
+            RecapKey key, MatchRecap data) {
+        world.getServer().runOnServer(server -> {
+            try {
+                var delivery = net.methanium.veiled.server.ServerRuntime.get(server).recaps();
+                var field = delivery.getClass().getDeclaredField("archive");
+                field.setAccessible(true);
+                ((net.methanium.veiled.server.recap.MatchRecapArchive) field.get(delivery))
+                    .capture(key, data, java.util.Set.of(data.players().getFirst().id()));
+            } catch (ReflectiveOperationException failure) {
+                throw new AssertionError(failure);
+            }
+        });
+    }
+
+    private static List<RecapRow> historyRows(UUID player) {
+        var rows = new java.util.ArrayList<RecapRow>();
+        rows.add(new RecapRow(1, new RecapSectionId(0, RecapSectionKind.STARTING, 1),
+            RecapMessage.of("result.veiled.history.start.actual", new RecapMessage.Player(player), new RecapMessage.Role("chef")),
+            List.of(), java.util.Optional.empty(), List.of(1L)));
+        for (int i = 2; i <= 72; i++) {
+            int round = (i - 2) / 6 + 1;
+            var section = new RecapSectionId(round, RecapSectionKind.NIGHT, round + 1);
+            rows.add(new RecapRow(i, section, RecapMessage.of("result.veiled.value.number", new RecapMessage.Number(i)),
+                List.of(), java.util.Optional.empty(), List.of(1L)));
+        }
+        return List.copyOf(rows);
+    }
+
+    private static void verifyHistoryScroll(ClientGameTestContext context, RecapKey key) {
+        var entry = context.computeOnClient(client -> {
+            var recap = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
+            recap.page = net.methanium.veiled.client.recap.RecapVisitGate.Page.HISTORY;
+            return recap;
+        });
+        context.waitFor(client -> entry.historyAnchor != null);
+        boolean capture = Boolean.getBoolean("veiled.captureRecapHistory");
+        int steps = capture ? 36 : 1;
+        for (int frame = 0; frame < steps; frame++) {
+            if (!capture || frame >= 8 && frame < 26) context.runOnClient(client ->
+                ((MatchRecapScreen) client.gui.screen()).mouseScrolled(12, 12, 0, -1.5));
+            context.waitTick();
+            if (capture) context.takeScreenshot("recap-history-frame-%04d".formatted(frame));
+        }
+        context.waitFor(client -> entry.historyAnchor != null && entry.historyAnchor > 1);
+        Long anchor = context.computeOnClient(client -> {
+            var screen = (MatchRecapScreen) client.gui.screen();
+            Long row = entry.historyAnchor;
+            screen.resize(Math.max(1, screen.width - 24), screen.height);
+            return row;
+        });
+        context.waitTick();
+        context.runOnClient(client -> {
+            if (!java.util.Objects.equals(anchor, entry.historyAnchor))
+                throw new AssertionError("Recap resize changed the history row anchor");
+            entry.page = net.methanium.veiled.client.recap.RecapVisitGate.Page.SUMMARY;
+            var screen = (MatchRecapScreen) client.gui.screen();
+            screen.resize(client.getWindow().getGuiScaledWidth(), client.getWindow().getGuiScaledHeight());
+        });
     }
 
     private static List<LetterModel> models(BookAndLetterScreen screen) {

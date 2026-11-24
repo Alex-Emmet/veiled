@@ -10,6 +10,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 import java.util.Map;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.compilation.CapturedAcousticSections;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -21,7 +22,9 @@ import net.minecraft.world.level.material.FluidState;
 
 /** Snapshot-backed BlockGetter. Shape queries cannot load chunks or access a ServerLevel. */
 public record CapturedMapGeometry(MapDefinition definition, Map<Long, AcousticSectionSnapshot> sections) implements BlockGetter {
-    public CapturedMapGeometry { sections = Map.copyOf(sections); }
+    public CapturedMapGeometry {
+        if (!(sections instanceof CapturedAcousticSections)) sections = Map.copyOf(sections);
+    }
     @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
     @Override public BlockState getBlockState(BlockPos pos) {
         var state = rawState(pos);

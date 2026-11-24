@@ -2,6 +2,10 @@ package net.methanium.veiled.game.history.output;
 
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.knowledge.information.lunatic.LunaticPresentedIdentity;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.action.ChoiceInputWindowChanged;
 import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
 import net.methanium.veiled.game.history.life.LethalAttemptDeathLink;
 import net.methanium.veiled.game.history.life.NightProtectionRecord;
@@ -21,11 +25,12 @@ public record CommittedHistoryBatch(List<Entry> entries) {
 
     public sealed interface Entry permits PhaseStarted, AbilityChoice, AbilityResolved, InformationDelivered,
             Nomination, VoteResolved, PlacementActivated, ExecutionOrder, MorningDeaths, NightFacts,
-            Death, LethalDeathLink, GameEnded, UnresolvedEnd {}
+            Death, LethalDeathLink, LunaticPresentationAssigned, GameEnded, UnresolvedEnd, InputWindowTransition {}
     public enum Phase { INITIAL_INFORMATION, NIGHT, MORNING, DAY, MEETING }
     public record PhaseStarted(Phase phase) implements Entry {}
     public record AbilityChoice(UUID actor, String abilityId, AbilityTarget target) implements Entry {}
     public record AbilityResolved(UUID actor, String abilityId, AbilityTarget target, boolean successful) implements Entry {}
+    public record InputWindowTransition(RecordedFact<ChoiceInputWindowChanged> fact) implements Entry {}
     public record InformationDelivered(UUID deliveryId, Observation observation) implements Entry {}
     public record Nomination(UUID nominator, UUID nominee) implements Entry {}
     public record VoteResolved(VoteOutcomeRecord vote, BoardUpdate update) implements Entry {}
@@ -42,6 +47,7 @@ public record CommittedHistoryBatch(List<Entry> entries) {
     }
     public record Death(DeathRecord death) implements Entry {}
     public record LethalDeathLink(LethalAttemptDeathLink link) implements Entry {}
+    public record LunaticPresentationAssigned(RecordedFact<LunaticPresentedIdentity.Assigned> fact) implements Entry {}
     public record GameEnded(GameOutcome outcome) implements Entry {}
     public record UnresolvedEnd() implements Entry {}
 }

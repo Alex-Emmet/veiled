@@ -2,6 +2,7 @@ package net.methanium.veiled.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.methanium.veiled.map.cartography.model.MapPoint;
@@ -9,6 +10,11 @@ import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.PolygonArea;
 import net.methanium.veiled.map.model.geometry.RectangleArea;
 import net.methanium.veiled.network.boundary.BoundaryCodecs;
+import net.methanium.veiled.network.boundary.BoundaryGeometryTransfer;
+import net.methanium.veiled.position.boundary.BoundaryBox;
+import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryVector;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.BoundaryLimits;
 import net.methanium.veiled.position.boundary.BoundaryReason;
 import net.methanium.veiled.position.boundary.BoundarySnapshot;
@@ -61,6 +67,47 @@ final class BoundaryCodecsTest {
 
     @Test void emptySnapshotIsPreservedAsAnExplicitState() {
         assertEquals(BoundarySnapshot.EMPTY, roundTrip(new BoundaryUpdate(CONTEXT, 1, 1, BoundarySnapshot.EMPTY)).snapshot());
+    }
+
+    @Test void legacyTransportRejectsSnapshotsWithDifferentCollisionSemantics() {
+        var update = new BoundaryUpdate(CONTEXT, 3, 9, new BoundarySnapshot(List.of(), BoundaryGeometryContract.V2));
+        assertThrows(IllegalArgumentException.class, () -> BoundaryCodecs.writeUpdate(buffer(), update));
+    }
+
+    @Test void pagedTransportCompilesALargePolygonAfterAllPagesValidate() {
+        var vertices = new ArrayList<MapPoint>();
+        vertices.add(new MapPoint(0, 0));
+        vertices.add(new MapPoint(1204, 0));
+        vertices.add(new MapPoint(1204, 20));
+        for (int x = 1200; x > 0; x -= 4) {
+            vertices.add(new MapPoint(x, 20));
+            vertices.add(new MapPoint(x, 10));
+            vertices.add(new MapPoint(x - 2, 10));
+            vertices.add(new MapPoint(x - 2, 20));
+        }
+        vertices.add(new MapPoint(0, 20));
+        var volume = new BoundaryVolume("map", BoundaryReason.MAP, new PolygonArea(vertices), new VerticalPolicy.Unbounded());
+        var update = new BoundaryUpdate(CONTEXT, 7, 12, new BoundarySnapshot(List.of(volume), BoundaryGeometryContract.V2));
+        var transfer = BoundaryGeometryTransfer.encode(update);
+        assertTrue(transfer.pages().size() > 1);
+        assertTrue(transfer.manifest().length() > BoundaryLimits.MAX_PAYLOAD_BYTES);
+
+        var pages = new byte[transfer.pages().size()][];
+        for (var page : transfer.pages().reversed()) {
+            pages[page.index()] = page.bytes();
+            if (page.index() != 0)
+                assertThrows(IllegalArgumentException.class, () -> BoundaryGeometryTransfer.decode(transfer.manifest(), pages));
+        }
+        var decoded = BoundaryGeometryTransfer.decode(transfer.manifest(), pages);
+        assertEquals(update, decoded);
+        var plan = BoundaryCompiler.compileSnapshot(decoded.snapshot());
+        var start = new BoundaryBox(.25, 12, 1.25, 13);
+        assertTrue(plan.contains(start));
+        assertTrue(plan.contains(start.moved(new BoundaryVector(4, 0))));
+        assertFalse(plan.canTraverse(start, new BoundaryVector(4, 0)));
+
+        pages[0][pages[0].length - 1] ^= 1;
+        assertThrows(IllegalArgumentException.class, () -> BoundaryGeometryTransfer.decode(transfer.manifest(), pages));
     }
 
     @Test void untrustedCountsAreRejectedBeforeAllocation() {

@@ -57,7 +57,9 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                         throw new AssertionError("Player never entered runtime world");
                     }
 
-                    matchHost.releaseParticipant(playerId);
+                    if (matchHost.tryReleaseParticipant(playerId)) {
+                        throw new AssertionError("Runtime release passed before observing its player checkpoint");
+                    }
 
                     if (!player.level().dimension().equals(server.overworld().dimension())) {
                         throw new AssertionError("Participant was not evacuated to the lobby");
@@ -66,6 +68,23 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                         throw new AssertionError("Runtime still contains players");
                     }
 
+                    var checkpoint = matchHost.releaseProgress().orElseThrow();
+                    server.managedBlock(checkpoint::isDone);
+                    if (!matchHost.tryReleaseParticipant(playerId)) {
+                        throw new AssertionError("Committed player checkpoint did not release the participant");
+                    }
+                    var storage = (net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess)
+                        ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList()).veiled$playerDataStorage();
+                    var playerFile = storage.veiled$playerDirectory().toPath().resolve(playerId + ".dat");
+                    try {
+                        var saved = net.minecraft.nbt.NbtIo.readCompressed(playerFile, net.minecraft.nbt.NbtAccounter.unlimitedHeap())
+                            .read(ServerPlayer.SavedPosition.MAP_CODEC).orElseThrow();
+                        if (!saved.dimension().equals(java.util.Optional.of(server.overworld().dimension()))) {
+                            throw new AssertionError("Required checkpoint did not save the permanent dimension");
+                        }
+                    } catch (java.io.IOException failure) {
+                        throw new AssertionError("Required player checkpoint could not be read", failure);
+                    }
                     backend.deleteWorld(id);
                     if (server.getLevel(runtime.dimension()) != null) {
                         throw new AssertionError("Runtime level remained attached after release");
@@ -75,7 +94,9 @@ public final class RuntimeMatchShutdownClientGameTest implements FabricClientGam
                     }
                 } catch (Throwable failure) {
                     try {
-                        if (player.level() == runtime) matchHost.releaseParticipant(playerId);
+                        if (player.level() == runtime) {
+                            MinecraftPlayerAdapter.teleport(player, server.overworld(), lobbyPosition);
+                        }
                     } catch (Throwable cleanup) {
                         failure.addSuppressed(cleanup);
                     }

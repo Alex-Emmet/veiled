@@ -6,10 +6,8 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.TrapdoorGeometry;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.validation.IssueLocation;
@@ -35,61 +33,56 @@ final class PortalBoundaryCompiler {
         if (portals.isEmpty()) return;
 
         var separated = NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, portals, false));
-        Map<AcousticRoomId, Integer> houses = new HashMap<>();
+        var houses = houseOwners(map, separated::roomAt);
+        for (int i = 0; i < portals.size(); i++)
+            portals.set(i, resolvePortal(map, portals.get(i), separated::roomAt, houses, stateAt));
+    }
+
+    static Map<AcousticRoomId, Integer> houseOwners(MapDefinition map, Function<BlockPos, AcousticRoomId> rooms) {
+        var houses = new HashMap<AcousticRoomId, Integer>();
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var house = map.playerSlots().get(i).house();
             if (house == null) continue;
-            var room = separated.roomAt(BlockPos.containing(house.x(), house.y(), house.z()));
+            var room = rooms.apply(BlockPos.containing(house.x(), house.y(), house.z()));
             if (room != null) houses.putIfAbsent(room, i);
         }
-
-        Map<BlockPos, Direction> doorFaces = new HashMap<>();
-        Set<BlockPos> validatedDoors = new HashSet<>();
-        for (int i = 0; i < portals.size(); i++) {
-            var portal = portals.get(i);
-            BlockPos pos = portal.position();
-            if (portal.kind() == PortalKind.TRAPDOOR) {
-                var frontRoom = separated.roomAt(pos.relative(portal.referenceFace()));
-                var backRoom = separated.roomAt(pos);
-                boolean boundary = frontRoom != null && backRoom != null && !frontRoom.equals(backRoom);
-                portals.set(i, new PortalDescriptor(pos, portal.kind(), portal.referenceFace(), portal.medium(),
-                    portal.doorHalf(), boundary ? PortalDescriptor.Classification.BOUNDARY
-                        : PortalDescriptor.Classification.DECORATIVE, portal.closedPanelFace()));
-                continue;
-            }
-            BlockPos reference = portal.kind() == PortalKind.DOOR
-                    && portal.doorHalf() == DoubleBlockHalf.UPPER ? pos.below() : pos;
-            if (portal.kind() == PortalKind.DOOR && validatedDoors.add(reference)) validateDoor(reference, stateAt);
-
-            Direction face;
-            boolean boundary;
-            if (portal.kind() == PortalKind.DOOR) {
-                face = doorFaces.get(reference);
-                if (face == null) {
-                    face = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY
-                        ? resolveSpatialFace(reference, portal.referenceFace(), separated, stateAt)
-                        : resolveFace(reference, portal.referenceFace(), separated, houses, stateAt);
-                    doorFaces.put(reference, face);
-                }
-                boundary = isBoundary(reference, face, separated);
-            } else {
-                face = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY
-                    ? resolveSpatialFace(pos, portal.referenceFace(), separated, stateAt)
-                    : resolveFace(pos, portal.referenceFace(), separated, houses, stateAt);
-                boundary = isBoundary(pos, face, separated);
-            }
-            portals.set(i, new PortalDescriptor(pos, portal.kind(), face, portal.medium(), portal.doorHalf(),
-                    boundary ? PortalDescriptor.Classification.BOUNDARY : PortalDescriptor.Classification.DECORATIVE,
-                    portal.closedPanelFace()));
-        }
+        return houses;
     }
 
-    private static boolean isBoundary(BlockPos reference, Direction face, NightRoomIndex separated) {
-        var first = separated.roomAt(reference.relative(face.getOpposite()));
-        var second = separated.roomAt(reference.relative(face));
+    static PortalDescriptor resolvePortal(MapDefinition map, PortalDescriptor portal,
+            Function<BlockPos, AcousticRoomId> separated, Map<AcousticRoomId, Integer> houses,
+            Function<BlockPos, BlockState> stateAt) {
+        var position = portal.position();
+        Direction face = portal.referenceFace();
+        if (portal.kind() == PortalKind.TRAPDOOR) {
+            var front = separated.apply(position.relative(face));
+            var back = separated.apply(position);
+            return classified(portal, face, front != null && back != null && !front.equals(back));
+        }
+
+        var reference = portal.doorHalf() == DoubleBlockHalf.UPPER ? position.below() : position;
+        if (portal.kind() == PortalKind.DOOR) {
+            validateDoor(reference, stateAt);
+            face = stateAt.apply(reference).getValue(DoorBlock.FACING);
+        }
+        face = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY
+            ? resolveSpatialFace(reference, face, separated, stateAt)
+            : resolveFace(reference, face, separated, houses, stateAt);
+        return classified(portal, face, isBoundary(reference, face, separated));
+    }
+
+    private static PortalDescriptor classified(PortalDescriptor portal, Direction face, boolean boundary) {
+        return new PortalDescriptor(portal.position(), portal.kind(), face, portal.medium(), portal.doorHalf(),
+            boundary ? PortalDescriptor.Classification.BOUNDARY : PortalDescriptor.Classification.DECORATIVE,
+            portal.closedPanelFace());
+    }
+
+    private static boolean isBoundary(BlockPos reference, Direction face, Function<BlockPos, AcousticRoomId> separated) {
+        var first = separated.apply(reference.relative(face.getOpposite()));
+        var second = separated.apply(reference.relative(face));
         return first != null && second != null && !first.equals(second);
     }
-    private static Direction resolveSpatialFace(BlockPos reference, Direction fallback, NightRoomIndex rooms,
+    private static Direction resolveSpatialFace(BlockPos reference, Direction fallback, Function<BlockPos, AcousticRoomId> rooms,
             Function<BlockPos, BlockState> stateAt) {
         var candidates = new ArrayList<Direction>();
         for (var direction : List.of(Direction.EAST, Direction.SOUTH)) {
@@ -107,36 +100,41 @@ final class PortalBoundaryCompiler {
     static boolean removeRedundantBoundaries(List<PortalDescriptor> portals, NightRoomIndex rooms) {
         boolean changed = false;
         for (int i = 0; i < portals.size(); i++) {
-            var portal = portals.get(i);
-            if (portal.decorative()) continue;
-            if (portal.kind() == PortalKind.DOOR) {
-                BlockPos lower = portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position();
-                BlockPos upper = lower.above();
-                if (!sameRoomAcrossBoundary(portal, rooms, lower) || !sameRoomAcrossBoundary(portal, rooms, upper)) continue;
-            } else {
-                var inside = rooms.roomAt(portal.position());
-                var outside = rooms.roomAt(portal.position().relative(portal.referenceFace()));
-                if (inside == null || !inside.equals(outside)) continue;
+            var original = portals.get(i);
+            var result = removeIfRedundant(original, rooms::roomAt);
+            if (result != original) {
+                portals.set(i, result);
+                changed = true;
             }
-            portals.set(i, new PortalDescriptor(portal.position(), portal.kind(), portal.referenceFace(),
-                portal.medium(), portal.doorHalf(), PortalDescriptor.Classification.DECORATIVE, portal.closedPanelFace()));
-            changed = true;
         }
         return changed;
     }
 
-    private static boolean sameRoomAcrossBoundary(PortalDescriptor portal, NightRoomIndex rooms, BlockPos pos) {
-        var interior = rooms.roomAt(pos.relative(portal.referenceFace().getOpposite()));
-        var outside = rooms.roomAt(pos.relative(portal.referenceFace()));
+    static PortalDescriptor removeIfRedundant(PortalDescriptor portal, Function<BlockPos, AcousticRoomId> rooms) {
+        if (portal.decorative()) return portal;
+        if (portal.kind() == PortalKind.DOOR) {
+            var lower = portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position();
+            if (!sameRoomAcrossBoundary(portal, rooms, lower) || !sameRoomAcrossBoundary(portal, rooms, lower.above())) return portal;
+        } else {
+            var inside = rooms.apply(portal.position());
+            var outside = rooms.apply(portal.position().relative(portal.referenceFace()));
+            if (inside == null || !inside.equals(outside)) return portal;
+        }
+        return classified(portal, portal.referenceFace(), false);
+    }
+
+    private static boolean sameRoomAcrossBoundary(PortalDescriptor portal, Function<BlockPos, AcousticRoomId> rooms, BlockPos pos) {
+        var interior = rooms.apply(pos.relative(portal.referenceFace().getOpposite()));
+        var outside = rooms.apply(pos.relative(portal.referenceFace()));
         return interior != null && interior.equals(outside);
     }
 
-    private static List<BoundaryCandidate> candidates(BlockPos reference, NightRoomIndex separated,
+    private static List<BoundaryCandidate> candidates(BlockPos reference, Function<BlockPos, AcousticRoomId> separated,
             Map<AcousticRoomId, Integer> houses) {
         var results = new ArrayList<BoundaryCandidate>();
         for (Direction exterior : Direction.Plane.HORIZONTAL) {
-            var interior = separated.roomAt(reference.relative(exterior.getOpposite()));
-            var outside = separated.roomAt(reference.relative(exterior));
+            var interior = separated.apply(reference.relative(exterior.getOpposite()));
+            var outside = separated.apply(reference.relative(exterior));
             if (interior == null || outside == null || interior.equals(outside)) continue;
             Integer interiorSlot = houses.get(interior);
             Integer exteriorSlot = houses.get(outside);
@@ -147,7 +145,7 @@ final class PortalBoundaryCompiler {
     }
 
     private static Direction resolveFace(BlockPos reference, Direction fallback,
-            NightRoomIndex separated, Map<AcousticRoomId, Integer> houses, Function<BlockPos, BlockState> stateAt) {
+            Function<BlockPos, AcousticRoomId> separated, Map<AcousticRoomId, Integer> houses, Function<BlockPos, BlockState> stateAt) {
         var possible = candidates(reference, separated, houses);
         if (possible.size() == 1) return possible.getFirst().exterior();
         if (possible.size() > 1) {
@@ -172,8 +170,9 @@ final class PortalBoundaryCompiler {
         return true;
     }
 
-    private static void validateDoor(BlockPos pos, Function<BlockPos, BlockState> stateAt) {
+    static void validateDoor(BlockPos pos, Function<BlockPos, BlockState> stateAt) {
         var state = stateAt.apply(pos);
+        if (!(state.getBlock() instanceof DoorBlock)) throw failure("malformed_door", pos);
         var half = state.getValue(DoorBlock.HALF);
         var other = stateAt.apply(half == DoubleBlockHalf.LOWER ? pos.above() : pos.below());
         if (other.getBlock() != state.getBlock() || other.getValue(DoorBlock.HALF) == half

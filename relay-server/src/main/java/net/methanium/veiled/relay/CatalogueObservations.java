@@ -13,7 +13,8 @@ interface CatalogueObservations {
         int query = uri.indexOf('?');
         String path = query < 0 ? uri : uri.substring(0, query);
         if (path.equals("/ready")) return Route.READINESS;
-        if (path.equals("/v3/map-families")) return Route.MAP_FAMILIES;
+        if (path.equals("/v3/map-families") || path.equals("/v4/map-families")
+                || path.startsWith("/v4/map-release-family/")) return Route.MAP_FAMILIES;
         if (path.equals("/v1/maps") || path.equals("/v2/maps")) return Route.MAP_INDEX;
         String[] parts = path.split("/", -1);
         if (parts.length != 4 || !parts[1].equals("v1") && !parts[1].equals("v2")) return Route.UNKNOWN;

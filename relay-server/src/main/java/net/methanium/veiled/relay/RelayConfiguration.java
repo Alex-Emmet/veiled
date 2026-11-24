@@ -19,7 +19,7 @@ public record RelayConfiguration(String bindAddress, int port, Path catalogueRoo
 
     public RelayConfiguration {
         if (bindAddress == null || bindAddress.isBlank() || port <= 0 || port > 65535 || contentWorkers <= 0
-                || contentWorkers > 64 || contentQueue <= 0 || contentQueue > 1024) throw new IllegalArgumentException("Invalid relay limits");
+                || contentQueue <= 0 || (long) contentWorkers + contentQueue > Integer.MAX_VALUE) throw new IllegalArgumentException("Invalid relay limits");
         java.util.Objects.requireNonNull(catalogueRoot);
         java.util.Objects.requireNonNull(transportPolicy);
         if (managementAddress == null ? managementPort != 0
@@ -29,7 +29,7 @@ public record RelayConfiguration(String bindAddress, int port, Path catalogueRoo
             throw new IllegalArgumentException("Invalid catalogue management listener");
         }
         if (controlPort < 1 || controlPort > 65535 || dataPort < 1 || dataPort > 65535 || voicePort < 1 || voicePort > 65535
-                || maxRooms < 1 || maxRooms > 10_000 || maxPeers < 1 || maxPeers > 1024
+                || maxRooms < 1 || maxPeers < 1
                 || port == controlPort || port == dataPort || controlPort == dataPort) throw new IllegalArgumentException("Invalid transport limits");
     }
 

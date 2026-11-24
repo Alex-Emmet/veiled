@@ -11,11 +11,17 @@ import net.minecraft.world.phys.Vec3;
 
 public final class DoorSpaceResolver {
     private final ServerLevel level;
-    private final net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology;
+    private final java.util.function.Function<PortalDescriptor, DoorRoomSides> doorSides;
 
     public DoorSpaceResolver(ServerLevel level, net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology) {
+        this(level, portal -> DoorRoomSides.resolve(topology,
+            portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
+                ? portal.position().below() : portal.position()));
+    }
+
+    DoorSpaceResolver(ServerLevel level, java.util.function.Function<PortalDescriptor, DoorRoomSides> doorSides) {
         this.level = level;
-        this.topology = topology;
+        this.doorSides = doorSides;
     }
 
     public DoorSide classify(PortalDescriptor portal, AABB playerBox) {
@@ -48,8 +54,8 @@ public final class DoorSpaceResolver {
     }
 
     public net.methanium.veiled.spatial.geometry.AcousticRoomId roomAt(PortalDescriptor portal, Vec3 position) {
-        var sides = DoorRoomSides.resolve(topology, portal.doorHalf() == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER
-            ? portal.position().below() : portal.position());
+        var sides = doorSides.apply(portal);
+        if (sides == null) return null;
         AABB point = new AABB(position.x, position.y, position.z, position.x, position.y, position.z);
         return switch (classify(portal, point)) {
             case INTERIOR -> sides.interior();

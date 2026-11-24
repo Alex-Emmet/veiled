@@ -14,6 +14,7 @@ import net.methanium.veiled.network.view.recap.*;
 
 
 import java.util.List;
+import net.methanium.veiled.network.history.HistoryRows;
 import java.util.UUID;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.network.history.HistoryHead;
@@ -30,8 +31,8 @@ public record PublicMatchView(UUID matchId, long revision, long sampledTick, Mat
     public PublicMatchView {
         if (revision < 0) throw new IllegalArgumentException("Negative public revision");
         players = List.copyOf(players);
-        publicActions = List.copyOf(publicActions);
-        publicDeclarations = List.copyOf(publicDeclarations);
+        publicActions = HistoryRows.freeze(publicActions);
+        publicDeclarations = HistoryRows.freeze(publicDeclarations);
         publicActionMarkers = List.copyOf(publicActionMarkers);
         java.util.Objects.requireNonNull(progress);
     }

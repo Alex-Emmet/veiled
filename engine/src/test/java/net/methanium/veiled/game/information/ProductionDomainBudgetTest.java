@@ -57,6 +57,24 @@ class ProductionDomainBudgetTest {
     }
 
     @Test
+    void sentinelCandidateEnumerationAndValidationYieldIndependently() {
+        var session = TestSessionFactory.createConfiguredRoles("sentinel", "monk", "chef", "imp", "poisoner");
+        var seats = session.playersBySeat();
+        var truth = InformationValue.players(List.of(seats.get(3).id(), seats.get(1).id()));
+        var domain = InformationDomains.playerList(2, player -> true);
+        var request = request(seats.getFirst().id(), truth, domain);
+
+        var work = domain.beginPreparation(session, request, null);
+        assertFalse(work.advance(new ResolutionWorkBudget(0)));
+        assertFalse(work.advance(new ResolutionWorkBudget(10)));
+        assertFalse(work.advance(new ResolutionWorkBudget(0)));
+        var prepared = finishInSlices(work);
+        assertEquals(10, prepared.values().size());
+        assertEquals(domain.prepare(session, request, null).values(), prepared.values());
+        assertTrue(prepared.values().contains(truth));
+    }
+
+    @Test
     void lateRelevantLifeChangeIsNotReused() {
         var session = TestSessionFactory.createConfiguredRoles("noble", "monk", "chef", "imp", "poisoner");
         var observer = session.players().getFirst().id();

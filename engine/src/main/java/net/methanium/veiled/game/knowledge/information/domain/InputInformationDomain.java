@@ -58,7 +58,7 @@ public abstract class InputInformationDomain implements InformationDomain {
         UUID match = session.matchId().value();
         return beginCapture(session, request).then(inputs -> {
             if (previous != null && previous.reusable(match, request, inputs)) return ExactWork.once(() -> previous);
-            return inputs.beginEnumeration().map(values -> PreparedInformationDomain.fromCompletedInputs(match, request, inputs, values));
+            return inputs.beginEnumeration().then(values -> PreparedInformationDomain.beginValidation(match, request, inputs, values));
         });
     }
 }

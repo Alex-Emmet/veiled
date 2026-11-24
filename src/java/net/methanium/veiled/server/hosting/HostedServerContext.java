@@ -6,13 +6,14 @@ import net.methanium.veiled.hosting.protocol.session.SharingMode;
 
 import java.util.Objects;
 import java.util.UUID;
+import net.methanium.veiled.hosting.HostingConfiguration.AdmissionLimits;
 import net.methanium.veiled.hosting.VeiledStoragePaths;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.hosting.protocol.*;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 
 public record HostedServerContext(SessionKey session, UUID owner, VeiledStoragePaths storage, SharingMode sharingMode,
-        AdmissionPolicy admissionPolicy, InstalledPackageRegistry.Lease source,java.util.Set<UUID> approvedPlayers,
+        AdmissionPolicy admissionPolicy, AdmissionLimits admissionLimits, InstalledPackageRegistry.Lease source,java.util.Set<UUID> approvedPlayers,
         net.methanium.veiled.hosting.HostLaunchRequest launch, UUID expectedCommit, java.io.Closeable profileLease,
         java.util.concurrent.atomic.AtomicReference<HostedMapAdvertisement> advertisement) {
     public HostedServerContext {
@@ -21,6 +22,7 @@ public record HostedServerContext(SessionKey session, UUID owner, VeiledStorageP
         Objects.requireNonNull(storage);
         Objects.requireNonNull(sharingMode);
         Objects.requireNonNull(admissionPolicy);
+        Objects.requireNonNull(admissionLimits);
         Objects.requireNonNull(source);
         Objects.requireNonNull(launch);
         Objects.requireNonNull(profileLease);

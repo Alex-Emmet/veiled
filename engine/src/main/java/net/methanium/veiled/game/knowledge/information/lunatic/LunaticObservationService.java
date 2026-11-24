@@ -31,6 +31,7 @@ public final class LunaticObservationService {
     public record BindingClosed(ObservationBinding binding, String reason) implements net.methanium.veiled.game.history.HistoryFact {}
     public record DecisionUpdated(LunaticDecisionSnapshot decision) implements net.methanium.veiled.game.history.HistoryFact {}
     private final GameSession session;
+    private final LunaticPresentationService presentations;
     private final Map<UUID, LunaticEpisode> episodes = new LinkedHashMap<>();
     private final Map<LunaticEpisode, ObservationBinding> bindings = new LinkedHashMap<>();
     private final Set<UUID> closed = new HashSet<>();
@@ -40,7 +41,37 @@ public final class LunaticObservationService {
     private final Map<UUID, Set<LunaticEpisode>> retired = new LinkedHashMap<>();
     private final Set<String> reports = new HashSet<>();
 
-    public LunaticObservationService(GameSession session) { this.session = session; }
+    public LunaticObservationService(GameSession session) {
+        this.session = session;
+        this.presentations = new LunaticPresentationService(session);
+    }
+
+    public void presentOtherStartingInstigatorAsLunatic() {
+        var observer = InstigatorLeadership.startingLeader(session).orElse(null);
+        if (observer == null) return;
+
+        var subject = session.playersBySeat().stream()
+            .filter(player -> player.role() != null && !player.id().equals(observer.id()))
+            .filter(player -> player.role().startingDefinition().archetype() == RoleArchetype.INSTIGATOR)
+            .findFirst().orElse(null);
+        if (subject == null) return;
+
+        for (var player : session.playersBySeat()) {
+            if (!session.selectedRoles().actual(player.id(), "lunatic")) continue;
+            var episode = episodes.get(player.id());
+            var binding = bindings.get(episode);
+            if (binding == null || closed.contains(binding.id()) || !binding.observerPlayerId().equals(observer.id())) {
+                throw new IllegalStateException("Starting Lunatic observation binding is missing");
+            }
+            presentations.install(new LunaticPresentedIdentity(episode, observer.id(), subject.id()));
+        }
+    }
+
+    public List<UUID> presentedLunaticPlayersFor(UUID viewer) {
+        var result = new LinkedHashSet<>(knownIdentityPlayersFor(viewer));
+        presentations.activeFor(viewer).map(LunaticPresentedIdentity::subject).ifPresent(result::add);
+        return List.copyOf(result);
+    }
 
     public LunaticEpisode start(GamePlayer player) {
         var episode = new LunaticEpisode(player.id(), player.roleGeneration());

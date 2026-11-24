@@ -205,14 +205,15 @@ public final class PlayerViewService {
                         .filter(death -> death.sources().stream().anyMatch(source -> viewerId.equals(source.actor())
                             && source.abilityId().equals("adder_poison")))
                         .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim))
-                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().knownIdentityPlayersFor(viewerId)), knowledgeHead);
+                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().presentedLunaticPlayersFor(viewerId)), knowledgeHead);
     }
 
     private List<UUID> hostessNeighbours(GameSession session, GamePlayer viewer) {
         if (!viewer.alive() || !viewer.role().definition().id().equals("hostess")) return List.of();
-        var previous = session.seats().previousAlive(viewer);
-        var next = session.seats().nextAlive(viewer);
-        // Show the passive ability's neighbours, not whether their hidden roles allow protection.
+        java.util.function.Predicate<GamePlayer> publiclyAlive = player ->
+            session.presentation().publiclyAlive(player.id());
+        var previous = session.seats().previousMatching(viewer, publiclyAlive);
+        var next = session.seats().nextMatching(viewer, publiclyAlive);
         return java.util.stream.Stream.of(previous.id(), next.id()).filter(id -> !id.equals(viewer.id())).distinct().toList();
     }
 
@@ -334,10 +335,9 @@ public final class PlayerViewService {
             .map(prompt -> {
                 AbilityInstance ability = session.findAbility(session.player(prompt.player()), prompt.abilityInstance());
                 boolean ownPrompt = prompt.player().equals(viewer.id());
-                boolean answerable = ownPrompt
-                    && !session.prompts().hasAnswer(prompt.promptId());
+                boolean answerable = session.prompts().canAnswer(viewer.id(), prompt.promptId());
                 boolean hydra = prompt.route() == net.methanium.veiled.game.mechanics.prompt.PromptRoute.HYDRA_HOLDER_HANDOFF;
-                return new PendingPromptView(ClientActionHandles.forSession(session).prompt(prompt.promptId()), prompt.player(),
+                return new PendingPromptView(ClientActionHandles.forSession(session).prompt(viewer.id(), prompt.promptId()), prompt.player(),
                     ownPrompt ? hydra ? "hydra_consensus" : ability.definition().id() : null,
                     ownPrompt ? hydra ? "ability.veiled.hydra_consensus.name" : ability.definition().nameTranslationKey() : null,
                     ownPrompt ? hydra ? "ability.veiled.hydra_consensus.description" : ability.definition().descriptionTranslationKey() : null,
@@ -360,12 +360,12 @@ public final class PlayerViewService {
                 case ChoiceEffectDue.AtOccurrence ignored -> "gui.veiled.choice.at_scheduled_phase";
                 case ChoiceEffectDue.OnAcceptance ignored -> "gui.veiled.choice.on_acceptance";
             };
-            result.add(new PendingPromptView(ClientActionHandles.forSession(session).prompt(choice.id()), choice.owner(),
+            result.add(new PendingPromptView(ClientActionHandles.forSession(session).prompt(viewer.id(), choice.id()), choice.owner(),
                 definition.id(), definition.nameTranslationKey(), definition.descriptionTranslationKey(),
                 ActionPresentationRegistry.forAbility(definition.id()).id(), choice.input().targetSpec(),
                 net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, definition.choiceRequirement(), choice.input().timeoutTick(),
                 session.choices().canAnswer(viewer.id(), choice.id(), session.currentTick()), definition.concepts(),
-                new ChoiceProgressView(state, target, timing)));
+                new ChoiceProgressView(state, target, timing, ChoiceDeadlineProjector.project(session, choice))));
         });
         return List.copyOf(result);
     }

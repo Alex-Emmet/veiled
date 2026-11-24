@@ -2,11 +2,10 @@ package net.methanium.veiled.infrastructure.acoustic.compilation;
 
 import java.util.Map;
 import java.util.LinkedHashMap;
-import java.util.List;
 
 /** One prior detached capture, bounded independently of the topology cache. */
 public final class SectionSnapshotCache {
-    private final LinkedHashMap<Long, AcousticSectionSnapshot> sections = new LinkedHashMap<>(16, .75f, true);
+    private LinkedHashMap<Long, AcousticSectionSnapshot> sections = new LinkedHashMap<>(16, .75f, true);
     private int maximumSections;
     private GeometryRevision revision;
     private final String metricOwner = java.util.UUID.randomUUID().toString();
@@ -14,12 +13,51 @@ public final class SectionSnapshotCache {
         if (maximumSections <= 0) throw new IllegalArgumentException("Section cache limit must be positive");
         this.maximumSections = maximumSections;
     }
-    public Map<Long, AcousticSectionSnapshot> reusable(GeometryRevision next, DirtySectionTracker dirty) {
-        if (revision == null || dirty.allDirty() || !revision.area().equals(next.area()) || !revision.bounds().equals(next.bounds()))
-            return Map.of();
-        return Map.copyOf(sections);
+    private boolean compatible(GeometryRevision next, DirtySectionTracker dirty) {
+        return revision != null && !dirty.allDirty() && revision.area().equals(next.area()) && revision.bounds().equals(next.bounds());
     }
-    public void reused(long key) { sections.get(key); }
+
+    public Map<Long, AcousticSectionSnapshot> reusable(GeometryRevision next, DirtySectionTracker dirty) {
+        return compatible(next, dirty) ? Map.copyOf(sections) : Map.of();
+    }
+
+    AcousticSectionSnapshot reusable(GeometryRevision next, DirtySectionTracker dirty, long key) {
+        return compatible(next, dirty) && !dirty.isDirty(key) ? sections.get(key) : null;
+    }
+
+    public Capture beginCapture(GeometryRevision next) { return new Capture(next, maximumSections); }
+
+    public final class Capture {
+        private final GeometryRevision next;
+        private final int limit;
+        private LinkedHashMap<Long, AcousticSectionSnapshot> retained = new LinkedHashMap<>(16, .75f, true);
+
+        private Capture(GeometryRevision next, int limit) {
+            this.next = next;
+            this.limit = limit;
+        }
+
+        public void retain(long key, AcousticSectionSnapshot snapshot) {
+            if (retained.size() < limit) retained.put(key, snapshot);
+        }
+
+        public boolean install() {
+            if (maximumSections != limit) {
+                retained = null;
+                return false;
+            }
+            int previousSize = sections.size();
+            sections = retained;
+            retained = null;
+            revision = next;
+            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+                net.methanium.veiled.debug.performance.PerformanceCounter.GEOMETRY_CACHE_EVICTED_SECTIONS,
+                Math.max(0, previousSize - sections.size()));
+            reportRetained();
+            return true;
+        }
+    }
+
     public int retainedSections() { return sections.size(); }
     public void clear() {
         sections.clear(); revision = null;
@@ -34,24 +72,6 @@ public final class SectionSnapshotCache {
         while (sections.size() > value) { sections.remove(sections.keySet().iterator().next()); evicted++; }
         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
             net.methanium.veiled.debug.performance.PerformanceCounter.GEOMETRY_CACHE_EVICTED_SECTIONS, evicted);
-        reportRetained();
-    }
-    public void replace(GeometryRevision next, Map<Long, AcousticSectionSnapshot> captured) {
-        int previousSize = sections.size();
-        if (revision == null || !revision.area().equals(next.area()) || !revision.bounds().equals(next.bounds())) sections.clear();
-        for (long key : List.copyOf(sections.keySet())) {
-            var updated = captured.get(key);
-            if (updated == null) sections.remove(key);
-            else sections.put(key, updated);
-        }
-        for (long key : captured.keySet().stream().sorted().toList()) {
-            if (sections.size() >= maximumSections) break;
-            sections.putIfAbsent(key, captured.get(key));
-        }
-        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
-            net.methanium.veiled.debug.performance.PerformanceCounter.GEOMETRY_CACHE_EVICTED_SECTIONS,
-            Math.max(0, previousSize - sections.size()));
-        revision = next;
         reportRetained();
     }
 }

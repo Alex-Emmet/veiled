@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;
+import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
@@ -19,7 +21,7 @@ class PathEditorPickerTest {
         var link = new PathLink(UUID.randomUUID(), point.id(), end.id(), PathLink.Direction.BOTH);
         var geometry = geometry(point, end, link);
 
-        var hit = PathEditorPicker.pickHandle(geometry, ray(0.12), location -> true);
+        var hit = PathEditorPicker.pickHandle(geometry, null, ray(0.12), location -> true);
         assertEquals(new PathEditorHit.Point(point.id()), hit);
     }
 
@@ -30,9 +32,30 @@ class PathEditorPickerTest {
         var link = new PathLink(UUID.randomUUID(), from.id(), to.id(), PathLink.Direction.BOTH);
         var geometry = geometry(from, to, link);
 
-        assertEquals(new PathEditorHit.Link(link.id()), PathEditorPicker.pickHandle(geometry, ray(0.12), location -> true));
-        assertInstanceOf(PathEditorHit.Miss.class, PathEditorPicker.pickHandle(geometry, ray(0.12), location -> false));
-        assertInstanceOf(PathEditorHit.Miss.class, PathEditorPicker.pickHandle(geometry, ray(3.12), location -> true));
+        assertEquals(new PathEditorHit.Link(link.id()), PathEditorPicker.pickHandle(geometry, null, ray(0.12), location -> true));
+        assertInstanceOf(PathEditorHit.Miss.class, PathEditorPicker.pickHandle(geometry, null, ray(0.12), location -> false));
+        assertInstanceOf(PathEditorHit.Miss.class, PathEditorPicker.pickHandle(geometry, null, ray(3.12), location -> true));
+    }
+
+    @Test
+    void compiledBendIsPickedByItsSourceLinkInsteadOfTheChord() {
+        var from = new PathPoint(UUID.randomUUID(), 2, 0, 4);
+        var to = new PathPoint(UUID.randomUUID(), 2, 0, 8);
+        var link = new PathLink(UUID.randomUUID(), from.id(), to.id(), PathLink.Direction.FORWARD);
+        var paths = new PathNetworkDefinition(List.of(from, to), List.of(link));
+        var first = new Piece(link.id(), from.id(), 0, 2, TraversalType.WALK.id(),
+            List.of(new Vec3(2, 0, 4), new Vec3(-2, 0, 6)), List.of());
+        var second = new Piece(link.id(), from.id(), 1, 2, TraversalType.WALK.id(),
+            List.of(new Vec3(-2, 0, 6), new Vec3(2, 0, 8)), List.of());
+        var geometry = new PathEditorGeometry(paths);
+        var pageA = geometry.compiledPage(List.of(first));
+        var pageB = geometry.compiledPage(List.of(second));
+
+        assertInstanceOf(PathEditorHit.Miss.class, PathEditorPicker.pickHandle(geometry, null, ray(.12), position -> true));
+        assertEquals(new PathEditorHit.Link(link.id()), PathEditorPicker.pickHandle(geometry, (fromRay, toRay, width, visit) -> {
+            pageA.query(fromRay, toRay, width, visit);
+            pageB.query(fromRay, toRay, width, visit);
+        }, ray(.12), position -> true));
     }
 
     private static PathEditorPicker.Ray ray(double height) {

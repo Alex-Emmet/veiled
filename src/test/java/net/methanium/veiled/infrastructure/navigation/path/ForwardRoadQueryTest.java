@@ -1,0 +1,158 @@
+package net.methanium.veiled.infrastructure.navigation.path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.DestinationKey;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+final class ForwardRoadQueryTest {
+    private static final PositionRegion REGION = new PositionRegion(3.5, 1, .5, 0, 0, .25);
+    private static final DestinationKey DESTINATION = DestinationKey.of(REGION);
+
+    @Test
+    void picksTheLongerConnectorWhenItsDirectedJourneyIsCheaper() throws IOException {
+        var nearest = point(0);
+        var farther = point(1);
+        var end = point(2);
+        var wrongWay = point(3);
+        var catalogue = new PathCatalogue(List.of(nearest, farther, end, wrongWay),
+            List.of(arc(0, nearest, end, 7), arc(1, farther, end, 1), arc(2, end, wrongWay, 1)),
+            List.of(terminal(end)));
+        var entries = List.of(new LocalConnectorSearch.Attachment(nearest, 0), new LocalConnectorSearch.Attachment(farther, 2));
+        var query = query(catalogue, entries, Set.of());
+        assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+        assertEquals(farther.id(), query.candidate().entry().point().id());
+        assertEquals(List.of(new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)),
+            query.candidate().itinerary().stream().map(PathPassage::id).toList());
+
+        var rejected = query(catalogue, entries, Set.of(new PathPassage.Id(false, 1)));
+        assertEquals(ForwardRoadQuery.Step.FOUND, finish(rejected));
+        assertEquals(nearest.id(), rejected.candidate().entry().point().id());
+
+        var reverse = query(catalogue, List.of(new LocalConnectorSearch.Attachment(wrongWay, 0)), Set.of());
+        assertEquals(ForwardRoadQuery.Step.UNREACHABLE, finish(reverse));
+    }
+
+    @Test
+    void resolvesEqualTotalsByConnectorCostThenStableEntryId() throws IOException {
+        var first = point(0);
+        var second = point(1);
+        var third = point(2);
+        var end = point(3);
+        var catalogue = new PathCatalogue(List.of(first, second, third, end), List.of(
+            arc(0, first, end, 4), arc(1, second, end, 5), arc(2, third, end, 5)),
+            List.of(terminal(end)));
+        var entries = List.of(new LocalConnectorSearch.Attachment(third, 1),
+            new LocalConnectorSearch.Attachment(second, 1), new LocalConnectorSearch.Attachment(first, 2));
+        for (var order : List.of(entries, entries.reversed())) {
+            var query = query(catalogue, order, Set.of());
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+            assertEquals(second.id(), query.candidate().entry().point().id());
+        }
+    }
+
+    @Test
+    void waitsForWinningAdjacencyAndItsLastDependencyPage() throws IOException {
+        var start = point(0);
+        var end = point(3);
+        var slow = new RoadIndex.Descriptor(0, null, start.id(), null, DESTINATION, REGION, start.position(),
+            end.position(), 7, 1, 1, 0, PathPortalDigest.EMPTY);
+        var finish = new RoadIndex.Descriptor(1, null, end.id(), null, DESTINATION, REGION, end.position(),
+            end.position(), 0, 0, 0, 0, PathPortalDigest.EMPTY);
+        var prefix = IntStream.range(0, RoadIndex.PORTALS_PER_PAGE).mapToObj(x -> new BlockPos(x, 1, 0)).toList();
+        var door = new BlockPos(RoadIndex.PORTALS_PER_PAGE, 1, 0);
+        var portals = new ArrayList<>(prefix);
+        portals.add(door);
+        var shortcut = road(2, start, end.id(), end.position(), 3, portals);
+
+        var expensive = new ArrayList<RoadIndex.Descriptor>();
+        for (int i = 0; i < RoadIndex.RECORDS_PER_PAGE; i++) {
+            expensive.add(road(i + 3, start, new UUID(2, i), end.position(), 8, List.of()));
+        }
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        pages.put(new RoadAssetKey.Approach(start.id(), DESTINATION), new RoadIndex.Approach(slow));
+        pages.put(new RoadAssetKey.Approach(end.id(), DESTINATION), new RoadIndex.Approach(finish));
+        pages.put(new RoadAssetKey.Outgoing(start.id(), 0), new RoadIndex.Outgoing(expensive, true));
+        pages.put(new RoadAssetKey.Outgoing(end.id(), 0), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Dependencies(shortcut.id(), 0), new RoadIndex.Dependencies(prefix, true));
+
+        var laterAdjacency = new RoadAssetKey.Outgoing(start.id(), 1);
+        var laterDependency = new RoadAssetKey.Dependencies(shortcut.id(), 1);
+        var assets = new PagedRoadTestAssets(pages);
+        var entries = List.of(new LocalConnectorSearch.Attachment(start, 0));
+        var blocked = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(door), 8, 8, 8);
+        assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
+        assertEquals(laterAdjacency, blocked.awaiting());
+        assertEquals(0, assets.activeLeases());
+
+        pages.put(laterAdjacency, new RoadIndex.Outgoing(List.of(shortcut), false));
+        assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
+        assertEquals(laterDependency, blocked.awaiting());
+        assertEquals(0, assets.activeLeases());
+
+        pages.put(laterDependency, new RoadIndex.Dependencies(List.of(door), false));
+        assertEquals(ForwardRoadQuery.Step.FOUND, finish(blocked, 1));
+        assertEquals(List.of(new PathPassage.Id(true, slow.id())),
+            blocked.candidate().itinerary().stream().map(PathPassage::id).toList());
+
+        for (int slice : List.of(1, 17, 512)) {
+            var allowed = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(), 8, 8, 8);
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(allowed, slice));
+            assertEquals(List.of(new PathPassage.Id(false, shortcut.id()), new PathPassage.Id(true, finish.id())),
+                allowed.candidate().itinerary().stream().map(PathPassage::id).toList());
+            assertEquals(0, assets.activeLeases());
+        }
+    }
+
+    private static RoadIndex.Descriptor road(long id, CompiledPathNetwork.Point from, UUID toId, Vec3 to, double cost,
+            List<BlockPos> portals) {
+        return new RoadIndex.Descriptor(id, new UUID(1, id), from.id(), toId, null, null, from.position(), to, cost, 1, 1,
+            portals.size(), PathPortalDigest.ofPositions(Set.copyOf(portals)));
+    }
+
+    private static ForwardRoadQuery query(PathCatalogue catalogue, List<LocalConnectorSearch.Attachment> entries,
+            Set<PathPassage.Id> rejected) {
+        return new ForwardRoadQuery(catalogue, DESTINATION, entries, rejected, 8, 8, 8);
+    }
+
+    private static ForwardRoadQuery.Step finish(ForwardRoadQuery query) throws IOException {
+        return finish(query, 1);
+    }
+
+    private static ForwardRoadQuery.Step finish(ForwardRoadQuery query, int slice) throws IOException {
+        for (int stepCount = 0; stepCount < 1000; stepCount++) {
+            var step = query.advance(new PathWork(slice));
+            if (step != ForwardRoadQuery.Step.INCOMPLETE) return step;
+        }
+        throw new AssertionError("Forward query did not settle");
+    }
+
+    private static CompiledPathNetwork.Point point(int id) {
+        var position = new Vec3(id + .5, 1, .5);
+        return new CompiledPathNetwork.Point(new UUID(0, id), position,
+            new NavigationNodeRef(NavigationPageId.containing(position), id));
+    }
+
+    private static PathCatalogue.Connection arc(int id, CompiledPathNetwork.Point from, CompiledPathNetwork.Point to, double cost) {
+        return new PathCatalogue.Connection(new UUID(1, id), from.id(), to.id(), cost, 1, 1);
+    }
+
+    private static PathCatalogue.Terminal terminal(CompiledPathNetwork.Point point) {
+        var endpoint = new Vec3(3.5, 1, .5);
+        int pieces = point.position().equals(endpoint) ? 0 : 1;
+        return new PathCatalogue.Terminal(point.id(), DESTINATION, REGION, endpoint,
+            endpoint.distanceTo(point.position()), pieces, pieces);
+    }
+}

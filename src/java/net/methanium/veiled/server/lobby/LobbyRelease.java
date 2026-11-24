@@ -13,7 +13,9 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
     public static final int LEGACY_FORMAT = 1;
     public static final int HOST_FORMAT = 2;
     public static final int CONTENT_FORMAT = 3;
-    public static final int FORMAT = 4;
+    public static final int PATH_SOURCE_FORMAT = 4;
+    public static final int BOUND_PATH_SOURCE_FORMAT = 5;
+    public static final int FORMAT = BOUND_PATH_SOURCE_FORMAT;
 
     public LobbyRelease(String releaseId, int format, String movementProfile,
             MapDefinition definition, List<Artifact> artifacts) {
@@ -29,8 +31,16 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
             if (length < 0) throw new IllegalArgumentException("Negative lobby artifact length");
         }
     }
+    private static int sourceSchema(int format) {
+        return switch (format) {
+            case BOUND_PATH_SOURCE_FORMAT -> 11;
+            case PATH_SOURCE_FORMAT -> 10;
+            default -> 9;
+        };
+    }
+
     public LobbyRelease {
-        if (!validId(releaseId) || format != LEGACY_FORMAT && format != HOST_FORMAT && format != CONTENT_FORMAT && format != FORMAT
+        if (!validId(releaseId) || format < LEGACY_FORMAT || format > BOUND_PATH_SOURCE_FORMAT
                 || movementProfile == null || !movementProfile.matches("[a-z0-9][a-z0-9._-]{0,127}")
                 || definition.kind() != MapKind.LOBBY || definition.schemaVersion() != MapDefinition.CURRENT_SCHEMA
                 || definition.revision() <= 0 || definition.artifactRevision() <= 0)
@@ -38,7 +48,7 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
         if (format == LEGACY_FORMAT && (compatibility != null || primaryAdapterPolicy != null)
                 || format != LEGACY_FORMAT && (compatibility == null
                     || !movementProfile.equals(compatibility.movementProfile())
-                    || compatibility.mapSchema() != (format == FORMAT ? 10 : 9)
+                    || compatibility.mapSchema() != sourceSchema(format)
                     || primaryAdapterPolicy == null || !primaryAdapterPolicy.matches("[a-z0-9][a-z0-9._-]{0,127}"))
                 || (format >= CONTENT_FORMAT) != (contentRequirements != null)) {
             throw new IllegalArgumentException("Invalid lobby release compatibility");

@@ -55,7 +55,9 @@ public final class PlayAreaCodec {
             case 0 -> new CircularPlayArea(buffer.readDouble(), buffer.readDouble(), buffer.readDouble());
             case 1 -> new RectangleArea(buffer.readDouble(), buffer.readDouble(), buffer.readDouble(), buffer.readDouble());
             case 2 -> {
-                int count = buffer.readVarInt(); if (count < 3 || count > 64) throw new IllegalArgumentException("Invalid vertex count");
+                int count = buffer.readVarInt();
+                if (count < 4 || count > buffer.readableBytes() / (2 * Double.BYTES))
+                    throw new IllegalArgumentException("Invalid vertex count");
                 var vertices = new ArrayList<MapPoint>(count);
                 for (int i = 0; i < count; i++) vertices.add(new MapPoint(buffer.readDouble(), buffer.readDouble()));
                 yield new PolygonArea(vertices);

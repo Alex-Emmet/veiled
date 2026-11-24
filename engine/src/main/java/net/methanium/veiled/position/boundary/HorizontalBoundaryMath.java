@@ -8,11 +8,28 @@ final class HorizontalBoundaryMath {
 
     record Hit(double fraction, List<BoundaryVector> normals) {}
 
-    static Hit firstHit(BoundaryBox body, BoundaryVector delta, CompiledBoundaryVolume volume, double epsilon) {
-        var local = body.relativeTo(volume.origin());
-        Hit first = firstPlaneExit(local, delta, volume.planes(), epsilon);
-        for (var solid : volume.forbidden()) {
-            Hit next = sweepSolid(local, delta, solid);
+    static final class FirstContact {
+        private double earliest = Double.POSITIVE_INFINITY;
+        private final List<BoundaryVector> normals = new ArrayList<>();
+
+        boolean accepts(double fraction) {
+            if (!(fraction <= earliest && fraction <= 1)) return false;
+            if (fraction < earliest) {
+                earliest = fraction;
+                normals.clear();
+            }
+            return true;
+        }
+
+        void add(BoundaryVector normal) { normals.add(normal); }
+        Hit hit() { return normals.isEmpty() ? null : new Hit(earliest, normals); }
+    }
+
+    static Hit firstHit(BoundaryBox body, BoundaryVector delta, List<BoundaryPlane> planes,
+                        List<BoundaryBox> forbidden, double epsilon) {
+        Hit first = firstPlaneExit(body, delta, planes, epsilon);
+        for (var solid : forbidden) {
+            Hit next = sweepSolid(body, delta, solid);
             if (next == null) {
                 continue;
             }
@@ -29,8 +46,7 @@ final class HorizontalBoundaryMath {
 
     private static Hit firstPlaneExit(BoundaryBox body, BoundaryVector delta, List<BoundaryPlane> planes,
                                       double epsilon) {
-        double earliest = Double.POSITIVE_INFINITY;
-        var normals = new ArrayList<BoundaryVector>();
+        var contact = new FirstContact();
         for (var plane : planes) {
             var normal = plane.normal();
             double gap = plane.offset() - body.support(normal);
@@ -42,15 +58,9 @@ final class HorizontalBoundaryMath {
                 continue;
             }
             double fraction = Math.max(0, gap) / outward;
-            if (fraction < earliest) {
-                earliest = fraction;
-                normals.clear();
-            }
-            if (fraction == earliest) {
-                normals.add(normal);
-            }
+            if (contact.accepts(fraction)) contact.add(normal);
         }
-        return earliest <= 1 ? new Hit(earliest, normals) : null;
+        return contact.hit();
     }
 
     private static Hit sweepSolid(BoundaryBox body, BoundaryVector delta, BoundaryBox solid) {

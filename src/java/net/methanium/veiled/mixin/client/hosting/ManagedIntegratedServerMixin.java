@@ -16,6 +16,7 @@ import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(IntegratedServer.class)
 public abstract class ManagedIntegratedServerMixin {
@@ -24,6 +25,13 @@ public abstract class ManagedIntegratedServerMixin {
             WorldStem stem, Optional<GameRules> rules, Services services, LevelLoadListener listener, CallbackInfo ci) {
         Minecraft263HostingAdapter.constructed(access.getLevelId(), (IntegratedServer)(Object)this);
     }
+
+    @Inject(method = "getMaxPlayers", at = @At("HEAD"), cancellable = true)
+    private void veiled$managedPlayerLimit(CallbackInfoReturnable<Integer> result) {
+        var context = HostedServerContexts.get((IntegratedServer) (Object) this);
+        if (context != null) result.setReturnValue(context.admissionLimits().playerSlots());
+    }
+
     @Redirect(method = "publishServer(Lnet/minecraft/server/MinecraftServer$MultiplayerScope;I)Z", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/server/network/ServerConnectionListener;startTcpServerListener(Ljava/net/InetAddress;I)V"))
     private void veiled$privateBind(ServerConnectionListener connection, InetAddress address, int port) throws java.io.IOException {

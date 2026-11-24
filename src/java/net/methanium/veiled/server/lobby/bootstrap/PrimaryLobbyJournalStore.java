@@ -152,6 +152,8 @@ final class PrimaryLobbyJournalStore {
             if (stable != null) requireOwner(owner, stable.installation());
             for (UUID id : index.knownInstallationIds()) transaction(owner, id);
             establish(index);
+            var descriptor = pagedIndex();
+            if (descriptor != null) new PrimaryLobbyIndexPages(root).reclaim(descriptor);
             upgradeLegacyReceipt(root.resolve("installed.json"));
             upgradeLegacyReceipt(root.resolve("last-ready.json"));
             return owner;
@@ -220,7 +222,7 @@ final class PrimaryLobbyJournalStore {
         if (PrimaryLobbyFiles.exists(indexPath())) {
             if (!index.equals(index(indexed))) throw invalid("Conflicting deployment index during metadata migration");
         } else {
-            write(indexPath(), PrimaryLobbyTransactionIndex.class, index);
+            writeIndex(index);
         }
         write(root.resolve("owner.json"), PrimaryLobbyOwnership.class, indexed);
         upgradeLegacyReceipt(root.resolve("installed.json"));
@@ -234,7 +236,10 @@ final class PrimaryLobbyJournalStore {
         reconcileSlot(root.resolve("last-ready.json"), PrimaryLobbyReceipt.class, true);
         reconcileSlot(root.resolve("last-stable.json"), StableLobbyReceipt.class, true);
         reconcileSlot(root.resolve("metadata-migration.json"), Migration.class, owner.indexId() == null);
-        reconcileSlot(indexPath(), PrimaryLobbyTransactionIndex.class, owner.indexId() == null);
+        if (MetadataWriteSlots.present(indexPath())) {
+            if (owner.indexId() != null || PrimaryLobbyFiles.exists(indexPath())) readIndex();
+            MetadataWriteSlots.reconcile(indexPath());
+        }
         if (owner.indexId() == null) return;
 
         for (UUID id : index(owner).knownInstallationIds()) {
@@ -243,8 +248,7 @@ final class PrimaryLobbyJournalStore {
             reconcileSlot(record.resolveSibling("cleanup.json"), PrimaryLobbyRetention.CleanupIntent.class,
                 transaction(owner, id).cleanupState() == PrimaryLobbyTransactionRecord.CleanupState.RETAINED);
             Path stagingPlan = record.resolveSibling("staging-plan.json");
-            reconcileSlot(stagingPlan, LobbyCopyPlanStore.Descriptor.class, true);
-            LobbyCopyPlanStore.reconcilePageSlots(stagingPlan);
+            LobbyCopyPlanStore.reconcile(stagingPlan, true);
         }
     }
 
@@ -280,12 +284,28 @@ final class PrimaryLobbyJournalStore {
     }
 
     PrimaryLobbyTransactionIndex index(PrimaryLobbyOwnership owner) throws IOException {
-        var index = read(indexPath(), PrimaryLobbyTransactionIndex.class);
+        var index = readIndex();
         if (!index.saveOwnerId().equals(owner.ownerId()) || !index.indexId().equals(owner.indexId())
                 || !index.migrationEpoch().equals(owner.migrationEpoch())) {
             throw invalid("Deployment index does not match the save owner");
         }
         return index;
+    }
+
+    private PrimaryLobbyIndexPages.Root pagedIndex() throws IOException {
+        if (!"primary-lobby-index-root".equals(storedDocumentType(indexPath()))) return null;
+        return read(indexPath(), PrimaryLobbyIndexPages.Root.class);
+    }
+
+    private PrimaryLobbyTransactionIndex readIndex() throws IOException {
+        var descriptor = pagedIndex();
+        return descriptor == null ? read(indexPath(), PrimaryLobbyTransactionIndex.class)
+            : new PrimaryLobbyIndexPages(root).read(descriptor);
+    }
+
+    private void writeIndex(PrimaryLobbyTransactionIndex index) throws IOException {
+        var descriptor = new PrimaryLobbyIndexPages(root).write(index);
+        write(indexPath(), PrimaryLobbyIndexPages.Root.class, descriptor, checkpoint);
     }
 
     PrimaryLobbyTransactionRecord transaction(PrimaryLobbyOwnership owner, UUID id) throws IOException {
@@ -342,6 +362,11 @@ final class PrimaryLobbyJournalStore {
 
     void archive(PrimaryLobbyOwnership owner, PrimaryLobbyTransactionRecord record) throws IOException {
         var id = record.progress().id();
+        var installed = installed();
+        if (!record.progress().terminal() || record.cleanupState() != PrimaryLobbyTransactionRecord.CleanupState.CLEANUP_COMPLETE
+                || installed != null && id.equals(installed.installationId())) {
+            throw invalid("Cannot compact an unsettled, uncleaned, or installed primary lobby transaction");
+        }
         var index = index(owner);
         var next = index.archive(id);
         Path path = root.resolve("history").resolve(id + ".json");
@@ -362,7 +387,7 @@ final class PrimaryLobbyJournalStore {
     private void replaceIndex(PrimaryLobbyOwnership owner, PrimaryLobbyTransactionIndex prior,
             PrimaryLobbyTransactionIndex next) throws IOException {
         if (!prior.equals(index(owner))) throw invalid("Stale primary lobby deployment index");
-        write(indexPath(), PrimaryLobbyTransactionIndex.class, next);
+        writeIndex(next);
     }
 
     private Path indexPath() { return root.resolve("deployment-index.json"); }
@@ -435,7 +460,26 @@ final class PrimaryLobbyJournalStore {
     }
 
     static <T> T read(Path file, Class<T> type) throws IOException {
+        return decodeDocument(file, type, bytes(file));
+    }
+
+    static <T> T readVerified(Path file, Class<T> type, String expectedDigest) throws IOException {
         byte[] metadata = bytes(file);
+        if (!expectedDigest.equals(PrimaryLobbyFiles.digest(metadata))) {
+            throw invalid("Primary lobby metadata digest differs from its inventory: " + file);
+        }
+        return decodeDocument(file, type, metadata);
+    }
+
+    static String storedDocumentType(Path file) throws IOException {
+        var document = StrictJson.parse(bytes(file));
+        var type = document.get("documentType");
+        if (type == null || !type.isJsonPrimitive() || !type.getAsJsonPrimitive().isString())
+            throw invalid("Missing primary lobby metadata type " + file);
+        return type.getAsString();
+    }
+
+    private static <T> T decodeDocument(Path file, Class<T> type, byte[] metadata) throws IOException {
         try {
             var value = StrictJson.parse(metadata);
             if (value.has("documentType") || value.has("formatVersion") || value.has("payload")) {
@@ -495,11 +539,15 @@ final class PrimaryLobbyJournalStore {
         if (type == StableLobbyReceipt.class) return "primary-lobby-stable";
         if (type == PrimaryLobbyTransactionRecord.class) return "primary-lobby-transaction";
         if (type == PrimaryLobbyTransactionIndex.class) return "primary-lobby-index";
+        if (type == PrimaryLobbyIndexPages.Root.class) return "primary-lobby-index-root";
         if (type == PrimaryLobbyRetention.CleanupIntent.class) return "primary-lobby-cleanup";
         if (type == PrimaryLobbyOfflineRestore.Intent.class) return "primary-lobby-offline-restore";
         if (type == BundleRepairIntent.class) return "primary-lobby-bundle-repair";
         if (type == LobbyCopyPlanStore.Descriptor.class) return "primary-lobby-copy-plan";
         if (type == LobbyCopyPlanStore.Page.class) return "primary-lobby-copy-page";
+        if (type == LobbyCopyPlanStore.Root.class) return "primary-lobby-copy-root";
+        if (type == LobbyCopyPlanStore.LinkedPage.class) return "primary-lobby-copy-linked-page";
+        if (type == LobbyCopyProgress.class) return "primary-lobby-copy-progress";
         if (type == PrimaryLobbyAbandoned.Intent.class) return "primary-lobby-abandoned-quarantine";
         if (type == PrimaryLobbyLegacyMetadata.Intent.class) return "primary-lobby-legacy-metadata-quarantine";
         if (type == LobbyBundleCollection.Intent.class) return "primary-lobby-bundle-collection";

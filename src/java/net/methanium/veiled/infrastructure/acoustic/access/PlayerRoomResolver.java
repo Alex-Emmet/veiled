@@ -16,8 +16,8 @@ public final class PlayerRoomResolver {
     }
 
     public AcousticRoomId occupiedRoom(BlockPos feet, BlockPos upper, AcousticTopology topology) {
-        var feetRoom = topology.nightRooms().roomAt(feet);
-        var upperRoom = topology.nightRooms().roomAt(upper);
+        var feetRoom = topology.roomAt(feet);
+        var upperRoom = topology.roomAt(upper);
         if (feetRoom != null && feetRoom.equals(upperRoom)) return feetRoom;
         if (feetRoom != null && upperRoom == null && topology.typeAt(upper) == AcousticCellType.PORTAL) return feetRoom;
         if (upperRoom != null && feetRoom == null && topology.typeAt(feet) == AcousticCellType.PORTAL) return upperRoom;
@@ -26,16 +26,28 @@ public final class PlayerRoomResolver {
 
     public AcousticRoomId occupiedRoom(ServerPlayer player, Vec3 openingPosition, AABB playerBox,
             AcousticTopology topology, DoorSpaceResolver doors) {
-        var feet = roomAtPosition(new Vec3(openingPosition.x, playerBox.minY, openingPosition.z), topology, doors);
-        var upper = roomAtPosition(openingPosition.add(0, AcousticRuntime.nightBodyOffset(player), 0), topology, doors);
+        return occupiedRoom(player, openingPosition, playerBox, topology::portalAt, topology::roomAt, doors);
+    }
+
+    AcousticRoomId occupiedRoom(ServerPlayer player, Vec3 openingPosition, AABB playerBox,
+            java.util.function.Function<BlockPos, net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor> portalAt,
+            java.util.function.Function<BlockPos, AcousticRoomId> roomAt, DoorSpaceResolver doors) {
+        var feet = roomAtPosition(new Vec3(openingPosition.x, playerBox.minY, openingPosition.z), portalAt, roomAt, doors);
+        var upper = roomAtPosition(openingPosition.add(0, AcousticRuntime.nightBodyOffset(player), 0), portalAt, roomAt, doors);
         return feet != null && feet.equals(upper) ? feet : null;
     }
 
     public AcousticRoomId roomAtPosition(Vec3 position, AcousticTopology topology, DoorSpaceResolver doors) {
+        return roomAtPosition(position, topology::portalAt, topology::roomAt, doors);
+    }
+
+    private AcousticRoomId roomAtPosition(Vec3 position,
+            java.util.function.Function<BlockPos, net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor> portalAt,
+            java.util.function.Function<BlockPos, AcousticRoomId> roomAt, DoorSpaceResolver doors) {
         BlockPos cell = BlockPos.containing(position);
-        var portal = topology.portalAt(cell);
+        var portal = portalAt.apply(cell);
         if (portal == null || portal.kind() != net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR || portal.decorative())
-            return topology.nightRooms().roomAt(cell);
+            return roomAt.apply(cell);
         return doors.roomAt(portal, position);
     }
 }

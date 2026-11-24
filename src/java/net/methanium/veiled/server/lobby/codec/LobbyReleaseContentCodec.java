@@ -27,14 +27,21 @@ public final class LobbyReleaseContentCodec {
     }
 
     public static DecodedLobbyRelease readV4(String expectedId, JsonObject object) throws IOException {
-        return read(expectedId, object, LobbyRelease.FORMAT);
+        return read(expectedId, object, LobbyRelease.PATH_SOURCE_FORMAT);
+    }
+
+    public static DecodedLobbyRelease readV5(String expectedId, JsonObject object) throws IOException {
+        return read(expectedId, object, LobbyRelease.BOUND_PATH_SOURCE_FORMAT);
     }
 
     private static DecodedLobbyRelease read(String expectedId, JsonObject object, int format) throws IOException {
+        if (StrictJson.integer(object, "format") != format) throw new IOException("Unexpected lobby release format");
         var fields = LobbyReleaseFields.read(object, expectedId, FIELDS);
-        var map = format == LobbyRelease.FORMAT
-            ? LobbyDefinitionJson.decode(fields.definition(), LobbyDefinitionV2.class).runtimeProjection()
-            : LobbyDefinitionJson.decode(fields.definition(), LobbyDefinitionV1.class).runtimeProjection();
+        var map = switch (format) {
+            case LobbyRelease.BOUND_PATH_SOURCE_FORMAT -> LobbyDefinitionJson.decode(fields.definition(), LobbyDefinitionV3.class).runtimeProjection();
+            case LobbyRelease.PATH_SOURCE_FORMAT -> LobbyDefinitionJson.decode(fields.definition(), LobbyDefinitionV2.class).runtimeProjection();
+            default -> LobbyDefinitionJson.decode(fields.definition(), LobbyDefinitionV1.class).runtimeProjection();
+        };
         var compatibility = LobbyReleaseFields.compatibility(object);
         var policy = LobbyReleaseFields.string(object, "primaryAdapterPolicy");
         var requirements = StrictJson.decode(object.getAsJsonObject("contentRequirements"), LobbyContentRequirements.class);
@@ -47,9 +54,9 @@ public final class LobbyReleaseContentCodec {
             LobbyDefinitionJson.semantic(fields.definition()), compatibility, policy, requirements));
     }
 
-    public static byte[] writeV4(LobbyRelease release) {
-        if (release.format() != LobbyRelease.FORMAT) throw new IllegalArgumentException("Only the current lobby format can be sealed");
-        var descriptor = LobbyDefinitionJson.encode(LobbyDefinitionV2.fromMap(release.definition()));
+    public static byte[] writeV5(LobbyRelease release) {
+        if (release.format() != LobbyRelease.BOUND_PATH_SOURCE_FORMAT) throw new IllegalArgumentException("Only the current lobby format can be sealed");
+        var descriptor = LobbyDefinitionJson.encode(LobbyDefinitionV3.fromMap(release.definition()));
         var wire = new Wire(release.format(), release.releaseId(), release.movementProfile(), descriptor,
             release.artifacts(), release.compatibility(), release.primaryAdapterPolicy(), release.contentRequirements());
         return StrictJson.GSON.toJson(wire).getBytes(StandardCharsets.UTF_8);

@@ -65,12 +65,12 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
             case PositionConstraint.Region region -> {
                 nightRejections.remove(id);
                 yield player.level() == host.levelFor(region.region())
-                    && MatchBoundaryPolicy.insideRegion(region.region(), player.getBoundingBox());
+                    && MatchBoundaryPolicy.insideRegion(region.region(), player.getBoundingBox(), host.runtimeDefinition().boundaryContract());
             }
             case PositionConstraint.Horizontal horizontal -> {
                 nightRejections.remove(id);
                 yield player.level() == host.runtimeLevel()
-                    && MatchBoundaryPolicy.insideHorizontal(horizontal.region(), player.getBoundingBox());
+                    && MatchBoundaryPolicy.insideHorizontal(horizontal.region(), player.getBoundingBox(), host.runtimeDefinition().boundaryContract());
             }
             case PositionConstraint.Room room -> {
                 NightRejection result = validateNightRoom(id, player, room.room());

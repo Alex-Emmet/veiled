@@ -104,20 +104,19 @@ final class TerminalAcousticPlan {
             var location = locator.locate(player, mode);
             if (location == null) continue;
             if (profile.requiresSameNightRoom() && mode == AcousticMode.NIGHT) {
-                var physical = topology.nightRooms().roomAt(player.blockPosition());
+                var physical = topology.roomAt(player.blockPosition());
                 if (physical == null) physical = locator.physicalOverlapRoom(player, mode);
-                if (physical == null || !physical.equals(topology.nightRooms().roomAt(location.pos()))) continue;
+                if (physical == null || !physical.equals(topology.roomAt(location.pos()))) continue;
             }
             locations.put(player.getUUID(), location);
             if (!speakers.contains(player.getUUID())) continue;
-            var ordinary = cache.key(topology.grid().index(location.pos()), location, mode, profile, portals.revision());
-            var key = new AcousticFieldKey(ordinary.sourceIndex(), location.medium(), mode, profile,
+            var ordinary = cache.key(location, mode, profile, portals.revision());
+            var key = new AcousticFieldKey(ordinary.source(), location.medium(), mode, profile,
                 ordinary.geometryGeneration(), ordinary.portalRevision(), budget);
             keys.put(player.getUUID(), key);
         }
-        var grid = topology.grid();
-        var listenerCells = AcousticFieldCache.listenerCells(grid, locations, listeners::contains);
-        keys.values().forEach(key -> requests.add(cache.request(key, grid, traversal, listenerCells)));
+        var listenerCells = AcousticFieldCache.listenerCells(locations, listeners::contains);
+        keys.values().forEach(key -> requests.add(cache.request(key, traversal, listenerCells)));
         locator.retainPlayers(locations.keySet());
         return new Branch(mode, profile, budget, topology, locations, speakers, listeners, keys);
     }
@@ -141,8 +140,8 @@ final class TerminalAcousticPlan {
             var field = key == null ? null : fields.get(key);
             if (from == null || to == null || field == null || from.medium() != to.medium()) return -1;
             if (branch.profile().requiresSameNightRoom() && branch.mode() == AcousticMode.NIGHT) {
-                var room = branch.topology().nightRooms().roomAt(from.pos());
-                if (room == null || !room.equals(branch.topology().nightRooms().roomAt(to.pos()))) return -1;
+                var room = branch.topology().roomAt(from.pos());
+                if (room == null || !room.equals(branch.topology().roomAt(to.pos()))) return -1;
             }
             int cost = field.costAt(to.pos());
             return cost < branch.budget() ? cost : -1;

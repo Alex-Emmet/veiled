@@ -2,7 +2,9 @@ package net.methanium.veiled.infrastructure.navigation.page;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInput;
 import java.io.DataInputStream;
+import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -30,20 +32,11 @@ final class NavigationPageCodec {
                 writePoint(writer, node.geometry().position());
                 writer.writeShort(node.outgoing().size());
                 for (var arc : node.outgoing()) {
-                    writeRef(writer, arc.target());
-                    writer.writeByte(arc.traversal().id());
-                    writer.writeDouble(arc.cost());
-                    writer.writeByte(arc.passage().size());
-                    for (var point : arc.passage()) writePoint(writer, point);
-                    writer.writeByte(arc.portals().size());
-                    for (var portal : arc.portals()) {
-                        writer.writeInt(portal.getX());
-                        writer.writeInt(portal.getY());
-                        writer.writeInt(portal.getZ());
-                    }
+                    writeHistoricalRef(writer, arc.target());
+                    writeArcGeometry(writer, arc);
                 }
                 writer.writeInt(node.incoming().size());
-                for (var predecessor : node.incoming()) writeRef(writer, predecessor);
+                for (var predecessor : node.incoming()) writeHistoricalRef(writer, predecessor);
             }
         }
         if (buffer.size() > MAX_BYTES) throw new InvalidNavigationArtifactException("Navigation page exceeds its encoding limit");
@@ -72,20 +65,7 @@ final class NavigationPageCodec {
 
                 var arcs = new ArrayList<NavigationPage.Arc>(edges);
                 for (int j = 0; j < edges; j++) {
-                    var ref = readRef(reader);
-                    var traversal = TraversalType.fromId(reader.readUnsignedByte());
-                    double cost = reader.readDouble();
-                    int points = reader.readUnsignedByte();
-                    if (points == 0 || points > 4) throw new InvalidNavigationArtifactException("Invalid navigation page passage length");
-
-                    var passage = new ArrayList<Vec3>(points);
-                    for (int p = 0; p < points; p++) passage.add(readPoint(reader));
-                    int portalCount = reader.readUnsignedByte();
-                    if (portalCount > 16) throw new InvalidNavigationArtifactException("Invalid navigation page portal count");
-
-                    var portals = new ArrayList<BlockPos>(portalCount);
-                    for (int p = 0; p < portalCount; p++) portals.add(new BlockPos(reader.readInt(), reader.readInt(), reader.readInt()));
-                    arcs.add(new NavigationPage.Arc(ref, traversal, cost, passage, portals));
+                    arcs.add(readArcGeometry(reader, readRef(reader)));
                 }
 
                 int incoming = reader.readInt();
@@ -107,17 +87,49 @@ final class NavigationPageCodec {
         }
     }
 
-    private static void writePoint(DataOutputStream writer, Vec3 point) throws IOException {
+    static void writeArcGeometry(DataOutput writer, NavigationPage.Arc arc) throws IOException {
+        writer.writeByte(arc.traversal().id());
+        writer.writeDouble(arc.cost());
+        writer.writeByte(arc.passage().size());
+        for (var point : arc.passage()) writePoint(writer, point);
+        writer.writeByte(arc.portals().size());
+        for (var portal : arc.portals()) {
+            writer.writeInt(portal.getX());
+            writer.writeInt(portal.getY());
+            writer.writeInt(portal.getZ());
+        }
+    }
+
+    static NavigationPage.Arc readArcGeometry(DataInput reader, NavigationNodeRef target) throws IOException {
+        var traversal = TraversalType.fromId(reader.readUnsignedByte());
+        double cost = reader.readDouble();
+        int points = reader.readUnsignedByte();
+        if (points == 0 || points > 4) throw new InvalidNavigationArtifactException("Invalid navigation page passage length");
+
+        var passage = new ArrayList<Vec3>(points);
+        for (int index = 0; index < points; index++) passage.add(readPoint(reader));
+        int portalCount = reader.readUnsignedByte();
+        if (portalCount > 16) throw new InvalidNavigationArtifactException("Invalid navigation page portal count");
+
+        var portals = new ArrayList<BlockPos>(portalCount);
+        for (int index = 0; index < portalCount; index++)
+            portals.add(new BlockPos(reader.readInt(), reader.readInt(), reader.readInt()));
+        return new NavigationPage.Arc(target, traversal, cost, passage, portals);
+    }
+
+    static void writePoint(DataOutput writer, Vec3 point) throws IOException {
         writer.writeDouble(point.x);
         writer.writeDouble(point.y);
         writer.writeDouble(point.z);
     }
 
-    private static Vec3 readPoint(DataInputStream reader) throws IOException {
+    static Vec3 readPoint(DataInput reader) throws IOException {
         return new Vec3(reader.readDouble(), reader.readDouble(), reader.readDouble());
     }
 
-    private static void writeRef(DataOutputStream writer, NavigationNodeRef ref) throws IOException {
+    static void writeHistoricalRef(DataOutputStream writer, NavigationNodeRef ref) throws IOException {
+        if (ref.shard() != 0)
+            throw new InvalidNavigationArtifactException("Historical navigation cannot encode a sharded node reference");
         writer.writeLong(ref.page().value());
         writer.writeInt(ref.localId());
     }

@@ -33,7 +33,7 @@ public final class AcousticPlayerLocator {
     private final Map<UUID, AcousticLocation> previousLocations = new HashMap<>();
 
     public AcousticPlayerLocator(AcousticTopology topology) {
-        this(topology, new AcousticTraversal(topology, new PortalStateTracker(topology.portals(), ignored -> PortalRuntimeState.invalid())));
+        this(topology, new AcousticTraversal(topology, new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid())));
     }
 
     public AcousticPlayerLocator(AcousticTopology topology, AcousticTraversal traversal) {
@@ -86,9 +86,9 @@ public final class AcousticPlayerLocator {
         var candidates = intersectedCompatibleCells(box, medium, mode);
         var previous = previousLocations.get(id);
         if (profile.requiresSameNightRoom() && previous != null && previous.medium() == medium) {
-            var oldRoom = topology.nightRooms().roomAt(previous.pos());
+            var oldRoom = topology.roomAt(previous.pos());
             if (oldRoom != null) {
-                var sameRoom = candidates.stream().filter(pos -> oldRoom.equals(topology.nightRooms().roomAt(pos)))
+                var sameRoom = candidates.stream().filter(pos -> oldRoom.equals(topology.roomAt(pos)))
                     .max(candidateOrder(box));
                 if (sameRoom.isPresent()) return new AcousticLocation(sameRoom.get(), medium);
             }
@@ -105,7 +105,7 @@ public final class AcousticPlayerLocator {
     AcousticRoomId physicalOverlapRoom(AABB box, AcousticMedium medium, AcousticMode mode) {
         AcousticRoomId room = null;
         for (var pos : intersectedCompatibleCells(box, medium, mode)) {
-            var candidate = topology.nightRooms().roomAt(pos);
+            var candidate = topology.roomAt(pos);
             if (candidate == null) continue;
             if (room != null && !room.equals(candidate)) return null;
             room = candidate;
@@ -115,10 +115,10 @@ public final class AcousticPlayerLocator {
 
     private List<BlockPos> intersectedCompatibleCells(AABB box, AcousticMedium medium, AcousticMode mode) {
         var candidates = new ArrayList<BlockPos>();
-        var grid = topology.grid();
-        for (int y = Math.max(grid.minY(), Mth.floor(box.minY)); y < Math.min((long) grid.minY() + grid.sizeY(), Mth.ceil(box.maxY)); y++) {
-            for (int z = Math.max(grid.minZ(), Mth.floor(box.minZ)); z < Math.min((long) grid.minZ() + grid.sizeZ(), Mth.ceil(box.maxZ)); z++) {
-                for (int x = Math.max(grid.minX(), Mth.floor(box.minX)); x < Math.min((long) grid.minX() + grid.sizeX(), Mth.ceil(box.maxX)); x++) {
+        var bounds = topology.bounds();
+        for (int y = Math.max(bounds.minY(), Mth.floor(box.minY)); y < Math.min((long) bounds.maxY() + 1, Mth.ceil(box.maxY)); y++) {
+            for (int z = Math.max(bounds.minZ(), Mth.floor(box.minZ)); z < Math.min((long) bounds.maxZ() + 1, Mth.ceil(box.maxZ)); z++) {
+                for (int x = Math.max(bounds.minX(), Mth.floor(box.minX)); x < Math.min((long) bounds.maxX() + 1, Mth.ceil(box.maxX)); x++) {
                     var pos = new BlockPos(x, y, z);
                     if (traversal.mediumAt(pos, mode, profile) == medium && overlapVolume(box, pos) > 0) candidates.add(pos);
                 }

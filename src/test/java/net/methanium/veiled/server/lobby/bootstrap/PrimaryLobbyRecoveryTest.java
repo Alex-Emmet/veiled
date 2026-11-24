@@ -6,10 +6,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -22,9 +24,50 @@ class PrimaryLobbyRecoveryTest {
 
     @TestFactory
     Stream<DynamicTest> retainedRepairReopensAtEachDurableBoundary() {
-        return Stream.of("bundle-copy-intent", "bundle-copy-file", "bundle-verified", "bundle-replace-intent",
+        return Stream.of("bundle-copy-intent", "bundle-copy-file", "bundle-copy-page", "bundle-verified", "bundle-replace-intent",
             "bundle-prior-moved", "bundle-candidate-moved", "bundle-published", "bundle-complete")
             .map(checkpoint -> DynamicTest.dynamicTest(checkpoint, () -> recoverRepair(checkpoint)));
+    }
+
+    @Test
+    void streamedCopyInventoryRejectsACorruptMiddlePage() throws IOException {
+        var path = temporary.resolve("copy-plan.json");
+        var cancellation = new IoCancellation();
+        var inventory = new GeneratedCopyInventory(UUID.randomUUID(), UUID.randomUUID(),
+            new LobbyReleaseIdentity("test", "test", 1, 1, "0".repeat(64)));
+        LobbyCopyPlanStore.write(path, inventory, cancellation);
+        try (var cursor = LobbyCopyPlanStore.open(path, inventory, cancellation)) {
+            assertEquals(List.of("region"), cursor.next().directories());
+            assertEquals(512, cursor.next().files().size());
+            assertEquals(512, cursor.next().files().size());
+            assertEquals(1, cursor.next().files().size());
+            assertNull(cursor.next());
+        }
+
+        Files.writeString(temporary.resolve("copy-plan-pages/2.page.json"), " ", java.nio.file.StandardOpenOption.APPEND);
+        assertThrows(IOException.class, () -> LobbyCopyPlanStore.requireMatches(path, inventory, cancellation));
+    }
+
+    private record GeneratedCopyInventory(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity identity)
+            implements LobbyCopyInventory {
+        @Override public Rows rows() {
+            return new Rows() {
+                private boolean directoryRead;
+                private int next;
+
+                @Override public String nextDirectory() {
+                    if (directoryRead) return null;
+                    directoryRead = true;
+                    return "region";
+                }
+
+                @Override public LobbyCopyPlan.File nextFile() {
+                    return next < 1_025 ? new LobbyCopyPlan.File("region/r." + next++ + ".0.mca", 0, "0".repeat(64)) : null;
+                }
+
+                @Override public void close() {}
+            };
+        }
     }
 
     private void recoverRepair(String checkpoint) throws Exception {
@@ -45,6 +88,8 @@ class PrimaryLobbyRecoveryTest {
         var store = new PrimaryLobbyJournalStore(root);
         try (var reopened = fixture.installer()) {
             reopened.recover();
+            if (checkpoint.equals("bundle-copy-file") || checkpoint.equals("bundle-copy-page"))
+                assertEquals("second", Files.readString(retained));
             var staged = reopened.stage("second");
             assertEquals("second", staged.release().releaseId());
             assertEquals(second.receipt().identity(), staged.candidate().receipt().identity());

@@ -6,8 +6,6 @@ import net.methanium.veiled.infrastructure.world.runtime.ClientRuntimeWorldFixtu
 
 import net.methanium.veiled.server.connection.*;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -15,15 +13,12 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess;
 import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
 import net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.level.ServerPlayer;
 
 @SuppressWarnings("UnstableApiUsage")
@@ -47,12 +42,8 @@ public final class RuntimePlayerSaveClientGameTest implements FabricClientGameTe
 
                     var playerStorage = ((PlayerListDataAccess) server.getPlayerList()).veiled$playerDataStorage();
                     playerStorage.save(player);
-                    Path playerDirectory = ((PlayerDataStorageAccess) playerStorage)
-                        .veiled$playerDirectory().toPath();
-                    Path playerFile = playerDirectory.resolve(playerId + ".dat");
-                    if (!Files.isRegularFile(playerFile)) throw new AssertionError("Player save was not written");
-
-                    var tag = NbtIo.readCompressed(playerFile, NbtAccounter.unlimitedHeap());
+                    var tag = server.getPlayerList().loadPlayerData(new net.minecraft.server.players.NameAndId(player.getGameProfile()))
+                        .orElseThrow(() -> new AssertionError("Player save is unavailable to reconnect"));
                     String dimension = tag.getString("Dimension").orElseThrow(
                         () -> new AssertionError("Saved player has no Dimension"));
                     if (RuntimeDimensionIds.isRuntime(dimension)) {

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.screen.cartography.workspace;
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
 import net.methanium.veiled.client.screen.cartography.render.MapRenderOptions;
@@ -29,7 +30,7 @@ public final class CartographyPageList {
     private final List<Row> visible = new ArrayList<>();
 
     public void build(UiRect bounds, Font font, CartographyDefinition book, String selected,
-            Set<String> invalidPages,
+            CartographyValidationCache.Result validation,
             Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create) {
         visible.clear();
         boolean compact = bounds.height() < (create == null ? 64 : 88);
@@ -60,15 +61,29 @@ public final class CartographyPageList {
             }
             visible.add(new Row(page, row, book.pages().indexOf(page), thumbnail, thumbnailTransform));
             int outgoing = page.hotspots().size();
+            boolean invalid = validation.invalidPages().contains(page.id());
+            String validationBadge = switch (validation.status()) {
+                case MISSING -> " –";
+                case PENDING -> " …";
+                case FAILED -> " ?";
+                case READY -> invalid ? " !" : "";
+            };
+            String validationKey = switch (validation.status()) {
+                case MISSING -> "screen.veiled.cartography.page_validation_missing";
+                case PENDING -> "screen.veiled.cartography.page_validation_pending";
+                case FAILED -> "screen.veiled.cartography.page_validation_failed";
+                case READY -> invalid ? "screen.veiled.cartography.page_issue_badge" : null;
+            };
             String name = (page.id().equals(selected) ? "> " : "") + page.displayName()
-                + (page.id().equals(book.basePageId()) ? " *" : "") + "  >" + outgoing
-                + (invalidPages.contains(page.id()) ? " !" : "");
-            var button = Button.builder(Component.literal(font.plainSubstrByWidth(name, Math.max(1, bounds.width() - 18 - previewWidth - gripWidth))), ignored -> choose.accept(page.id()))
+                + (page.id().equals(book.basePageId()) ? " *" : "") + "  >" + outgoing;
+            int textWidth = Math.max(1, bounds.width() - 18 - previewWidth - gripWidth - font.width(validationBadge));
+            var label = Component.literal(font.plainSubstrByWidth(name, textWidth) + validationBadge);
+            var button = Button.builder(label, ignored -> choose.accept(page.id()))
                 .bounds(row.left() + previewWidth, row.top(), row.width() - previewWidth - gripWidth, row.height()).build();
             button.active = !page.id().equals(selected);
             button.setTooltip(Tooltip.create(Component.translatable("screen.veiled.cartography.page_metadata", page.displayName(), outgoing,
                 page.id().equals(book.basePageId()) ? Component.translatable("screen.veiled.cartography.page_base_badge").getString() : "",
-                invalidPages.contains(page.id()) ? Component.translatable("screen.veiled.cartography.page_issue_badge").getString() : "")));
+                validationKey != null ? Component.translatable(validationKey).getString() : "")));
             add.accept(button);
         }
         if (create != null) add.accept(Button.builder(Component.translatable("screen.veiled.cartography.add_page"), ignored -> create.run())

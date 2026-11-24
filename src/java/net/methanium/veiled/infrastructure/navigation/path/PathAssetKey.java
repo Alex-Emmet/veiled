@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
-public sealed interface PathAssetKey {
+public sealed interface PathAssetKey permits PathAssetKey.Catalogue, PathAssetKey.ConnectionChunk,
+        PathAssetKey.TerminalChunk, RoadAssetKey {
     record Catalogue() implements PathAssetKey {}
 
     record ConnectionChunk(int connection, int chunk) implements PathAssetKey {

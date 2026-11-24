@@ -179,16 +179,18 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         }
         var journal = new Journal(candidate, previous, Phase.PREPARING, directories);
         cancellation.check();
-        var copyPlan = LobbyCopyPlan.terrain(owner.ownerId(), journal.id(), bundle, bundle.terrain(), cancellation);
-        copyPlan.requireSpace(root);
-        store.begin(journal, checkpoint);
-        LobbyCopyPlanStore.write(transaction(journal).resolve("staging-plan.json"), copyPlan, cancellation);
-        checkpoint.reached("preparing");
-        cancellation.check();
         Path staging = staging(journal);
-        copyPlan.copy(staging, bundle.terrain(), cancellation);
-        checkpoint.reached("after-staging-copy");
-        copyPlan.requireComplete(staging, cancellation);
+        Path terrain = bundle.terrain();
+        try (var copyPlan = LobbyTerrainInventory.open(owner.ownerId(), journal.id(), bundle, terrain, cancellation)) {
+            copyPlan.requireSpace(root);
+            store.begin(journal, checkpoint);
+            Path planPath = transaction(journal).resolve("staging-plan.json");
+            LobbyCopyPlanStore.write(planPath, copyPlan, cancellation);
+            checkpoint.reached("preparing");
+            LobbyCopyPlanStore.copy(planPath, copyPlan, staging, terrain::resolve, cancellation, ignored -> {});
+            checkpoint.reached("after-staging-copy");
+            copyPlan.verifyCopy(staging, true);
+        }
         for (var directory : directories) {
             String copied = PrimaryLobbyFiles.treeDigest(staging.resolve(directory.name()), cancellation);
             journal = journal.directory(directory.staged(copied));

@@ -4,31 +4,36 @@ import java.util.List;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.PlayArea;
+import net.methanium.veiled.map.model.geometry.PolygonArea;
+import net.methanium.veiled.network.boundary.BoundaryGeometryTransfer;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.boundary.*;
 
 final class PhysicalMapValidation {
-    private static final BoundaryCompiler COMPILER = new BoundaryCompiler();
-
     private PhysicalMapValidation() {}
 
     static void validate(MapDefinition map, List<ValidationIssue> issues) {
+        if (map.boundaryContract().equals(BoundaryGeometryContract.V2) && map.playArea() instanceof PolygonArea polygon
+                && polygon.vertices().size() * (2L * Double.BYTES) > BoundaryGeometryTransfer.MAX_BYTES - 1024) {
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.boundary.compile", "playArea"));
+            return;
+        }
         var area = volume("map", BoundaryReason.MAP, map.playArea());
-        check(issues, "playArea", List.of(area), null);
-        check(issues, "daySpawn", List.of(area), map.daySpawn());
+        check(map.boundaryContract(), issues, "playArea", List.of(area), null);
+        check(map.boundaryContract(), issues, "daySpawn", List.of(area), map.daySpawn());
         var meeting = map.meetingArea();
         if (meeting == null) return;
         var envelope = circle("meeting", BoundaryReason.MEETING, meeting);
-        check(issues, "meetingArea", List.of(area, envelope), meeting);
+        check(map.boundaryContract(), issues, "meetingArea", List.of(area, envelope), meeting);
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var slot = map.playerSlots().get(i);
             if (slot == null) continue;
-            check(issues, "playerSlots[" + i + "].house", List.of(area), slot.house());
+            check(map.boundaryContract(), issues, "playerSlots[" + i + "].house", List.of(area), slot.house());
             // Seats too small for a body keep center containment at runtime, so only the envelope must fit the body
-            check(issues, "playerSlots[" + i + "].meetingSeat", List.of(envelope), slot.meetingSeat());
+            check(map.boundaryContract(), issues, "playerSlots[" + i + "].meetingSeat", List.of(envelope), slot.meetingSeat());
         }
         for (int i = 0; i < map.executionPositions().size(); i++)
-            check(issues, "executionPositions[" + i + "]", List.of(envelope), map.executionPositions().get(i));
+            check(map.boundaryContract(), issues, "executionPositions[" + i + "]", List.of(envelope), map.executionPositions().get(i));
     }
 
     private static BoundaryVolume circle(String id, BoundaryReason reason, PositionRegion region) {
@@ -39,10 +44,10 @@ final class PhysicalMapValidation {
         return new BoundaryVolume(id, reason, shape, new VerticalPolicy.Unbounded());
     }
 
-    private static void check(List<ValidationIssue> issues, String path, List<BoundaryVolume> volumes, PositionRegion region) {
+    private static void check(BoundaryGeometryContract contract, List<ValidationIssue> issues, String path, List<BoundaryVolume> volumes, PositionRegion region) {
         final CompiledMovementPlan plan;
         try {
-            plan = COMPILER.compile(volumes);
+            plan = BoundaryCompiler.compileSnapshot(new BoundarySnapshot(volumes, contract));
         } catch (IllegalArgumentException rejected) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.boundary.compile", path));
             return;

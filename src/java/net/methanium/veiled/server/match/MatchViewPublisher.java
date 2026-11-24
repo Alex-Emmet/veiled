@@ -15,6 +15,7 @@ import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView;
 import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.network.history.HistoryHead;
 import net.methanium.veiled.network.history.HistoryPagePayload;
 import net.methanium.veiled.network.history.HistoryRequestPayload;
@@ -49,6 +50,12 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         ServerPlayer player = minecraft.player(playerId);
         GamePlayer gamePlayer = session.findPlayer(playerId);
         if (player == null || gamePlayer == null || gamePlayer.role() == null) return;
+
+        var server = player.level().getServer();
+        var manager = ServerRuntime.find(server);
+        if (manager != null && manager.session() == session)
+            manager.participantNetwork().publishWindow(server, player, session);
+
         publishLocator(player);
         if (shared == null || actionsRevision != session.ledger().publicActionRevision()
                 || declarationsRevision != session.ledger().publicDeclarationRevision()) rebuildPublic();

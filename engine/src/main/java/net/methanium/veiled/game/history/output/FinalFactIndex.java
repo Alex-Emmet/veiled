@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import net.methanium.veiled.game.history.HistoryView;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.history.information.KnowledgeGrantRecord;
 import net.methanium.veiled.game.history.life.ExecutionRecord;
 import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
@@ -25,7 +26,7 @@ public final class FinalFactIndex implements HistoryView {
     private final Map<Long, RecordedFact<?>> byId;
 
     public FinalFactIndex(List<? extends RecordedFact<?>> timeline) {
-        this.timeline = List.copyOf(timeline);
+        this.timeline = SegmentedList.freeze(timeline);
         var grouped = new HashMap<Class<?>, List<Object>>();
         var ids = new HashMap<Long, RecordedFact<?>>();
         for (var fact : this.timeline) {

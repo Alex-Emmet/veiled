@@ -5,6 +5,8 @@ import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -24,6 +26,7 @@ public final class NavigationTransferData {
 
     public NavigationMetadata metadata() { return source.metadata(); }
     public boolean paged() { return source.pagedFile() != null; }
+    public boolean sharded() { return metadata().formatVersion() == PagedNavigationFile.SHARDED_ROUTED_FORMAT; }
     public String pageHeader() { return java.util.HexFormat.of().formatHex(source.pagedFile().header()); }
     public int length() { return Math.toIntExact(metadata().encodedBytes()); }
     public String hash() { return metadata().contentHash(); }
@@ -56,6 +59,10 @@ public final class NavigationTransferData {
 
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(NavigationPageId page) {
         return prefetch((lease, cancellation) -> lease.pagedFile().transfer(page, cancellation::check));
+    }
+
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(ShardedNavigationPage.Key key, int batchBudget) {
+        return prefetch((lease, cancellation) -> lease.pagedFile().transferBatch(key, batchBudget, cancellation::check));
     }
 
     public boolean hasPaths() {

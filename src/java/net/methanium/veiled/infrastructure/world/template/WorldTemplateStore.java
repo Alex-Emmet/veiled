@@ -86,24 +86,26 @@ public final class WorldTemplateStore {
     }
 
     public void publish(String id, long revision, Path sourceDimension, String stemSourceId, java.util.function.BooleanSupplier cancelled) {
+        var cancellation = new IoCancellation(cancelled);
         requireWritable();
         Path target = revisionPath(id, revision);
         Path staging = target.resolveSibling(target.getFileName() + ".staging-" + java.util.UUID.randomUUID());
         if (Files.exists(target)) throw new IllegalStateException("Template revision already exists: " + id + "@" + revision);
         activeStaging.add(staging);
         try {
+            cancellation.check();
             if (!Files.isDirectory(sourceDimension.resolve("region"))) {
                 throw new IllegalArgumentException("Runtime contains no region data");
             }
             requireRegionData(sourceDimension);
             DurableFiles.createDirectories(staging);
-            FileTreeOps.copyTree(sourceDimension, staging.resolve("dimension"), cancelled);
+            FileTreeOps.copyTree(sourceDimension, staging.resolve("dimension"), cancellation::requested);
             Files.writeString(staging.resolve("stem"), stemSourceId);
-            TemplateManifest.write(staging, id, revision, stemSourceId);
-            TemplateManifest.validate(staging, id, revision, true);
-            DurableFiles.forceTree(staging);
+            TemplateManifest.write(staging, id, revision, stemSourceId, cancellation);
+            TemplateManifest.validate(staging, id, revision, true, cancellation);
+            DurableFiles.forceTree(staging, cancellation);
             DurableFiles.createDirectories(target.getParent());
-            if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Template publication cancelled");
+            cancellation.check();
             try {
                 Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
             } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {

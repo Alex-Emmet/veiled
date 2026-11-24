@@ -9,11 +9,16 @@ import java.util.Objects;
 import java.util.UUID;
 
 public record PathNetworkDefinition(List<PathPoint> points,
-                                    List<PathLink> links) {
+                                    List<PathLink> links,
+                                    List<PathDestinationBinding> destinationBindings) {
     public static final int MAX_POINTS = 2_048;
     public static final int MAX_LINKS = 4_096;
     public static final PathNetworkDefinition EMPTY =
         new PathNetworkDefinition(List.of(), List.of());
+
+    public PathNetworkDefinition(List<PathPoint> points, List<PathLink> links) {
+        this(points, links, List.of());
+    }
 
     public PathNetworkDefinition {
         points = List.copyOf(Objects.requireNonNull(points));
@@ -46,6 +51,15 @@ public record PathNetworkDefinition(List<PathPoint> points,
                 throw new IllegalArgumentException("Duplicate connection");
             }
         }
+        destinationBindings = List.copyOf(destinationBindings);
+        var destinations = new HashSet<DestinationKey>();
+        for (var binding : destinationBindings) {
+            if (!destinations.add(binding.destination())) {
+                throw new IllegalArgumentException("Duplicate destination binding");
+            }
+        }
+        destinationBindings = destinationBindings.stream()
+            .sorted(Comparator.comparing(binding -> binding.destination().digest())).toList();
         points = points.stream()
             .sorted(Comparator.comparing(PathPoint::id)).toList();
         links = links.stream()
@@ -67,20 +81,29 @@ public record PathNetworkDefinition(List<PathPoint> points,
     public PathNetworkDefinition addPoint(PathPoint point) {
         var next = new ArrayList<>(points);
         next.add(point);
-        return new PathNetworkDefinition(next, links);
+        return new PathNetworkDefinition(next, links, destinationBindings);
+    }
+
+    public PathNetworkDefinition withMovedPoint(PathPoint moved) {
+        if (requirePoint(moved.id()).equals(moved)) return this;
+
+        var updated = points.stream()
+            .map(point -> point.id().equals(moved.id()) ? moved : point)
+            .toList();
+        return new PathNetworkDefinition(updated, links, destinationBindings);
     }
 
     public PathNetworkDefinition addLink(PathLink link) {
         var next = new ArrayList<>(links);
         next.add(link);
-        return new PathNetworkDefinition(points, next);
+        return new PathNetworkDefinition(points, next, destinationBindings);
     }
 
     public PathNetworkDefinition withoutPoint(UUID id) {
         requirePoint(id);
         return new PathNetworkDefinition(
             points.stream().filter(p -> !p.id().equals(id)).toList(),
-            links.stream().filter(link -> !link.touches(id)).toList());
+            links.stream().filter(link -> !link.touches(id)).toList(), destinationBindings);
     }
 
     public PathNetworkDefinition withoutLink(UUID id) {
@@ -88,6 +111,33 @@ public record PathNetworkDefinition(List<PathPoint> points,
             throw new IllegalArgumentException("Missing link");
         }
         return new PathNetworkDefinition(points,
-            links.stream().filter(link -> !link.id().equals(id)).toList());
+            links.stream().filter(link -> !link.id().equals(id)).toList(), destinationBindings);
+    }
+
+    public PathNetworkDefinition splitLink(UUID linkId, PathPoint inserted, UUID firstLinkId, UUID secondLinkId) {
+        var original = links.stream().filter(link -> link.id().equals(linkId)).findFirst()
+            .orElseThrow(() -> new IllegalArgumentException("Missing link"));
+        if (firstLinkId.equals(linkId) || secondLinkId.equals(linkId)) {
+            throw new IllegalArgumentException("Replacement links must have new IDs");
+        }
+
+        var nextPoints = new ArrayList<>(points);
+        nextPoints.add(inserted);
+        var nextLinks = new ArrayList<>(links);
+        nextLinks.remove(original);
+        nextLinks.add(new PathLink(firstLinkId, original.fromId(), inserted.id(), original.direction()));
+        nextLinks.add(new PathLink(secondLinkId, inserted.id(), original.toId(), original.direction()));
+        return new PathNetworkDefinition(nextPoints, nextLinks, destinationBindings);
+    }
+
+    public boolean hasAuthoredIntent() {
+        return !points.isEmpty() || !destinationBindings.isEmpty();
+    }
+
+    public PathNetworkDefinition setBinding(DestinationKey destination, List<UUID> pointIds) {
+        var next = new ArrayList<>(destinationBindings);
+        next.removeIf(binding -> binding.destination().equals(destination));
+        if (!pointIds.isEmpty()) next.add(new PathDestinationBinding(destination, pointIds));
+        return new PathNetworkDefinition(points, links, next);
     }
 }

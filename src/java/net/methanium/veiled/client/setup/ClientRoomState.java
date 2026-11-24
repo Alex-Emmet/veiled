@@ -7,6 +7,8 @@ import net.methanium.veiled.client.*;
 import net.methanium.veiled.network.view.setup.room.RoomView;
 import net.methanium.veiled.network.view.setup.room.ReadyState;
 import net.methanium.veiled.network.view.setup.room.LobbyPresence;
+import net.methanium.veiled.network.payload.setup.room.RoomRosterPayload;
+import net.methanium.veiled.network.view.setup.room.RoomPlayerView;
 
 public final class ClientRoomState {
     private static volatile RoomView view;
@@ -17,6 +19,11 @@ public final class ClientRoomState {
     private ClientRoomState() {}
     public static RoomView view() { return view; }
     public static long generation() { return generation; }
+    public static long rosterUpdates() { return ClientRoomRoster.updates(); }
+    public static java.util.List<RoomPlayerView> rosterRows(int offset, int limit) {
+        return ClientRoomRoster.rows(view, offset, limit);
+    }
+    public static void receiveRoster(RoomRosterPayload.Page page) { ClientRoomRoster.receive(view, page); }
     public static boolean update(RoomView incoming) {
         return update(incoming, null);
     }
@@ -24,8 +31,8 @@ public final class ClientRoomState {
         if (view != null && (!view.roomEpoch().equals(incoming.roomEpoch()) || incoming.roomRevision() <= view.roomRevision())) return false;
         boolean codeChanged = view == null ? incoming.joinCode() != null : !java.util.Objects.equals(view.joinCode(), incoming.joinCode());
         if (viewer != null) {
-            var before = view == null ? null : view.players().stream().filter(value -> value.playerId().equals(viewer)).findFirst().orElse(null);
-            var after = incoming.players().stream().filter(value -> value.playerId().equals(viewer)).findFirst().orElse(null);
+            var before = view == null ? null : view.player(viewer);
+            var after = incoming.player(viewer);
             if (after == null || !after.included()) readyContextChange = null;
             else if (view != null && view.roomEpoch().equals(incoming.roomEpoch()) && before != null
                     && before.readiness() == ReadyState.READY && after.readiness() != ReadyState.READY) {
@@ -40,6 +47,7 @@ public final class ClientRoomState {
                 || incoming.lobbyStatus().isPresent() && (incoming.surface() != view.surface()
                     || incoming.stage() != view.stage() || !incoming.capabilities().equals(view.capabilities())
                     || presence(view, viewer) != presence(incoming, viewer));
+        if (view == null || view.roster().revision() != incoming.roster().revision()) ClientRoomRoster.clear();
         view = incoming;
         if (lobbyChanged)
             ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LOBBY_STATUS));
@@ -72,8 +80,8 @@ public final class ClientRoomState {
     public static void setReady(boolean ready) {
         if (view==null) return;
         var player = net.minecraft.client.Minecraft.getInstance().player;
-        if (player == null || view.players().stream().noneMatch(row ->
-                row.playerId().equals(player.getUUID()) && row.maySetReady())) return;
+        var own = player == null ? null : view.player(player.getUUID());
+        if (own == null || !own.maySetReady()) return;
         if (pendingReady==null) pendingReady=new net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload(view.readyToken(),ready);
         net.methanium.veiled.client.network.ClientParticipantRequests.sendReady(pendingReady);
     }
@@ -93,13 +101,13 @@ public final class ClientRoomState {
                 "screen.veiled.room.ready_result."+result.status().name().toLowerCase(java.util.Locale.ROOT)),100);
     }
     private static LobbyPresence presence(RoomView room, java.util.UUID viewer) {
-        if (viewer == null) return null;
-        return room.players().stream().filter(player -> player.playerId().equals(viewer)).findFirst()
-            .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::presence).orElse(null);
+        var own = viewer == null ? null : room.player(viewer);
+        return own == null ? null : own.presence();
     }
 
     public static void clear() {
         view = null;
+        ClientRoomRoster.clear();
         pendingReady = null;
         readyFeedback = null;
         readyContextChange = null;

@@ -12,6 +12,7 @@ import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.client.setup.ClientSetupOperations;
 import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload;
+import net.methanium.veiled.network.codec.setup.RoomProtocolLimits;
 import net.methanium.veiled.network.view.setup.room.RoomView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -56,7 +57,7 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
                     y += lineHeight;
                 }
             }
-            var own = minecraft.player == null ? null : room.players().stream().filter(p -> p.playerId().equals(minecraft.player.getUUID())).findFirst().orElse(null);
+            var own = minecraft.player == null ? null : room.player(minecraft.player.getUUID());
             if (own != null && !capabilities.manageSharing()) {
                 var ready = bodyButton(Component.translatable(ClientRoomState.readyPending() ? "screen.veiled.room.retry_ready" : own.readiness() == net.methanium.veiled.network.view.setup.room.ReadyState.READY ? "screen.veiled.room.not_ready" : "screen.veiled.room.ready"), x, y, w, () -> ClientRoomState.setReady(own.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY));
                 screen.readyControl(ready);
@@ -65,7 +66,17 @@ record RoomLobbyContent(PrivateRoomScreen screen, UiRect body, Consumer<Abstract
                     "screen.veiled.room.readiness." + RoomPlayerStatus.from(own, room.stage(), room.mode()).readiness())));
                 y += 24;
             }
-            for (var p : room.players()) {
+            int lastOffset = RoomProtocolLimits.lastPageOffset(room.roster().size());
+            if (lastOffset > 0) {
+                int buttonWidth = w / 2;
+                int current = screen.rosterOffset();
+                bodyButton(Component.translatable("gui.veiled.previous"), x, y, buttonWidth, () ->
+                    screen.moveRosterPage(-1)).active = current > 0;
+                bodyButton(Component.translatable("gui.veiled.next"), x + buttonWidth, y, w - buttonWidth, () ->
+                    screen.moveRosterPage(1)).active = current < lastOffset;
+                y += 24;
+            }
+            for (var p : screen.rosterRows()) {
                 var label = RoomPlayerRows.label(p, room.stage(), room.mode());
                 int labelHeight = RoomPlayerRows.labelHeight(font, p, room.stage(), room.mode(), w);
                 var playerRow = new MultiLineTextWidget(x + 4, y + 2, label, font).setMaxWidth(Math.max(1, w - 8));

@@ -60,7 +60,7 @@ public final class PublishedAcousticsGameTests {
         var defaults = new VeiledWorldConfig("minecraft:overworld", new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld");
         var host = new MinecraftWorldHost(server, backend, new VeiledWorldConfig(defaults.lobbyLevelId(), defaults.lobbySpawn(),
             defaults.newMapStemId(), defaults.acousticBudget(), defaults.preparationTimeouts(), defaults.acousticScanMode(),
-            defaults.preparationLimits(), sharing, mode).withArtifactRetentionBytes(1024 * 1024), artifacts);
+            defaults.preparationLimits(), sharing, mode).withArtifactRetentionBytes(32L * 1024 * 1024), artifacts);
         helper.onEachTick(host::tick);
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 3).thenCompose(editor -> host.prepareEditorWorld(editor)
             .thenCompose(ignored -> {
@@ -147,6 +147,7 @@ public final class PublishedAcousticsGameTests {
                             });
                          }).thenCompose(prepared -> {
                              helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Match clone must omit editor markers");
+                             helper.assertTrue(prepared.acoustics().topology().paged(), "Match runtime must open the published acoustic pages");
                              var transfer = prepared.navigation();
                              helper.assertTrue((transfer != null) == (sharing && mode != net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED), "Sharing controls runtime transfer only");
                              host.release(prepared.world());

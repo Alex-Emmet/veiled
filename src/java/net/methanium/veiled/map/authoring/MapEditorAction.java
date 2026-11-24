@@ -10,6 +10,7 @@ import net.methanium.veiled.map.model.geometry.PlayArea;
 
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
 
 public sealed interface MapEditorAction {
@@ -86,6 +87,18 @@ public sealed interface MapEditorAction {
     record ConnectPathPoints(UUID linkId, UUID fromId, UUID toId, PathLink.Direction direction) implements MapEditorAction {}
     record DeletePathPoint(UUID pointId) implements MapEditorAction {}
     record DeletePathLink(UUID linkId) implements MapEditorAction {}
+    record MovePathPoint(UUID pointId, double x, double y, double z) implements MapEditorAction {}
+    record SplitPathLink(UUID linkId, UUID pointId, UUID firstLinkId, UUID secondLinkId,
+                         double x, double y, double z) implements MapEditorAction {}
+    record EditPathBinding(DestinationKey destination, Mode mode, UUID pointId) implements MapEditorAction {
+        public enum Mode { REPLACE, ADD, REMOVE, AUTOMATIC }
+
+        public EditPathBinding {
+            java.util.Objects.requireNonNull(destination);
+            java.util.Objects.requireNonNull(mode);
+            if ((mode == Mode.AUTOMATIC) != (pointId == null)) throw new IllegalArgumentException("Invalid binding edit");
+        }
+    }
     record Place(EditorTarget target) implements MapEditorAction {}
     record Clear(EditorTarget target) implements MapEditorAction {}
     record Goto(EditorTarget target) implements MapEditorAction {}

@@ -8,6 +8,7 @@ import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.server.setup.SetupProjectionBuilder;
 import net.methanium.veiled.network.payload.setup.room.RoomViewPayload;
+import net.methanium.veiled.network.payload.setup.room.RoomRosterPayload;
 import net.methanium.veiled.network.view.gameplay.*;
 import net.methanium.veiled.network.view.gameplay.publicview.*;
 import net.methanium.veiled.network.view.gameplay.participant.*;
@@ -41,7 +42,16 @@ public final class WaitingRoomCoordinator {
     private net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection selectedRelease;
     private boolean consumedReadiness;
     private final Map<UUID, ReadyToken> readiness = new HashMap<>();
-    private record SharedRoom(RoomStage stage, List<RoomPlayerView> players, RoomStartStatus start,
+    private record RosterRows(List<RoomPlayerView> players, Map<UUID, RoomPlayerView> byId, RoomRosterView summary) {
+        static RosterRows create(long revision, List<RoomPlayerView> players) {
+            var byId = new HashMap<UUID, RoomPlayerView>();
+            for (var row : players) byId.put(row.playerId(), row);
+            return new RosterRows(players, Map.copyOf(byId), RoomRosterView.summarize(revision, players));
+        }
+    }
+    private RosterRows projectedRoster = RosterRows.create(0, List.of());
+    private record RosterPageJob(UUID peer, int offset) {}
+    private record SharedRoom(RoomStage stage, RosterRows roster, RoomStartStatus start,
             UUID matchId, UUID resultMatchId, long configRevision, long preferenceRevision,
             String joinCode, LobbyAvailability lobbyAvailability) {}
     private SharedRoom shared;
@@ -58,7 +68,7 @@ public final class WaitingRoomCoordinator {
         var current = currentReadyToken();
         var status=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED;
         if (!request.token().equals(current)) status=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.CONTEXT_CHANGED;
-        else if (ports.match().stopping() || !ports.match().waiting() || consumedReadiness || roster.size() > RoomProtocolLimits.MAX_ROSTER
+        else if (ports.match().stopping() || !ports.match().waiting() || consumedReadiness
                 || actor.getUUID().equals(ports.match().owner()) || ports.match().server().getPlayerList().getPlayer(actor.getUUID())!=actor
                 || !((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess)actor.connection).veiled$connection().isConnected()
                 || !safelyWaiting(actor.getUUID()) || roster.stream().noneMatch(player -> player.playerId().equals(actor.getUUID()) && player.included() && player.online()))
@@ -222,6 +232,22 @@ public final class WaitingRoomCoordinator {
         return view(player, projectShared());
     }
 
+    public void requestRoster(ServerPlayer player, RoomRosterPayload.Request request) {
+        var cursor = request.cursor();
+        if (!epoch.equals(cursor.epoch()) || !ports.match().server().isSameThread()
+                || ports.match().server().getPlayerList().getPlayer(player.getUUID()) != player) return;
+        var sentView = delivered.get(player.getUUID());
+        if (sentView == null || sentView.roster().revision() != cursor.revision() || cursor.offset() >= sentView.roster().size()) return;
+        var key = new RosterPageJob(player.getUUID(), cursor.offset());
+        ports.delivery().assets().offer(key, player, () -> 8192, () -> {
+            var current = sharedForTick().roster();
+            if (current.summary().revision() != cursor.revision()) return false;
+            int end = cursor.offset() + Math.min(RoomProtocolLimits.ROSTER_PAGE_SIZE, current.players().size() - cursor.offset());
+            ports.delivery().packets().send(player, new RoomRosterPayload.Page(cursor, current.players().subList(cursor.offset(), end)));
+            return false;
+        });
+    }
+
     private SharedRoom projectShared() {
         refreshContext();
         var stage = stage();
@@ -231,8 +257,7 @@ public final class WaitingRoomCoordinator {
         var server = ports.match().server();
         var lobby = ports.lobby();
         var lobbyAvailability = ports.match().hosted() ? null : lobby.availability();
-        int overflow = roster.size() > RoomProtocolLimits.MAX_ROSTER ? roster.size() : 0;
-        var players = overflow != 0 ? List.<RoomPlayerView>of() : roster.stream().map(row -> {
+        var players = roster.stream().map(row -> {
             var id = row.playerId();
             var connection = server.getPlayerList().getPlayer(id);
             LobbyPresence presence = LobbyPresence.TRANSITIONING;
@@ -253,8 +278,11 @@ public final class WaitingRoomCoordinator {
                 canSet ? ready ? ReadyState.READY : ReadyState.NOT_READY : ReadyState.UNAVAILABLE,
                 canSet && !id.equals(ports.match().owner()));
         }).toList();
+        if (!projectedRoster.players().equals(players)) {
+            projectedRoster = RosterRows.create(Math.incrementExact(projectedRoster.summary().revision()), players);
+        }
         var assessment = ports.setup().availability().startAssessment();
-        boolean ready = overflow == 0 && assessment.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR);
+        boolean ready = assessment.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR);
         var issues = new ArrayList<>(assessment.stream().filter(issue -> switch (issue.code()) {
             case "map.selection.missing", "map.capacity.players", "game.cleanup.pending", "game.start.pending",
                 "game.setup.saving", "game.setup.storage_uncertain", "game.start.unavailable",
@@ -262,11 +290,9 @@ public final class WaitingRoomCoordinator {
                 "room.tutorial.unavailable" -> true;
             default -> false;
         }).map(SetupProjectionBuilder::projectIssue).toList());
-        if (overflow != 0) issues.add(SetupProjectionBuilder.projectIssue(new ValidationIssue(IssueSeverity.ERROR,
-            "room.roster.overflow", "players", List.of(Integer.toString(overflow)))));
         if (!ready && issues.isEmpty()) issues.add(SetupProjectionBuilder.projectIssue(new ValidationIssue(
             IssueSeverity.ERROR, "game.start.unavailable", "runtime", List.of())));
-        return new SharedRoom(stage, players, new RoomStartStatus(ready, issues, overflow), match,
+        return new SharedRoom(stage, projectedRoster, new RoomStartStatus(ready, issues), match,
             ports.match().referenceMatch(), ports.setup().configuration().waitingConfigRevision(),
             ports.setup().connections().preferenceRevision(), net.methanium.veiled.server.hosting.RelayBindings.code(server),
             lobbyAvailability);
@@ -286,19 +312,27 @@ public final class WaitingRoomCoordinator {
         boolean edit = ports.setup().availability().canOpenLobbySetup(player);
         var capabilities = new SetupCapabilities(true, edit, edit && room.start().ready(),
             ports.match().hosted() && player.getUUID().equals(ports.match().owner()));
+        var rosterRows = room.roster();
+        var firstPage = rosterRows.players().subList(0, Math.min(RoomProtocolLimits.ROSTER_PAGE_SIZE, rosterRows.players().size()));
         return new RoomView(epoch, 0, ports.match().hosted() ? WaitingMode.PRIVATE_ROOM : WaitingMode.PUBLIC_LOBBY,
             room.stage(), surface, capabilities, room.configRevision(), editorRevision, rosterRevision, publicRulesRevision,
-            room.players(), room.start(), match, room.resultMatchId(), waitingCycle, selectionRevision, room.joinCode(),
-            room.preferenceRevision(), Optional.ofNullable(room.lobbyAvailability()).map(value -> ports.lobby().view(player, value)));
+            firstPage, room.start(), match, room.resultMatchId(), waitingCycle, selectionRevision, room.joinCode(),
+            room.preferenceRevision(), Optional.ofNullable(room.lobbyAvailability()).map(value -> ports.lobby().view(player, value)),
+            rosterRows.summary().forViewer(rosterRows.byId().get(player.getUUID())));
+    }
+
+    private SharedRoom sharedForTick() {
+        int tick = ports.match().server().getTickCount();
+        if (shared == null || sharedTick != tick) {
+            shared = projectShared();
+            sharedTick = tick;
+        }
+        return shared;
     }
 
     void publish(ServerPlayer player) {
         long tick = ports.match().server().getTickCount(); UUID id = player.getUUID();
-        if (shared == null || sharedTick != tick) {
-            shared = projectShared();
-            sharedTick = (int) tick;
-        }
-        var candidate = view(player, shared);
+        var candidate = view(player, sharedForTick());
         var previous = delivered.get(id);
         if (candidate.capabilities().editSetup() && (previous == null || !previous.capabilities().editSetup())) setupBaselines.add(id);
         if (!candidate.capabilities().editSetup()) setupBaselines.remove(id);
@@ -324,7 +358,7 @@ public final class WaitingRoomCoordinator {
         return new RoomView(v.roomEpoch(), revision, v.mode(), v.stage(), v.surface(), v.capabilities(), v.configRevision(),
             v.editorContextRevision(), v.rosterRevision(), v.publicRulesRevision(), v.players(), v.startStatus(),
             v.matchId(), v.resultMatchId(), v.waitingCycle(), v.selectionRevision(), v.joinCode(),
-            v.preferenceRevision(), v.lobbyStatus());
+            v.preferenceRevision(), v.lobbyStatus(), v.roster());
     }
 }
 
@@ -359,6 +393,7 @@ final class WaitingRoomPorts {
     interface Delivery {
         WaitingVoiceService voice();
         net.methanium.veiled.server.presentation.MatchPacketSender packets();
+        net.methanium.veiled.server.runtime.AssetSendScheduler assets();
     }
     interface Lobby {
         LobbyAvailability availability();
@@ -386,6 +421,7 @@ final class WaitingRoomPorts {
             net.methanium.veiled.server.observer.ObserverCoordinator observerLifecycle,
             java.util.function.Supplier<net.methanium.veiled.infrastructure.world.WorldLocation> waitingAnchor,
             WaitingVoiceService voice, net.methanium.veiled.server.presentation.MatchPacketSender packets,
+            net.methanium.veiled.server.runtime.AssetSendScheduler assets,
             net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
             net.methanium.veiled.server.lifecycle.MatchRuntimeOwner.Access matchAccess,
             WaitingRoomCoordinator room, MatchShutdownCoordinator shutdown,
@@ -395,6 +431,7 @@ final class WaitingRoomPorts {
         Objects.requireNonNull(availability); Objects.requireNonNull(maps); Objects.requireNonNull(presets);
         Objects.requireNonNull(observers); Objects.requireNonNull(observerLifecycle); Objects.requireNonNull(waitingAnchor);
         Objects.requireNonNull(voice); Objects.requireNonNull(packets); Objects.requireNonNull(runtime);
+        Objects.requireNonNull(assets);
         Objects.requireNonNull(matchAccess); Objects.requireNonNull(room); Objects.requireNonNull(shutdown);
         Objects.requireNonNull(stopping);
         if (hosted) { Objects.requireNonNull(hostedMaps); Objects.requireNonNull(owner); }
@@ -426,6 +463,7 @@ final class WaitingRoomPorts {
         }, new Delivery() {
             public WaitingVoiceService voice() { return voice; }
             public net.methanium.veiled.server.presentation.MatchPacketSender packets() { return packets; }
+            public net.methanium.veiled.server.runtime.AssetSendScheduler assets() { return assets; }
         }, lobby);
     }
 }

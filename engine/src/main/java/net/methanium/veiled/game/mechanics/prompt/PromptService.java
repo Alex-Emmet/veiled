@@ -45,6 +45,13 @@ public final class PromptService {
         answers.clear();
     }
     public Collection<PendingAbilityPrompt> pending() { return List.copyOf(prompts.values()); }
+    public PendingAbilityPrompt pending(UUID id) { return prompts.get(id); }
+    public boolean canAnswer(UUID owner, UUID promptId) {
+        var prompt = prompts.get(promptId);
+        return prompt != null && prompt.player().equals(owner) && !hasAnswer(promptId) && current(prompt)
+            && !session.paused() && session.phase() != MatchPhase.GAME_END && session.resolution().acceptsPromptInput();
+    }
+
     public boolean hasAnswer(UUID promptId) { return answers.containsKey(promptId); }
     public java.util.Optional<PromptAnswer> answerForAdministration(UUID id) {
         return java.util.Optional.ofNullable(answers.get(id));
@@ -83,7 +90,7 @@ public final class PromptService {
         if (prompt == null) return null;
         if (!prompt.player().equals(owner)) throw new GameRuleException("PROMPT_NOT_OWNED");
         if (answers.containsKey(id)) return null;
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         if (!current(prompt)) throw new GameRuleException("STALE_ADMIN_DECISION");
         var actor = session.player(owner);
         return new AdministrativePrompt(prompt, actor, session.findAbility(actor, prompt.abilityInstance()));
@@ -94,13 +101,16 @@ public final class PromptService {
     }
 
     public void settleAcceptedAnswers() {
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         if (!prompts.isEmpty()) completeIfReady();
     }
     public void openBatch(Collection<PendingAbilityPrompt> batch) {
         if (discarded) return;
         for (PendingAbilityPrompt prompt : batch) validatePromptRecovery(prompt);
-        for (PendingAbilityPrompt prompt : batch) prompts.put(prompt.promptId(), prompt);
+        for (PendingAbilityPrompt prompt : batch) {
+            prompts.put(prompt.promptId(), session.phase() == MatchPhase.NIGHT_RESOLUTION
+                ? prompt.withTimeoutTick(Long.MAX_VALUE) : prompt);
+        }
     }
 
     private void validatePromptRecovery(PendingAbilityPrompt prompt) {
@@ -144,27 +154,40 @@ public final class PromptService {
     }
 
     private PendingAbilityPrompt requireOpenPrompt(UUID player, UUID promptId) {
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         PendingAbilityPrompt prompt = requireOwnedPrompt(player, promptId);
         if (answers.containsKey(promptId)) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         return prompt;
     }
 
     public boolean tick(long tick) {
-        if (session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED) return false;
+        if (!session.resolution().acceptsPromptInput()) return false;
         if (prompts.isEmpty()) return false;
         boolean changed = false;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (!current(prompt)) { answers.put(prompt.promptId(), new PromptAnswer.Skipped()); changed = true; continue; }
-            if (answers.containsKey(prompt.promptId()) || prompt.timeoutTick() > tick) continue;
+            boolean untimed = prompt.timeoutTick() == Long.MAX_VALUE && session.phase() == MatchPhase.NIGHT_RESOLUTION;
+            if (answers.containsKey(prompt.promptId()) || !untimed && prompt.timeoutTick() > tick) continue;
             var actor = session.player(prompt.player());
             AbilityInstance ability = session.findAbility(actor, prompt.abilityInstance());
-            var timeoutAnswer = timeoutPolicy(prompt, ability).resolve(
-                new PromptTimeoutContext(session, prompt, actor, ability, actor.connected()
-                    ? ChoiceRecoveryReason.DEADLINE : ChoiceRecoveryReason.DISCONNECT));
+            var policy = timeoutPolicy(prompt, ability);
+            var context = new PromptTimeoutContext(session, prompt, actor, ability, actor.connected()
+                ? ChoiceRecoveryReason.DEADLINE : ChoiceRecoveryReason.DISCONNECT);
+            java.util.Optional<PromptAnswer> timeoutAnswer;
+            if (!untimed) {
+                timeoutAnswer = policy.resolve(context);
+            } else if (!actor.connected()) {
+                timeoutAnswer = PromptTimeoutPolicies.randomLegalTarget(context);
+            } else if (policy == PromptTimeoutPolicies.WAIT_CONNECTED_RANDOM_DISCONNECTED_OR_SKIP_IF_NONE
+                    && PromptTimeoutPolicies.validPlayerCandidates(context).isEmpty()) {
+                timeoutAnswer = java.util.Optional.of(new PromptAnswer.Skipped());
+            } else {
+                continue;
+            }
             if (timeoutAnswer.isEmpty()) continue;
             answers.put(prompt.promptId(), timeoutAnswer.get());
-            session.audit("prompt_timeout", prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());
+            String event = !untimed ? "prompt_timeout" : actor.connected() ? "prompt_impossible" : "prompt_disconnect_recovery";
+            session.audit(event, prompt.player() + ":" + ability.definition().id() + ":" + prompt.promptId());
             changed = true;
         }
         if (changed) completeIfReady();
@@ -203,7 +226,7 @@ public final class PromptService {
     }
 
     public int forceResolveAccordingToPolicy() {
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         int resolved = 0;
         for (PendingAbilityPrompt prompt : prompts.values()) {
             if (answers.containsKey(prompt.promptId())) continue;
@@ -248,11 +271,6 @@ public final class PromptService {
         }
     }
 
-    private void requireHealthyResolution() {
-        if (session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED) {
-            throw new GameRuleException("RESOLUTION_FAILED");
-        }
-    }
 
     private boolean current(PendingAbilityPrompt prompt) {
         var player = session.player(prompt.player());

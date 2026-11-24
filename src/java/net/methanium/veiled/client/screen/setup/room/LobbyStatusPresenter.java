@@ -91,8 +91,8 @@ public final class LobbyStatusPresenter {
 
     private static LobbyPresence presence(RoomView room, UUID player) {
         if (player == null) return LobbyPresence.TRANSITIONING;
-        return room.players().stream().filter(value -> value.playerId().equals(player)).findFirst()
-            .map(RoomPlayerView::presence).orElse(LobbyPresence.TRANSITIONING);
+        var own = room.player(player);
+        return own == null ? LobbyPresence.TRANSITIONING : own.presence();
     }
 
     private static Component typed(String prefix, Enum<?> value) {

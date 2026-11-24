@@ -7,15 +7,18 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.PortalRuntimeState;
 import net.minecraft.core.Direction;
 
 public record AcousticCellPolicy(AcousticMedium medium, FaceMask impassableFaces, FaceMask mufflingFaces, int entryPenalty) {
-    public static AcousticCellPolicy cell(AcousticTopology topology, int index, PortalDescriptor portal,
-            PortalRuntimeState state, AcousticMode mode, AcousticListeningProfile profile) {
-        if (index < 0) return new AcousticCellPolicy(null, FaceMask.ALL, FaceMask.NONE, 0);
-        var type = topology.grid().typeAt(index);
+    public static final AcousticCellPolicy BLOCKED = new AcousticCellPolicy(null, FaceMask.ALL, FaceMask.NONE, 0);
+
+    public static AcousticCellPolicy cell(AcousticCellSource.Ready cell, PortalRuntimeState state,
+            AcousticMode mode, AcousticListeningProfile profile) {
+        var type = cell.type();
+        var portal = cell.portal();
         int penalty = type == AcousticCellType.ROOM_BORDER || portal != null && portal.kind() != PortalKind.TRAPDOOR
             ? AcousticConstants.ROOM_BORDER_PENALTY : 0;
-        if (profile.requiresSameNightRoom() && mode == AcousticMode.NIGHT)
-            return new AcousticCellPolicy(topology.publishedGeometry().mediumAt(index),
-                topology.publishedGeometry().blockedFacesAt(index), FaceMask.NONE, penalty);
+        if (profile.requiresSameNightRoom() && mode == AcousticMode.NIGHT) {
+            var medium = PublishedAcousticGeometry.medium(type, portal, true);
+            return new AcousticCellPolicy(medium, PublishedAcousticGeometry.blockedFaces(medium, portal), FaceMask.NONE, penalty);
+        }
         return switch (type) {
             case AIR, ROOM_BORDER -> new AcousticCellPolicy(AcousticMedium.AIR, FaceMask.NONE, FaceMask.NONE, penalty);
             case WATER -> new AcousticCellPolicy(AcousticMedium.WATER, FaceMask.NONE, FaceMask.NONE, penalty);

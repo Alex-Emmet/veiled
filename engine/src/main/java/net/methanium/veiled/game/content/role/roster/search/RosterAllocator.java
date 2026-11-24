@@ -35,9 +35,13 @@ public final class RosterAllocator implements AutoCloseable {
     }
 
     public RosterAllocator(ContentCatalog content, RosterPlanner planner) {
+        this(content, planner, () -> {});
+    }
+
+    public RosterAllocator(ContentCatalog content, RosterPlanner planner, Runnable checkCancellation) {
         this.content = java.util.Objects.requireNonNull(content);
         this.calibrationCache = new RosterCalibrationCache(content, 64);
-        this.sampler = new RosterSampler(content, planner, calibrationCache);
+        this.sampler = new RosterSampler(content, planner, calibrationCache, checkCancellation);
     }
 
     public RoleRoster allocate(List<UUID> playerIds, RosterConfiguration configuration,

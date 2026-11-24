@@ -9,6 +9,9 @@ import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
 import net.methanium.veiled.game.knowledge.information.value.InformationSubject;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 public final class PreparedInformationDomain {
     private record Binding(
@@ -35,7 +38,7 @@ public final class PreparedInformationDomain {
         this.matchId = Objects.requireNonNull(matchId);
         this.binding = Binding.from(request);
         this.inputs = inputs;
-        this.values = List.copyOf(values);
+        this.values = SegmentedList.freeze(values);
     }
 
     public static PreparedInformationDomain fromInputs(UUID matchId,
@@ -45,8 +48,52 @@ public final class PreparedInformationDomain {
 
     public static PreparedInformationDomain fromCompletedInputs(UUID matchId, ObservationRequest request,
             DomainInputs inputs, List<InformationValue> values) {
-        return new PreparedInformationDomain(matchId, request, Objects.requireNonNull(inputs),
-            validateValues(request, values));
+        return beginValidation(matchId, request, inputs, values).finish();
+    }
+
+    static ExactWork<PreparedInformationDomain> beginValidation(UUID matchId, ObservationRequest request,
+            DomainInputs inputs, List<InformationValue> values) {
+        Objects.requireNonNull(inputs);
+        var truth = request.mechanicalValue();
+        return new ExactWork<>() {
+            private SegmentedList.Builder<InformationValue> copy = values instanceof SegmentedList<?>
+                ? null : new SegmentedList.Builder<>();
+            private int offset;
+            private boolean truthPresent;
+            private boolean cancelled;
+            private PreparedInformationDomain completed;
+
+            @Override
+            public boolean advance(ResolutionWorkBudget budget) {
+                if (cancelled) throw new IllegalStateException("Cancelled information domain validation");
+                if (completed != null) return true;
+                if (values.isEmpty()) throw new IllegalStateException("Information domain contains no values");
+                while (offset < values.size()) {
+                    if (!budget.trySpend()) return false;
+                    var value = Objects.requireNonNull(values.get(offset++));
+                    if (value.type() != truth.type()) throw new IllegalStateException("Information domain contains mixed value types");
+                    truthPresent |= truth.equals(value);
+                    if (copy != null) copy.add(value);
+                }
+                if (!truthPresent) throw new IllegalStateException("Information domain excludes truth");
+                completed = new PreparedInformationDomain(matchId, request, inputs, copy == null ? values : copy.seal());
+                copy = null;
+                return true;
+            }
+
+            @Override
+            public PreparedInformationDomain completedValue() {
+                if (completed == null || cancelled) throw new IllegalStateException("Information domain validation is incomplete");
+                return completed;
+            }
+
+            @Override
+            public void cancel() {
+                cancelled = true;
+                copy = null;
+                completed = null;
+            }
+        };
     }
 
     // The caller has invoked the original provider's validation hook.

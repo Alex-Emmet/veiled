@@ -6,6 +6,7 @@ import net.methanium.veiled.map.cartography.raster.*;
 import net.methanium.veiled.client.screen.cartography.support.CartographyWorkspaceLayout;
 import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasEditorScreen;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
+import net.methanium.veiled.client.screen.cartography.viewer.CartographyPanel;
 import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
 import net.methanium.veiled.client.screen.cartography.viewer.MapLoadingScreen;
 import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
@@ -69,7 +70,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     var page = new MapPage("village", "Village", 512, 512, new MapProjection(spawn.x(), spawn.z(), 256, 256, 1, 1),
                         new MapDrawing(PixelLayer.empty().paint(PixelPainting.rectangle(100, 100, 200, 200, 0xFF493426, false), 512, 512), List.of()), List.of(), List.of());
                     var secondPage = new MapPage("interior", "Interior", 512, 512, page.projection(), new MapDrawing(PixelLayer.empty(), List.of()), List.of(), List.of());
-                    var book = new CartographyDefinition("village", false, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page, secondPage));
+                    var book = new CartographyDefinition("village", true, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page, secondPage));
                     match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, List.of(self), null, book);
                     match[0].session.views().resynchronize(self);
                 });
@@ -84,6 +85,11 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                 });
                 context.waitTick(); context.takeScreenshot("cartography-viewer");
+                captureValidation(context, 0, 10);
+                context.runOnClient(client -> click(viewerPanel(client.gui.screen()), "screen.veiled.map.pages"));
+                context.waitFor(client -> validationBadge(viewerPanel(client.gui.screen()), " !"));
+                context.takeScreenshot("cartography-validation");
+                captureValidation(context, 10, 24);
                 world.runOnServer(server -> ServerRuntime.get(server).connections().resynchronize(self));
                 context.waitFor(client -> ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
                 var lobbyMap = new MapDefinition[1];
@@ -369,16 +375,32 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
         ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
     }
     private static void checkViewerSidebar(Screen screen) throws ReflectiveOperationException {
-        var panelField = MapViewerScreen.class.getDeclaredField("panel"); panelField.setAccessible(true);
-        var panel = panelField.get(screen);
+        var panel = viewerPanel(screen);
         var transformMethod = panel.getClass().getDeclaredMethod("transform"); transformMethod.setAccessible(true);
         var viewportMethod = panel.getClass().getDeclaredMethod("viewport"); viewportMethod.setAccessible(true);
         var before = (MapCanvasTransform) transformMethod.invoke(panel); var bounds = (UiRect) viewportMethod.invoke(panel);
         var center = before.toCanvas((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0);
         for (int i = 0; i < 2; i++) {
-            click((Screen) panel, "screen.veiled.map.pages"); var after = (MapCanvasTransform) transformMethod.invoke(panel); var resized = (UiRect) viewportMethod.invoke(panel);
+            click(panel, "screen.veiled.map.pages");
+            if (i == 0 && !validationBadge(panel, " …")) throw new AssertionError("Unchecked pages were shown as validated");
+            var after = (MapCanvasTransform) transformMethod.invoke(panel); var resized = (UiRect) viewportMethod.invoke(panel);
             var next = after.toCanvas((resized.left() + resized.right()) / 2.0, (resized.top() + resized.bottom()) / 2.0);
             if (after.scale() != before.scale() || Math.hypot(next.x() - center.x(), next.y() - center.y()) > 1e-8) throw new AssertionError("Sidebar toggle changed the viewed map position or zoom");
+        }
+    }
+    private static CartographyPanel viewerPanel(Screen screen) {
+        return screen.children().stream().filter(CartographyPanel.class::isInstance).map(CartographyPanel.class::cast)
+            .findFirst().orElseThrow();
+    }
+    private static boolean validationBadge(CartographyPanel panel, String badge) {
+        return panel.children().stream().anyMatch(child -> child instanceof Button button && button.visible
+            && button.getMessage().getString().endsWith(badge));
+    }
+    private static void captureValidation(ClientGameTestContext context, int start, int end) {
+        if (!Boolean.getBoolean("veiled.captureCartographyValidation")) return;
+        for (int frame = start; frame < end; frame++) {
+            context.waitTick();
+            context.takeScreenshot("cartography-validation-frame-%04d".formatted(frame));
         }
     }
     private static void checkEditorReturnDestination(Minecraft client) {
@@ -401,7 +423,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             current.viewRevision(), current.mapId(), current.displayName(), current.levelId(), current.playArea(), current.verticalBounds(),
             current.daySpawn(), current.slots(), current.executionPositions(), List.of(issue), current.meetingArea(), current.dirty(),
             current.canUndo(), current.canRedo(), current.gameDefaults(), current.editorNames(), current.saving(), current.undoAuthor(),
-            current.cartography(), current.kind(), current.spatial(), current.panorama(), evidence, current.saveProgress(), current.paths()));
+            current.cartography(), current.kind(), current.spatial(), current.panorama(), evidence, current.saveProgress(), current.pathSource()));
         try {
             var focus = MapEditorScreen.class.getDeclaredMethod("focusIssue", net.methanium.veiled.network.view.cartography.MapEditorIssueView.class); focus.setAccessible(true); focus.invoke(parent, issue);
             client.gui.screen().tick(); field(client.gui.screen(), "blocks_per_pixel");

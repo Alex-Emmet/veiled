@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -55,8 +56,9 @@ public final class PathCatalogue {
     private final List<Connection> connections;
     private final List<Terminal> terminals;
     private final Map<UUID, CompiledPathNetwork.Point> pointIndex = new HashMap<>();
-    private final Map<UUID, List<Integer>> incoming = new HashMap<>();
-    private final Map<DestinationKey, List<Integer>> approaches = new HashMap<>();
+    private final Map<UUID, List<Integer>> outgoing = new HashMap<>();
+    private final Set<DestinationKey> destinations = new HashSet<>();
+    private final Map<ApproachKey, Integer> terminalIndex = new HashMap<>();
     private final Map<NavigationPageId, List<CompiledPathNetwork.Point>> spatial = new HashMap<>();
 
     public PathCatalogue(List<CompiledPathNetwork.Point> points, List<Connection> connections, List<Terminal> terminals) {
@@ -76,20 +78,18 @@ public final class PathCatalogue {
             if (connection.cost() + 1e-9 < from.distanceTo(to) || from.equals(to)
                     || !pairs.add(new DirectedPair(connection.fromId(), connection.toId())))
                 throw new IllegalArgumentException("Invalid directed connection metadata");
-            incoming.computeIfAbsent(connection.toId(), ignored -> new ArrayList<>()).add(i);
+            outgoing.computeIfAbsent(connection.fromId(), ignored -> new ArrayList<>()).add(i);
         }
-        var destinationPairs = new HashSet<ApproachKey>();
         for (int i = 0; i < this.terminals.size(); i++) {
             var terminal = this.terminals.get(i);
             var start = point(terminal.pointId()).position();
             if (terminal.pieceCount() == 0 && !start.equals(terminal.endpoint())
                     || terminal.cost() + 1e-9 < start.distanceTo(terminal.endpoint())
-                    || !destinationPairs.add(new ApproachKey(terminal.pointId(), terminal.destination())))
+                    || terminalIndex.putIfAbsent(new ApproachKey(terminal.pointId(), terminal.destination()), i) != null)
                 throw new IllegalArgumentException("Invalid terminal metadata");
-            approaches.computeIfAbsent(terminal.destination(), ignored -> new ArrayList<>()).add(i);
+            destinations.add(terminal.destination());
         }
-        incoming.replaceAll((ignored, entries) -> List.copyOf(entries));
-        approaches.replaceAll((ignored, entries) -> List.copyOf(entries));
+        outgoing.replaceAll((ignored, entries) -> List.copyOf(entries));
         spatial.replaceAll((ignored, entries) -> List.copyOf(entries));
     }
 
@@ -111,8 +111,14 @@ public final class PathCatalogue {
         return point;
     }
 
-    List<Integer> incoming(UUID id) { return incoming.getOrDefault(id, List.of()); }
-    List<Integer> terminals(DestinationKey key) { return approaches.getOrDefault(key, List.of()); }
+    List<Integer> outgoing(UUID id) { return outgoing.getOrDefault(id, List.of()); }
+    boolean hasDestination(DestinationKey key) { return destinations.contains(key); }
+    Integer terminal(UUID point, DestinationKey destination) { return terminalIndex.get(new ApproachKey(point, destination)); }
+
+    List<CompiledPathNetwork.Point> exact(Vec3 position) {
+        var bucket = spatial.getOrDefault(NavigationPageId.containing(position), List.of());
+        return bucket.stream().filter(point -> point.position().equals(position)).toList();
+    }
 
     Iterator<CompiledPathNetwork.Point> nearby(Vec3 position, double horizontal, double vertical) {
         var min = NavigationPageId.containing(position.add(-horizontal, -vertical, -horizontal));
@@ -131,6 +137,6 @@ public final class PathCatalogue {
 
     public long retainedUnits() {
         return 2L + 3L * points.size() + 2L * connections.size() + 2L * terminals.size()
-            + spatial.size() + approaches.size() + incoming.size();
+            + spatial.size() + destinations.size() + outgoing.size() + terminalIndex.size();
     }
 }

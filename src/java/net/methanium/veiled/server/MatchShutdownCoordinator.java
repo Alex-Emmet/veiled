@@ -5,7 +5,6 @@ import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
@@ -466,7 +465,7 @@ public final class MatchShutdownCoordinator {
                     var before = pendingTermination.stage;
                     advanceSessionRelease(active, () -> !deadline.expired());
                     if (pendingTermination != null && before == pendingTermination.stage
-                            && before != MatchShutdownStage.WORLD_RELEASE) break;
+                            && !awaitReleaseProgress(pendingTermination, deadline)) break;
                 }
             }
             if (ports.runtime().pending()) {
@@ -541,8 +540,18 @@ public final class MatchShutdownCoordinator {
                 pendingFailedStartCleanup = null;
                 return;
             }
-            if (before == pending.release.stage && before != MatchShutdownStage.WORLD_RELEASE) return;
+            if (before == pending.release.stage && !awaitReleaseProgress(pending.release, deadline)) return;
         }
+    }
+
+    private boolean awaitReleaseProgress(PendingRelease pending, ShutdownDeadline deadline) {
+        if (pending.stage == MatchShutdownStage.SESSION_RELEASE && pending.session != null
+                && pending.session.host() instanceof MinecraftMatchHost host) {
+            return host.releaseProgress().map(completion -> ports.runtime().await(completion, deadline)).orElse(false);
+        }
+        if (pending.stage != MatchShutdownStage.WORLD_RELEASE) return false;
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+        return !deadline.expired();
     }
 
     static RuntimeException appendFailure(RuntimeException current, RuntimeException next) {
@@ -550,96 +559,5 @@ public final class MatchShutdownCoordinator {
         if (current == null) return next;
         current.addSuppressed(next);
         return current;
-    }
-}
-
-final class MatchShutdownPorts {
-    interface Runtime {
-        GameSession session();
-        ActiveMatch active();
-        boolean pending();
-        void cancelPending();
-        void advancePending(long tick);
-        void retire(ActiveMatch active);
-        long tick();
-        boolean await(CompletableFuture<?> completion, ShutdownDeadline deadline);
-    }
-    interface Worlds {
-        boolean evacuate(MatchId match);
-        void restoreLocator(RuntimeMap runtime);
-        boolean advanceRelease(RuntimeMap runtime);
-        PreparationLimits preparationLimits();
-        boolean cleanupPending();
-        int retryEditors();
-        int retryPreviews();
-        boolean shutdownEditors(ShutdownDeadline deadline);
-        void clearPreviews();
-    }
-    interface Presentation {
-        void releasePause(GameSession session);
-        void completeLive(GameSession session);
-        void capture(GameSession session);
-        void refreshVoice();
-        void captureReference(GameSession session);
-        void recordEnded(UUID match);
-        void publishWaiting();
-        void verifyWaiting();
-    }
-    record Ports(Runtime runtime, Worlds worlds, Presentation presentation) {}
-    private MatchShutdownPorts() {}
-    static Ports assemble(net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
-            net.minecraft.server.MinecraftServer server, MatchStartupCoordinator startup,
-            net.methanium.veiled.server.observer.ObserverCoordinator observers,
-            net.methanium.veiled.server.match.MatchLocatorPolicy locator,
-            net.methanium.veiled.infrastructure.world.api.MatchWorlds worlds,
-            net.methanium.veiled.map.runtime.MapEditorWorldController editor, MapPreviewCoordinator previews,
-            net.methanium.veiled.server.recap.ServerRecapDelivery recaps, WaitingVoiceService voice,
-            WaitingConfigurationCoordinator configuration,
-            net.methanium.veiled.server.presentation.MatchClientLifecyclePublisher lifecycle,
-            PlayerTabPresentationService tabs,
-            PlayerConnectionCoordinator connections, net.methanium.veiled.server.runtime.RuntimeDiagnostics diagnostics,
-            net.methanium.veiled.server.match.MatchAdministrationServices administration) {
-        return new Ports(new Runtime() {
-            public GameSession session() { return runtime.active() == null ? null : runtime.active().session(); }
-            public ActiveMatch active() { return runtime.active(); }
-            public boolean pending() { return runtime.pending() != null; }
-            public void cancelPending() { runtime.requestCancellation(); }
-            public void advancePending(long tick) { startup.finishPendingMatchStart(tick); }
-            public void retire(ActiveMatch active) { runtime.retire(runtime.retirementReceipt(active)); }
-            public long tick() { return server.getTickCount(); }
-            public boolean await(CompletableFuture<?> completion, ShutdownDeadline deadline) {
-                return deadline.await(server, completion::isDone);
-            }
-        }, new Worlds() {
-            public boolean evacuate(MatchId match) { return observers.evacuateMatch(match); }
-            public void restoreLocator(RuntimeMap runtime) { locator.restore(runtime.level()); }
-            public boolean advanceRelease(RuntimeMap runtime) { return worlds.advanceRelease(runtime); }
-            public PreparationLimits preparationLimits() { return worlds.preparationLimits(); }
-            public boolean cleanupPending() { return editor.hasDeferredCleanup() || !previews.deferredPreviewCleanup.isEmpty(); }
-            public int retryEditors() { return editor.retryDeferredCleanup(); }
-            public int retryPreviews() { return previews.retryDeferredPreviews(); }
-            public boolean shutdownEditors(ShutdownDeadline deadline) { return editor.shutdown(deadline); }
-            public void clearPreviews() { previews.clearMapPreviews(); }
-        }, new Presentation() {
-            public void releasePause(GameSession session) {
-                if (runtime.active() == null || runtime.active().session() != session) return;
-                session.leavePauseForGameEnd();
-                administration.clearPauseGuard();
-            }
-            public void completeLive(GameSession session) { recaps.completeLivePresentation(session); }
-            public void capture(GameSession session) { recaps.capture(session, true); }
-            public void refreshVoice() { voice.refresh(); }
-            public void captureReference(GameSession session) { configuration.captureMatchReference(session); }
-            public void recordEnded(UUID match) { lifecycle.recordEndedMatch(match); }
-            public void publishWaiting() {
-                tabs.publish(true);
-                configuration.publishBookReference();
-                configuration.publishLobbyPresence();
-                connections.resetHands();
-                lifecycle.publish(net.methanium.veiled.network.payload.match.MatchClientLifecycle.WAITING,
-                    lifecycle.matchId());
-            }
-            public void verifyWaiting() { diagnostics.verifyWaitingOwnership("match-finished"); }
-        });
     }
 }

@@ -40,7 +40,7 @@ public final class LobbyRecoveryScene {
             level.dimension().identifier().toString(), map.id(), map.revision(), map.artifactRevision());
         var movement = new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0);
         return new LobbyRecoveryScene(new SpatialBoundaryService.Projection(context, level, movement),
-            new BoundaryCompiler().compile(movement.snapshot().volumes()));
+            BoundaryCompiler.compileSnapshot(movement.snapshot()));
     }
 
     public SpatialBoundaryService.Projection projection() { return projection; }

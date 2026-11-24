@@ -23,12 +23,13 @@ class BoundaryCompilerTest {
         var second = new BoundaryCompiler().compile(volume("map", area));
         assertEquals(new BoundaryVector(area.centerX(), area.centerZ()), first.origin());
         assertEquals(first.contour(), second.contour());
-        assertEquals(first.planes(), second.planes());
+        var firstPlanes = BoundaryShape.circle(area, BoundaryGeometryContract.V1).planes();
+        assertEquals(firstPlanes, BoundaryShape.circle(area, BoundaryGeometryContract.V1).planes());
 
         for (int i = 0; i < first.contour().size(); i++) {
             var vertex = first.contour().get(i);
             var next = first.contour().get((i + 1) % first.contour().size());
-            var plane = first.planes().get(i);
+            var plane = firstPlanes.get(i);
             assertEquals(radius, Math.hypot(vertex.x(), vertex.z()), 1e-12);
             assertEquals(1, plane.normal().squared(), 1e-14);
             assertEquals(plane.offset(), plane.normal().dot(vertex), 1e-12);
@@ -47,6 +48,70 @@ class BoundaryCompilerTest {
         assertDoesNotThrow(() -> plan.requirePlacement(fits));
         assertFalse(plan.contains(tooWide));
         assertThrows(IllegalArgumentException.class, () -> plan.requirePlacement(tooWide));
+    }
+
+    @Test
+    void analyticCircleHandlesLargeRadiusAndUsesTheFarthestCorner() {
+        var analytic = new BoundaryCompiler(BoundaryGeometryContract.V2);
+        var volume = volume("large", new CircularPlayArea(0, 0, 30_000));
+        var plan = analytic.compile(List.of(volume));
+        var touching = new BoundaryBox(-10_000, -10_000, 18_000, 24_000);
+        assertTrue(plan.contains(touching));
+        assertThrows(IllegalArgumentException.class, () -> plan.requirePlacement(touching));
+        assertFalse(plan.contains(touching.moved(new BoundaryVector(1, 0))));
+        assertThrows(IllegalArgumentException.class, () -> compiler.compile(volume));
+    }
+
+    @Test
+    void analyticCircleSweepStopsAtTheFirstMovingCorner() {
+        var analytic = new BoundaryCompiler(BoundaryGeometryContract.V2);
+        var plan = analytic.compile(List.of(volume("circle", new CircularPlayArea(0, 0, 5))));
+        var start = new BoundaryBox(-1, -3, 1, 3);
+        assertTrue(plan.canTraverse(start, new BoundaryVector(2.99, 0)));
+        assertFalse(plan.canTraverse(start, new BoundaryVector(3.01, 0)));
+
+        var move = plan.slide(start, new BoundaryVector(6, 0));
+        assertEquals(3, move.delta().x(), 2e-7);
+        assertEquals(0, move.delta().z(), 0);
+        assertEquals(2, move.contacts().size());
+        assertTrue(plan.contains(start.moved(move.delta())));
+    }
+
+    @Test
+    void analyticCircleRejectsStraightTangentMovementFromContact() {
+        var plan = new BoundaryCompiler(BoundaryGeometryContract.V2)
+            .compile(List.of(volume("circle", new CircularPlayArea(0, 0, 5))));
+        var touching = new BoundaryBox(2, 3, 3, 4);
+        var tangent = new BoundaryVector(4, -3);
+
+        assertTrue(plan.canTraverse(touching, BoundaryVector.ZERO));
+        assertFalse(plan.canTraverse(touching, tangent));
+        var held = plan.slide(touching, tangent);
+        assertEquals(BoundaryVector.ZERO, held.delta());
+        assertTrue(plan.contains(touching.moved(held.delta())));
+        assertTrue(plan.canTraverse(touching, new BoundaryVector(-1, -1)));
+    }
+
+    @Test
+    void indexedPolygonRejectsBodyOverlapAndCrossingAConcaveNotch() {
+        var contract = new BoundaryGeometryContract(2, BoundaryLimits.MAX_CIRCLE_INWARD_ERROR,
+            BoundaryLimits.MAX_CIRCLE_SIDES, 1, BoundaryLimits.CONTACT_SKIN, BoundaryLimits.MAX_CONTACT_ITERATIONS);
+        var polygon = volume("notch", notch(4));
+        var indexed = new BoundaryCompiler(contract).compile(List.of(polygon));
+        var legacy = compiler.compile(List.of(polygon));
+
+        for (int x = 0; x < 9; x++) {
+            for (int z = 0; z < 9; z++) {
+                var body = new BoundaryBox(x, z, x + 1.5, z + 1);
+                assertEquals(legacy.contains(body), indexed.contains(body));
+            }
+        }
+        assertFalse(indexed.contains(new BoundaryBox(3, 2, 7, 5)));
+        var start = new BoundaryBox(1, 4, 2, 5);
+        var crossing = new BoundaryVector(6, 0);
+        assertTrue(indexed.contains(start.moved(crossing)));
+        assertFalse(indexed.canTraverse(start, crossing));
+        assertEquals(legacy.slide(start, crossing), indexed.slide(start, crossing));
     }
 
     @Test
@@ -78,7 +143,8 @@ class BoundaryCompilerTest {
         var notch = notch(4);
         var compiled = compiler.compile(volume("notch", notch));
         assertEquals(8, compiled.contour().size());
-        assertEquals(List.of(new BoundaryBox(4, 3, 6, 10)), compiled.forbidden());
+        assertEquals(List.of(new BoundaryBox(4, 3, 6, 10)),
+            BoundaryShape.polygon(notch, BoundaryGeometryContract.V1).forbidden());
         for (double x : new double[] {3, 7}) {
             for (double z : new double[] {2, 5}) {
                 assertTrue(notch.contains(x, z));

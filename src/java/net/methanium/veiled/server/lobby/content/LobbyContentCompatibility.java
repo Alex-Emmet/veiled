@@ -35,11 +35,21 @@ public final class LobbyContentCompatibility {
         if (!required.acousticSemantics().equals(host.acousticSemantics())) {
             problems.add(new LobbyContentIssue(ACOUSTIC_SEMANTICS, required.acousticSemantics()));
         }
-        if (!required.navigationSemantics().equals(host.navigationSemantics())
-                && !(required.navigationSemantics().equals(NavigationArtifactCodec.SEMANTICS)
-                    && host.navigationSemantics().equals(NavigationMetadata.AUTHORED_PATH_SEMANTICS))) {
+        if (!supportsNavigation(host.navigationSemantics(), required.navigationSemantics())) {
             problems.add(new LobbyContentIssue(NAVIGATION_SEMANTICS, required.navigationSemantics()));
         }
         return List.copyOf(problems);
+    }
+
+    private static boolean supportsNavigation(String host, String required) {
+        if (host.equals(required)) return true;
+        return switch (host) {
+            case NavigationMetadata.SHARDED_ROUTED_SEMANTICS ->
+                supportsNavigation(NavigationMetadata.ROUTED_OVERLAY_SEMANTICS, required);
+            case NavigationMetadata.ROUTED_OVERLAY_SEMANTICS ->
+                required.equals(NavigationMetadata.AUTHORED_PATH_SEMANTICS) || required.equals(NavigationArtifactCodec.SEMANTICS);
+            case NavigationMetadata.AUTHORED_PATH_SEMANTICS -> required.equals(NavigationArtifactCodec.SEMANTICS);
+            default -> false;
+        };
     }
 }

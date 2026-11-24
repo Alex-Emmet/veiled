@@ -25,6 +25,9 @@ final class HistorySizes {
         if (state.panorama() != null) bytes += 48L + state.panorama().contentDigest().length() * 2L;
         long pathBytes = Math.addExact(Math.multiplyExact(state.paths().points().size(), 96L),
             Math.multiplyExact(state.paths().links().size(), 96L));
+        for (var binding : state.paths().destinationBindings()) {
+            pathBytes = Math.addExact(pathBytes, Math.addExact(96L, Math.multiplyExact(binding.pointIds().size(), 32L)));
+        }
         return Math.addExact(Math.addExact(bytes, pathBytes), cartography(state.cartography()));
     }
 

@@ -26,30 +26,27 @@ public final class MatchItemCoordinator {
         ServerPlayer player = host.player(playerId);
         if (player == null) return;
         var inventory = player.getInventory();
+        boolean changed = false;
         Set<UUID> seenItems = new HashSet<>();
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             ItemStack stack = inventory.getItem(slot);
             if (stack.isEmpty()) continue;
             var identity = stacks.inspect(stack, session.matchId().value(), session.items());
-            if (identity.identity() == ItemStackAdapter.StackIdentity.OTHER_ITEM) {
-                if (!VeiledInventoryPolicy.allowedSlot(slot)
-                        && !VeiledInventoryPolicy.compatibleArmor(player, slot, stack)) {
-                    inventory.setItem(slot, ItemStack.EMPTY);
+            var replacement = switch (identity.identity()) {
+                case OTHER_ITEM -> VeiledInventoryPolicy.allowedSlot(slot)
+                    || VeiledInventoryPolicy.compatibleArmor(player, slot, stack) ? stack : ItemStack.EMPTY;
+                case INVALID_MATCH_ITEM -> ItemStack.EMPTY;
+                case MATCH_ITEM -> {
+                    var item = identity.item();
+                    boolean owned = VeiledInventoryPolicy.allowedSlot(slot) && item.location() instanceof ItemLocation.Held held
+                        && held.playerId().equals(playerId) && held.slot() == slot && seenItems.add(item.id());
+                    yield owned ? stacks.create(item) : ItemStack.EMPTY;
                 }
-                continue;
+            };
+            if (replacement != stack && !ItemStack.matches(stack, replacement)) {
+                inventory.setItem(slot, replacement);
+                changed = true;
             }
-            if (identity.identity() == ItemStackAdapter.StackIdentity.INVALID_MATCH_ITEM) {
-                inventory.setItem(slot, ItemStack.EMPTY);
-                continue;
-            }
-            MatchItem item = identity.item();
-            if (!VeiledInventoryPolicy.allowedSlot(slot)
-                    || !(item.location() instanceof ItemLocation.Held held) || !held.playerId().equals(playerId)
-                    || held.slot() != slot || !seenItems.add(item.id())) {
-                inventory.setItem(slot, ItemStack.EMPTY);
-                continue;
-            }
-            inventory.setItem(slot, stacks.create(item));
         }
 
         for (UUID itemId : session.items().itemsHeldBy(playerId)) {
@@ -59,11 +56,14 @@ public final class MatchItemCoordinator {
             ItemStack target = inventory.getItem(held.slot());
             if (target.isEmpty()) {
                 inventory.setItem(held.slot(), stacks.create(item));
+                changed = true;
                 seenItems.add(item.id());
             }
         }
-        inventory.setChanged();
-        player.containerMenu.broadcastChanges();
+        if (changed) {
+            inventory.setChanged();
+            player.containerMenu.broadcastChanges();
+        }
     }
 
     public Set<UUID> refreshTransformedItems(GameSession session, Set<UUID> itemIds) {

@@ -120,7 +120,7 @@ final class EditorWorldOwner {
         try {
             MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
-                source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial(), source.panorama(), source.paths());
+                source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial(), source.panorama(), source.paths(), source.boundaryCompilerVersion());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
                 new WorldSource.Template(source.worldTemplateId(), source.artifactRevision(), true));
         } catch (RuntimeException failure) {
@@ -138,7 +138,7 @@ final class EditorWorldOwner {
                     ? net.methanium.veiled.map.model.geometry.VerticalPlayBounds.aroundPositions(legacyMap.daySpawn(), legacyMap.meetingArea(),
                         legacyMap.playerSlots(), legacyMap.executionPositions()) : legacyMap.verticalBounds(), legacyMap.daySpawn(),
                 legacyMap.playerSlots(), legacyMap.executionPositions(), legacyMap.gameDefaults(), legacyMap.revision(),
-                legacyMap.meetingArea(), legacyMap.cartography(), legacyMap.artifactRevision(), legacyMap.kind(), legacyMap.spatial(), legacyMap.panorama(), legacyMap.paths());
+                legacyMap.meetingArea(), legacyMap.cartography(), legacyMap.artifactRevision(), legacyMap.kind(), legacyMap.spatial(), legacyMap.panorama(), legacyMap.paths(), legacyMap.boundaryCompilerVersion());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, administrator, runtimeDefinition,
                 new WorldSource.ExistingLevel(legacyMap.worldTemplateId()));
         } catch (RuntimeException failure) {

@@ -55,7 +55,7 @@ public final class NominationExecutionAbilities {
 
     public static void registerHeretic() {
         AbilityBuilders.dayAction("heretic_name_role", (context, target) -> target instanceof AbilityTarget.RoleTarget role
-                && context.session().possibleRoleIds().contains(role.roleId())
+                && context.session().publicReachableRoleIds().contains(role.roleId())
                 && context.session().content().role(role.roleId()).team() != net.methanium.veiled.game.content.role.definition.Team.BAD,
             new TargetSpec(TargetInputKind.ROLE, 0, 0, false, false), AbilityAvailability.ALWAYS,
             1, UseResetPolicy.NEVER, ActionVisibility.PUBLIC, (context, intent, effects) -> {

@@ -1,12 +1,10 @@
 package net.methanium.veiled.infrastructure.acoustic.search;
 
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticConstants;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMedium;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.FaceMask;
-import net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind;
 import net.methanium.veiled.infrastructure.acoustic.runtime.PortalStateTracker;
 
 import net.minecraft.core.BlockPos;
@@ -31,11 +29,10 @@ public final class AcousticTraversal {
             net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile) {
         if (profile == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER
                 && loadedChunks != null && !loadedChunks.contains(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)))
-            return new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy(null, FaceMask.ALL, FaceMask.NONE, 0);
-        var portal = topology.portalAt(pos);
-        var state = portal == null ? null : portals.stateAt(pos);
-        return net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy.cell(topology, topology.grid().index(pos),
-            portal, state, mode, profile);
+            return AcousticCellPolicy.BLOCKED;
+        if (!(topology.sampleAt(pos) instanceof net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellSource.Ready cell))
+            return AcousticCellPolicy.BLOCKED;
+        return AcousticCellPolicy.cell(cell, cell.portal() == null ? null : portals.stateAt(pos), mode, profile);
     }
     public AcousticMedium mediumAt(BlockPos pos, AcousticMode mode) {
         return mediumAt(pos, mode, net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);

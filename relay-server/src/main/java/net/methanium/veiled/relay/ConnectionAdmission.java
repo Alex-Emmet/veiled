@@ -81,5 +81,7 @@ final class ConnectionAdmission {
         Reservation(PeerId peer) { this.peer=peer; }
         @Override public void close() { synchronized(ConnectionAdmission.this) { peers.remove(peer,this); } }
     }
-    synchronized int[] counts() { return new int[]{pending[0],pending[1],hosts,peers.size(),peers.size()*2}; }
+    synchronized long[] counts() {
+        return new long[]{pending[0], pending[1], hosts, peers.size(), 2L * peers.size()};
+    }
 }

@@ -14,7 +14,7 @@ import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,15 +37,19 @@ public final class MapPackageValidator {
     private MapPackageValidator() {}
 
     public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
+        return validate(root, release, expected, PackageLimits.deployment());
+    }
+
+    static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits) throws IOException {
         if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
-        PackageManifest manifest = PackageArchive.validate(root, release, PackageLimits.DEFAULT);
-        if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || expected.acousticFormat() != AcousticTopologyCodec.FORMAT_VERSION
+        PackageManifest manifest = PackageArchive.validate(root, release, limits);
+        if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || !PagedAcousticFile.supports(expected.acousticFormat())
                 || !PagedNavigationFile.supports(expected.navigationFormat())
                     && expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
                 || !expected.movementProfile().equals(NavigationGraph.STANDARD_PLAYER)) throw new IOException("Unsupported artifact contract");
         try {
             Path metadata = PackagePaths.resolve(root, manifest.definitionPath());
-            var json = StrictJson.read(metadata, PackageLimits.DEFAULT.maximumJsonBytes());
+            var json = StrictJson.read(metadata, limits.maximumJsonBytes());
             long schema = StrictJson.integer(json, "schemaVersion");
             long revision = StrictJson.integer(json, "revision");
             long artifactRevision = StrictJson.integer(json, "artifactRevision");
@@ -67,14 +71,17 @@ public final class MapPackageValidator {
                 }
             }
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
-            var topology = acoustics.load(template, artifactRevision);
-            if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
+            if (AcousticArtifactStore.format(acoustics.path(template, artifactRevision)) != release.compatibility().acousticFormat())
+                throw new IOException("Acoustic format differs from the published package contract");
+            try (var topology = acoustics.load(template, artifactRevision, new net.methanium.veiled.infrastructure.world.storage.IoCancellation())) {
+                if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
+                new RuntimePositionPlanBuilder().build(map, topology);
+            }
             var navigation = acoustics.navigationArtifacts().validate(template, artifactRevision,
                 NavigationValidationInput.from(map), () -> {});
             if (navigation.formatVersion() != release.compatibility().navigationFormat())
                 throw new IOException("Navigation format differs from the published package contract");
             if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
-            new RuntimePositionPlanBuilder().build(map, topology);
             if (manifest.preview() != null) {
                 byte[] preview = Files.readAllBytes(PackagePaths.resolve(root, manifest.preview().path()));
                 if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())

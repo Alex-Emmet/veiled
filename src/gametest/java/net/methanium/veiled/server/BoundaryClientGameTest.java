@@ -4,11 +4,13 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.methanium.veiled.client.boundary.BoundaryRenderFrame;
@@ -17,9 +19,13 @@ import net.methanium.veiled.client.boundary.ClientBoundaryState;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.methanium.veiled.client.photography.ClientPhotographCapture;
 import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.map.cartography.model.MapPoint;
+import net.methanium.veiled.map.model.geometry.PolygonArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
+import net.methanium.veiled.network.payload.spatial.BoundaryResyncPayload;
 import net.methanium.veiled.position.boundary.BoundaryBox;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.DeltaTracker;
@@ -40,10 +46,17 @@ public final class BoundaryClientGameTest implements FabricClientGameTest {
                 var player = server.getPlayerList().getPlayers().getFirst();
                 spawn[0] = player.position();
                 match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(),
-                    new PositionRegion(spawn[0].x, spawn[0].y, spawn[0].z, 0, 0, 1), List.of(player.getUUID()));
+                    new PositionRegion(spawn[0].x, spawn[0].y, spawn[0].z, 0, 0, 1), List.of(player.getUUID()),
+                    pagedPolygon(spawn[0]));
             });
             try {
                 test.waitFor(client -> plan(client) != null);
+                test.runOnClient(client -> {
+                    var plan = plan(client);
+                    if (!plan.contract().equals(BoundaryGeometryContract.V2) || plan.volumes().getFirst().contour().size() != 804)
+                        throw new AssertionError("The client must adopt the V2 polygon received across multiple geometry pages");
+                });
+                if (System.getenv("VEILED_CAPTURE_BOUNDARY") != null) captureBoundaryApproach(test, world, spawn[0]);
                 predictsKnownContactLocally(test, world, spawn[0]);
                 associatesImmutableFrames(test);
                 ordersPhotographCaptureByExtraction(test);
@@ -68,14 +81,36 @@ public final class BoundaryClientGameTest implements FabricClientGameTest {
         }
     }
 
+    private static PolygonArea pagedPolygon(Vec3 spawn) {
+        var points = new ArrayList<MapPoint>();
+        points.add(new MapPoint(spawn.x - 34, spawn.z - 32));
+        points.add(new MapPoint(spawn.x + 32, spawn.z - 32));
+        points.add(new MapPoint(spawn.x + 32, spawn.z + 32));
+        for (int tooth = 0; tooth < 200; tooth++) {
+            double x = spawn.x - 8 - tooth * .125;
+            points.add(new MapPoint(x, spawn.z + 32));
+            points.add(new MapPoint(x, spawn.z + 24));
+            points.add(new MapPoint(x - .0625, spawn.z + 24));
+            points.add(new MapPoint(x - .0625, spawn.z + 32));
+        }
+        points.add(new MapPoint(spawn.x - 34, spawn.z + 32));
+        return new PolygonArea(points);
+    }
+
+    private static void captureBoundaryApproach(ClientGameTestContext test, TestServerContext world, Vec3 spawn) {
+        positionForBoundary(test, world, spawn.add(26, 0, 0), 25);
+        test.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+        for (int frame = 0; frame < 30; frame++) {
+            if (frame >= 5 && frame < 25)
+                test.runOnClient(client -> client.player.move(MoverType.SELF, new Vec3(.35, 0, 0)));
+            test.waitTick();
+            test.takeScreenshot("boundary-v2-approach-%03d".formatted(frame));
+        }
+    }
+
     // The client resolves contact with the accepted plan before the server sees the movement, and the server agrees.
     private static void predictsKnownContactLocally(ClientGameTestContext test, TestServerContext world, Vec3 spawn) {
-        world.runOnServer(server -> {
-            var player = server.getPlayerList().getPlayers().getFirst();
-            player.setGameMode(GameType.ADVENTURE);
-            player.teleportTo(player.level(), spawn.x + 30, spawn.y, spawn.z, Set.of(), -90, 0, false);
-        });
-        test.waitFor(client -> Math.abs(client.player.getX() - (spawn.x + 30)) < 1.0e-6 && !client.player.isSpectator());
+        positionForBoundary(test, world, spawn.add(30, 0, 0), 0);
         test.waitTicks(5);
         var predicted = test.computeOnClient(client -> {
             var player = client.player;
@@ -97,11 +132,22 @@ public final class BoundaryClientGameTest implements FabricClientGameTest {
         });
     }
 
-    private static void associatesImmutableFrames(ClientGameTestContext test) {
-        test.waitFor(client -> {
-            var frame = frame(client);
-            return frame != null && frame.drawBoundary();
+    private static void positionForBoundary(ClientGameTestContext test, TestServerContext world, Vec3 target, float pitch) {
+        world.runOnServer(server -> {
+            var player = server.getPlayerList().getPlayers().getFirst();
+            player.setGameMode(GameType.ADVENTURE);
+            player.teleportTo(player.level(), target.x, target.y, target.z, Set.of(), -90, pitch, false);
         });
+        test.waitFor(client -> Math.abs(client.player.getX() - target.x) < 1.0e-6 && !client.player.isSpectator());
+    }
+
+    private static boolean hasBoundaryFrame(Minecraft client) {
+        var boundary = frame(client);
+        return boundary != null && boundary.drawBoundary();
+    }
+
+    private static void associatesImmutableFrames(ClientGameTestContext test) {
+        test.waitFor(BoundaryClientGameTest::hasBoundaryFrame);
         test.runOnClient(client -> {
             var frame = frame(client);
             var installed = ClientBoundaryState.installed().orElseThrow().update();
@@ -156,8 +202,9 @@ public final class BoundaryClientGameTest implements FabricClientGameTest {
         test.waitTicks(2);
         test.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
         var clear = read(test.takeScreenshot("boundary_" + mode + "_cleared"));
-        test.runOnClient(client -> ClientSpatialState.receive(installed));
-        test.waitFor(client -> plan(client) != null);
+        test.runOnClient(client -> ClientPlayNetworking.send(new BoundaryResyncPayload(
+            installed.contextId().value(), installed.contextSequence())));
+        test.waitFor(BoundaryClientGameTest::hasBoundaryFrame);
         int width = guided.getWidth(), height = guided.getHeight();
         if (difference(guided, clear, width * 45 / 100, width * 55 / 100, height * 45 / 100, height * 55 / 100) > 6)
             throw new AssertionError("The screen center must stay clear of guidance with " + mode + " transparency");

@@ -3,6 +3,9 @@ package net.methanium.veiled.map.authoring;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.navigation.storage.PathPreviewStore;
+import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
+import net.methanium.veiled.map.navigation.CompiledPathPreview;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -22,6 +25,11 @@ public final class MapEditorWorkspace {
     private long stageStarted;
     private long savedWorldRevision;
     private CompilationDiagnostics compilationDiagnostics;
+    private long previewDraftRevision = -1;
+    private long previewWorldRevision = -1;
+    private PathPreviewStore pathPreview;
+    private EditorInspectionWorlds previewWorker;
+    private java.util.function.Consumer<PathPreviewStore> retirePreview;
     private long progressSequence;
     private net.methanium.veiled.map.authoring.progress.EditorSaveProgress progress;
 
@@ -52,6 +60,36 @@ public final class MapEditorWorkspace {
             source, completed, navigationWarnings);
         document.refreshPresentation();
     }
+    public void installPathPreview(long draftRevision, long worldRevision, PathPreviewStore preview,
+            EditorInspectionWorlds worker, java.util.function.Consumer<PathPreviewStore> retire) {
+        clearPathPreview();
+        previewDraftRevision = draftRevision;
+        previewWorldRevision = worldRevision;
+        previewWorker = worker;
+        retirePreview = retire;
+        pathPreview = preview;
+    }
+
+    public PathPreviewStore pathPreview(long worldRevision) {
+        if (previewDraftRevision != document.draftRevision() || previewWorldRevision != worldRevision) clearPathPreview();
+        return pathPreview;
+    }
+
+    public java.util.concurrent.CompletableFuture<CompiledPathPreview.Page> readPathPreview(PathPreviewStore preview,
+            CompiledPathPreview.Cell cell, long sequence) {
+        if (preview != pathPreview) throw new IllegalStateException("Path preview has changed");
+        return previewWorker.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_READ,
+            () -> preview.read(cell, sequence));
+    }
+
+    public void clearPathPreview() {
+        if (pathPreview == null) return;
+        retirePreview.accept(pathPreview);
+        pathPreview = null;
+        previewWorker = null;
+        retirePreview = null;
+    }
+
     public CompilationDiagnostics compilationDiagnostics() { return compilationDiagnostics; }
 
     public List<net.methanium.veiled.map.validation.ValidationIssue> compilationIssues(long documentRevision, long worldRevision) {

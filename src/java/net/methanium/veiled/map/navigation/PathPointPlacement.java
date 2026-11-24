@@ -6,6 +6,7 @@ import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.position.boundary.BoundaryBox;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.BoundaryReason;
 import net.methanium.veiled.position.boundary.BoundaryVolume;
 import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
@@ -20,12 +21,15 @@ public final class PathPointPlacement {
     private static final double HALF_WIDTH = WalkabilityEvaluator.STANDARD_BODY_WIDTH / 2;
     private static final double HEIGHT = WalkabilityEvaluator.STANDARD_BODY_HEIGHT;
     private static final double EPSILON = 1.0e-6;
-    private static final BoundaryCompiler COMPILER = new BoundaryCompiler();
 
     private PathPointPlacement() {}
 
     public static CompiledBoundaryVolume boundary(PlayArea area) {
-        return area == null ? null : COMPILER.compile(new BoundaryVolume("paths", BoundaryReason.MAP, area, new VerticalPolicy.Unbounded()));
+        return boundary(area, BoundaryGeometryContract.V1);
+    }
+
+    public static CompiledBoundaryVolume boundary(PlayArea area, BoundaryGeometryContract contract) {
+        return area == null ? null : BoundaryCompiler.forContract(contract).compile(new BoundaryVolume("paths", BoundaryReason.MAP, area, new VerticalPolicy.Unbounded()));
     }
 
     public static boolean supported(Level level, CompiledBoundaryVolume area, VerticalPlayBounds vertical, Vec3 feet) {

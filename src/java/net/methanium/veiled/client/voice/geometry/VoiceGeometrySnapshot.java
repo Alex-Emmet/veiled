@@ -69,9 +69,13 @@ public final class VoiceGeometrySnapshot {
     public Panel panel(int x, int y, int z) { return panels.get(new BlockPos(x, y, z)); }
 
     public boolean contains(BlockPos pos) {
-        return pos.getX() >= origin.getX() && pos.getX() < origin.getX() + width
-            && pos.getY() >= origin.getY() && pos.getY() < origin.getY() + height
-            && pos.getZ() >= origin.getZ() && pos.getZ() < origin.getZ() + depth;
+        return contains(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    boolean contains(int x, int y, int z) {
+        return x >= origin.getX() && x < origin.getX() + width
+            && y >= origin.getY() && y < origin.getY() + height
+            && z >= origin.getZ() && z < origin.getZ() + depth;
     }
 
     public boolean overlapsChunk(int x, int z) {

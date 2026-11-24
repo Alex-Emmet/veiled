@@ -11,10 +11,12 @@ public final class MapStorageCoordinator implements AutoCloseable {
     private boolean closed;
     private final java.util.Set<CompletableFuture<?>> operations = new java.util.HashSet<>();
     public final class Reservation implements AutoCloseable {
+        private final java.util.UUID id = java.util.UUID.randomUUID();
         private final java.util.Set<String> keys;
         private boolean released;
         private int workers;
         private Reservation(java.util.Set<String> keys) { this.keys = keys; }
+        java.util.UUID id() { return id; }
         @Override public void close() {
             synchronized (MapStorageCoordinator.this) {
                 if (released) return;

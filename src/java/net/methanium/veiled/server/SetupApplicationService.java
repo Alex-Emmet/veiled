@@ -79,18 +79,10 @@ public final class SetupApplicationService {
         List<String> arguments=List.of();
         try {
             var room = this.room.presence().view(actor);
-            if (room.startStatus().unavailableRosterSize() != 0) {
-                throw VeiledOperationException.translated("validation.veiled.room.roster.overflow",
-                    Integer.toString(room.startStatus().unavailableRosterSize()));
-            }
-            if (this.room.hosted()) {
-                var unready=room.players().stream().filter(player -> player.included() && player.online() && player.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY)
-                    .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
-                var offline=room.players().stream().filter(player -> player.included() && !player.online())
-                    .map(net.methanium.veiled.network.view.setup.room.RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
-                if (command.expectedConfigRevision()!=room.configRevision() || !room.readyToken().equals(command.reviewedContext())
-                        || !unready.equals(command.acknowledgedUnreadyPlayers()) || !offline.equals(command.acknowledgedOfflineReservations()))
-                    throw VeiledOperationException.translated("error.veiled.setup.review_start");
+            if (this.room.hosted() && (command.expectedConfigRevision()!=room.configRevision()
+                    || !room.readyToken().equals(command.reviewedContext())
+                    || command.reviewedRosterRevision() != room.roster().revision())) {
+                throw VeiledOperationException.translated("error.veiled.setup.review_start");
             }
             this.room.startup().startGame(actor.getUUID(), command.expectedSetupRevision());
         }

@@ -31,6 +31,8 @@ public final class MapEditorTools {
 
     public static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(MapEditorTools::tick);
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client ->
+            net.methanium.veiled.client.editor.navigation.PathEditorTool.stop());
     }
 
     private static void tick(Minecraft minecraft) {

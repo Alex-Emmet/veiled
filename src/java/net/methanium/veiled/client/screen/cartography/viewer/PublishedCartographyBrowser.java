@@ -142,10 +142,12 @@ public final class PublishedCartographyBrowser extends ReferencePanel {
                 12, height - 40, 0xFFFFFFFF, false);
     }
     @Override public void onClose() {
+        if (document != null) document.removed();
         if (document != null || selected != null) { document = null; selected = null; ClientCartographyCatalogueState.cancel(); rebuildWidgets(); }
         else shell.onClose();
     }
     public void leave() {
+        if (document != null) document.removed();
         if (selected != null && document == null) selected = null;
         ClientCartographyCatalogueState.cancel();
     }

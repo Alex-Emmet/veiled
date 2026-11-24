@@ -83,6 +83,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private final VerticalScrollState pageScroll = new VerticalScrollState();
     private Section section = Section.OVERVIEW;
     private long recoveryRevision, roomRevision = -1;
+    private long rosterUpdates = -1;
+    private int rosterOffset;
     private int y, contentHeight, bodyBottom, virtualHeight, statusTop, inviteHeight;
     private boolean measuring;
     private Component status;
@@ -106,12 +108,20 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     @Override public void tick() {
         if(voiceFooter!=null)voiceFooter.tick();
         var room = ClientRoomState.view();
+        if (section == Section.PLAYERS && room != null) {
+            clampRosterOffset(room);
+            ClientRoomState.rosterRows(rosterOffset, net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE);
+        }
         boolean rebuild = recoveryRevision != ClientSetupRecovery.revision() || roomRevision != (room == null ? -1 : room.roomRevision());
         if (rebuild) {
             recoveryRevision = ClientSetupRecovery.revision();
             roomRevision = room == null ? -1 : room.roomRevision();
         }
         if (modelRevision != model.revision()) { modelRevision = model.revision(); rebuild = true; }
+        if (section == Section.PLAYERS && rosterUpdates != ClientRoomState.rosterUpdates()) {
+            rosterUpdates = ClientRoomState.rosterUpdates();
+            rebuild = true;
+        }
         var nextInvite = HostInvitePanel.forLocalOwner(invite);
         boolean inviteChanged = nextInvite != invite;
         invite = nextInvite;
@@ -221,13 +231,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             .bounds(left() + part + 6, footer, part, 20).build()).active = model.dirty() && !model.busy();
         addPageButton(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
             var room = ClientRoomState.view();
-            var unready = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
-                : room.players().stream().filter(p -> p.included() && p.online() && p.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY).map(RoomPlayerView::name).toList();
-            var offline = room == null || room.mode() != WaitingMode.PRIVATE_ROOM ? List.<String>of()
-                : room.players().stream().filter(p -> p.included() && !p.online()).map(RoomPlayerView::name).toList();
-            if ((!unready.isEmpty() || !offline.isEmpty()) && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
-                Component.translatable("screen.veiled.room.start_review",unready.isEmpty()?Component.translatable("command.veiled.none"):Component.literal(String.join(", ",unready)),
-                    offline.isEmpty()?Component.translatable("command.veiled.none"):Component.literal(String.join(", ",offline))), () -> model.start(room)));
+            var review = net.methanium.veiled.client.screen.setup.room.RoomStartReview.message(room);
+            if (review != null && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this, review, () -> model.start(room)));
             else model.start(room);
             rebuildWidgets();
         }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = snapshot != null && (model.startPending()
@@ -249,7 +254,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private void body(SetupSnapshotPayload snapshot) {
         if (snapshot != null) switch (section) {
             case OVERVIEW -> overview(snapshot);
-            case PLAYERS -> players(snapshot);
+            case PLAYERS -> players();
             case MAP -> maps(snapshot);
             case ROLES, RULES -> { }
             case PRESETS -> presets(snapshot);
@@ -259,8 +264,9 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
         if (host!=null && host.internetDisconnected()) label(Component.translatable("hosting.veiled.sharing_disconnected"),0xFFFF7777);
         label(Component.translatable("screen.veiled.dashboard.map_value", Objects.toString(model.mapId(), "?")), 0xFFFFFFFF);
+        var room = ClientRoomState.view();
         label(Component.translatable("screen.veiled.setup.players_summary", snapshot.matchSetup().roster().playerCount(),
-            snapshot.matchSetup().participants().stream().filter(LobbyParticipantView::online).count()), 0xFFFFFFFF);
+            room == null ? 0 : room.roster().online()), 0xFFFFFFFF);
         if (model.dirty()) {
             label(Component.translatable("screen.veiled.setup.unsaved_changes"), 0xFFFFFF55);
             var preview = model.preview();
@@ -273,16 +279,40 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         }
         for (var issue : snapshot.matchSetup().issues()) label(MatchSetupIssueText.message(issue), issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR ? 0xFFFF7777 : 0xFFFFFF77);
     }
-    private void players(SetupSnapshotPayload snapshot) {
+    private int clampRosterOffset(RoomView room) {
+        int end = net.methanium.veiled.network.codec.setup.RoomProtocolLimits.lastPageOffset(room.roster().size());
+        rosterOffset = Math.min(rosterOffset, end);
+        return end;
+    }
+
+    private void moveRosterPage(int offset) {
+        rosterOffset = offset;
+        scroll.reset();
+        rebuildWidgets();
+    }
+
+    private void players() {
         label(Component.translatable("screen.veiled.dashboard.live_players"), 0xFFFFFF77);
-        for (var p : snapshot.matchSetup().participants()) {
+        var room = ClientRoomState.view();
+        if (room == null) return;
+        int end = clampRosterOffset(room);
+        int size = net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE;
+        if (end > 0) {
+            int part = contentWidth() / 2;
+            bodyAction(Component.translatable("gui.veiled.previous"), left(), part, () ->
+                moveRosterPage(rosterOffset - size)).active = rosterOffset > 0;
+            bodyAction(Component.translatable("gui.veiled.next"), left() + part, contentWidth() - part, () ->
+                moveRosterPage(rosterOffset + size)).active = rosterOffset < end;
+            y += 24;
+        }
+        for (var p : ClientRoomState.rosterRows(rosterOffset, size)) {
             var name = Component.literal(p.name()).append(" · ").append(Component.translatable("screen.veiled.setup.participant." + p.state().name().toLowerCase(Locale.ROOT)));
             action(name, () -> {
                 var next = switch (p.state()) { case UNDECIDED -> net.methanium.veiled.connection.JoinState.EXPLICIT_YES;
                     case EXPLICIT_YES -> net.methanium.veiled.connection.JoinState.EXPLICIT_NO; case EXPLICIT_NO -> net.methanium.veiled.connection.JoinState.UNDECIDED; };
-                var room = net.methanium.veiled.client.setup.ClientRoomState.view();
-                if (room != null && room.capabilities().editSetup() && room.players().stream()
-                        .anyMatch(current -> current.playerId().equals(p.playerId()) && current.state() == p.state())) {
+                var current = ClientRoomState.view();
+                if (current != null && current.capabilities().editSetup()
+                        && current.roster().revision() == room.roster().revision()) {
                     ClientPlayNetworking.send(new SetLobbyParticipantStatePayload(room.roomEpoch(), UUID.randomUUID(),
                         room.preferenceRevision(), p.playerId(), next));
                 }
@@ -314,12 +344,18 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     static Component presetName(String id) { return Component.translatable("preset.veiled." + id + ".name"); }
     private void label(Component text, int color) { if (!measuring) labels.add(new Label(text, y, color)); y += font.split(text, contentWidth()).size() * (font.lineHeight + 2) + 4; }
     private Button action(Component text, Runnable action) {
-        var button = Button.builder(text, ignored -> action.run()).bounds(left(), y, contentWidth(), 20).build();
+        var button = bodyAction(text, left(), contentWidth(), action);
+        y += 24;
+        return button;
+    }
+
+    private Button bodyAction(Component text, int x, int width, Runnable action) {
+        var button = Button.builder(text, ignored -> action.run()).bounds(x, y, width, 20).build();
         if (!measuring) {
             button.visible = y >= top() && y + 20 <= bottom() && y >= 0 && y + 20 <= height;
             addRenderableWidget(button);
         }
-        y += 24; return button;
+        return button;
     }
     @Override public boolean mouseClicked(net.minecraft.client.input.MouseButtonEvent event, boolean doubleClick) {
         var previous = section;

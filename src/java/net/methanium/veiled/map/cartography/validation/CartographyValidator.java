@@ -4,9 +4,7 @@ import net.methanium.veiled.map.cartography.model.*;
 
 import net.methanium.veiled.server.runtime.*;
 
-import java.nio.charset.StandardCharsets;
 import java.util.*;
-import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.validation.*;
 import net.methanium.veiled.map.validation.MapCompilationException;
 
@@ -106,7 +104,7 @@ public final class CartographyValidator {
         if (book.automaticPageSelection() && book.pages().stream().allMatch(page -> page.worldRegions().isEmpty()))
             warning(issues, "no_regions", "cartography.automaticPageSelection");
         if (publication && issues.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR)) {
-            if (MapJson.create().toJson(book).getBytes(StandardCharsets.UTF_8).length > CartographyLimits.DOCUMENT_BYTES)
+            if (CartographySizeBudget.completeSize(book) > CartographyLimits.DOCUMENT_BYTES)
                 error(issues, "size", "cartography");
         }
         return new ValidationReport(issues);

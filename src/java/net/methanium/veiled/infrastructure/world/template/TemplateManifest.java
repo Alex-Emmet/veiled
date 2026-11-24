@@ -1,7 +1,6 @@
 package net.methanium.veiled.infrastructure.world.template;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -13,6 +12,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.persistence.VersionedJsonEnvelope;
+import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 public record TemplateManifest(String templateId, long revision, String stemSourceId, Map<String, FileDigest> files) {
@@ -29,20 +30,25 @@ public record TemplateManifest(String templateId, long revision, String stemSour
     public record FileDigest(long size, String sha256) {}
 
     public static void write(Path root, String id, long revision, String stem) throws IOException {
-        Map<String, FileDigest> files = new TreeMap<>();
-        try (var paths = Files.walk(root)) {
-            for (Path path : paths.filter(Files::isRegularFile).toList()) {
-                if (path.equals(root.resolve("manifest.json"))) continue;
-                if (Files.isSymbolicLink(path)) throw new IOException("Symlink in template");
-                files.put(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path), new FileDigest(Files.size(path), digest(path, new IoCancellation())));
-            }
-        }
-        Files.writeString(root.resolve("manifest.json"), encode(new TemplateManifest(id, revision, stem, files)));
+        write(root, id, revision, stem, new IoCancellation());
+    }
+
+    static void write(Path root, String id, long revision, String stem, IoCancellation cancellation) throws IOException {
+        StreamedTemplateInventory.write(root, id, revision, stem, cancellation);
     }
 
     /** Publisher staging only. Preserve the committed hashes while converting legacy separators. */
     public static void makePortable(Path root, String id, long revision) throws IOException {
-        TemplateManifest old = read(root);
+        makePortable(root, id, revision, null);
+    }
+
+    public static void makePortable(Path root, String id, long revision,
+            net.methanium.veiled.hosting.catalogue.archive.PackageScratch scratch) throws IOException {
+        if (StreamedTemplateInventory.supports(root)) {
+            validate(root, id, revision, true);
+            return;
+        }
+        TemplateManifest old = read(root, new IoCancellation());
         if (old == null || !id.equals(old.templateId()) || revision != old.revision() || old.files() == null) {
             throw new IOException("Invalid committed template manifest");
         }
@@ -54,7 +60,11 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             catch (IllegalArgumentException invalid) { throw new IOException("Invalid legacy manifest path", invalid); }
             if (portable.putIfAbsent(name, entry.getValue()) != null) throw new IOException("Conflicting legacy manifest paths");
         }
-        Files.writeString(root.resolve("manifest.json"), encode(new TemplateManifest(id, revision, old.stemSourceId(), portable)));
+        Path manifest = root.resolve("manifest.json");
+        String converted = encode(new TemplateManifest(id, revision, old.stemSourceId(), portable));
+        if (scratch == null) Files.writeString(manifest, converted);
+        else scratch.write(manifest, converted.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, java.nio.file.StandardOpenOption.WRITE);
         validate(root, id, revision, true);
     }
 
@@ -64,16 +74,17 @@ public record TemplateManifest(String templateId, long revision, String stemSour
 
     public static void validate(Path root, String id, long revision, boolean hashes, IoCancellation cancellation) throws IOException {
         cancellation.check();
-        TemplateManifest manifest = read(root);
+        if (StreamedTemplateInventory.supports(root)) {
+            StreamedTemplateInventory.validate(root, id, revision, hashes, cancellation);
+            return;
+        }
+        TemplateManifest manifest = read(root, cancellation);
         cancellation.check();
         if (manifest == null || !id.equals(manifest.templateId()) || revision != manifest.revision()
-                || manifest.stemSourceId() == null || !manifest.stemSourceId().matches("[a-z0-9_.-]+:[a-z0-9/._-]+")
-                || !regularFile(root.resolve("stem"))
-                || !manifest.stemSourceId().equals(Files.readString(root.resolve("stem")).trim())
-                || manifest.files() == null || !manifest.files().containsKey("stem")
-                || !Files.readAttributes(root.resolve("dimension/region"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()) {
+                || manifest.files() == null || !manifest.files().containsKey("stem")) {
             throw new InvalidManifest("Invalid template manifest: " + root);
         }
+        requireStructure(root, manifest.stemSourceId());
         var expected = new java.util.HashSet<>(manifest.files().keySet());
         var portableNames = new java.util.HashSet<String>();
         for (String name : expected) {
@@ -85,21 +96,10 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             }
         }
         expected.add("manifest.json");
-        try (var paths = Files.walk(root)) {
-            var entries = paths.iterator();
-            while (entries.hasNext()) {
-                cancellation.check();
-                Path path = entries.next();
-                var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attributes.isDirectory()) continue;
-
-                if (!attributes.isRegularFile() || !expected.remove(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path))) {
-                    throw new InvalidManifest("Undeclared or unsafe template file: " + path);
-                }
-            }
-        } catch (UncheckedIOException failure) {
-            throw failure.getCause();
-        }
+        visitFiles(root, cancellation, path -> {
+            if (!expected.remove(net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root, path)))
+                throw new InvalidManifest("Undeclared template file: " + path);
+        });
         if (!expected.isEmpty()) throw new InvalidManifest("Missing template files: " + expected);
         for (var entry : manifest.files().entrySet()) {
             cancellation.check();
@@ -114,6 +114,23 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         }
     }
 
+    static void visitFiles(Path root, IoCancellation cancellation, FileTreeOps.Visitor visitor) throws IOException {
+        FileTreeOps.visit(root, cancellation, path -> {
+            var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attributes.isDirectory()) return;
+            if (!attributes.isRegularFile()) throw new InvalidManifest("Unsafe template file: " + path);
+            visitor.visit(path);
+        });
+    }
+
+    static void requireStructure(Path root, String stem) throws IOException {
+        if (stem == null || !stem.matches("[a-z0-9_.-]+:[a-z0-9/._-]+") || !regularFile(root.resolve("stem"))
+                || !stem.equals(Files.readString(root.resolve("stem")).trim())
+                || !Files.readAttributes(root.resolve("dimension/region"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isDirectory()) {
+            throw new InvalidManifest("Invalid template manifest: " + root);
+        }
+    }
+
     private static boolean regularFile(Path path) throws IOException {
         return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile();
     }
@@ -122,10 +139,10 @@ public record TemplateManifest(String templateId, long revision, String stemSour
         return GSON.toJson(VersionedJsonEnvelope.wrap(DOCUMENT_TYPE, GSON.toJsonTree(manifest).getAsJsonObject()));
     }
 
-    private static TemplateManifest read(Path root) throws IOException {
+    private static TemplateManifest read(Path root, IoCancellation cancellation) throws IOException {
         Path manifest = root.resolve("manifest.json");
         byte[] bytes;
-        try (var input = Files.newInputStream(manifest, LinkOption.NOFOLLOW_LINKS)) {
+        try (var input = new CancellationInputStream(Files.newInputStream(manifest, LinkOption.NOFOLLOW_LINKS), cancellation::check)) {
             bytes = input.readNBytes(MAX_BYTES + 1);
         }
         if (bytes.length > MAX_BYTES) throw new InvalidManifest("Template manifest exceeds its size limit: " + manifest);
@@ -136,6 +153,7 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             var files = json.get("files");
             if (!files.isJsonObject()) throw new IOException("Invalid manifest inventory");
             for (var entry : files.getAsJsonObject().entrySet()) {
+                cancellation.check();
                 if (!entry.getValue().isJsonObject()) throw new IOException("Invalid manifest digest");
                 var digest = entry.getValue().getAsJsonObject();
                 if (!digest.keySet().equals(Set.of("size", "sha256"))) throw new IOException("Invalid manifest digest fields");
@@ -144,12 +162,14 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             var decoded = GSON.fromJson(json, TemplateManifest.class);
             if (!GSON.toJsonTree(decoded).equals(json)) throw new IOException("Noncanonical template manifest");
             return decoded;
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
         } catch (IOException | RuntimeException invalid) {
             throw new InvalidManifest("Invalid template manifest: " + manifest, invalid);
         }
     }
 
-    private static String digest(Path path, IoCancellation cancellation) throws IOException {
+    static String digest(Path path, IoCancellation cancellation) throws IOException {
         cancellation.check();
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

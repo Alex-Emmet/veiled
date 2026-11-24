@@ -1,12 +1,12 @@
 package net.methanium.veiled.game.knowledge.information.search;
 
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 public final class DomainSearch {
     private DomainSearch() {}
@@ -26,7 +26,7 @@ public final class DomainSearch {
         private final Function<T, ExactWork<Boolean>> predicate;
         private final Function<T, R> project;
         private final boolean stopAtFirst;
-        private final List<R> accepted = new ArrayList<>();
+        private SegmentedList.Builder<R> accepted = new SegmentedList.Builder<>();
         private T candidate;
         private ExactWork<Boolean> pending;
         private List<R> result;
@@ -55,7 +55,10 @@ public final class DomainSearch {
                 pending = null;
                 if (stopAtFirst && !accepted.isEmpty()) break;
             }
-            if (result == null) result = List.copyOf(accepted);
+            if (result == null) {
+                result = accepted.seal();
+                accepted = null;
+            }
             return true;
         }
 
@@ -71,7 +74,7 @@ public final class DomainSearch {
             if (pending != null) pending.cancel();
             pending = null;
             candidate = null;
-            accepted.clear();
+            accepted = null;
             result = null;
         }
     }

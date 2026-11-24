@@ -124,7 +124,8 @@ final class ManagedHostingFixture {
     MapRelease install() throws java.io.IOException {
         var map = new MapStore(maps).loadAll().current().stream().filter(value -> value.id().equals(id)).findFirst().orElseThrow();
         var compatibility = HostCompatibility.current(List.of("minecraft:overworld"));
-        var config = new PackageExportConfiguration(root.resolve("exports"), compatibility.veiledBuildFingerprint(), compatibility.registryProfileFingerprint());
+        var config = new PackageExportConfiguration(root.resolve("exports"), compatibility.veiledBuildFingerprint(),
+            compatibility.registryProfileFingerprint(), true);
         var output = MapPackageExporter.export(map, maps, worlds, new PanoramaStore(root.resolve("panoramas")), transactions,
             config, compatibility.minecraftVersion(), () -> false);
         var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(output.resolve("release.json"), 128 * 1024));
@@ -132,7 +133,7 @@ final class ManagedHostingFixture {
         Files.createDirectories(PrivateHosting.packageRoot());
         var staging = Files.createTempDirectory(PrivateHosting.packageRoot(), ".gametest-");
         try {
-            PackageArchive.extract(output.resolve("package.zip"), staging, release, PackageLimits.DEFAULT, () -> false);
+            PackageArchive.extract(output.resolve(PackageArchive.filename(release)), staging, release, PackageLimits.DEFAULT, () -> false);
             PrivateHosting.packages().commit(staging, release, expected);
         } finally { FileTreeOps.deleteTree(staging); }
         return release;

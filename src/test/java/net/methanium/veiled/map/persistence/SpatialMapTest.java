@@ -65,6 +65,22 @@ final class SpatialMapTest {
         }
     }
 
+    @Test void historicalPathSourceProjectsEmptyBindingsAndCurrentSourceRequiresThem() throws Exception {
+        var draft = lobby();
+        var spawn = draft.daySpawn();
+        var marker = new net.methanium.veiled.map.navigation.PathPoint(new java.util.UUID(0, 1), spawn.x(), spawn.y(), spawn.z());
+        var unbound = new net.methanium.veiled.map.navigation.PathNetworkDefinition(List.of(marker), List.of());
+        var paths = unbound.setBinding(net.methanium.veiled.map.navigation.DestinationKey.of(spawn), List.of(marker.id()));
+        draft.setPaths(paths);
+        var json = MapJson.create().toJsonTree(draft.build(1)).getAsJsonObject();
+        assertEquals(paths, MapStore.decodeInstalled(json).paths());
+        json.getAsJsonObject("paths").remove("destinationBindings");
+        assertThrows(RuntimeException.class, () -> MapStore.migrate(json.deepCopy()));
+        json.addProperty("schemaVersion", 10);
+        assertEquals(unbound, MapStore.migrate(json.deepCopy()).paths());
+        assertEquals(unbound, MapStore.decodeInstalled(json).paths());
+    }
+
     @Test void currentSchemaRequiresExplicitKindAndSpatialData() {
         var json = MapJson.create().toJsonTree(lobby().build(1)).getAsJsonObject();
         json.remove("kind");

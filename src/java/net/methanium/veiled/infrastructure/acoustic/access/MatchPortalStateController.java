@@ -51,23 +51,17 @@ public final class MatchPortalStateController {
 
     public MatchPortalStateController(ServerLevel level, AcousticTopology topology, RoomOwnership ownership,
             Set<AcousticRoomId> publishedHouseRooms) {
+        this(level, ownership, publishedHouseRooms, MatchPortalGeometryValidator.plan(topology, publishedHouseRooms));
+    }
+
+    public MatchPortalStateController(ServerLevel level, RoomOwnership ownership, Set<AcousticRoomId> publishedHouseRooms,
+            MatchPortalGeometryValidator.Plan plan) {
         this.level = level;
-        var rooms = new PortalRoomIndex(topology);
-        for (var portal : topology.portals()) {
-            if (portal.decorative()) continue;
-            var connected = rooms.rooms(portal.position());
-            if (connected.stream().noneMatch(publishedHouseRooms::contains)) continue;
-            AcousticRoomId inside;
-            AcousticRoomId outside;
-            if (portal.kind() == net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR) {
-                var sides = DoorRoomSides.resolve(topology, portal.doorHalf() == DoubleBlockHalf.UPPER
-                    ? portal.position().below() : portal.position());
-                inside = sides.interior();
-                outside = sides.exterior();
-            } else {
-                inside = topology.nightRooms().roomAt(portal.position());
-                outside = topology.nightRooms().roomAt(portal.position().relative(portal.referenceFace()));
-            }
+        for (var entrance : plan.entrances()) {
+            var portal = entrance.portal();
+            var connected = entrance.connected();
+            var inside = entrance.interior();
+            var outside = entrance.exterior();
             if (connected.size() != 2 || inside == null || outside == null || inside.equals(outside)
                     || portal.kind() != net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.TRAPDOOR && !publishedHouseRooms.contains(inside)) {
                 net.methanium.veiled.Veiled.LOGGER.warn(
@@ -83,8 +77,7 @@ public final class MatchPortalStateController {
             initialStates.put(portal.position(), state);
         }
         if (ACTIVE.putIfAbsent(level, this) != null) throw new IllegalStateException("World already owns portal locks");
-        net.methanium.veiled.Veiled.LOGGER.info("Registered {} protected portal cells in {} from {} published portals",
-            entrances.size(), level.dimension().identifier(), topology.portals().size());
+        net.methanium.veiled.Veiled.LOGGER.info("Registered {} protected portal cells in {}", entrances.size(), level.dimension().identifier());
     }
 
     public void synchronize(MatchPhase phase) {

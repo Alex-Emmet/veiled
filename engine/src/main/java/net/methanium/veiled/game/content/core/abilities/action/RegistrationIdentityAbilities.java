@@ -27,11 +27,11 @@ public final class RegistrationIdentityAbilities {
         AbilityBuilders.requiredNightAction("forger_choose", (context, target) ->
                 target instanceof AbilityTarget.PlayerRoleGuessTarget selected
                     && TargetRules.OTHER_LIVING_PLAYER.valid(context, new AbilityTarget.PlayerTarget(selected.player()))
-                    && context.session().possibleRoleIds().contains(selected.roleId())
+                    && context.session().publicReachableRoleIds().contains(selected.roleId())
                     && context.session().content().role(selected.roleId()).team() == Team.GOOD,
             new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false),
             context -> new TargetSpec(TargetInputKind.PLAYER_ROLE_GUESS, 1, 1, true, false).withAllowedRoles(
-                context.session().possibleRoleIds().stream().filter(id -> context.session().content().role(id).team() == Team.GOOD)
+                context.session().publicReachableRoleIds().stream().filter(id -> context.session().content().role(id).team() == Team.GOOD)
                     .collect(java.util.stream.Collectors.toSet())),
             AbilityAvailability.ALWAYS, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.INFORMATION_MODIFIERS,
             (context, intent, out) -> {

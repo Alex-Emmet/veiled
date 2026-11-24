@@ -83,7 +83,7 @@ class NightDecisionTest {
         var ability = addAbility("advocate_choose");
         target.markDead();
         var views = new net.methanium.veiled.network.projection.gameplay.PlayerViewService();
-        assertTrue(views.build(session, actor.id()).abilities().getFirst().availableNow());
+        assertFalse(views.build(session, actor.id()).abilities().getFirst().availableNow());
         assertTrue(session.actions().nightReady(actor.id()));
         var rejection = assertThrows(GameRuleException.class,
             () -> session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id())));

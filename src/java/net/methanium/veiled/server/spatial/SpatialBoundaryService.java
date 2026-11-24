@@ -1,23 +1,35 @@
 package net.methanium.veiled.server.spatial;
 
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedRoomCollision;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedRoomCollision;
+import net.methanium.veiled.network.boundary.BoundaryGeometryTransfer;
+import net.methanium.veiled.network.payload.spatial.BoundaryManifestPayload;
+import net.methanium.veiled.network.payload.spatial.BoundaryPagePayload;
 import net.methanium.veiled.network.payload.spatial.BoundaryPayload;
 import net.methanium.veiled.network.payload.spatial.BoundaryResyncPayload;
 import net.methanium.veiled.position.PositionState;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
+import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.spatial.BoundaryUpdate;
 import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.SpatialContextUpdate;
 import net.methanium.veiled.spatial.SpatialContextView;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,11 +37,20 @@ import net.minecraft.server.level.ServerPlayer;
 // Installs effective boundaries synchronously and coalesces only their revisioned publication.
 public final class SpatialBoundaryService {
     private static final int RESYNC_INTERVAL_TICKS = 20;
+    private static final int PAGES_PER_TICK = 4;
+    private static final int ACTIVE_DELIVERIES = 8;
+    private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(ACTIVE_DELIVERIES), Thread.ofVirtual().name("veiled-boundary-encode-", 0).factory());
 
     public record Projection(SpatialContextView context, ServerLevel level, PlayerMovementPlan plan,
-            PublishedRoomCollision room) {
+            PublishedRoomCollision room, CompiledBoundaryVolume mapBoundary) {
+        public Projection(SpatialContextView context, ServerLevel level, PlayerMovementPlan plan,
+                PublishedRoomCollision room) {
+            this(context, level, plan, room, null);
+        }
+
         public Projection(SpatialContextView context, ServerLevel level, PlayerMovementPlan plan) {
-            this(context, level, plan, null);
+            this(context, level, plan, null, null);
         }
     }
 
@@ -45,12 +66,22 @@ public final class SpatialBoundaryService {
             CompiledMovementPlan compiled, long planRevision,
             PublishedRoomCollision room) {}
 
+    private static final class Delivery {
+        final Future<BoundaryGeometryTransfer> encoding;
+        int nextPage;
+        boolean manifestSent;
+
+        Delivery(BoundaryUpdate update) {
+            encoding = ENCODER.submit(() -> BoundaryGeometryTransfer.encode(update));
+        }
+    }
+
     private final MinecraftServer server;
     private final PlayerSpatialContexts contexts;
     private final Projector projector;
-    private final BoundaryCompiler compiler = new BoundaryCompiler();
     private final Map<ServerPlayer, Binding> bindings = new IdentityHashMap<>();
-    private final Set<ServerPlayer> pending = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<ServerPlayer, Delivery> deliveries = new IdentityHashMap<>();
+    private final Set<ServerPlayer> pending = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<ServerPlayer, Integer> resyncAfter = new IdentityHashMap<>();
     private long planRevisions;
 
@@ -72,13 +103,18 @@ public final class SpatialBoundaryService {
             release(player);
             return;
         }
+        if (BoundaryGeometryContract.V2.equals(projection.plan().snapshot().contract()) && !supportsV2(player)) {
+            if (player.connection.isAcceptingMessages())
+                player.connection.disconnect(Component.translatable("disconnect.veiled.boundary_protocol"));
+            return;
+        }
         install(player, contexts.attach(player, projection.context()), projection);
     }
 
     // End-of-mutation diff pass for policy changes that do not pass through an assignment.
     public void refreshAll() {
         var governed = projector.governed();
-        var current = java.util.Collections.newSetFromMap(new IdentityHashMap<ServerPlayer, Boolean>());
+        var current = Collections.newSetFromMap(new IdentityHashMap<ServerPlayer, Boolean>());
         current.addAll(governed);
         for (var player : server.getPlayerList().getPlayers())
             if (contexts.hasAttachment(player)) current.add(player);
@@ -100,15 +136,25 @@ public final class SpatialBoundaryService {
         boolean planChanged = !sameAttachment || previous.level() != player.level() || !previous.plan().equals(plan)
             || !Objects.equals(previous.room(), projection.room());
         if (!planChanged && !changed) return;
-        var compiled = planChanged ? compiler.compile(plan.snapshot().volumes()) : previous.compiled();
+        var compiled = old != null && old.snapshot().equals(plan.snapshot())
+            ? previous.compiled() : BoundaryCompiler.compileSnapshot(plan.snapshot(), projection.mapBoundary());
         long planRevision = planChanged ? ++planRevisions : previous.planRevision();
         bindings.put(player, new Binding(player.connection, player.level(), update, plan, compiled, planRevision, projection.room()));
-        if (changed) pending.add(player);
+        if (changed) {
+            cancelDelivery(player);
+            pending.add(player);
+        }
     }
 
     private void release(ServerPlayer player) {
         bindings.remove(player);
         pending.remove(player);
+        cancelDelivery(player);
+    }
+
+    private void cancelDelivery(ServerPlayer player) {
+        var delivery = deliveries.remove(player);
+        if (delivery != null && delivery.encoding.cancel(true)) ENCODER.purge();
     }
 
     public void flush() {
@@ -122,12 +168,60 @@ public final class SpatialBoundaryService {
             var update = binding.update();
             if (!contexts.canPublishDependents(player, update.contextId(), update.contextSequence())) continue;
             try {
-                ServerPlayNetworking.send(player, new BoundaryPayload(update));
-                pending.remove(player);
+                if (BoundaryGeometryContract.V1.equals(update.snapshot().contract())) {
+                    ServerPlayNetworking.send(player, new BoundaryPayload(update));
+                    pending.remove(player);
+                } else {
+                    sendPages(player, update);
+                }
             } catch (RuntimeException failure) {
                 Veiled.LOGGER.debug("Boundary delivery failed and remains pending", failure);
             }
         }
+    }
+
+    private void sendPages(ServerPlayer player, BoundaryUpdate update) {
+        var delivery = deliveries.get(player);
+        if (delivery == null) {
+            if (deliveries.size() >= ACTIVE_DELIVERIES) return;
+            deliveries.put(player, new Delivery(update));
+            return;
+        }
+        if (!delivery.encoding.isDone()) return;
+
+        final BoundaryGeometryTransfer transfer;
+        try {
+            transfer = delivery.encoding.get();
+        } catch (ExecutionException failure) {
+            cancelDelivery(player);
+            pending.remove(player);
+            Veiled.LOGGER.error("Could not encode boundary revision {}", update.boundaryRevision(), failure.getCause());
+            player.connection.disconnect(Component.translatable("disconnect.veiled.boundary_protocol"));
+            return;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+
+        if (!delivery.manifestSent) {
+            ServerPlayNetworking.send(player, transfer.manifest());
+            delivery.manifestSent = true;
+        }
+        var pages = transfer.pages();
+        int end = Math.min(delivery.nextPage + PAGES_PER_TICK, pages.size());
+        while (delivery.nextPage < end) {
+            ServerPlayNetworking.send(player, pages.get(delivery.nextPage));
+            delivery.nextPage++;
+        }
+        if (delivery.nextPage == pages.size()) {
+            deliveries.remove(player);
+            pending.remove(player);
+        }
+    }
+
+    public static boolean supportsV2(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, BoundaryManifestPayload.TYPE)
+            && ServerPlayNetworking.canSend(player, BoundaryPagePayload.TYPE);
     }
 
     // The plan the movement adapter must enforce now, or null when nothing constrains this pose.
@@ -154,7 +248,12 @@ public final class SpatialBoundaryService {
     // The prospective plan once the assignment is placed and activated, without installing it.
     public Optional<CompiledMovementPlan> prospective(ServerPlayer player, PositionState state) {
         var projection = projector.project(player, Optional.of(state));
-        return projection == null ? Optional.empty() : Optional.of(compiler.compile(projection.plan().snapshot().volumes()));
+        if (projection == null) return Optional.empty();
+
+        var snapshot = projection.plan().snapshot();
+        var previous = bindings.get(player);
+        if (previous != null && previous.update().snapshot().equals(snapshot)) return Optional.of(previous.compiled());
+        return Optional.of(BoundaryCompiler.compileSnapshot(snapshot, projection.mapBoundary()));
     }
 
     public void acceptedMovement(ServerPlayer player) {
@@ -173,7 +272,10 @@ public final class SpatialBoundaryService {
         var view = contexts.current(player).context().orElseThrow();
         if (!player.level().dimension().identifier().toString().equals(view.dimension())) return;
         refresh(player);
-        if (bindings.containsKey(player)) pending.add(player);
+        if (bindings.containsKey(player)) {
+            cancelDelivery(player);
+            pending.add(player);
+        }
     }
 
     public void disconnect(ServerPlayer player) {

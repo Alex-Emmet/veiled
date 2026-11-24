@@ -25,6 +25,7 @@ public final class MapRepository {
     private final Map<String, MapDefinition> legacyMaps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> drafts = new LinkedHashMap<>();
     private final Map<String, MapDefinition> repairableMaps = new LinkedHashMap<>();
+    private List<MapDefinition> publishedSnapshot;
     private List<MapStore.MapLoadProblem> loadProblems = List.of();
 
     public MapRepository(MapStore store, MapValidationService validation) {
@@ -100,7 +101,10 @@ public final class MapRepository {
         return map;
     }
 
-    public Collection<MapDefinition> all() { return List.copyOf(maps.values()); }
+    public Collection<MapDefinition> all() {
+        if (publishedSnapshot == null) publishedSnapshot = List.copyOf(maps.values());
+        return publishedSnapshot;
+    }
 
     public List<MapDefinition> persistedDefinitions(String id) {
         try { return store.persistedDefinitions(id); }
@@ -175,6 +179,7 @@ public final class MapRepository {
         }
         maps.clear();
         maps.putAll(nextMaps);
+        publishedSnapshot = null;
         legacyMaps.clear();
         legacyMaps.putAll(nextLegacy);
         drafts.clear();
@@ -190,6 +195,7 @@ public final class MapRepository {
     public void installScoped(MapStore.LoadedMaps loaded, String id) {
         maps.remove(id); legacyMaps.remove(id); drafts.remove(id); repairableMaps.remove(id);
         loaded.current().stream().filter(map -> map.id().equals(id)).forEach(map -> maps.put(id, map));
+        publishedSnapshot = null;
         loaded.legacy().stream().filter(map -> map.id().equals(id)).forEach(map -> legacyMaps.put(id, map));
         loaded.drafts().stream().filter(map -> map.id().equals(id))
             .filter(map -> !maps.containsKey(id) || map.revision() > maps.get(id).revision()).forEach(map -> drafts.put(id, map));
@@ -215,6 +221,7 @@ public final class MapRepository {
             clearProblemsFor(map.id(), "draft.json");
         } else {
             maps.put(map.id(), map); legacyMaps.remove(map.id()); drafts.remove(map.id()); repairableMaps.remove(map.id());
+            publishedSnapshot = null;
             clearProblemsFor(map.id(), "map.json"); clearProblemsFor(map.id(), "draft.json");
         }
     }
@@ -242,7 +249,7 @@ public final class MapRepository {
     }
 
     public void installDeleted(String id) {
-        maps.remove(id);
+        if (maps.remove(id) != null) publishedSnapshot = null;
         drafts.remove(id);
         legacyMaps.remove(id);
         repairableMaps.remove(id);

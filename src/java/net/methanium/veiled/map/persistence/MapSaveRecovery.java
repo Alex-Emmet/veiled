@@ -199,6 +199,14 @@ public final class MapSaveRecovery {
         boolean sharedArtifacts = artifactRevision != transaction.targetRevision();
         boolean templateExists = templates.exists(transaction.templateId(), artifactRevision);
 
+        if (transaction.publicationId() != null && transaction.requirements().acousticRequired() && !sharedArtifacts) {
+            try {
+                acoustics.discardStaging(transaction.acousticBinding());
+            } catch (java.io.IOException failure) {
+                throw new IllegalStateException("Could not remove transaction acoustic staging", failure);
+            }
+        }
+
         if (committed && !templateExists) {
             transactionBlocks.put(transaction.mapId(), "Missing committed template " + transaction.templateId() + "@" + artifactRevision);
             throw new IllegalStateException("Map '" + transaction.mapId()
@@ -244,12 +252,29 @@ public final class MapSaveRecovery {
             }
             if (transaction.kind() == MapSaveTransaction.SaveKind.PUBLISHED) {
                 try {
-                    var topology = acoustics.load(transaction.templateId(), artifactRevision);
+                    boolean requiresNavigation;
+                    boolean requiresMatchTemplate;
+                    if (transaction.publicationId() == null) {
+                        try (var topology = acoustics.load(transaction.templateId(), artifactRevision)) {
+                            requiresNavigation = topology.requiresNavigation();
+                            requiresMatchTemplate = topology.requiresMatchTemplate();
+                        }
+                    } else {
+                        var binding = transaction.acousticBinding();
+                        var recorded = java.util.Objects.requireNonNull(transaction.acousticReceipt(), "Missing committed acoustic receipt");
+                        recorded.requireBinding(binding);
+                        var verified = acoustics.validate(binding, new net.methanium.veiled.infrastructure.world.storage.IoCancellation());
+                        if (!recorded.equals(verified)) throw new IllegalStateException("Committed acoustic bytes differ from the validation receipt");
+                        requiresNavigation = verified.requiresNavigation();
+                        requiresMatchTemplate = verified.requiresMatchTemplate();
+                    }
                     if (!transaction.requirements().navigationRequired()
-                            && (topology.requiresNavigation() || !transaction.targetDefinition().paths().points().isEmpty())) validateNavigation(transaction.targetDefinition());
-                    if (topology.requiresMatchTemplate()
+                            && (requiresNavigation || transaction.targetDefinition().paths().hasAuthoredIntent())) validateNavigation(transaction.targetDefinition());
+                    if (requiresMatchTemplate
                             && !templates.matchVariants().validate(transaction.templateId(), artifactRevision, true).valid())
                         throw new IllegalStateException("Missing or invalid committed match template");
+                } catch (java.io.IOException failure) {
+                    throw new IllegalStateException("Could not verify committed acoustic bytes", failure);
                 } catch (RuntimeException failure) {
                     transactionBlocks.put(transaction.mapId(), "Revision " + transaction.targetRevision() + ": " + failure.getMessage());
                     throw failure;

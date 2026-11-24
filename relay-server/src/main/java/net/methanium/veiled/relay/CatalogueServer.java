@@ -1,6 +1,7 @@
 package net.methanium.veiled.relay;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
@@ -54,7 +55,7 @@ public final class CatalogueServer implements ManagedService {
     CatalogueServer(RelayConfiguration config, CatalogueObservations observations) throws Exception {
         this.observations = observations;
         content = new ThreadPoolExecutor(config.contentWorkers(), config.contentWorkers(), 0, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
+            new LinkedBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
         store = new CatalogueStore(config.catalogueRoot());
         try {
@@ -192,7 +193,28 @@ public final class CatalogueServer implements ManagedService {
     private void serve(ChannelHandlerContext ctx, String uri, String suppliedEtag) throws Exception {
         var query = new QueryStringDecoder(uri);
         String path = query.path();
-        if (path.equals("/v3/map-families") || path.equals("/v1/maps") || path.equals("/v2/maps")) {
+        boolean aware = path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/") || path.equals("/v3/maps");
+        boolean paged = path.equals("/v4/map-families") || path.startsWith("/v4/map-release-family/")
+            || path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/");
+        if (paged || aware || path.equals("/v3/map-families") || path.equals("/v1/maps") || path.equals("/v2/maps")) {
+            Active current = active;
+            if (current == null) {
+                reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
+                return;
+            }
+            var latest = current.snapshot();
+            boolean selectedRelease = path.startsWith("/v4/map-release-family/");
+            boolean filtered = query.parameters().containsKey("compatibility");
+            if (!aware && latest.historical() != latest && !selectedRelease && !filtered) {
+                reply(ctx, HttpResponseStatus.NOT_ACCEPTABLE,
+                    "Catalogue contains releases that require package format v3".getBytes(StandardCharsets.UTF_8), "text/plain");
+                return;
+            }
+            var snapshot = aware ? latest : latest.historical();
+            if (paged) {
+                serveFamilyPage(ctx, snapshot, query, suppliedEtag);
+                return;
+            }
             boolean families = path.equals("/v3/map-families");
             String compatibility = null;
             if (uri.indexOf('?') >= 0) {
@@ -209,18 +231,13 @@ public final class CatalogueServer implements ManagedService {
                 }
             }
 
-            Active current = active;
-            if (current == null) {
-                reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
-                return;
-            }
-            var snapshot = current.snapshot();
             var index = families ? snapshot.families() : snapshot.releases(path.equals("/v1/maps"), compatibility);
             replyIndex(ctx, index, suppliedEtag);
             return;
         }
         String[] parts = query.path().split("/", -1);
-        if (parts.length != 4 || !java.util.Set.of("v1", "v2").contains(parts[1]) || !query.parameters().isEmpty()
+        if (parts.length != 4 || !java.util.Set.of("v1", "v2", "v3").contains(parts[1]) || !query.parameters().isEmpty()
+                || parts[1].equals("v3") && !parts[2].equals("map-releases")
                 || parts[1].equals("v1") && parts[2].equals("map-media")) {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             return;
@@ -232,9 +249,11 @@ public final class CatalogueServer implements ManagedService {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             return;
         }
-        if (parts[1].equals("v1") && parts[2].equals("map-releases")
-                && VersionedCatalogueJson.decodeRelease(StrictJson.read(file, CatalogueIndexLimits.RELEASE_BYTES)).wireVersion() != 1) {
-            reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain"); return;
+        if (parts[2].equals("map-releases")) {
+            int supported = parts[1].charAt(1) - '0';
+            if (VersionedCatalogueJson.decodeRelease(StrictJson.read(file, CatalogueIndexLimits.RELEASE_BYTES)).wireVersion() > supported) {
+                reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain"); return;
+            }
         }
         String digest = parts[2].equals("map-releases") ? PackageHashes.sha256(file) : parts[3];
         String etag = "\"" + digest + "\"";
@@ -270,7 +289,33 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, LastHttpContent.EMPTY_LAST_CONTENT, 200, written);
     }
 
+    private void serveFamilyPage(ChannelHandlerContext ctx, CatalogueSnapshot snapshot, QueryStringDecoder query,
+            String suppliedEtag) throws java.io.IOException {
+        var parameters = query.parameters();
+        if (query.path().endsWith("/map-families")) {
+            var cursors = parameters.get("cursor");
+            if (!parameters.isEmpty() && (parameters.size() != 1 || cursors == null || cursors.size() != 1))
+                throw new IllegalArgumentException("Invalid catalogue page query");
+            var page = snapshot.familyPage(cursors == null ? null : cursors.getFirst());
+            if (page == null) {
+                reply(ctx, HttpResponseStatus.CONFLICT, new byte[0], "text/plain");
+                return;
+            }
+            replyIndex(ctx, page.index(), suppliedEtag, page.nextCursor());
+            return;
+        }
+        if (!parameters.isEmpty()) throw new IllegalArgumentException("Unexpected release family query");
+        String releaseId = PackagePaths.requireId(query.path().substring("/v4/map-release-family/".length()));
+        var family = snapshot.familyForRelease(releaseId);
+        if (family == null) reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+        else replyIndex(ctx, family, suppliedEtag);
+    }
+
     private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag) {
+        replyIndex(ctx, index, suppliedEtag, null);
+    }
+
+    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag, String nextCursor) {
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         boolean unchanged = index.etag().equals(suppliedEtag);
         var status = unchanged ? HttpResponseStatus.NOT_MODIFIED : HttpResponseStatus.OK;
@@ -279,6 +324,7 @@ public final class CatalogueServer implements ManagedService {
         int length = response.content().readableBytes();
         response.headers().set(HttpHeaderNames.CONTENT_LENGTH, length).set(HttpHeaderNames.CONTENT_TYPE, "application/json")
             .set(HttpHeaderNames.ETAG, index.etag()).set(HttpHeaderNames.CONNECTION, "close");
+        if (nextCursor != null) response.headers().set("Veiled-Next-Cursor", nextCursor);
         sendFinal(ctx, response, status.code(), length);
     }
 

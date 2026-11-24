@@ -22,8 +22,12 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
 import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.release.IndexedMapRelease;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
@@ -85,9 +89,17 @@ class CataloguePublicationTest {
         var unlisted = release("unlisted", "", 2);
         var family = new MapFamily(new MapFamilyKey(UUID.randomUUID(), "operator", "map"), "Map",
             List.of(new IndexedMapRelease(modern, "Release 1", 1, true, 100)));
-        var snapshot = new CatalogueSnapshot(List.of(family), List.of(legacy, modern));
+        var families = new java.util.ArrayList<>(List.of(family));
+        var releases = new java.util.ArrayList<>(List.of(legacy, modern));
+        for (int i = 0; i < 16; i++) {
+            var extra = release("extra-" + i, "", 2);
+            releases.add(extra);
+            families.add(new MapFamily(new MapFamilyKey(UUID.randomUUID(), "operator", "map"), "Map " + i,
+                List.of(new IndexedMapRelease(extra, "Release 1", 1, true, 100))));
+        }
+        var snapshot = new CatalogueSnapshot(families, releases);
         Files.createDirectories(root.resolve("releases"));
-        for (var release : List.of(legacy, modern, unlisted)) {
+        for (var release : java.util.stream.Stream.concat(releases.stream(), java.util.stream.Stream.of(unlisted)).toList()) {
             Files.write(root.resolve("releases").resolve(release.releaseId() + ".json"), CatalogueIndexEncoding.release(release));
         }
         String id = publishFixture(snapshot);
@@ -101,6 +113,16 @@ class CataloguePublicationTest {
             assertFalse(all.body().contains("\"unlisted\""));
             assertFalse(get(client, config.port(), "/v1/maps", null).body().contains("\"modern\""));
             assertTrue(get(client, config.port(), "/v3/map-families", null).body().contains("\"modern\""));
+            var firstPage = get(client, config.port(), "/v4/map-families", null);
+            assertEquals(200, firstPage.statusCode());
+            var cursor = firstPage.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
+            assertEquals(families.subList(0, 16), decodeFamilies(firstPage));
+            var secondPage = get(client, config.port(), "/v4/map-families?cursor=" + cursor, null);
+            assertEquals(families.subList(16, 17), decodeFamilies(secondPage));
+            assertTrue(secondPage.headers().firstValue("Veiled-Next-Cursor").isEmpty());
+            assertEquals(409, get(client, config.port(), "/v4/map-families?cursor=" + "f".repeat(64) + ".16", null).statusCode());
+            assertEquals(List.of(family), decodeFamilies(get(client, config.port(), "/v4/map-release-family/modern", null)));
+            assertEquals(404, get(client, config.port(), "/v4/map-release-family/unlisted", null).statusCode());
             assertEquals(304, get(client, config.port(), "/v2/maps", all.headers().firstValue("ETag").orElseThrow()).statusCode());
             assertEquals(400, get(client, config.port(), "/v2/maps?compatibility=invalid", null).statusCode());
 
@@ -119,6 +141,36 @@ class CataloguePublicationTest {
             assertTrue(ready.body().contains(id));
             assertEquals(all.body(), get(client, config.port(), "/v2/maps", null).body());
         }
+    }
+
+    @Test void importsStreamedPackagesAndKeepsThemOutOfHistoricalIndexes() throws Exception {
+        var store = new CatalogueStore(root);
+        Path input = Files.createDirectory(root.resolve("streamed"));
+        var release = streamedFixture(input);
+        store.importRelease(input);
+
+        var config = configuration();
+        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
+            assertEquals(404, get(client, config.port(), "/v2/map-releases/streamed", null).statusCode());
+            var modern = get(client, config.port(), "/v3/map-releases/streamed", null);
+            assertEquals(200, modern.statusCode());
+            assertEquals(release, VersionedCatalogueJson.decodeRelease(StrictJson.parse(modern.body().getBytes(StandardCharsets.UTF_8))));
+            var historical = get(client, config.port(), "/v4/map-families", null);
+            var aware = get(client, config.port(), "/v5/map-families", null);
+            assertEquals(406, historical.statusCode());
+            assertEquals(406, get(client, config.port(), "/v2/maps", null).statusCode());
+            var families = net.methanium.veiled.hosting.catalogue.json.MapFamilyJson.decode(StrictJson.parse(aware.body().getBytes(StandardCharsets.UTF_8)));
+            assertEquals(release, families.getFirst().releases().getFirst().release());
+            String hash = release.selection().archiveSha256();
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + config.port() + "/v1/map-packages/" + hash)).build();
+            var packageBody = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(hash, PackageHashes.sha256(packageBody.body()));
+        }
+    }
+
+    private static List<MapFamily> decodeFamilies(HttpResponse<String> response) throws IOException {
+        return net.methanium.veiled.hosting.catalogue.json.MapFamilyJson.decode(
+            StrictJson.parse(response.body().getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test void managementAdmissionIsIndependentOfDownloadSocketsAndQueue() throws Exception {
@@ -152,23 +204,12 @@ class CataloguePublicationTest {
     }
 
     private MapRelease packageFixture(Path directory, String identity, String description) throws IOException {
-        var contents = new java.util.TreeMap<String, byte[]>();
-        var revision = "bWFw/revisions/1";
-        contents.put("payload/maps/map/map.json", "{}".getBytes(StandardCharsets.UTF_8));
-        for (String kind : List.of("templates", "match-templates")) {
-            String prefix = "payload/worlds/" + kind + "/" + revision + "/";
-            contents.put(prefix + "stem", "minecraft:overworld".getBytes(StandardCharsets.UTF_8));
-            contents.put(prefix + "manifest.json", "{}".getBytes(StandardCharsets.UTF_8));
-            contents.put(prefix + "dimension/region/r.0.0.mca", new byte[]{1});
-        }
-        contents.put("payload/worlds/acoustics/" + revision + ".bin", new byte[]{2});
-        contents.put("payload/worlds/navigation/" + revision + ".bin", new byte[]{3});
+        var contents = packageContents();
         var inventory = contents.entrySet().stream().map(entry -> new net.methanium.veiled.hosting.catalogue.archive.PackageFile(
             entry.getKey(), entry.getValue().length, PackageHashes.sha256(entry.getValue()))).toList();
         var compatibility = release(identity, description, 1).compatibility();
-        var manifest = new net.methanium.veiled.hosting.catalogue.archive.PackageManifest(
-            net.methanium.veiled.hosting.catalogue.archive.PackageManifest.FORMAT, "map", 1, 1, "map", "payload/maps/map/map.json",
-            net.methanium.veiled.hosting.catalogue.archive.PackageManifest.READINESS, compatibility, inventory, null);
+        var manifest = new PackageManifest(PackageManifest.FORMAT, "map", 1, 1, "map", "payload/maps/map/map.json",
+            PackageManifest.READINESS, compatibility, inventory, null);
         contents.put("package.json", StrictJson.GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8));
         Path archive = directory.resolve("package.zip");
         try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
@@ -185,6 +226,41 @@ class CataloguePublicationTest {
             new InstalledMapSelection(PackageHashes.sha256(archive), "map", 1, "map", 1), Files.size(archive), compatibility, null);
         Files.write(directory.resolve("release.json"), CatalogueIndexEncoding.release(selected));
         return selected;
+    }
+
+    private MapRelease streamedFixture(Path directory) throws IOException {
+        Path payload = Files.createDirectory(directory.resolve("payload"));
+        for (var entry : packageContents().entrySet()) {
+            Path path = payload.resolve(entry.getKey());
+            Files.createDirectories(path.getParent());
+            Files.write(path, entry.getValue());
+        }
+        var limits = PackageLimits.DEFAULT;
+        var inventory = PackageArchive.prepareInventory(payload, limits, () -> {});
+        var compatibility = release("streamed", "", 1).compatibility();
+        var manifest = new PackageManifest(PackageManifest.FORMAT_V3, "map", 1, 1, "map", "payload/maps/map/map.json",
+            PackageManifest.READINESS, compatibility, List.of(), null, null, inventory);
+        Files.writeString(payload.resolve("package.json"), VersionedCatalogueJson.packageJson(manifest).toString());
+        var archive = PackageArchive.writeStreamed(payload, manifest, directory.resolve(PackageArchive.filename(3)), limits, () -> {});
+        var release = new MapRelease("streamed", "Map", "", 4, new InstalledMapSelection(archive.sha256(), "map", 1, "map", 1),
+            archive.byteLength(), compatibility, null, null, 3);
+        Files.write(directory.resolve("release.json"), CatalogueIndexEncoding.release(release));
+        return release;
+    }
+
+    private static java.util.TreeMap<String, byte[]> packageContents() {
+        var contents = new java.util.TreeMap<String, byte[]>();
+        var revision = "bWFw/revisions/1";
+        contents.put("payload/maps/map/map.json", "{}".getBytes(StandardCharsets.UTF_8));
+        for (String kind : List.of("templates", "match-templates")) {
+            String prefix = "payload/worlds/" + kind + "/" + revision + "/";
+            contents.put(prefix + "stem", "minecraft:overworld".getBytes(StandardCharsets.UTF_8));
+            contents.put(prefix + "manifest.json", "{}".getBytes(StandardCharsets.UTF_8));
+            contents.put(prefix + "dimension/region/r.0.0.mca", new byte[]{1});
+        }
+        contents.put("payload/worlds/acoustics/" + revision + ".bin", new byte[]{2});
+        contents.put("payload/worlds/navigation/" + revision + ".bin", new byte[]{3});
+        return contents;
     }
 
     private String publishFixture(CatalogueSnapshot snapshot) throws IOException {

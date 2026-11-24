@@ -30,7 +30,8 @@ class FileTreeOpsTest {
         Files.createDirectories(source);
         Files.writeString(source.resolve("level.dat"), "payload");
 
-        var moved = FileTreeOps.quarantine(source, temp.resolve("trash"));
+        var moved = temp.resolve("trash").resolve("runtime");
+        FileTreeOps.quarantine(source, moved);
         assertFalse(Files.exists(source));
         assertTrue(Files.readString(moved.resolve("level.dat")).equals("payload"));
     }

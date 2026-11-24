@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 
@@ -39,80 +41,316 @@ final class LobbyCopyPlanStore {
         }
     }
 
+    record Root(UUID owner, UUID operation, LobbyReleaseIdentity identity, long pages, String firstDigest) {
+        Root {
+            Objects.requireNonNull(owner);
+            Objects.requireNonNull(operation);
+            Objects.requireNonNull(identity);
+            if (pages <= 0) throw new IllegalArgumentException("Invalid lobby copy page count");
+            PackagePaths.requireHash(firstDigest);
+        }
+    }
+
+    record LinkedPage(long ordinal, Page entries, String nextDigest) {
+        LinkedPage {
+            if (ordinal < 0 || entries == null) throw new IllegalArgumentException("Invalid lobby copy page");
+            if (nextDigest != null) PackagePaths.requireHash(nextDigest);
+        }
+    }
+
     private LobbyCopyPlanStore() {}
 
-    static void write(Path path, LobbyCopyPlan plan, IoCancellation cancellation) throws IOException {
+    static void write(Path path, LobbyCopyInventory plan, IoCancellation cancellation) throws IOException {
         Path pages = pageDirectory(path);
-        if (pageCount(plan.directories().size()) + pageCount(plan.files().size()) > MAX_PAGES) {
-            throw new IOException("Lobby copy inventory exceeds its page limit");
-        }
         if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS) || !Files.notExists(pages, LinkOption.NOFOLLOW_LINKS)) {
             throw new PrimaryLobbyInstaller.IdentityException("Lobby copy inventory already exists: " + path);
         }
         PrimaryLobbyFiles.mkdir(pages);
-        var digests = new ArrayList<String>();
-        for (int from = 0; from < plan.directories().size(); from += ENTRIES_PER_PAGE) {
-            int to = Math.min(from + ENTRIES_PER_PAGE, plan.directories().size());
-            appendPage(pages, digests, new Page(plan.directories().subList(from, to), List.of()), cancellation);
-        }
-        for (int from = 0; from < plan.files().size(); from += ENTRIES_PER_PAGE) {
-            int to = Math.min(from + ENTRIES_PER_PAGE, plan.files().size());
-            appendPage(pages, digests, new Page(List.of(), plan.files().subList(from, to)), cancellation);
-        }
-        var descriptor = new Descriptor(plan.saveOwnerId(), plan.operationId(), plan.identity(), digests);
-        PrimaryLobbyJournalStore.write(path, Descriptor.class, descriptor);
-    }
-
-    static LobbyCopyPlan read(Path path, IoCancellation cancellation) throws IOException {
-        var descriptor = PrimaryLobbyJournalStore.read(path, Descriptor.class);
-        Path pages = pageDirectory(path);
-        PrimaryLobbyFiles.checkDirectories(pages);
-        var directories = new ArrayList<String>();
-        var files = new ArrayList<LobbyCopyPlan.File>();
-        for (int i = 0; i < descriptor.pageDigests().size(); i++) {
+        Path spool = Files.createTempDirectory("veiled-lobby-copy-");
+        try {
+            Path unlinked = Files.createDirectory(spool.resolve("inventory-plan-pages"));
+            long total = spoolPages(unlinked, plan, cancellation);
+            String nextDigest = null;
+            for (long ordinal = total - 1; ordinal >= 0; ordinal--) {
+                cancellation.check();
+                var page = PrimaryLobbyJournalStore.read(unlinked.resolve(ordinal + ".json"), Page.class);
+                Path file = pages.resolve(ordinal + ".page.json");
+                PrimaryLobbyJournalStore.write(file, LinkedPage.class, new LinkedPage(ordinal, page, nextDigest));
+                nextDigest = LobbyCopyPlan.digest(file, cancellation);
+            }
             cancellation.check();
-            Path file = pages.resolve(i + ".json");
-            var page = PrimaryLobbyJournalStore.read(file, Page.class);
-            if (!descriptor.pageDigests().get(i).equals(LobbyCopyPlan.digest(file, cancellation))) {
-                throw new PrimaryLobbyInstaller.IdentityException("Lobby copy inventory page differs from its descriptor: " + file);
-            }
-            directories.addAll(page.directories());
-            files.addAll(page.files());
+            PrimaryLobbyJournalStore.write(path, Root.class,
+                new Root(plan.saveOwnerId(), plan.operationId(), plan.identity(), total, nextDigest));
+        } finally {
+            FileTreeOps.deleteTree(spool);
         }
-        try (var entries = Files.list(pages)) {
-            if (entries.limit(descriptor.pageDigests().size() + 1L).count() != descriptor.pageDigests().size()) {
-                throw new PrimaryLobbyInstaller.IdentityException("Unexpected lobby copy inventory pages: " + pages);
-            }
-        }
-        return new LobbyCopyPlan(descriptor.owner(), descriptor.operation(), descriptor.identity(), directories, files);
     }
 
-    static void reconcilePageSlots(Path descriptor) throws IOException {
+    private static long spoolPages(Path directory, LobbyCopyInventory plan, IoCancellation cancellation) throws IOException {
+        long ordinal = 0;
+        try (var rows = plan.rows()) {
+            for (List<String> names; !(names = batch(rows::nextDirectory, cancellation)).isEmpty();) {
+                PrimaryLobbyJournalStore.write(directory.resolve(ordinal++ + ".json"), Page.class, new Page(names, List.of()));
+            }
+            for (List<LobbyCopyPlan.File> files; !(files = batch(rows::nextFile, cancellation)).isEmpty();) {
+                PrimaryLobbyJournalStore.write(directory.resolve(ordinal++ + ".json"), Page.class, new Page(List.of(), files));
+            }
+        }
+        return ordinal;
+    }
+
+    @FunctionalInterface
+    private interface Next<T> {
+        T get() throws IOException;
+    }
+
+    private static <T> List<T> batch(Next<T> source, IoCancellation cancellation) throws IOException {
+        var batch = new ArrayList<T>();
+        while (batch.size() < ENTRIES_PER_PAGE) {
+            cancellation.check();
+            T next = source.get();
+            if (next == null) break;
+            batch.add(next);
+        }
+        return batch;
+    }
+
+    static Cursor open(Path path, LobbyCopyInventory expected, IoCancellation cancellation) throws IOException {
+        String kind = PrimaryLobbyJournalStore.storedDocumentType(path);
+        Root root = null;
+        Descriptor legacy = null;
+        if ("primary-lobby-copy-root".equals(kind)) root = PrimaryLobbyJournalStore.read(path, Root.class);
+        else legacy = PrimaryLobbyJournalStore.read(path, Descriptor.class);
+        UUID owner = root == null ? legacy.owner() : root.owner();
+        UUID operation = root == null ? legacy.operation() : root.operation();
+        LobbyReleaseIdentity identity = root == null ? legacy.identity() : root.identity();
+        if (!owner.equals(expected.saveOwnerId()) || !operation.equals(expected.operationId()) || !identity.equals(expected.identity())) {
+            throw new PrimaryLobbyInstaller.IdentityException("Foreign lobby copy inventory: " + path);
+        }
+        return new Cursor(pageDirectory(path), root, legacy, expected, cancellation);
+    }
+
+    static final class Cursor implements AutoCloseable {
+        private final Path pages;
+        private final Root root;
+        private final Descriptor legacy;
+        private final LobbyCopyInventory.Rows expected;
+        private final IoCancellation cancellation;
+        private final long total;
+        private long ordinal;
+        private String digest;
+        private String lastPageDigest;
+        private boolean filesStarted;
+        private boolean closed;
+
+        private Cursor(Path pages, Root root, Descriptor legacy, LobbyCopyInventory inventory, IoCancellation cancellation) throws IOException {
+            this.pages = pages;
+            this.root = root;
+            this.legacy = legacy;
+            this.cancellation = cancellation;
+            total = root == null ? legacy.pageDigests().size() : root.pages();
+            digest = root == null ? null : root.firstDigest();
+            PrimaryLobbyFiles.checkDirectories(pages);
+            long found = 0;
+            try (var entries = Files.newDirectoryStream(pages)) {
+                for (Path file : entries) {
+                    cancellation.check();
+                    String name = file.getFileName().toString();
+                    Long index = ordinal(name, root == null ? ".json" : ".page.json");
+                    if (index == null || index >= total || ++found > total)
+                        throw new PrimaryLobbyInstaller.IdentityException("Unexpected lobby copy inventory page: " + file);
+                }
+            }
+            if (found != total) throw new PrimaryLobbyInstaller.IdentityException("Incomplete lobby copy inventory: " + pages);
+            expected = inventory.rows();
+        }
+
+        Page next() throws IOException {
+            cancellation.check();
+            if (closed) throw new IllegalStateException("Lobby copy inventory cursor is closed");
+            if (ordinal == total) {
+                if (expected.nextDirectory() != null || expected.nextFile() != null)
+                    throw new PrimaryLobbyInstaller.IdentityException("Incomplete sealed lobby copy inventory: " + pages);
+                return null;
+            }
+
+            Path file = pages.resolve(ordinal + (root == null ? ".json" : ".page.json"));
+            String hash = root == null ? legacy.pageDigests().get(Math.toIntExact(ordinal)) : digest;
+            Page page;
+            if (root == null) {
+                page = PrimaryLobbyJournalStore.readVerified(file, Page.class, hash);
+            } else {
+                var linked = PrimaryLobbyJournalStore.readVerified(file, LinkedPage.class, hash);
+                if (linked.ordinal() != ordinal || (linked.nextDigest() == null) != (ordinal == total - 1)) {
+                    throw new PrimaryLobbyInstaller.IdentityException("Lobby copy inventory page order differs from its root: " + file);
+                }
+                digest = linked.nextDigest();
+                page = linked.entries();
+            }
+            if (!page.files().isEmpty() && !filesStarted) {
+                if (expected.nextDirectory() != null) throw mismatch(file);
+                filesStarted = true;
+            }
+            if (filesStarted && !page.directories().isEmpty() || !matches(expected::nextDirectory, page.directories())
+                    || !matches(expected::nextFile, page.files())) {
+                throw mismatch(file);
+            }
+            lastPageDigest = hash;
+            ordinal++;
+            return page;
+        }
+
+        long completedPages() { return ordinal; }
+        String lastPageDigest() { return lastPageDigest; }
+
+        private static <T> boolean matches(Next<T> expected, List<T> page) throws IOException {
+            for (T row : page) if (!row.equals(expected.get())) return false;
+            return true;
+        }
+
+        private static IOException mismatch(Path file) {
+            return new PrimaryLobbyInstaller.IdentityException("Lobby copy inventory differs from sealed sources: " + file);
+        }
+
+        @Override public void close() throws IOException {
+            closed = true;
+            expected.close();
+        }
+    }
+
+    static void requireMatches(Path path, LobbyCopyInventory expected, IoCancellation cancellation) throws IOException {
+        try (var cursor = open(path, expected, cancellation)) {
+            while (cursor.next() != null) {}
+        }
+    }
+
+    static void copy(Path path, LobbyCopyInventory expected, Path target, java.util.function.Function<String, Path> source,
+            IoCancellation cancellation, PrimaryLobbyInstaller.Checkpoint checkpoint) throws IOException {
+        copy(path, expected, target, source, cancellation, checkpoint, null);
+    }
+
+    static void copyRetained(Path path, LobbyCopyPlan expected, Path target, java.util.function.Function<String, Path> source,
+            IoCancellation cancellation, PrimaryLobbyInstaller.Checkpoint checkpoint) throws IOException {
+        String rootDigest = LobbyCopyPlan.digest(path, cancellation);
+        var saved = LobbyCopyProgress.load(path, expected, rootDigest);
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            expected.requirePartial(target, source, cancellation,
+                file -> file.sha256().equals(LobbyCopyPlan.digest(source.apply(file.path()), cancellation)));
+        }
+        copy(path, expected, target, source, cancellation, checkpoint, new Resume(rootDigest, saved));
+    }
+
+    private record Resume(String rootDigest, LobbyCopyProgress saved) {}
+
+    private static void requireCopied(Page page, Path target) throws IOException {
+        for (String name : page.directories()) {
+            if (!Files.isDirectory(PackagePaths.resolve(target, name), LinkOption.NOFOLLOW_LINKS))
+                throw new PrimaryLobbyInstaller.IdentityException("Missing checkpointed lobby copy directory: " + name);
+        }
+        for (var file : page.files()) {
+            Path destination = PackagePaths.resolve(target, file.path());
+            PrimaryLobbyFiles.checkFile(destination);
+            if (Files.size(destination) != file.length())
+                throw new PrimaryLobbyInstaller.IdentityException("Incomplete checkpointed lobby copy file: " + destination);
+        }
+    }
+
+    private static void copy(Path path, LobbyCopyInventory expected, Path target, java.util.function.Function<String, Path> source,
+            IoCancellation cancellation, PrimaryLobbyInstaller.Checkpoint checkpoint, Resume resume) throws IOException {
+        try (var cursor = open(path, expected, cancellation)) {
+            if (resume != null && resume.saved() != null) {
+                var saved = resume.saved();
+                while (cursor.completedPages() < saved.completedPages()) {
+                    Page page = cursor.next();
+                    if (page == null) throw new PrimaryLobbyInstaller.IdentityException("Lobby copy progress exceeds its inventory: " + path);
+                    requireCopied(page, target);
+                }
+                if (!saved.lastPageDigest().equals(cursor.lastPageDigest()))
+                    throw new PrimaryLobbyInstaller.IdentityException("Lobby copy progress differs from its inventory: " + path);
+            }
+            PrimaryLobbyFiles.mkdir(target);
+            for (Page page; (page = cursor.next()) != null;) {
+                for (String name : page.directories()) {
+                    cancellation.check();
+                    PrimaryLobbyFiles.mkdir(PackagePaths.resolve(target, name));
+                }
+                for (var file : page.files()) {
+                    Path destination = PackagePaths.resolve(target, file.path());
+                    Path origin = source.apply(file.path());
+                    if (resume != null && PrimaryLobbyFiles.exists(destination)) {
+                        if (Files.size(destination) == file.length()) {
+                            DurableFiles.forceFile(destination);
+                            DurableFiles.forceDirectory(destination.getParent());
+                            continue;
+                        }
+                        Files.delete(destination);
+                    }
+                    LobbyCopyPlan.copyFile(origin, destination, cancellation);
+                    if (resume != null) {
+                        cancellation.check();
+                        if (Files.size(destination) != file.length() || !file.sha256().equals(LobbyCopyPlan.digest(destination, cancellation))) {
+                            Files.delete(destination);
+                            DurableFiles.forceDirectory(destination.getParent());
+                            throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                                "Retained lobby copy source differs from its sealed inventory: " + origin, null);
+                        }
+                        DurableFiles.forceFile(destination);
+                        DurableFiles.forceDirectory(destination.getParent());
+                    }
+                    checkpoint.reached("bundle-copy-file");
+                }
+                if (resume != null) {
+                    LobbyCopyProgress.store(path, expected, resume.rootDigest(), cursor, cancellation);
+                    checkpoint.reached("bundle-copy-page");
+                }
+            }
+        }
+    }
+
+    static void reconcile(Path descriptor, boolean absentAllowed) throws IOException {
+        if (MetadataWriteSlots.present(descriptor)) {
+            if (!absentAllowed || PrimaryLobbyFiles.exists(descriptor)) {
+                if ("primary-lobby-copy-root".equals(PrimaryLobbyJournalStore.storedDocumentType(descriptor))) {
+                    PrimaryLobbyJournalStore.read(descriptor, Root.class);
+                } else {
+                    PrimaryLobbyJournalStore.read(descriptor, Descriptor.class);
+                }
+            }
+            MetadataWriteSlots.reconcile(descriptor);
+        }
         Path pages = pageDirectory(descriptor);
         PrimaryLobbyFiles.checkDirectories(pages);
         if (Files.notExists(pages, LinkOption.NOFOLLOW_LINKS)) return;
 
         boolean published = PrimaryLobbyFiles.exists(descriptor);
-        try (var files = Files.list(pages)) {
-            for (var slot : files.toList()) {
+        try (var slots = Files.newDirectoryStream(pages)) {
+            for (Path slot : slots) {
                 String name = slot.getFileName().toString();
-                if (name.matches("\\.[0-9]{1,4}\\.json\\.next")) {
-                    var target = slot.resolveSibling(name.substring(1, name.length() - ".next".length()));
+                if (!name.startsWith(".") || !name.endsWith(".next")) continue;
+                String committed = name.substring(1, name.length() - ".next".length());
+                var target = pages.resolve(committed);
+                if (ordinal(committed, ".page.json") != null) {
+                    PrimaryLobbyJournalStore.reconcileSlot(target, LinkedPage.class, !published);
+                } else if (ordinal(committed, ".json") != null) {
                     PrimaryLobbyJournalStore.reconcileSlot(target, Page.class, !published);
                 }
             }
         }
     }
 
-    private static void appendPage(Path pages, List<String> digests, Page page, IoCancellation cancellation) throws IOException {
-        cancellation.check();
-        Path path = pages.resolve(digests.size() + ".json");
-        PrimaryLobbyJournalStore.write(path, Page.class, page);
-        digests.add(LobbyCopyPlan.digest(path, cancellation));
+    private static Long ordinal(String name, String suffix) {
+        if (!name.endsWith(suffix)) return null;
+        String digits = name.substring(0, name.length() - suffix.length());
+        if (!digits.matches("0|[1-9][0-9]{0,18}")) return null;
+        try {
+            return Long.parseLong(digits);
+        } catch (NumberFormatException overflow) {
+            return null;
+        }
     }
 
-    private static int pageCount(int entries) {
-        return Math.ceilDiv(entries, ENTRIES_PER_PAGE);
+    static boolean isPageName(String name) {
+        return ordinal(name, ".page.json") != null || ordinal(name, ".json") != null;
     }
 
     private static Path pageDirectory(Path plan) {

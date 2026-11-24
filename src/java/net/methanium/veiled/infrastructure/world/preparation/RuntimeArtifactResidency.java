@@ -13,6 +13,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
@@ -21,7 +22,6 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLe
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
-import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.map.runtime.RuntimeMap;
@@ -35,11 +35,23 @@ final class RuntimeArtifactResidency {
     }
 
     record LoadedArtifacts(AcousticTopology topology, NavigationSourceLease source,
-            NavigationTransferData navigation, boolean matchTemplate) implements AutoCloseable {
-        @Override public void close() { if (source != null) source.close(); }
+            NavigationTransferData navigation, boolean matchTemplate, Runnable acousticPin,
+            Supplier<AutoCloseable> retain, LobbyChunkPlan lobbyPlan) implements AutoCloseable {
+        LoadedArtifacts attach(Supplier<AutoCloseable> retain) {
+            return new LoadedArtifacts(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan);
+        }
+
+        @Override public void close() {
+            try (java.io.Closeable pin = acousticPin == null ? null : acousticPin::run; var acoustic = topology) {
+                if (source != null) source.close();
+            } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+            }
+        }
     }
 
-    private record Key(String namespace, String templateId, long revision, String destinationDigest, String pathDigest) {}
+    private record Key(String namespace, String templateId, long revision, String destinationDigest, String pathDigest,
+            String compilationFingerprint) {}
 
     private static final class LoadEntry {
         final Key key;
@@ -107,18 +119,28 @@ final class RuntimeArtifactResidency {
             cancellation.check();
             var pin = installed == null ? null : installed.assets().retain();
             boolean adopted = false;
+            AcousticTopology topology = null;
             try {
                 net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, release, cancellation);
                 var map = release.definition();
                 net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
-                var topology = store.load(map.worldTemplateId(), map.artifactRevision(), cancellation);
+                if (release.compatibility() != null && release.compatibility().acousticFormat()
+                        != AcousticArtifactStore.format(store.path(map.worldTemplateId(), map.artifactRevision())))
+                    throw new LobbyArtifactIntegrityException("Lobby acoustic format differs from its published contract");
+                topology = store.load(map.worldTemplateId(), map.artifactRevision(), cancellation);
+                var portalChunks = new java.util.HashSet<Long>();
+                topology.forEachPortal(cancellation::check, portal -> {
+                    var pos = portal.position();
+                    portalChunks.add(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4));
+                });
+                var lobbyPlan = WorldPreparationService.planLobbyChunks(map, portalChunks);
                 var navigation = store.navigationArtifacts();
                 var path = net.methanium.veiled.hosting.catalogue.archive.PackagePaths.relative(root,
                     navigation.path(map.worldTemplateId(), map.artifactRevision()));
                 var declared = release.artifacts().stream().filter(artifact -> artifact.path().equals(path)).findFirst()
                     .orElseThrow(() -> new LobbyArtifactIntegrityException("Navigation is missing from the lobby inventory"));
                 var source = navigation.loadSource(map.worldTemplateId(), map.artifactRevision(),
-                    NavigationValidationInput.from(map), navigationAccounting, cancellation::check, pin);
+                    NavigationValidationInput.from(map), navigationAccounting, cancellation::check, installed == null ? null : installed.assets().retain());
                 if (release.compatibility() != null && release.compatibility().navigationFormat() != source.metadata().formatVersion()) {
                     source.close();
                     throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
@@ -133,9 +155,12 @@ final class RuntimeArtifactResidency {
                     throw new LobbyArtifactIntegrityException("Navigation source differs from the lobby inventory");
                 }
                 adopted = true;
-                return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker, navigationAccounting), true);
+                return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker, navigationAccounting),
+                    true, pin == null ? null : pin::close, null, lobbyPlan);
             } finally {
-                if (!adopted && pin != null) pin.close();
+                if (!adopted) {
+                    try (pin; var acoustic = topology) {}
+                }
             }
         };
     }
@@ -197,19 +222,27 @@ final class RuntimeArtifactResidency {
         var source = entry.source;
         var store = source == null ? acousticArtifacts : source.acoustics();
         var topology = store.load(key.templateId(), key.revision(), cancellation);
-        var navigation = store.navigationArtifacts();
-        boolean matchTemplate = source == null ? hasMatchTemplate.test(key.templateId(), key.revision())
-            : source.templates().matchVariants().exists(key.templateId(), key.revision());
-        if (topology.requiresMatchTemplate() && !matchTemplate)
-            throw new IllegalStateException("Published revision is missing its required match template");
-        if (topology.requiresNavigation() || entry.input.hasPaths() || navigation.exists(key.templateId(), key.revision())) {
-            var pin = entry.readPin.get();
-            var navigationSource = navigation.loadSource(key.templateId(), key.revision(), entry.input,
-                navigationAccounting, cancellation::check, pin == null ? null : pin.retain());
-            return new LoadedArtifacts(topology, navigationSource,
-                new NavigationTransferData(navigationSource, navigationWorker, navigationAccounting), matchTemplate);
+        var pin = entry.readPin.get();
+        try {
+            var navigation = store.navigationArtifacts();
+            boolean matchTemplate = source == null ? hasMatchTemplate.test(key.templateId(), key.revision())
+                : source.templates().matchVariants().exists(key.templateId(), key.revision());
+            if (topology.requiresMatchTemplate() && !matchTemplate)
+                throw new IllegalStateException("Published revision is missing its required match template");
+            if (topology.requiresNavigation() || entry.input.hasPaths() || navigation.exists(key.templateId(), key.revision())) {
+                var navigationSource = navigation.loadSource(key.templateId(), key.revision(), entry.input,
+                    navigationAccounting, cancellation::check, pin == null ? null : pin.retain());
+                var acousticPin = pin == null ? null : pin.retain();
+                return new LoadedArtifacts(topology, navigationSource,
+                    new NavigationTransferData(navigationSource, navigationWorker, navigationAccounting), matchTemplate,
+                    acousticPin == null ? null : acousticPin::close, null, null);
+            }
+            var acousticPin = pin == null ? null : pin.retain();
+            return new LoadedArtifacts(topology, null, null, matchTemplate, acousticPin == null ? null : acousticPin::close, null, null);
+        } catch (java.io.IOException | RuntimeException | Error failure) {
+            net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(topology, failure);
+            throw failure;
         }
-        return new LoadedArtifacts(topology, null, null, matchTemplate);
     }
 
     private void settledAttempt(LoadEntry entry, LoadedArtifacts data, Throwable failure) {
@@ -275,8 +308,7 @@ final class RuntimeArtifactResidency {
 
     LoadedArtifacts retainLobby(RuntimeMap runtime, LoadedArtifacts loaded,
             net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
-        var key = installed == null ? key(runtime) : new Key("lobby:" + installed.receipt().installationId(),
-            runtime.definition().worldTemplateId(), runtime.definition().artifactRevision(), destinationDigest(runtime), NavigationValidationInput.from(runtime.definition()).pathDigest());
+        var key = installed == null ? key(runtime) : key(runtime, "lobby:" + installed.receipt().installationId());
         var existing = runtimeArtifacts.get(runtime.runtimeId());
         if (existing != null) {
             loaded.close();
@@ -290,17 +322,17 @@ final class RuntimeArtifactResidency {
 
     private ArtifactResidency<Key, LoadedArtifacts>.Lease admit(Key key, LoadedArtifacts loaded) {
         var topology = loaded.topology();
-        long decoded = topology.grid().cellCount() * (long) (Byte.BYTES + Integer.BYTES)
-            + topology.portals().size() * 160L + topology.roomBorderPositions().size() * 32L;
+        long decoded = topology.estimatedMetadataBytes() + topology.residentAllowance();
         var navigation = loaded.navigation();
         if (loaded.source() != null) {
             var receipt = loaded.source().validationReceipt();
-            if (!receipt.destinationDigest().equals(key.destinationDigest()) || !receipt.pathDefinitionDigest().equals(key.pathDigest()))
+            if (!receipt.destinationDigest().equals(key.destinationDigest()) || !receipt.pathDefinitionDigest().equals(key.pathDigest())
+                    || !receipt.compilationFingerprint().equals(key.compilationFingerprint()))
                 throw new IllegalArgumentException("Navigation inputs changed during preparation");
         }
         long metadataBytes = navigation == null ? 0 : 160L + 32L * navigation.metadata().portals().size();
         return artifacts.admit(key, loaded, new ArtifactResidency.Weight(0, decoded + metadataBytes),
-            (data, retain) -> data, loaded::close);
+            LoadedArtifacts::attach, loaded::close);
     }
 
     void releaseRuntime(String runtimeId) {
@@ -357,11 +389,13 @@ final class RuntimeArtifactResidency {
 
     private Key key(RuntimeMap runtime) {
         var source = sources.apply(runtime.runtimeId());
-        return new Key(source == null ? "editable" : source.namespace(),
-            runtime.definition().worldTemplateId(), runtime.definition().artifactRevision(), destinationDigest(runtime), NavigationValidationInput.from(runtime.definition()).pathDigest());
+        return key(runtime, source == null ? "editable" : source.namespace());
     }
 
-    private static String destinationDigest(RuntimeMap runtime) {
-        return NavigationValidationReceipt.digestDestinations(SpatialDestinations.required(runtime.definition()));
+    private static Key key(RuntimeMap runtime, String namespace) {
+        var definition = runtime.definition();
+        var input = NavigationValidationInput.from(definition);
+        return new Key(namespace, definition.worldTemplateId(), definition.artifactRevision(),
+            NavigationValidationReceipt.digestDestinations(input.destinations()), input.pathDigest(), input.compilationFingerprint());
     }
 }

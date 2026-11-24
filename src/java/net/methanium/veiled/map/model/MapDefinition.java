@@ -13,6 +13,8 @@ import java.util.Objects;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
+import net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef;
 
 public record MapDefinition(
     int schemaVersion,
@@ -31,14 +33,27 @@ public record MapDefinition(
     long artifactRevision,
     MapKind kind,
     SpatialMetadata spatial,
-    net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama,
-    PathNetworkDefinition paths
+    MapPanoramaRef panorama,
+    PathNetworkDefinition paths,
+    Integer boundaryCompilerVersion
 ) {
-    public static final int CURRENT_SCHEMA = 10;
+    public static final int PATH_SOURCE_SCHEMA = 10;
+    public static final int CURRENT_SCHEMA = 11;
     public static final int HISTORICAL_SCHEMA = 9;
 
     public static boolean supportsInstalledSchema(long schema) {
-        return schema == HISTORICAL_SCHEMA || schema == CURRENT_SCHEMA;
+        return schema == HISTORICAL_SCHEMA || schema == PATH_SOURCE_SCHEMA || schema == CURRENT_SCHEMA;
+    }
+
+    public MapDefinition(
+            int schemaVersion, String id, String displayName, String worldTemplateId,
+            PlayArea playArea, VerticalPlayBounds verticalBounds,
+            PositionRegion daySpawn, List<PlayerSlot> playerSlots, List<PositionRegion> executionPositions,
+            GameConfig gameDefaults, long revision, PositionRegion meetingArea,
+            CartographyDefinition cartography, long artifactRevision,
+            MapKind kind, SpatialMetadata spatial, MapPanoramaRef panorama, PathNetworkDefinition paths) {
+        this(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds, daySpawn, playerSlots,
+            executionPositions, gameDefaults, revision, meetingArea, cartography, artifactRevision, kind, spatial, panorama, paths, null);
     }
 
     public MapDefinition(int schemaVersion, String id, String displayName, String worldTemplateId,
@@ -102,6 +117,10 @@ public record MapDefinition(
         Objects.requireNonNull(kind);
         Objects.requireNonNull(spatial);
         Objects.requireNonNull(paths);
+        if (Objects.equals(boundaryCompilerVersion, BoundaryGeometryContract.V1.compilerVersion())) boundaryCompilerVersion = null;
+        if (boundaryCompilerVersion != null && (!Objects.equals(boundaryCompilerVersion, BoundaryGeometryContract.V2.compilerVersion())
+                || kind != MapKind.MATCH))
+            throw new IllegalArgumentException("Unsupported map boundary contract");
         // Older documents used the metadata revision for every artifact.
         if (artifactRevision == 0) artifactRevision = revision;
         if (artifactRevision < 0 || artifactRevision > revision) throw new IllegalArgumentException("Invalid map artifact revision");
@@ -111,11 +130,15 @@ public record MapDefinition(
 
     public MapDefinition withArtifactRevision(long value) {
         return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
-            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama, paths);
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama, paths, boundaryCompilerVersion);
+    }
+
+    public BoundaryGeometryContract boundaryContract() {
+        return boundaryCompilerVersion == null ? BoundaryGeometryContract.V1 : BoundaryGeometryContract.V2;
     }
 
     public boolean sameGeometryAs(MapDefinition other) {
-        return other != null && kind == other.kind && paths.equals(other.paths) && sameDestinationsAs(other)
+        return other != null && kind == other.kind && boundaryContract().equals(other.boundaryContract()) && paths.equals(other.paths) && sameDestinationsAs(other)
             && java.util.Objects.equals(id, other.id)
             && java.util.Objects.equals(worldTemplateId, other.worldTemplateId)
             && java.util.Objects.equals(playArea, other.playArea)

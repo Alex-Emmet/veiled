@@ -100,8 +100,15 @@ public final class RosterPlanner {
         return result;
     }
 
+    private final Runnable checkCancellation;
+
     public RosterPlanner(ContentCatalog content) {
+        this(content, () -> {});
+    }
+
+    public RosterPlanner(ContentCatalog content, Runnable checkCancellation) {
         this.content = content;
+        this.checkCancellation = checkCancellation;
     }
 
     public RosterPlan plan(RosterConfiguration configuration, int playerCount,
@@ -352,6 +359,7 @@ public final class RosterPlanner {
 
     private boolean canReachCounts(RosterCounts base, List<RoleDefinition> modifiers, int next,
             List<RoleDefinition> selected) {
+        checkCancellation.run();
         long[] minimum = new long[ARCHETYPES.length];
         long[] maximum = new long[ARCHETYPES.length];
         int[] selectedCounts = new int[ARCHETYPES.length];
@@ -471,6 +479,7 @@ public final class RosterPlanner {
             int[][] candidatesByArchetype, int archetypeIndex, int candidateIndex,
             List<java.util.function.Predicate<RoleDefinition>> playerConstraints,
             java.util.Deque<java.util.function.Supplier<RosterPlan>> work) {
+        checkCancellation.run();
         searchNodes++;
         if (!RoleFamilies.partialValid(selected)) return null;
         for (String required : RoleFamilies.requiredCompanions(selected)) {

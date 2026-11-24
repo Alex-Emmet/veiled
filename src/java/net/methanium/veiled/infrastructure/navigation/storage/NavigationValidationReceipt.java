@@ -11,19 +11,22 @@ import java.util.List;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 public record NavigationValidationReceipt(String contentHash, String movementProfile,
-        String destinationDigest, String pathDefinitionDigest, String compilationSemantics, int validatorVersion) {
-    private static final int CURRENT_VALIDATOR = 2;
+        String destinationDigest, String pathDefinitionDigest, String compilationSemantics, String compilationFingerprint,
+        int validatorVersion) {
+    private static final int CURRENT_VALIDATOR = 4;
+    private static final int DESTINATION_DIGEST_VERSION = 3;
 
     static NavigationValidationReceipt forSource(NavigationMetadata metadata, NavigationValidationInput input) {
         return new NavigationValidationReceipt(metadata.contentHash(), metadata.movementProfile(),
-            digestDestinations(input.destinations()), input.pathDigest(), metadata.compilationSemantics(), CURRENT_VALIDATOR);
+            digestDestinations(input.destinations()), input.pathDigest(), metadata.compilationSemantics(),
+            input.compilationFingerprint(), CURRENT_VALIDATOR);
     }
 
     public static String digestDestinations(List<PositionRegion> destinations) {
         try {
             var hash = MessageDigest.getInstance("SHA-256");
             try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), hash))) {
-                output.writeInt(CURRENT_VALIDATOR);
+                output.writeInt(DESTINATION_DIGEST_VERSION);
                 for (var destination : destinations) {
                     if (destination == null) continue;
                     var target = destination.target();

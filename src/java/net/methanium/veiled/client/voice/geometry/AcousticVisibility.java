@@ -7,7 +7,7 @@ import net.minecraft.world.phys.Vec3;
 public final class AcousticVisibility {
     public enum Visibility { CLEAR, BLOCKED, UNKNOWN }
 
-    public record Segment(Visibility visibility, java.util.Set<net.minecraft.core.BlockPos> panels) {}
+    public record Segment(Visibility visibility, java.util.Set<net.minecraft.core.BlockPos> panels, boolean outsideCapture) {}
 
     private AcousticVisibility() {}
 
@@ -28,6 +28,7 @@ public final class AcousticVisibility {
         double stepY = dy == 0 ? Double.POSITIVE_INFINITY : Math.abs(1 / dy);
         double stepZ = dz == 0 ? Double.POSITIVE_INFINITY : Math.abs(1 / dz);
         boolean unknown = false;
+        boolean outsideCapture = false;
         int limit = Math.abs(endX - x) + Math.abs(endY - y) + Math.abs(endZ - z) + 4;
         for (int i = 0; i < limit; i++) {
             // Shapes such as fences extend outside their owning voxel.
@@ -35,19 +36,21 @@ public final class AcousticVisibility {
                 var boxes = scene.boxes(x + ox, y + oy, z + oz);
                 if (boxes == null) {
                     unknown = true;
+                    outsideCapture |= !scene.contains(x + ox, y + oy, z + oz);
                 } else for (var box : boxes) if (intersects(from, to, box)) {
                     var panel = scene.panel(x + ox, y + oy, z + oz);
                     if (profile.transmitsThroughPortalPanels() && panel != null && panel.boxes().contains(box)) crossed.add(panel.assembly());
-                    else return new Segment(Visibility.BLOCKED, java.util.Set.of());
+                    else return new Segment(Visibility.BLOCKED, java.util.Set.of(), false);
                 }
             }
-            if (x == endX && y == endY && z == endZ) return new Segment(unknown ? Visibility.UNKNOWN : Visibility.CLEAR, java.util.Set.copyOf(crossed));
+            if (x == endX && y == endY && z == endZ) return new Segment(unknown ? Visibility.UNKNOWN : Visibility.CLEAR,
+                java.util.Set.copyOf(crossed), outsideCapture);
             // Advance one axis at a time, conservatively visiting cells on tied edges.
             if (tx <= ty && tx <= tz) { x += sx; tx += stepX; }
             else if (ty <= tz) { y += sy; ty += stepY; }
             else { z += sz; tz += stepZ; }
         }
-        return new Segment(Visibility.UNKNOWN, java.util.Set.copyOf(crossed));
+        return new Segment(Visibility.UNKNOWN, java.util.Set.copyOf(crossed), outsideCapture);
     }
 
     private static double boundary(double p, double d, int cell, int sign) {

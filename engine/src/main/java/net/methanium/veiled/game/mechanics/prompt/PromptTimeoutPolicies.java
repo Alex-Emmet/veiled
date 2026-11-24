@@ -3,6 +3,8 @@ package net.methanium.veiled.game.mechanics.prompt;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTargetValidator;
 import net.methanium.veiled.game.mechanics.ability.target.TargetInputKind;
+import net.methanium.veiled.game.mechanics.ability.target.TargetFeasibility;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpecValidator;
 import java.util.List;
 import java.util.Optional;
 
@@ -57,7 +59,22 @@ public final class PromptTimeoutPolicies {
         };
     }
 
-    private static List<AbilityTarget.PlayerTarget> validPlayerCandidates(PromptTimeoutContext context) {
+    public static Optional<PromptAnswer> randomLegalTarget(PromptTimeoutContext context) {
+        var prompt = context.prompt();
+        if (prompt.targetSpec().kind() == TargetInputKind.PLAYER)
+            return RANDOM_VALID_PLAYER_OR_SKIP.resolve(context);
+        var candidates = TargetFeasibility.candidates(context.session(), context.actor(), context.ability(), prompt.targetSpec(), true);
+        while (candidates.hasNext()) {
+            var candidate = candidates.next();
+            boolean valid = prompt.route() == PromptRoute.HYDRA_HOLDER_HANDOFF
+                ? TargetSpecValidator.valid(context.session(), context.actor(), prompt.targetSpec(), candidate)
+                : AbilityTargetValidator.valid(context.session(), context.actor(), context.ability(), prompt.targetSpec(), candidate);
+            if (valid) return Optional.of(new PromptAnswer.Target(candidate));
+        }
+        return Optional.of(new PromptAnswer.Skipped());
+    }
+
+    static List<AbilityTarget.PlayerTarget> validPlayerCandidates(PromptTimeoutContext context) {
         return context.session().playersBySeat().stream()
             .map(player -> new AbilityTarget.PlayerTarget(player.id()))
             .filter(target -> AbilityTargetValidator.valid(context.session(), context.actor(),

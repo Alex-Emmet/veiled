@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
@@ -18,7 +19,7 @@ import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.minecraft.core.SectionPos;
 
 public final class PagedNavigationCompiler {
-    private static final Comparator<NavigationNode> NODE_ORDER =
+    static final Comparator<NavigationNode> NODE_ORDER =
         Comparator.comparingDouble((NavigationNode node) -> node.position().x)
             .thenComparingDouble(node -> node.position().z)
             .thenComparingDouble(node -> node.position().y)
@@ -29,10 +30,7 @@ public final class PagedNavigationCompiler {
     public static void compile(CapturedMapGeometry geometry, Path target, Runnable checkpoint) throws IOException {
         try (var scope = PerformanceTimer.start(PerformanceStage.NAVIGATION_COMPILE)) {
             var anchors = new NavigationSamplingAnchors(geometry.definition());
-            var sections = geometry.sections().keySet().stream().map(SectionPos::of)
-                .sorted(Comparator.comparingInt(SectionPos::minBlockX).thenComparingInt(SectionPos::minBlockZ)
-                    .thenComparingInt(SectionPos::minBlockY)).toList();
-            Iterable<NavigationPage> pages = () -> sections.stream().flatMap(section -> {
+            Iterable<NavigationPage> pages = () -> orderedSections(geometry).flatMap(section -> {
                 checkpoint.run();
                 var window = new NavigationCompileWindow(section);
                 var graph = NavigationGraphCompiler.compile(geometry, window, anchors, checkpoint).graph();
@@ -41,6 +39,12 @@ public final class PagedNavigationCompiler {
             PagedNavigationFile.write(target, geometry.definition().artifactRevision(), pages,
                 SpatialDestinations.required(geometry.definition()), checkpoint);
         }
+    }
+
+    static Stream<SectionPos> orderedSections(CapturedMapGeometry geometry) {
+        return geometry.sections().keySet().stream().map(SectionPos::of)
+            .sorted(Comparator.comparingInt(SectionPos::minBlockX).thenComparingInt(SectionPos::minBlockZ)
+                .thenComparingInt(SectionPos::minBlockY));
     }
 
     private static List<NavigationPage> pages(NavigationGraph graph, NavigationCompileWindow window, Runnable checkpoint) {

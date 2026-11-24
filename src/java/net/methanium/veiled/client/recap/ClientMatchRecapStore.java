@@ -10,43 +10,56 @@ import net.methanium.veiled.client.screen.recap.RecapOwnedSurface;
 
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientMatchLifecycleState;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.client.screen.*;
-import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
-import net.methanium.veiled.client.diagnostics.WorkOutcome;
-import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
-import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.network.payload.match.*;
 import net.methanium.veiled.network.recap.*;
 import net.methanium.veiled.presentation.recap.model.*;
 import net.minecraft.client.Minecraft;
 
-/** Connection-scoped state. Only pure document decoding leaves the client thread. */
+/** Connection-scoped state. Document verification and decoding leave the client thread. */
 public final class ClientMatchRecapStore {
     public static final class Entry {
         public RecapAvailablePayload header;
         public MatchRecap recap;
+        public RecapHistoryIndex historyIndex;
+        private ClientRecapPageSession<RecapArchiveRow> pages;
+        private long pageVersion;
         public RecapTransfer transfer;
         public RecapPresentationLease automaticPresentation;
         public RecapLoadState loadState = RecapLoadState.PREPARING;
         public RecapUnavailableReason failureReason;
         public RecapVisitGate.Page page = RecapVisitGate.Page.SUMMARY;
-        public int summaryScroll, historyScroll;
+        public int summaryScroll;
+        public long historyScroll;
         public Long historyAnchor;
         public int historyAnchorOffset;
         public boolean returnToLetters, automaticVisit;
         private UUID requestId;
         private int attempts;
         private long started = System.nanoTime(), retryAt, decodeToken;
-        private ClientDiagnostics.WorkToken decodeWork;
+        private RecapDecodeJob decodeJob;
         private RecapDiagnostics.Reason deferredReason;
         private Entry(RecapAvailablePayload header) { this.header = header; }
         public boolean failed() { return loadState.failed(); }
         public RecapVisitGate gate() { return automaticPresentation == null ? null : automaticPresentation.gate(); }
         public UUID requestId() { return requestId; }
+        public boolean paged() { return pages != null; }
+
+        public void loadHistory() {
+            if (pages != null && pages.window(RecapArchiveSection.TIMELINE).isEmpty()) {
+                pages.load(RecapArchiveSection.TIMELINE, 16);
+            }
+        }
+
+        public void loadMore() {
+            if (pages == null) return;
+            pages.load(page == RecapVisitGate.Page.SUMMARY ? RecapArchiveSection.SUBTITLES : RecapArchiveSection.TIMELINE, 16);
+        }
     }
     private record ReturnTicket(long connectionGeneration, UUID matchId, long lifecycleRevision) {}
     private static final Map<RecapKey, Entry> entries = new HashMap<>();
@@ -60,6 +73,8 @@ public final class ClientMatchRecapStore {
     private static LiveReceipt liveReceipt;
     private static final CompletableFuture<Void> decoderStopped = new CompletableFuture<>();
     private static boolean stopping;
+    private static final AtomicLong decodeBytes = new AtomicLong();
+    private static final long MAX_DECODE_BYTES = 4L * RecapProtocol.LIMITS.maxTotalBytes();
     private static final ThreadPoolExecutor decoder = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(1), runnable -> {
             var thread = new Thread(runnable, "Veiled-Recap-Decoder"); thread.setDaemon(true); return thread;
@@ -69,26 +84,45 @@ public final class ClientMatchRecapStore {
     private ClientMatchRecapStore() {}
 
     public static CompletableFuture<Void> quiesce() {
-        if (stopping) return decoderStopped;
+        if (stopping) return CompletableFuture.allOf(decoderStopped, ClientRecapPageReader.quiesce());
         stopping = true;
         try { clear(); }
-        finally { decoder.shutdownNow(); }
-        return decoderStopped;
+        finally { decoder.shutdownNow().forEach(job -> ((RecapDecodeJob) job).releaseInput()); }
+        return CompletableFuture.allOf(decoderStopped, ClientRecapPageReader.quiesce());
     }
 
     private static void cancelDecode(Entry entry) {
-        var work = entry.decodeWork;
-        entry.decodeWork = null;
-        if (work != null) ClientDiagnostics.completeWork(DiagnosticStage.RECAP_DECODE, work, 0, WorkOutcome.CANCELLED, null, null);
+        var job = entry.decodeJob;
+        entry.decodeJob = null;
+        if (job == null) return;
+
+        job.cancel();
+        if (decoder.remove(job)) job.releaseInput();
+    }
+
+    static void releaseDecodeBytes(long charge) {
+        decodeBytes.addAndGet(-charge);
+    }
+
+    private static void discardTransfer(Entry entry) {
+        var transfer = entry.transfer;
+        entry.transfer = null;
+        if (transfer != null) releaseDecodeBytes(2L * transfer.totalBytes());
     }
 
     public static void clear() {
         entries.values().forEach(ClientMatchRecapStore::invalidate);
-        entries.clear(); returns.clear(); observedMatch = null; activeMatch = null; liveReceipt = null; generation++; decoder.getQueue().clear();
+        entries.clear(); returns.clear(); observedMatch = null; activeMatch = null; liveReceipt = null; generation++;
     }
-    private static void invalidate(Entry e) {
+    private static void discardWork(Entry e) {
         cancelDecode(e);
-        e.decodeToken++; e.transfer = null; e.requestId = null;
+        discardTransfer(e);
+        closePages(e);
+    }
+
+    private static void invalidate(Entry e) {
+        discardWork(e);
+        e.decodeToken++; e.requestId = null;
         if (e.automaticPresentation != null) e.automaticPresentation.cancel();
     }
     public static long generation() { return generation; }
@@ -132,7 +166,7 @@ public final class ClientMatchRecapStore {
         applyLiveReceipt(entries.get(key));
     }
     private static void applyLiveReceipt(Entry e) {
-        if (e == null || liveReceipt == null || e.gate() == null || e.recap == null
+        if (e == null || liveReceipt == null || e.gate() == null || e.recap == null || e.paged()
                 || !e.header.key().equals(liveReceipt.key()) || e.header.revision() != liveReceipt.revision()) return;
         net.methanium.veiled.presentation.recap.ending.MatchEndPlan expected;
         try { expected = net.methanium.veiled.presentation.recap.ending.MatchEndPlan.prepare(e.recap); }
@@ -149,8 +183,9 @@ public final class ClientMatchRecapStore {
         if (e != null && e.header.revision() > payload.revision()) return;
         if (e == null) { e = new Entry(payload); entries.put(payload.key(), e); }
         else if (e.header.revision() < payload.revision()) {
-            cancelDecode(e);
-            e.decodeToken++; e.transfer = null; e.requestId = null; e.recap = null;
+            discardWork(e);
+            e.decodeToken++; e.requestId = null; e.recap = null;
+            e.historyIndex = null;
             e.attempts = 0; e.loadState = RecapLoadState.PREPARING;
             e.failureReason = null; e.retryAt = 0;
             e.started = System.nanoTime();
@@ -179,88 +214,145 @@ public final class ClientMatchRecapStore {
     private static boolean matches(Entry e, long revision, UUID requestId) {
         return e != null && e.header.revision() == revision && requestId.equals(e.requestId);
     }
+
+    public static void archiveManifest(RecapArchiveManifestPayload payload) {
+        var attempt = payload.attempt();
+        var entry = get(attempt.key());
+        if (stopping || !matches(entry, attempt.revision(), attempt.request()) || entry.loadState != RecapLoadState.REQUESTING) return;
+        if (payload.winner() != entry.header.winningTeam() || payload.aborted() != entry.header.aborted()
+                || payload.personalResult() != entry.header.personalResult()) {
+            fail(entry, RecapUnavailableReason.FAILED, true);
+            return;
+        }
+
+        entry.pages = new ClientRecapPageSession<>(payload, RecapArchiveRecords::read);
+        entry.pages.load(RecapArchiveSection.TITLE, 1);
+        entry.pages.load(RecapArchiveSection.SUBTITLES, 16);
+        entry.pages.load(RecapArchiveSection.PLAYERS, 32);
+        entry.pages.load(RecapArchiveSection.ROLES, 32);
+        entry.pages.load(RecapArchiveSection.SETTINGS, 32);
+        applyPages(entry);
+        entry.loadState = RecapLoadState.READY;
+        if (entry.automaticPresentation != null) entry.automaticPresentation.contentReady();
+    }
+
+    public static void archivePage(RecapArchivePagePayload payload) {
+        var entry = get(payload.address().attempt().key());
+        if (entry != null && entry.pages != null) entry.pages.receive(payload);
+    }
+
+    private static void applyPages(Entry entry) {
+        entry.recap = PagedRecapProjection.project(entry.pages);
+        entry.historyIndex = new RecapHistoryIndex(entry.recap);
+        entry.pageVersion = entry.pages.version();
+    }
+
+    private static void closePages(Entry entry) {
+        if (entry.pages == null) return;
+        entry.pages.close();
+        entry.pages = null;
+    }
     public static void manifest(RecapManifestPayload payload) {
         var e = get(payload.key());
-        if (!matches(e, payload.revision(), payload.requestId()) || e.loadState != RecapLoadState.REQUESTING) return;
-        if (entries.values().stream().filter(other -> other.transfer != null).count() + decoder.getActiveCount() + decoder.getQueue().size() >= 2) {
-            fail(e, RecapUnavailableReason.BUSY, true); return;
+        if (stopping || !matches(e, payload.revision(), payload.requestId()) || e.loadState != RecapLoadState.REQUESTING) return;
+
+        long charge = 2L * payload.totalBytes();
+        if (decodeBytes.get() + charge > MAX_DECODE_BYTES) {
+            retryBusy(e);
+            return;
         }
+
         var limits = RecapProtocol.LIMITS;
         try {
             e.transfer = new RecapTransfer(payload.key(), payload.revision(), generation, payload.hash(),
                 payload.fragmentCount(), payload.totalBytes(), limits.maxFragments(), limits.maxFragmentBytes(),
                 limits.maxTotalBytes(), System.nanoTime(), RecapRetryPolicy.TIMEOUT_NANOS);
+            decodeBytes.addAndGet(charge);
             e.loadState = RecapLoadState.RECEIVING;
-        } catch (IllegalArgumentException ex) { fail(e, RecapUnavailableReason.FAILED, true); }
+        } catch (IllegalArgumentException ex) {
+            fail(e, RecapUnavailableReason.FAILED, true);
+        }
     }
+
     public static void fragment(RecapFragmentPayload payload) {
         if (stopping) return;
         var e = get(payload.key());
-        if (!matches(e, payload.revision(), payload.requestId()) || e.transfer == null || !e.transfer.matchesHash(payload.hash())) return;
+        var transfer = e == null ? null : e.transfer;
+        if (!matches(e, payload.revision(), payload.requestId()) || transfer == null || !transfer.matchesHash(payload.hash())) return;
+
+        RecapTransfer.Sealed sealed;
         try {
-            byte[] data = e.transfer.accept(payload.key(), payload.revision(), payload.hash(), payload.index(), payload.bytes(), System.nanoTime(), generation);
-            if (data == null) return;
-            e.transfer = null; e.loadState = RecapLoadState.DECODING;
-            long connection = generation, token = ++e.decodeToken;
-            var client = Minecraft.getInstance();
-            var work = ClientDiagnostics.beginWork();
-            e.decodeWork = work;
-            decoder.execute(() -> {
-                long started = System.nanoTime();
-                MatchRecap decoded = null;
-                RuntimeException failure = null;
-                try {
-                    decoded = RecapCodec.decode(data);
-                    if (!decoded.matchId().equals(payload.key().matchId()) || decoded.revision() != payload.revision())
-                        throw new IllegalArgumentException("Recap identity mismatch");
-                } catch (RuntimeException invalid) { failure = invalid; }
-                var result = decoded;
-                var error = failure;
+            sealed = transfer.accept(payload.key(), payload.revision(), payload.hash(), payload.index(), payload.bytes(),
+                System.nanoTime(), generation);
+        } catch (IllegalArgumentException | IllegalStateException invalid) {
+            fail(e, RecapUnavailableReason.FAILED, true);
+            return;
+        }
 
-                try {
-                    ClientDiagnostics.completeWork(
-                        DiagnosticStage.RECAP_DECODE,
-                        work,
-                        data.length,
-                        error == null ? WorkOutcome.COMPLETED : WorkOutcome.FAILED,
-                        error == null ? null : DiagnosticFailurePoint.RECAP_DECODE,
-                        error,
-                        Map.of(),
-                        Map.of("queue_wait_nanos", ClientDiagnostics.queueWaitNanos(work, started),
-                            "execution_nanos", System.nanoTime() - started)
-                    );
-                } finally {
-                    client.execute(() -> {
-                        if (connection != generation
-                                || get(payload.key()) != e
-                                || e.decodeToken != token
-                                || !matches(e, payload.revision(), payload.requestId())) {
-                            return;
-                        }
-
-                        e.decodeWork = null;
-                        if (error != null) {
-                            fail(e, RecapUnavailableReason.FAILED, true);
-                            return;
-                        }
-
-                        e.recap = result;
-                        e.loadState = RecapLoadState.READY;
-                        e.requestId = null;
-
-                        if (e.automaticPresentation != null) {
-                            e.automaticPresentation.contentReady();
-                        }
-                        applyLiveReceipt(e);
-                    });
-                }
-            });
-        } catch (RuntimeException ex) { fail(e, RecapUnavailableReason.FAILED, true); }
+        if (sealed == null) return;
+        e.transfer = null;
+        e.loadState = RecapLoadState.DECODING;
+        startDecode(e, payload.key(), payload.revision(), payload.requestId(), 2L * transfer.totalBytes(), sealed);
     }
+
+    private static void startDecode(Entry e, RecapKey key, long revision, UUID requestId, long charge, RecapTransfer.Sealed sealed) {
+        long connection = generation;
+        long token = ++e.decodeToken;
+        var client = Minecraft.getInstance();
+        var job = new RecapDecodeJob(key, revision, charge, sealed, (result, error) -> {
+            if (connection != generation) return;
+            client.execute(() -> {
+                if (connection != generation || get(key) != e || e.decodeToken != token || !matches(e, revision, requestId)) {
+                    return;
+                }
+
+                e.decodeJob = null;
+                if (error != null) {
+                    fail(e, RecapUnavailableReason.FAILED, true);
+                    return;
+                }
+
+                e.recap = result.recap();
+                e.historyIndex = result.index();
+                e.loadState = RecapLoadState.READY;
+                e.requestId = null;
+                if (e.automaticPresentation != null) e.automaticPresentation.contentReady();
+                applyLiveReceipt(e);
+            });
+        });
+
+        e.decodeJob = job;
+        try {
+            decoder.execute(job);
+        } catch (RejectedExecutionException busy) {
+            e.decodeJob = null;
+            job.cancel();
+            job.releaseInput();
+            retryBusy(e);
+        }
+    }
+
+    private static void retryBusy(Entry entry) {
+        if (entry.attempts >= RecapRetryPolicy.MAX_ATTEMPTS) {
+            fail(entry, RecapUnavailableReason.BUSY, true);
+            return;
+        }
+
+        entry.requestId = null;
+        entry.failureReason = RecapUnavailableReason.BUSY;
+        entry.loadState = RecapLoadState.RETRY_WAIT;
+        entry.retryAt = System.nanoTime() + RecapRetryPolicy.backoff(entry.attempts);
+    }
+
     public static void unavailable(RecapUnavailablePayload payload) {
         var e = get(payload.key());
+        if (matches(e, payload.revision(), payload.requestId()) && e.paged()) {
+            fail(e, payload.reason(), payload.reason() != RecapUnavailableReason.EXPIRED);
+            return;
+        }
         if (!matches(e, payload.revision(), payload.requestId()) || e.recap != null) return;
-        e.transfer = null; e.requestId = null; e.failureReason = payload.reason();
+        discardWork(e);
+        e.requestId = null; e.failureReason = payload.reason();
         switch (payload.reason()) {
             case NOT_READY, BUSY -> {
                 e.loadState = payload.reason() == RecapUnavailableReason.NOT_READY ? RecapLoadState.PREPARING : RecapLoadState.RETRY_WAIT;
@@ -271,11 +363,16 @@ public final class ClientMatchRecapStore {
     }
     private static void fail(Entry e, RecapUnavailableReason reason, boolean retryable) {
         e.failureReason = reason; e.loadState = retryable ? RecapLoadState.FAILED_RETRYABLE : RecapLoadState.FAILED_FINAL;
-        cancelDecode(e);
-        e.transfer = null; e.requestId = null; e.decodeToken++;
+        discardWork(e);
+        e.requestId = null; e.decodeToken++;
         if (e.automaticPresentation != null) e.automaticPresentation.terminalFailure();
     }
     private static void request(Entry e) {
+        if (!ClientPlayNetworking.canSend(RequestRecapPayload.TYPE)) return;
+        if (e.failed()) {
+            e.recap = null;
+            e.historyIndex = null;
+        }
         e.requestId = UUID.randomUUID(); e.attempts++;
         e.loadState = RecapLoadState.REQUESTING;
         RecapDiagnostics.record(RecapDiagnostics.Event.RETRY, e.failureReason == null ? RecapDiagnostics.Reason.CONTENT : e.failureReason, e.attempts);
@@ -305,16 +402,23 @@ public final class ClientMatchRecapStore {
     }
     public static void tick() {
         var client = Minecraft.getInstance();
+        if (client.getConnection() == null) return;
         long now = System.nanoTime();
         var screen = client.gui.screen();
         var room = ClientRoomState.view();
         for (var e : entries.values()) {
+            if (e.pages != null) {
+                e.pages.tick();
+                if (e.pages.failed()) fail(e, RecapUnavailableReason.FAILED, true);
+                else if (e.pages.version() != e.pageVersion) applyPages(e);
+            }
             var lease = e.automaticPresentation;
             if (lease != null && lease.pending() && (room == null || !room.roomEpoch().equals(e.header.key().roomEpoch())
                     || observedMatch != null && !observedMatch.equals(e.header.key().matchId()))) lease.cancel();
             if (e.recap == null && !e.failed()) {
-                if (now - e.started >= RecapRetryPolicy.TIMEOUT_NANOS
-                        || e.transfer != null && e.transfer.expired(now, generation)) fail(e, RecapUnavailableReason.FAILED, true);
+                if (e.transfer != null ? e.transfer.expired(now, generation)
+                        : e.loadState != RecapLoadState.DECODING && now - e.started >= RecapRetryPolicy.TIMEOUT_NANOS)
+                    fail(e, RecapUnavailableReason.FAILED, true);
                 else if ((e.loadState == RecapLoadState.PREPARING || e.loadState == RecapLoadState.RETRY_WAIT)
                         && now >= e.retryAt && e.attempts < RecapRetryPolicy.MAX_ATTEMPTS) request(e);
             }

@@ -73,8 +73,7 @@ public final class ItemStackAdapter {
         IdentityResult result = inspect(stack, matchId, items);
         if (result.identity() != StackIdentity.MATCH_ITEM) return result;
 
-        Long revision = stack.get(VeiledItems.ITEM_REVISION);
-        if (revision == null || revision.longValue() != result.item().revision()) {
+        if (!ItemStack.matches(stack, create(result.item()))) {
             return new IdentityResult(StackIdentity.INVALID_MATCH_ITEM, null);
         }
         return result;

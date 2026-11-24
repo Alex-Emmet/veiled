@@ -501,5 +501,5 @@ public final class RelayTransportServer implements ManagedService {
     private void fail(Throwable failure) { termination.completeExceptionally(failure); }
     @Override public CompletionStage<Void> termination() { return termination; }
     @Override public boolean ready() { return !closed.get() && !termination.isDone() && !controlListener.isClosed() && !dataListener.isClosed() && voice.ready() && !expiry.isDone(); }
-    public int[] admissionCounts() { return admission.counts(); }
+    public long[] admissionCounts() { return admission.counts(); }
 }

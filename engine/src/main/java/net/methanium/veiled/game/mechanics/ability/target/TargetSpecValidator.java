@@ -61,7 +61,7 @@ public final class TargetSpecValidator {
     }
 
     private static boolean roleAllowed(TargetValidationContext context, TargetSpec spec, String roleId) {
-        return roleId != null && context.session().possibleRoleIds().contains(roleId)
+        return roleId != null && context.session().publicReachableRoleIds().contains(roleId)
             && (spec.allowedRoleIds() == null || spec.allowedRoleIds().contains(roleId));
     }
 }

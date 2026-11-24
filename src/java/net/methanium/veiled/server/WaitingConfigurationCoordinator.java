@@ -34,6 +34,7 @@ import net.methanium.veiled.game.session.state.MatchParameters;
 import net.methanium.veiled.game.content.role.synergy.RoleSynergyIssue;
 import net.methanium.veiled.game.content.role.synergy.RoleSynergyKind;
 import net.methanium.veiled.network.view.reference.PublicRoleRuleView;
+import net.methanium.veiled.network.projection.reference.BookReferenceProjector;
 import net.methanium.veiled.network.view.reference.PublicRuleArgumentView;
 import net.methanium.veiled.network.payload.setup.roster.RolePoolOperation;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -284,9 +285,11 @@ public final class WaitingConfigurationCoordinator {
             : matchPublicRules(active, configuration);
         var inputs = new BookInputs(active == null ? null : active.matchId().value(), configuration, setupGuaranteed, publicRules);
         if (inputs.equals(cachedBookInputs)) return cachedBookReference;
-        cachedBookReference = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(
-            cachedBookReference == null ? 0 : cachedBookReference.revision() + 1,
-            this.content.catalog(), configuration, setupGuaranteed, publicRules, this.content.analysis());
+        long revision = cachedBookReference == null ? 0 : cachedBookReference.revision() + 1;
+        cachedBookReference = active == null
+            ? BookReferenceProjector.project(revision, this.content.catalog(), configuration, setupGuaranteed,
+                publicRules, this.content.analysis())
+            : BookReferenceProjector.project(revision, active.publicRoster(), setupGuaranteed, publicRules);
         cachedBookInputs = inputs;
         return cachedBookReference;
     }

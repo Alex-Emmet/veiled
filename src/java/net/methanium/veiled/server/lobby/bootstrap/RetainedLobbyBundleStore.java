@@ -1,10 +1,13 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -135,7 +138,6 @@ final class RetainedLobbyBundleStore {
         try {
             var id = UUID.randomUUID();
             Path operation = operations.resolve(id.toString());
-            Path candidate = operation.resolve("candidate");
             var intent = new BundleRepairIntent(owner, id, identity, PrimaryLobbyFiles.treeDigest(target, cancellation),
                 BundleRepairIntent.Phase.COPYING);
             var plan = plan(intent, document);
@@ -145,27 +147,15 @@ final class RetainedLobbyBundleStore {
             PrimaryLobbyFiles.mkdir(operation);
             write(operation, intent);
             checkpoint.reached("bundle-copy-intent");
-            LobbyCopyPlanStore.write(operation.resolve("copy-plan.json"), plan, cancellation);
+            Path planPath = operation.resolve("copy-plan.json");
+            LobbyCopyPlanStore.write(planPath, plan, cancellation);
             byte[] manifest = document.bytes();
             Path sourceManifest = operation.resolve("source-release.json");
             Files.write(sourceManifest, manifest, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
             DurableFiles.forceFile(sourceManifest);
             DurableFiles.forceDirectory(operation);
 
-            PrimaryLobbyFiles.mkdir(candidate);
-            for (String directory : plan.directories()) {
-                cancellation.check();
-                PrimaryLobbyFiles.mkdir(candidate.resolve(directory));
-            }
-            for (var file : plan.files()) {
-                LobbyCopyPlan.copyFile(sourcePath(sourceManifest, file.path()), candidate.resolve(file.path()), cancellation);
-                checkpoint.reached("bundle-copy-file");
-            }
-            VerifiedLobbyBundle.open(candidate, owner, identity, pins, cancellation).verifyForInstallation(cancellation);
-            DurableFiles.forceTree(candidate, cancellation);
-            write(operation, intent.phase(BundleRepairIntent.Phase.VERIFIED));
-            checkpoint.reached("bundle-verified");
-            var bundle = publish(operation, intent.phase(BundleRepairIntent.Phase.VERIFIED), false, cancellation);
+            var bundle = finishCopy(operation, intent, plan, cancellation);
             synchronized (LEASES) {
                 return new Acquired(bundle, addReader(key, identity, pins));
             }
@@ -180,14 +170,13 @@ final class RetainedLobbyBundleStore {
                 throw conflict(operation);
             }
             Path copyPlan = operation.resolve("copy-plan.json");
-            PrimaryLobbyJournalStore.reconcileSlot(copyPlan, LobbyCopyPlanStore.Descriptor.class,
+            LobbyCopyPlanStore.reconcile(copyPlan,
                 Files.notExists(operation.resolve("candidate"), LinkOption.NOFOLLOW_LINKS));
-            LobbyCopyPlanStore.reconcilePageSlots(copyPlan);
             if (intent.phase() == BundleRepairIntent.Phase.COMPLETE) return;
 
             var key = reserve(owner, intent.identity());
             try {
-                if (intent.phase() == BundleRepairIntent.Phase.COPYING) discardInterruptedCopy(operation, intent, cancellation);
+                if (intent.phase() == BundleRepairIntent.Phase.COPYING) recoverCopy(operation, intent, cancellation);
                 else publish(operation, intent, true, cancellation);
             } finally {
                 releaseMaintenance(key);
@@ -201,8 +190,7 @@ final class RetainedLobbyBundleStore {
         }
     }
 
-    private void discardInterruptedCopy(Path operation, BundleRepairIntent intent, IoCancellation cancellation)
-            throws IOException {
+    private void recoverCopy(Path operation, BundleRepairIntent intent, IoCancellation cancellation) throws IOException {
         Path candidate = operation.resolve("candidate");
         Path prior = operation.resolve("prior");
         if (!Objects.equals(intent.priorTreeDigest(), PrimaryLobbyFiles.treeDigest(path(intent.identity()), cancellation))
@@ -210,19 +198,31 @@ final class RetainedLobbyBundleStore {
             throw conflict(operation);
         }
         PrimaryLobbyFiles.checkDirectories(candidate);
-        if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            Path sourceManifest = operation.resolve("source-release.json");
-            var plan = LobbyCopyPlanStore.read(operation.resolve("copy-plan.json"), cancellation);
-            var manifest = LobbyReleaseStore.readManifestFile(sourceManifest, cancellation);
-            var document = LobbyReleaseCodec.decode(intent.identity().releaseId(), manifest);
-            if (!document.identity().equals(intent.identity()) || !plan.equals(plan(intent, document))) throw conflict(operation);
-
-            // A mutable source file must still have its sealed bytes before it can prove a partial prefix.
-            plan.requirePartial(candidate, name -> sourcePath(sourceManifest, name), cancellation,
-                file -> file.sha256().equals(LobbyCopyPlan.digest(sourcePath(sourceManifest, file.path()), cancellation)));
-            deleteVerifiedTree(candidate, cancellation);
+        Path sourceManifest = operation.resolve("source-release.json");
+        if (Files.notExists(sourceManifest, LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(candidate, LinkOption.NOFOLLOW_LINKS)
+                && Files.notExists(operation.resolve(LobbyCopyProgress.FILE), LinkOption.NOFOLLOW_LINKS)) {
+            write(operation, intent.phase(BundleRepairIntent.Phase.COMPLETE));
+            return;
         }
-        write(operation, intent.phase(BundleRepairIntent.Phase.COMPLETE));
+        var manifest = LobbyReleaseStore.readManifestFile(sourceManifest, cancellation);
+        var document = LobbyReleaseCodec.decode(intent.identity().releaseId(), manifest);
+        if (!document.identity().equals(intent.identity())) throw conflict(operation);
+        finishCopy(operation, intent, plan(intent, document), cancellation);
+    }
+
+    private VerifiedLobbyBundle finishCopy(Path operation, BundleRepairIntent intent, LobbyCopyPlan plan,
+            IoCancellation cancellation) throws IOException {
+        Path candidate = operation.resolve("candidate");
+        Path sourceManifest = operation.resolve("source-release.json");
+        LobbyCopyPlanStore.copyRetained(operation.resolve("copy-plan.json"), plan, candidate,
+            name -> sourcePath(sourceManifest, name), cancellation, checkpoint);
+        VerifiedLobbyBundle.open(candidate, intent.saveOwnerId(), intent.identity(), pins, cancellation)
+            .verifyForInstallation(cancellation);
+        var verified = intent.phase(BundleRepairIntent.Phase.VERIFIED);
+        write(operation, verified);
+        checkpoint.reached("bundle-verified");
+        return publish(operation, verified, false, cancellation);
     }
 
     private VerifiedLobbyBundle publish(Path operation, BundleRepairIntent intent, boolean revalidate,
@@ -303,12 +303,22 @@ final class RetainedLobbyBundleStore {
     }
 
     static void deleteVerifiedTree(Path root, IoCancellation cancellation) throws IOException {
-        try (var walk = Files.walk(root)) {
-            for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
+                return remove(path);
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path path, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                return remove(path);
+            }
+
+            private FileVisitResult remove(Path path) throws IOException {
                 cancellation.check();
                 Files.delete(path);
                 DurableFiles.forceDirectory(path.getParent());
+                return FileVisitResult.CONTINUE;
             }
-        }
+        });
     }
 }

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.navigation;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.boundary.ClientBoundaryState;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
@@ -12,7 +13,7 @@ import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
@@ -23,6 +24,7 @@ import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchCon
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlanner;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.spatial.GuidanceTarget;
@@ -36,8 +38,6 @@ final class ClientPagedNavigation implements AutoCloseable {
         Runnable retainWork() { return roads == null ? planner.retainWork() : roads.retainWork(); }
         long retainedUnits() { return roads == null ? planner.retainedUnits() : roads.retainedUnits(); }
     }
-
-    private record CachedCosts(PathJourneyPlanner.CompletedCosts costs, NavigationAccounting.Charge charge) {}
 
     private sealed interface Outcome {
         long units();
@@ -54,13 +54,13 @@ final class ClientPagedNavigation implements AutoCloseable {
     private NavigationAccessSnapshot access = new NavigationAccessSnapshot(0, false, Set.of());
     private NavigationRoute route = NavigationRoute.EMPTY;
     private GuidanceJourney.Window window, nextWindow;
-    private CachedCosts cachedCosts;
     private long roadUnits;
     private Set<PathAssetKey> awaitingPaths = Set.of();
     private Plan plan;
     private NavigationAccounting.Charge scratch;
-    private Set<NavigationPageId> awaiting = Set.of();
+    private Set<ShardedNavigationPage.Key> awaiting = Set.of();
     private int retryAt, tick;
+    private int roadRetryAt;
     private boolean unreachable, failed;
     private boolean accessSuspended;
     private boolean retryOrdinary;
@@ -77,7 +77,6 @@ final class ClientPagedNavigation implements AutoCloseable {
 
     void access(NavigationAccessSnapshot snapshot) {
         if (snapshot.revision() <= access.revision()) return;
-        takeCachedCosts();
         access = snapshot;
         accessSuspended = false;
         if (plan == null || plan.planner() == null) {
@@ -127,10 +126,8 @@ final class ClientPagedNavigation implements AutoCloseable {
             progress.update(route, position);
             NavigationPathRenderer.progress(progress.segmentIndex());
             boolean prefetch = needsRoadWindow(position, target);
-            boolean atPendingEnd = prefetch && progress.segmentIndex() == route.segments().size() - 1
-                && progress.fraction() >= .98;
-            if (!atPendingEnd && progress.distanceSquared() > 2.25) invalidate();
-            else if (!atPendingEnd && tick % 10 == 0 && !localRouteClear(client, position)) invalidate();
+            if (progress.distanceSquared() > 2.25) invalidate();
+            else if (tick % 10 == 0 && !localRouteClear(client, position)) invalidate();
             else if (!prefetch) return;
             else {
                 var owner = SpatialWorkOwner.capture(client);
@@ -148,27 +145,44 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (owner == null) return;
 
         if (plan == null || unreachable && tick % 20 == 0) {
-            boolean ordinary = unreachable || retryOrdinary;
+            boolean roadCooldown = roadRetryAt != 0 && roadRetryAt - tick > 0;
+            boolean retryRoads = roadRetryAt != 0 && !roadCooldown;
+            boolean ordinary = unreachable && !retryRoads || retryOrdinary || roadCooldown;
             var pathAccess = pages.pathAccess();
             boolean useRoads = !ordinary && pathAccess.hasCatalogue();
-            var seed = useRoads ? ClientNavigationObstacleTracker.seedGeometry(level, feet) : null;
-            var obstacles = seed == null ? ClientNavigationObstacleTracker.localObstacles(level, feet) : seed.obstacles();
-            if (unreachable && plan != null && plan.obstacles().equals(obstacles)) return;
+            var seed = ClientNavigationObstacleTracker.seedGeometry(level, feet);
+            var obstacles = seed.obstacles();
+            if (!useRoads && unreachable && plan != null && plan.obstacles().equals(obstacles)) return;
             invalidate();
             var movement = ClientBoundaryState.collisionPlan(context, manifest.dimension());
             var planner = useRoads ? null
-                : new PagedNavigationPlanner(pages, region, position, climbing, obstacles, movement, access.blockedPositions());
+                : new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions());
+            if (useRoads) roadRetryAt = 0;
             var roads = useRoads
                 ? new PathJourneyPlanner(pathAccess, pages, region, position, climbing, seed, movement,
-                    access.blockedPositions(), access.revision(), boundary, takeCachedCosts()) : null;
+                    access.blockedPositions()) : null;
             plan = new Plan(target, boundary, access.revision(), position, obstacles, level, climbing, planner, roads);
             scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, plan.retainedUnits());
         }
         schedule(client, owner, null);
     }
 
+    private boolean acceptsCompletion(Minecraft client, SpatialWorkOwner owner, Plan request, NavigationAccessSnapshot overlay) {
+        return request == plan && overlay == access && owner.current() && client.level == request.level()
+            && request.boundaryGeneration() == ClientBoundaryState.generation()
+            && Objects.equals(request.target(), ClientSpatialState.target());
+    }
+
     private void schedule(Minecraft client, SpatialWorkOwner owner, GuidanceJourney.Window previous) {
-        if (unreachable || failed || searches.searching() || !pages.ready(awaiting) || !pages.pathsReady(awaitingPaths)) return;
+        if (unreachable || failed || searches.searching()) return;
+        if (!pages.ready(awaiting)) {
+            pages.request(awaiting, pages.currentTick());
+            return;
+        }
+        if (!pages.pathsReady(awaitingPaths)) {
+            pages.requestPaths(awaitingPaths);
+            return;
+        }
         var request = plan;
         var overlay = access;
         int budget = ConfigStore.loadNavigationSettings().maxVisitedNodes();
@@ -181,9 +195,7 @@ final class ClientPagedNavigation implements AutoCloseable {
             var result = request.planner().search(budget);
             return new Outcome.Ordinary(result, request.retainedUnits());
         }, outcome -> {
-            if (request != plan || overlay != access || !owner.current() || client.level != request.level()
-                    || request.boundaryGeneration() != ClientBoundaryState.generation()
-                    || !Objects.equals(request.target(), ClientSpatialState.target())) return;
+            if (!acceptsCompletion(client, owner, request, overlay)) return;
             awaiting = Set.of();
             awaitingPaths = Set.of();
             switch (outcome) {
@@ -198,7 +210,13 @@ final class ClientPagedNavigation implements AutoCloseable {
                 }
             }
         }, failure -> {
-            if (request != plan || !owner.current()) return;
+            if (!acceptsCompletion(client, owner, request, overlay)) return;
+            if (failure instanceof RejectedExecutionException) return;
+            if (request.roads() != null && NavigationAssetException.retryable(failure)) {
+                roadRetryAt = tick + ClientNavigationDownloads.OPTIONAL_RETRY_COOLDOWN_TICKS;
+                startOrdinary(client, request);
+                return;
+            }
             invalidate();
             failed = true;
             plan = new Plan(request.target(), request.boundaryGeneration(), request.accessRevision(),
@@ -218,44 +236,42 @@ final class ClientPagedNavigation implements AutoCloseable {
                 awaitingPaths = missing;
                 pages.requestPaths(missing);
             }
-            case PathJourneyPlanner.Result.Ready(var candidate, var costs) -> {
+            case PathJourneyPlanner.Result.Ready(var candidate) -> {
                 if (window == null) {
                     if (!installRoute(candidate.route(), client, request.target())) return;
                     window = candidate;
-                    if (costs != null) {
-                        cachedCosts = new CachedCosts(costs,
-                            accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, costs.retainedUnits()));
-                    }
                 } else {
                     nextWindow = candidate;
                 }
             }
             case PathJourneyPlanner.Result.NotApplicable(var reason) -> {
                 Veiled.LOGGER.debug("Authored navigation fallback for {}: {}", request.target().targetId(), reason);
-                var player = client.player;
-                if (player == null) {
-                    invalidate();
-                    return;
-                }
-                var position = request.position();
-                var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
-                var planner = new PagedNavigationPlanner(pages, new PositionRegion(request.target().destination()), position,
-                    request.climbing(), request.obstacles(), movement, access.blockedPositions());
-                releasePlanner();
-                plan = new Plan(request.target(), request.boundaryGeneration(), request.accessRevision(), position,
-                    request.obstacles(), request.level(), request.climbing(), planner, null);
-                scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, planner.retainedUnits());
+                startOrdinary(client, request);
             }
             case PathJourneyPlanner.Result.Incomplete ignored -> {}
         }
     }
 
-    private PathJourneyPlanner.CompletedCosts takeCachedCosts() {
-        var owned = cachedCosts;
-        if (owned == null) return null;
-        cachedCosts = null;
-        owned.charge().close();
-        return owned.costs();
+    private void startOrdinary(Minecraft client, Plan request) {
+        invalidate();
+        var player = client.player;
+        if (player == null) return;
+        var feet = player.blockPosition();
+        var level = request.level();
+        boolean climbing = player.onClimbable() || NavigationBlockPolicy.climbable(level.getBlockState(feet), level.getBlockState(feet.below()));
+        if (!player.onGround() && !climbing) {
+            retryOrdinary = true;
+            return;
+        }
+
+        var position = player.position();
+        var seed = ClientNavigationObstacleTracker.seedGeometry(level, feet);
+        var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
+        var planner = new PagedNavigationPlanner(pages, new PositionRegion(request.target().destination()), position,
+            climbing, seed, movement, access.blockedPositions());
+        plan = new Plan(request.target(), request.boundaryGeneration(), request.accessRevision(), position,
+            seed.obstacles(), level, climbing, planner, null);
+        scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, planner.retainedUnits());
     }
 
     private boolean needsRoadWindow(Vec3 position, GuidanceTarget target) {
@@ -363,6 +379,5 @@ final class ClientPagedNavigation implements AutoCloseable {
 
     @Override public void close() {
         invalidate();
-        takeCachedCosts();
     }
 }

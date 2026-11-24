@@ -33,6 +33,7 @@ public final class ItemService {
     private final Map<UUID, Set<UUID>> byHolder = new HashMap<>();
     private final Map<UUID, Set<UUID>> byContainer = new HashMap<>();
     private final Set<UUID> pendingDeliveries = new HashSet<>();
+    private final ItemRuntimeIndexes runtimeIndexes = new ItemRuntimeIndexes();
     private final ItemCustodyService custody;
     private final ItemContainerService containers = new ItemContainerService();
     private final ItemDefinitionRegistry definitions = ItemDefinitionRegistry.standard();
@@ -169,6 +170,7 @@ public final class ItemService {
             long nextEpoch = changes.writes().isEmpty() ? itemEpoch : Math.incrementExact(itemEpoch);
 
             try {
+                runtimeIndexes.changed(items, plan.changes().writes(), tick);
                 items.putAll(plan.changes().writes());
                 plan.indexes().apply(occupancy, byContainer, byHolder, pendingDeliveries);
                 plan.custody().apply();
@@ -242,6 +244,30 @@ public final class ItemService {
         return Set.copyOf(pendingDeliveries);
     }
 
+    public MatchItem pollDelivery(long tick) {
+        requireUsable();
+        var id = runtimeIndexes.pollDelivery(tick);
+        return id == null ? null : requireItem(id);
+    }
+
+    public void retryDelivery(MatchItem attempted, long dueTick) {
+        requireUsable();
+        var current = items.get(attempted.id());
+        if (current == attempted && current.location() instanceof ItemLocation.Delivery) {
+            runtimeIndexes.schedule(current.id(), dueTick);
+        }
+    }
+
+    public Map<UUID, UUID> lanternHolders() {
+        requireUsable();
+        return runtimeIndexes.lanternHolders();
+    }
+
+    public UUID pollDirtyHolder() {
+        requireUsable();
+        return runtimeIndexes.pollDirtyHolder();
+    }
+
     public ItemContainerService containers() { return containers; }
 
     public void requireSlotFree(ItemLocation location) {
@@ -282,5 +308,6 @@ public final class ItemService {
         pendingDeliveries.clear();
         new ItemIndexDelta(Set.of(), claims, children, holders, Set.of(), deliveries)
             .apply(occupancy, byContainer, byHolder, pendingDeliveries);
+        runtimeIndexes.rebuild(items);
     }
 }

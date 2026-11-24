@@ -12,7 +12,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record NavigationManifestPayload(UUID matchId, long contextSequence, String dimension, long revision,
         String hash, int length, int fragments, String pageHeader) implements CustomPacketPayload {
-    private static final int ROOT_HEX_LENGTH = PagedNavigationFile.CURRENT_HEADER_BYTES * 2;
+    private static final int ROOT_HEX_LENGTH = Math.max(PagedNavigationFile.CURRENT_HEADER_BYTES, PagedNavigationFile.SHARDED_HEADER_BYTES) * 2;
 
     public NavigationManifestPayload(UUID id, String dimension, long revision, String hash, int length, int fragments) {
         this(id, 0, dimension, revision, hash, length, fragments);
@@ -29,7 +29,8 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
             if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES
                     || fragments != NavigationFragmentLayout.count(length, NavigationTransferData.FRAGMENT_BYTES))
                 throw new IllegalArgumentException("Invalid legacy navigation layout");
-        } else if (length != 0 || fragments != 0 || (pageHeader.length() != ROOT_HEX_LENGTH && pageHeader.length() != PagedNavigationFile.HEADER_BYTES * 2)
+        } else if (length != 0 || fragments != 0 || (pageHeader.length() != PagedNavigationFile.CURRENT_HEADER_BYTES * 2
+                && pageHeader.length() != PagedNavigationFile.HEADER_BYTES * 2 && pageHeader.length() != PagedNavigationFile.SHARDED_HEADER_BYTES * 2)
                 || !pageHeader.matches("[0-9a-f]+")) {
             throw new IllegalArgumentException("Invalid paged navigation layout");
         } else {
@@ -44,7 +45,7 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
 
     public boolean paged() { return !pageHeader.isEmpty(); }
 
-    public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_manifest_v3"));
+    public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_manifest_v5"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationManifestPayload> CODEC = StreamCodec.of(
         (buf, value) -> {
             NavigationWireSource.write(buf, value.matchId(), value.contextSequence(), value.hash());

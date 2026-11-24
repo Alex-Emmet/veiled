@@ -11,6 +11,7 @@ public final class PathAssetAddress {
             case PathAssetKey.Catalogue ignored -> 0;
             case PathAssetKey.ConnectionChunk(var owner, var chunk) -> address(1, owner, chunk);
             case PathAssetKey.TerminalChunk(var owner, var chunk) -> address(2, owner, chunk);
+            case RoadAssetKey ignored -> throw new IllegalArgumentException("Paged road asset requires an explicit address");
         };
     }
 

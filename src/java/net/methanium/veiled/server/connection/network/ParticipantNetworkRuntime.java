@@ -250,25 +250,41 @@ public final class ParticipantNetworkRuntime {
             && java.util.Objects.equals(scope.windowId, header.window());
     }
 
+    public void publishWindow(MinecraftServer server, ServerPlayer player, GameSession session) {
+        var scope = scopes.get(player.getUUID());
+        if (!current(server, player, scope)) return;
+        updateWindow(scope, session);
+        sendWindow(scope, player);
+    }
+
     private void refreshWindows(MinecraftServer server, GameSession session) {
         for (var scope : scopes.values()) {
-            Window current = Window.capture(session, scope.playerId);
-            if (!java.util.Objects.equals(current, scope.window)) {
-                scope.window = current;
-                scope.windowId = current == null ? null : UUID.randomUUID();
-                scope.windowSent = false;
-            }
-            if (current == null || scope.windowSent || tick % 2 != 0) continue;
+            updateWindow(scope, session);
+            if (scope.window == null || scope.windowSent || tick % 2 != 0) continue;
             var player = server.getPlayerList().getPlayer(scope.playerId);
             if (!current(server, player, scope)) continue;
             try {
-                ServerPlayNetworking.send(player, new GameplayRequestProtocol.Window(scope.receipts.nonce,
-                    session.matchId().value(), scope.windowId, current.round(), current.phase()));
-                scope.windowSent = true;
+                sendWindow(scope, player);
             } catch (RuntimeException failure) {
                 if (tick % 20 == 0) Veiled.LOGGER.warn("Could not send gameplay request context", failure);
             }
         }
+    }
+
+    private static void updateWindow(Scope scope, GameSession session) {
+        Window current = Window.capture(session, scope.playerId);
+        if (java.util.Objects.equals(current, scope.window)) return;
+        scope.window = current;
+        scope.windowId = current == null ? null : UUID.randomUUID();
+        scope.windowSent = false;
+    }
+
+    private static void sendWindow(Scope scope, ServerPlayer player) {
+        if (scope.window == null || scope.windowSent) return;
+        var window = scope.window;
+        ServerPlayNetworking.send(player, new GameplayRequestProtocol.Window(scope.receipts.nonce,
+            window.session().matchId().value(), scope.windowId, window.round(), window.phase()));
+        scope.windowSent = true;
     }
 
     public void recover(MinecraftServer server, ServerPlayer player, GameSession session) {

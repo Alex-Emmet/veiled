@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.game.session.state.*;
 
 import java.util.UUID;
@@ -22,7 +23,7 @@ public final class SpatialAssetRequests {
         this.session = session; this.lobbyCartography = lobbyCartography;
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, long page) {
+    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
         if (!spatialContexts.matches(player, new net.methanium.veiled.spatial.SpatialContextId(context), sequence)) return;
         if (previews.requestNavigation(player, context, sequence, hash, page)) return;
         var lobby = publicLobby.readyLobby().orElse(null);

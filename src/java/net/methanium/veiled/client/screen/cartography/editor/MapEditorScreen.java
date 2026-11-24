@@ -30,6 +30,7 @@ public final class MapEditorScreen extends Screen {
     private long revision;
     private int issueOffset;
     private MapEditorView displayedView;
+    private boolean pathSourceReady;
     private boolean panoramaBusy;
     private java.util.UUID sessionId;
     private String settingQuery = "";
@@ -86,6 +87,7 @@ public final class MapEditorScreen extends Screen {
         revision = view.viewRevision();
         issueOffset = view.evidence().offset();
         displayedView = view;
+        pathSourceReady = net.methanium.veiled.client.editor.navigation.ClientPathSource.source(view) != null;
         panoramaBusy=net.methanium.veiled.client.panorama.ClientPanoramas.busy();
         int index = 0;
         EditorTarget selectedTarget = ClientMapEditorState.selectedTarget();
@@ -158,15 +160,19 @@ public final class MapEditorScreen extends Screen {
                 if (validationSearch != null) { setFocused(validationSearch); validationSearch.setCursorPosition(Math.min(cursor, value.length())); }
             });
         return switch (activeTab) {
-            case LOCATIONS -> review.buildOverlays(x, geometry.buildLocationActions(selected, x,
-                geometry.buildLocationFields(selected, x, MapEditorLocationNavigation.build(view, selected, x, y, this::addRenderableWidget,
+            case LOCATIONS -> {
+                int next = buildPathBindingButton(selected, x, y);
+                next = MapEditorLocationNavigation.build(view, selected, x, next, this::addRenderableWidget,
                     () -> minecraft.gui.setScreen(new MapEditorSpatialScreen(this, null)),
                     () -> minecraft.gui.setScreen(new MapEditorMarkerScreen(this)),
                     () -> minecraft.gui.setScreen(new MapOverviewScreen(this)), target -> {
                         var editor = ClientMapEditorState.cartographyPanel(this);
                         editor.focusWorldTarget(target);
                         minecraft.gui.setScreen(editor);
-                    }))));
+                    });
+                next = geometry.buildLocationFields(selected, x, next);
+                yield review.buildOverlays(x, geometry.buildLocationActions(selected, x, next));
+            }
             case PLAY_AREA -> geometry.buildPlayAreaTab(view, x, geometry.buildAcoustic(x, y));
             case RULES -> new MapEditorRulesPanel(font, fields, new MapEditorRulesPanel.Port() {
                 public <T extends net.minecraft.client.gui.components.AbstractWidget> T add(T widget) { return addRenderableWidget(widget); }
@@ -258,6 +264,13 @@ public final class MapEditorScreen extends Screen {
         }
     }
 
+    private int buildPathBindingButton(Choice selected, int x, int y) {
+        addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.path_binding.title"),
+            ignored -> minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, MapEditorPathBindingScreen.key(selected))))
+            .bounds(x, y, 300, 20).build());
+        return y + 26;
+    }
+
     private void selectTab(MapEditorTab next) {
         if (activeTab == next) return;
         activeTab = next;
@@ -271,6 +284,10 @@ public final class MapEditorScreen extends Screen {
         ClientMapEditorState.validation().select(view, issue, scroll.offset(), layout.content().top());
         if (ClientMapEditorState.validation().state(view)
                 != net.methanium.veiled.client.editor.validation.EditorValidationWorklist.State.REPORTED) return;
+        if (issue.pathSubject() instanceof net.methanium.veiled.map.validation.PathIssueSubject.Binding binding) {
+            minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, binding.destination()));
+            return;
+        }
         String prefix = "gameDefaults.";
         if (issue.path().startsWith(prefix)) {
             String settingId = issue.path().substring(prefix.length());
@@ -361,6 +378,7 @@ public final class MapEditorScreen extends Screen {
         if (activeTab == MapEditorTab.VALIDATION) ClientMapEditorState.validation().refreshLanguage(ClientMapEditorState.view());
         if (!ClientMapEditorState.view().sessionId().equals(sessionId) || ClientMapEditorState.view().viewRevision() != revision
                 || ClientMapEditorState.view().evidence().offset() != issueOffset || ClientMapEditorState.view() != displayedView
+                || pathSourceReady != (net.methanium.veiled.client.editor.navigation.ClientPathSource.source(ClientMapEditorState.view()) != null)
                 || panoramaBusy!=net.methanium.veiled.client.panorama.ClientPanoramas.busy()) refresh();
         if (geometry != null) geometry.tick(ClientMapEditorState.view().saving());
     }

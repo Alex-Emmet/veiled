@@ -27,62 +27,131 @@ public final class VoicePathSolver {
 
     public Result solve(VoiceGeometrySnapshot scene, Vec3 speaker, Vec3 listener, int limit,
             VoicePath previous, double hysteresis, AcousticListeningProfile profile) {
-        long started = System.nanoTime();
-        var direct = AcousticVisibility.segment(scene, speaker, listener, profile).visibility();
-        if (direct == CLEAR) return result(Status.FOUND, path(scene, List.of(speaker, listener), true, profile), 0, started, false);
-        if (direct == UNKNOWN) return result(Status.INCOMPLETE, null, 0, started, false);
+        return new Cursor(scene, speaker, listener, previous, hysteresis, profile).advance(limit, Integer.MAX_VALUE).result();
+    }
 
-        var frontier = new PriorityQueue<Node>(Comparator.comparingDouble(Node::priority));
-        var distance = new HashMap<Vec3, Double>();
-        var predecessor = new HashMap<Vec3, Vec3>();
-        var samples = new HashMap<BlockPos, List<Vec3>>();
-        frontier.add(new Node(speaker, 0, speaker.distanceTo(listener)));
-        distance.put(speaker, 0.0);
-        boolean incomplete = false;
-        boolean boundaryReached = false;
-        int expanded = 0;
-        while (!frontier.isEmpty() && expanded < limit && !Thread.currentThread().isInterrupted()) {
-            Node current = frontier.poll();
-            if (current.cost() > distance.getOrDefault(current.point(), Double.POSITIVE_INFINITY)) continue;
-            expanded++;
-            if (current.point().distanceToSqr(listener) < 6.25
-                    && AcousticVisibility.segment(scene, current.point(), listener, profile).visibility() == CLEAR) {
-                var raw = new ArrayList<Vec3>();
-                raw.add(listener);
-                for (Vec3 p = current.point(); p != null; p = predecessor.get(p)) raw.add(p);
-                Collections.reverse(raw);
-                VoicePath found = path(scene, simplify(scene, VoicePortalLocator.insertOpenings(scene, raw, profile), profile), false, profile);
-                VoicePath retained = revalidate(scene, previous, speaker, listener, profile);
-                if (retained != null && retained.pathLength() <= found.pathLength() + hysteresis) found = retained;
-                return result(Status.FOUND, found, expanded, started, false);
+    public enum Progress { COMPLETE, YIELDED, WAITING_FOR_GEOMETRY, RESOURCE_LIMIT, CANCELLED }
+
+    public record Step(Progress progress, Result result) {}
+
+    public static final class Cursor {
+        private final VoiceGeometrySnapshot scene;
+        private final Vec3 speaker;
+        private final Vec3 listener;
+        private final VoicePath previous;
+        private final double hysteresis;
+        private final AcousticListeningProfile profile;
+        private final PriorityQueue<Node> frontier = new PriorityQueue<>(Comparator.comparingDouble(Node::priority));
+        private final Map<Vec3, Double> distance = new HashMap<>();
+        private final Map<Vec3, Vec3> predecessor = new HashMap<>();
+        private final Map<BlockPos, List<Vec3>> samples = new HashMap<>();
+        private boolean started;
+        private boolean incomplete;
+        private boolean boundaryReached;
+        private long sampledPositions;
+        private int expanded;
+        private long solveNanos;
+
+        public Cursor(VoiceGeometrySnapshot scene, Vec3 speaker, Vec3 listener, VoicePath previous,
+                double hysteresis, AcousticListeningProfile profile) {
+            this.scene = scene;
+            this.speaker = speaker;
+            this.listener = listener;
+            this.previous = previous;
+            this.hysteresis = hysteresis;
+            this.profile = profile;
+        }
+
+        public Step advance(int allowance, int maximumEntries) {
+            long start = System.nanoTime();
+            if (Thread.currentThread().isInterrupted()) return step(Progress.CANCELLED, Status.INCOMPLETE, null, start);
+            if (!started) {
+                started = true;
+                var direct = visibility(speaker, listener);
+                if (direct == CLEAR) {
+                    return step(Progress.COMPLETE, Status.FOUND, path(scene, List.of(speaker, listener), true, profile), start);
+                }
+                if (direct == UNKNOWN) {
+                    return step(Progress.WAITING_FOR_GEOMETRY, Status.INCOMPLETE, null, start);
+                }
+                frontier.add(new Node(speaker, 0, speaker.distanceTo(listener)));
+                distance.put(speaker, 0.0);
             }
+            for (int used = 0; !frontier.isEmpty() && used < allowance; used++) {
+                if (Thread.currentThread().isInterrupted()) return step(Progress.CANCELLED, Status.INCOMPLETE, null, start);
+                Node current = frontier.poll();
+                if (current.cost() > distance.getOrDefault(current.point(), Double.POSITIVE_INFINITY)) continue;
+                expanded++;
+                if (current.point().distanceToSqr(listener) < 6.25) {
+                    if (visibility(current.point(), listener) == CLEAR) {
+                        return step(Progress.COMPLETE, Status.FOUND, finish(current), start);
+                    }
+                }
+                if (!expand(current, maximumEntries)) return step(Progress.RESOURCE_LIMIT, Status.INCOMPLETE, null, start);
+            }
+            if (!frontier.isEmpty()) return step(Progress.YIELDED, Status.INCOMPLETE, null, start);
+            if (incomplete) return step(Progress.WAITING_FOR_GEOMETRY, Status.INCOMPLETE, null, start);
+            return step(Progress.COMPLETE, Status.BLOCKED, null, start);
+        }
+
+        private boolean expand(Node current, int maximumEntries) {
             BlockPos cell = BlockPos.containing(current.point());
             for (int side = -1; side < 6; side++) {
                 BlockPos next = side < 0 ? cell : cell.relative(Direction.values()[side]);
                 if (scene.boxes(next.getX(), next.getY(), next.getZ()) == null) {
                     incomplete = true;
-                    if (!scene.contains(next)) boundaryReached = true;
+                    boundaryReached |= !scene.contains(next);
                     continue;
                 }
-                for (Vec3 point : samples.computeIfAbsent(next, pos -> samplePositions(scene, pos, profile))) {
+                var candidates = samples.get(next);
+                if (candidates == null) {
+                    candidates = samplePositions(scene, next, profile);
+                    if (workspaceEntries() + candidates.size() + 1 > maximumEntries) return false;
+                    samples.put(next, candidates);
+                    sampledPositions += candidates.size();
+                }
+                for (Vec3 point : candidates) {
                     if (point.equals(current.point())) continue;
                     double cost = current.cost() + current.point().distanceTo(point);
                     if (cost >= distance.getOrDefault(point, Double.POSITIVE_INFINITY)) continue;
-                    var visibility = AcousticVisibility.segment(scene, current.point(), point, profile).visibility();
-                    if (visibility == UNKNOWN) incomplete = true;
-                    if (visibility != CLEAR) continue;
+                    if (visibility(current.point(), point) != CLEAR) continue;
+                    int addedEntries = distance.containsKey(point) ? 1 : 3;
+                    if (workspaceEntries() + addedEntries > maximumEntries) return false;
                     distance.put(point, cost);
                     predecessor.put(point, current.point());
                     frontier.add(new Node(point, cost, cost + point.distanceTo(listener)));
                 }
             }
+            return true;
         }
-        return result(incomplete || !frontier.isEmpty() ? Status.INCOMPLETE : Status.BLOCKED, null, expanded, started,
-            boundaryReached);
-    }
 
-    private static Result result(Status status, VoicePath path, int expanded, long started, boolean boundaryReached) {
-        return new Result(status, path, expanded, System.nanoTime() - started, boundaryReached);
+        private long workspaceEntries() {
+            return sampledPositions + frontier.size() + distance.size() + predecessor.size() + samples.size();
+        }
+
+        private AcousticVisibility.Visibility visibility(Vec3 from, Vec3 to) {
+            var segment = AcousticVisibility.segment(scene, from, to, profile);
+            incomplete |= segment.visibility() == UNKNOWN;
+            boundaryReached |= segment.outsideCapture();
+            return segment.visibility();
+        }
+
+        private VoicePath finish(Node current) {
+            var raw = new ArrayList<Vec3>();
+            raw.add(listener);
+            for (Vec3 p = current.point(); p != null; p = predecessor.get(p)) raw.add(p);
+            Collections.reverse(raw);
+            VoicePath found = path(scene, simplify(scene, VoicePortalLocator.insertOpenings(scene, raw, profile), profile),
+                false, profile);
+            VoicePath retained = revalidate(scene, previous, speaker, listener, profile);
+            return retained != null && retained.pathLength() <= found.pathLength() + hysteresis ? retained : found;
+        }
+
+        private Step step(Progress progress, Status status, VoicePath path, long start) {
+            solveNanos += System.nanoTime() - start;
+            return new Step(progress, new Result(status, path, expanded, solveNanos,
+                progress != Progress.COMPLETE && boundaryReached));
+        }
     }
 
     public static VoicePath revalidate(VoiceGeometrySnapshot scene, VoicePath previous, Vec3 speaker, Vec3 listener) {

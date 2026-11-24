@@ -62,8 +62,8 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         var map = host.runtimeDefinition();
         if (observers.find(player.getUUID()).filter(entry -> entry.matchId().equals(session.matchId())).isPresent()) {
             var plan = map.playArea() == null ? PlayerMovementPlan.UNRESTRICTED
-                : new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0);
-            return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan);
+                : new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map)), map.boundaryContract()), null, 0);
+            return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan, null, host.mapBoundary());
         }
         if (session.findPlayer(player.getUUID()) == null)
             return lobbyProjection(player);
@@ -73,14 +73,14 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         }
         UUID id = player.getUUID();
         if (session.phase() == MatchPhase.MEETING && map.meetingArea() != null && player.level() == host.runtimeLevel()
-                && MatchBoundaryPolicy.insideHorizontal(map.meetingArea().horizontalRegion(), player.getBoundingBox()))
+                && MatchBoundaryPolicy.insideHorizontal(map.meetingArea().horizontalRegion(), player.getBoundingBox(), map.boundaryContract()))
             meetingLatched.add(id);
         var state = override.orElseGet(() -> session.positionController().state(id));
         var plan = MatchBoundaryPolicy.plan(session.phase(), map, state, meetingLatched.contains(id),
             MatchBoundaryPolicy.halfWidth(player.getBoundingBox()));
         var room = plan.legacyRoom() == null ? null
             : new net.methanium.veiled.infrastructure.acoustic.geometry.PublishedRoomCollision(host.acoustics().topology(), plan.legacyRoom());
-        return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan, room);
+        return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan, room, host.mapBoundary());
     }
 
     private SpatialBoundaryService.Projection lobbyProjection(ServerPlayer player) {

@@ -73,7 +73,7 @@ public final class FinalMatchProjection {
             plan = recapFailure == null ? MatchEndPlan.prepare(recap) : MatchEndPlan.fallback(recap);
         } catch (RuntimeException failure) {
             planFailure = failure;
-            plan = MatchEndPlan.fallback(projector.summary(history.result()));
+            plan = MatchEndPlan.fallback(history.result());
         }
         result = new Result(identity, facts, recap, plan, recapFailure, planFailure, ballots(facts));
         return result;

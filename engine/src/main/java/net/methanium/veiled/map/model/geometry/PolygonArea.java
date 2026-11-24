@@ -1,7 +1,5 @@
 package net.methanium.veiled.map.model.geometry;
 
-import net.methanium.veiled.map.cartography.model.*;
-
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 import java.util.List;
@@ -11,8 +9,8 @@ import net.methanium.veiled.map.cartography.model.MapPolygons;
 public record PolygonArea(List<MapPoint> vertices) implements PlayArea {
     public PolygonArea {
         vertices = List.copyOf(vertices);
-        if (vertices.size() > 64 || vertices.stream().anyMatch(p -> !Double.isFinite(p.x()) || !Double.isFinite(p.y()))
-                || !MapPolygons.valid(vertices) || !MapPolygons.orthogonal(vertices)) throw new IllegalArgumentException("Expected a simple orthogonal polygon with at most 64 vertices");
+        if (!OrthogonalPolygonValidation.valid(vertices))
+            throw new IllegalArgumentException("Expected a simple orthogonal polygon");
     }
     public Bounds2D bounds() {
         return new Bounds2D(vertices.stream().mapToDouble(MapPoint::x).min().orElseThrow(), vertices.stream().mapToDouble(MapPoint::y).min().orElseThrow(),

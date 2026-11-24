@@ -28,6 +28,7 @@ final class GuidanceJourneyTest {
         var builder = journey.new WindowBuilder(null);
 
         var first = builder.advance(assets, new PathWork(300));
+        assertEquals(0, assets.leases);
         assertFalse(first.last());
         assertEquals(256, first.route().segments().size());
         assertEquals(position(150), first.route().waypoints().get(150));
@@ -36,10 +37,12 @@ final class GuidanceJourneyTest {
         assets.loaded = false;
         var following = journey.new WindowBuilder(first);
         assertNull(following.advance(assets, new PathWork(300)));
+        assertEquals(0, assets.leases);
         assertEquals(new PathAssetKey.ConnectionChunk(0, 1), following.awaiting());
 
         assets.loaded = true;
         var last = following.advance(assets, new PathWork(300));
+        assertEquals(0, assets.leases);
         assertTrue(last.last());
         assertEquals(252, last.startSegment());
         assertEquals(first.route().waypoints().subList(252, 257), last.route().waypoints().subList(0, 5));
@@ -54,6 +57,7 @@ final class GuidanceJourneyTest {
     private static final class Assets implements PathGraphAccess {
         private final List<CompiledPathPiece> pieces;
         private boolean loaded = true;
+        private int leases;
 
         Assets(List<CompiledPathPiece> pieces) { this.pieces = pieces; }
 
@@ -61,8 +65,11 @@ final class GuidanceJourneyTest {
         @Override public Asset<PathCatalogue> catalogue() { throw new UnsupportedOperationException(); }
 
         @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) {
-            if (key.equals(new PathAssetKey.ConnectionChunk(0, 0))) return new Asset.Available<>(pieces.subList(0, 260));
-            return loaded ? new Asset.Available<>(pieces.subList(260, 300)) : new Asset.Missing<>();
+            boolean first = key.equals(new PathAssetKey.ConnectionChunk(0, 0));
+            if (!first && !loaded) return new Asset.Missing<>();
+            leases++;
+            var chunk = first ? pieces.subList(0, 260) : pieces.subList(260, 300);
+            return new Asset.Available<>(chunk, () -> leases--);
         }
     }
 }

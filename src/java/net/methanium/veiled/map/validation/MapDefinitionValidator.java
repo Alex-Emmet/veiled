@@ -39,6 +39,7 @@ public final class MapDefinitionValidator {
         }
         if (includeCartography && map.cartography() != null) issues.addAll(
             new net.methanium.veiled.map.cartography.validation.CartographyValidator().validate(map.cartography()).issues());
+        issues.addAll(PathBindingValidation.issues(map));
         return new ValidationReport(issues);
     }
 

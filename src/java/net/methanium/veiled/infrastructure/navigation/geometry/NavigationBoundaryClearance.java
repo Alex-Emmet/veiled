@@ -6,12 +6,15 @@ import net.methanium.veiled.position.boundary.*;
 import net.minecraft.world.phys.Vec3;
 
 public final class NavigationBoundaryClearance {
-    private static final BoundaryCompiler COMPILER = new BoundaryCompiler();
-
     private NavigationBoundaryClearance() {}
 
     public static CompiledMovementPlan compile(PlayArea area) {
-        return COMPILER.compile(List.of(new BoundaryVolume("map", BoundaryReason.MAP, area, new VerticalPolicy.Unbounded())));
+        return compile(area, BoundaryGeometryContract.V1);
+    }
+
+    public static CompiledMovementPlan compile(PlayArea area, BoundaryGeometryContract contract) {
+        return BoundaryCompiler.compileSnapshot(new BoundarySnapshot(List.of(
+            new BoundaryVolume("map", BoundaryReason.MAP, area, new VerticalPolicy.Unbounded())), contract));
     }
 
     public static BoundaryBox body(double x, double z) {

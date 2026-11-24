@@ -32,7 +32,6 @@ public final class PrimaryLobbyBootstrap {
     private static final Map<MinecraftServer, PrimaryLobbyBootstrap> BOOTSTRAPS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Startup> STARTUPS = new IdentityHashMap<>();
     private static final Map<Path, PrimaryLobbyAttempt> ATTEMPTS = new HashMap<>();
-    private static final Duration INSTALL_PHASE_TIMEOUT = Duration.ofMinutes(10);
     private static final Duration SETTLEMENT_TIMEOUT = Duration.ofSeconds(30);
 
     private final WorldIoExecutor worker;
@@ -78,7 +77,7 @@ public final class PrimaryLobbyBootstrap {
             throw new IllegalStateException("Primary lobby installation requires an unopened Overworld");
         }
         var paths = ServerStorageServices.paths(null);
-        var attempt = new PrimaryLobbyAttempt(INSTALL_PHASE_TIMEOUT, SETTLEMENT_TIMEOUT);
+        var attempt = new PrimaryLobbyAttempt(SETTLEMENT_TIMEOUT);
         claim(primary, attempt);
 
         try {

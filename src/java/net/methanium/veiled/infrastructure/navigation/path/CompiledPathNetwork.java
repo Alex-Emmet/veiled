@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -60,8 +59,8 @@ public record CompiledPathNetwork(List<Point> points, List<Connection> connectio
         public Connection {
             pieces = List.copyOf(pieces);
             if (linkId == null || fromId == null || toId == null || fromId.equals(toId)
-                    || pieces.isEmpty() || pieces.stream().anyMatch(piece -> piece.traversal() != TraversalType.WALK)) {
-                throw new IllegalArgumentException("Invalid compiled walking connection");
+                    || pieces.isEmpty()) {
+                throw new IllegalArgumentException("Invalid compiled routed connection");
             }
             end(pieces.getFirst().from(), pieces);
         }

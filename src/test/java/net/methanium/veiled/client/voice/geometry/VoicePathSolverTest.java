@@ -182,9 +182,21 @@ class VoicePathSolverTest {
         for (int y = 0; y < side; y++) for (int z = 0; z < side; z++) for (int x = 0; x < side; x++)
             geometry.add(x == 2 ? List.of(new AABB(2, y, z, 3, y + 1, z + 1)) : List.of());
         var snapshot = new VoiceGeometrySnapshot(1, BlockPos.ZERO, side, side, side, geometry, List.of());
-        var result = solve(snapshot, new Vec3(0.5, 2.5, 2.5), new Vec3(4.5, 2.5, 2.5));
+        var source = new Vec3(1.5, 2.5, 2.5);
+        var listener = new Vec3(3.5, 2.5, 2.5);
+        var result = solve(snapshot, source, listener);
         assertEquals(VoicePathSolver.Status.INCOMPLETE, result.status());
         assertTrue(result.boundaryReached());
+
+        var cursor = new VoicePathSolver.Cursor(snapshot, source, listener, null, 1.5,
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT);
+        var step = cursor.advance(1, 4096);
+        assertEquals(VoicePathSolver.Progress.YIELDED, step.progress());
+        for (int slice = 0; slice < 125 && step.progress() == VoicePathSolver.Progress.YIELDED; slice++) {
+            step = cursor.advance(1, 4096);
+        }
+        assertEquals(VoicePathSolver.Progress.WAITING_FOR_GEOMETRY, step.progress());
+        assertEquals(result.expandedNodes(), step.result().expandedNodes());
     }
 
     @Test void trapdoorOrientationChangesVerticalPropagation() {

@@ -14,6 +14,7 @@ import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
@@ -22,6 +23,12 @@ import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator;
+import net.methanium.veiled.position.RuntimePositionPlan;
+import net.methanium.veiled.position.RuntimePositionPlanBuilder;
+import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
+import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
+import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.minecraft.server.MinecraftServer;
 
 final class RuntimePreparationCoordinator {
@@ -31,8 +38,12 @@ final class RuntimePreparationCoordinator {
         MatchChunkPreparation match;
         MatchChunkPreparation prefetch;
         RoomBorderCleanupJob cleanup;
+        MatchPortalGeometryValidator.Job portalValidation;
         java.util.function.Consumer<MatchPreparationProgress> progress;
     }
+    private record MatchGeometry(RuntimePositionPlan positions, MatchPortalGeometryValidator.Plan portals, java.util.List<net.minecraft.core.BlockPos> borders,
+            CompiledBoundaryVolume boundary) {}
+
     private final Map<String, State> states = new HashMap<>();
     private final MinecraftServer server;
     private final WorldPreparationService preparation;
@@ -66,7 +77,7 @@ final class RuntimePreparationCoordinator {
     private State state(RuntimeMap runtime) { return states.computeIfAbsent(runtime.runtimeId(), ignored -> new State()); }
     private void prune(String id, State state) {
         if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null
-                && state.cleanup == null && state.progress == null) states.remove(id, state);
+                && state.cleanup == null && state.portalValidation == null && state.progress == null) states.remove(id, state);
     }
     CompletableFuture<PreparedSpatialRuntime> prepareSpatialWorld(RuntimeMap runtime, LobbyRelease release,
             SpatialContextId contextId, VoiceContributionSink sink) {
@@ -145,40 +156,47 @@ final class RuntimePreparationCoordinator {
                 var definition = runtime.definition();
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
                 var topology = loaded.topology();
-                var planning = geometryTasks.submit(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-                    net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD,
-                    () -> new net.methanium.veiled.position.RuntimePositionPlanBuilder().build(definition, topology)));
-                return planning.workerFinished().thenCompose(nothing -> planning.completion());
-            }, server).thenComposeAsync(positions -> {
+                var artifact = artifactResidency.retainPreparation(chunks);
+                var planning = geometryTasks.submit(() -> {
+                    var positions = PerformanceTimer.measure(PerformanceStage.POSITION_PLAN_BUILD,
+                        () -> new RuntimePositionPlanBuilder().build(definition, topology));
+                    var houseRooms = Set.copyOf(positions.houseRooms().values());
+                    var contract = definition.boundaryContract();
+                    var boundary = definition.playArea() != null && contract.equals(BoundaryGeometryContract.V2)
+                        ? BoundaryCompiler.forContract(contract).compile(PlayerMovementPlan.mapVolume(definition)) : null;
+                    return new MatchGeometry(positions, MatchPortalGeometryValidator.plan(topology, houseRooms),
+                        loaded.matchTemplate() ? java.util.List.of() : topology.roomBorderPositions(), boundary);
+                });
+                return planning.workerFinished().whenComplete((nothing, failure) -> artifact.close())
+                    .thenCompose(nothing -> planning.completion());
+            }, server).thenComposeAsync(geometry -> {
                 requireMatchPreparation(runtime, owned, chunks);
                 var loaded = artifactResidency.retainRuntime(runtime, chunks);
                 var topology = loaded.topology();
                 if (topology.requiresMatchTemplate() && !loaded.matchTemplate())
                     throw new IllegalStateException("Published revision is missing its match template");
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
-                var ownedRooms = new java.util.HashSet<>(positions.houseRooms().values());
-                var portalRooms = new net.methanium.veiled.infrastructure.acoustic.access.PortalRoomIndex(topology);
-                var requiredEntrances = new java.util.HashSet<Long>();
-                for (var portal : topology.portals()) if (portalRooms.rooms(portal.position()).stream().anyMatch(ownedRooms::contains))
-                    requiredEntrances.add(net.minecraft.world.level.ChunkPos.pack(portal.position().getX() >> 4, portal.position().getZ() >> 4));
-                var entrancesHandle = preparation.prepareRequiredChunks(runtime.level(), requiredEntrances);
+                var entrancesHandle = preparation.prepareRequiredChunks(runtime.level(), geometry.portals().entranceChunks());
                 chunks.require(entrancesHandle);
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.REMOVING_ROOM_BORDERS));
-                var cleanup = new RoomBorderCleanupJob(runtime.level(),
-                    loaded.matchTemplate()
-                        ? java.util.List.of() : topology.roomBorderPositions());
+                var cleanup = new RoomBorderCleanupJob(runtime.level(), geometry.borders());
                 owned.cleanup = cleanup;
                 var entrancesReady = entrancesHandle.future().thenApply(ignored -> (Void) null);
-                return CompletableFuture.allOf(cleanup.future(), entrancesReady).thenApplyAsync(ignored -> {
+                return CompletableFuture.allOf(cleanup.future(), entrancesReady).thenComposeAsync(ignored -> {
                     requireMatchPreparation(runtime, owned, chunks);
                     progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_PORTALS));
-                    new MatchPortalGeometryValidator().validate(runtime.level(), topology, Set.copyOf(ownedRooms));
+                    var validation = new MatchPortalGeometryValidator.Job(runtime.level(), geometry.portals(),
+                        () -> requireMatchPreparation(runtime, owned, chunks));
+                    owned.portalValidation = validation;
+                    return validation.future();
+                }, server).thenApplyAsync(ignored -> {
                     requireMatchPreparation(runtime, owned, chunks);
                     progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION));
-                    return new PreparedMatchRuntime(runtime,
-                        new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime(runtime.level(), topology, config.acousticSearchMode(), acousticRuntimeWorkers), positions,
-                        config.navigationGraphSharing() ? loaded.navigation() : null,
-                        chunks.readiness().phaseReady());
+                    var acoustic = new AcousticRuntime(runtime.level(), topology, config.acousticSearchMode(), acousticRuntimeWorkers);
+                    if (topology.paged()) acoustic.retainArtifact(loaded.retain().get());
+                    return new PreparedMatchRuntime(runtime, acoustic,
+                        geometry.positions(), config.navigationGraphSharing() ? loaded.navigation() : null,
+                        chunks.readiness().phaseReady(), geometry.boundary(), geometry.portals());
                 }, server);
             }, server).whenCompleteAsync((ignored, failure) -> {
                 artifactResidency.releasePreparation(chunks);
@@ -223,6 +241,10 @@ final class RuntimePreparationCoordinator {
     void releasePreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
         if (owned == null) return;
+        if (owned.portalValidation != null) {
+            owned.portalValidation.cancel();
+            owned.portalValidation = null;
+        }
         if (owned.match != null) {
             var pending = owned.match;
             owned.match = null;
@@ -272,9 +294,10 @@ final class RuntimePreparationCoordinator {
         var handle = preparation.prepareMatch(runtime.level(), definition);
         var ready = registerPreparation(runtime, WorldPurpose.PREVIEW, handle);
         var owned = state(runtime);
-        return ready.thenComposeAsync(ignored -> {
+        var borders = geometryTasks.submit(topology::roomBorderPositions).completion();
+        return ready.thenCombine(borders, (ignored, positions) -> positions).thenComposeAsync(positions -> {
             requirePreparation(runtime, WorldPurpose.PREVIEW, owned, handle);
-            var cleanup = new RoomBorderCleanupJob(runtime.level(), topology);
+            var cleanup = new RoomBorderCleanupJob(runtime.level(), positions);
             owned.cleanup = cleanup;
             return cleanup.future();
         }, server).thenComposeAsync(ignored -> {
@@ -297,6 +320,7 @@ final class RuntimePreparationCoordinator {
             if (owned.match != null) owned.match.cancel();
             if (owned.prefetch != null) owned.prefetch.cancel();
             if (owned.cleanup != null) owned.cleanup.cancel();
+            if (owned.portalValidation != null) owned.portalValidation.cancel();
         }
     }
 
@@ -330,6 +354,13 @@ final class RuntimePreparationCoordinator {
                 cleanup.step(config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
                 if (owned.progress != null) owned.progress.accept(new MatchPreparationProgress(MatchPreparationStage.REMOVING_ROOM_BORDERS, cleanup.processed(), cleanup.total(), "removed=" + cleanup.removed()));
                 if (cleanup.future().isDone() && owned.cleanup == cleanup) owned.cleanup = null;
+            }
+            var portalValidation = owned.portalValidation;
+            if (portalValidation != null) {
+                portalValidation.step(config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
+                if (owned.progress != null) owned.progress.accept(new MatchPreparationProgress(MatchPreparationStage.VALIDATING_PORTALS,
+                    portalValidation.checked(), portalValidation.total(), ""));
+                if (portalValidation.future().isDone() && owned.portalValidation == portalValidation) owned.portalValidation = null;
             }
             if (owned.progress != null) {
                 var match = owned.match;

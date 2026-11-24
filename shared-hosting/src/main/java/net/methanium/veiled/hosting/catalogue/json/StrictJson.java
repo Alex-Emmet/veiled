@@ -2,8 +2,10 @@ package net.methanium.veiled.hosting.catalogue.json;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV1;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV2;
+import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV3;
 import net.methanium.veiled.hosting.catalogue.release.MapReleaseV1;
 import net.methanium.veiled.hosting.catalogue.release.MapReleaseV2;
+import net.methanium.veiled.hosting.catalogue.release.MapReleaseV3;
 
 import com.google.gson.*;
 import com.google.gson.stream.JsonReader;
@@ -104,8 +106,10 @@ public final class StrictJson {
         for (var field : type.getRecordComponents()) {
             names.add(field.getName());
             var value = object.get(field.getName());
-            boolean optional = (type == MapReleaseV1.class || type == PackageManifestV1.class || type == MapReleaseV2.class || type == PackageManifestV2.class)
-                && field.getName().equals("preview") || (type == MapReleaseV2.class || type == PackageManifestV2.class) && field.getName().equals("panorama");
+            boolean supportsPanorama = type == MapReleaseV2.class || type == PackageManifestV2.class
+                || type == MapReleaseV3.class || type == PackageManifestV3.class;
+            boolean optional = (supportsPanorama || type == MapReleaseV1.class || type == PackageManifestV1.class)
+                && field.getName().equals("preview") || supportsPanorama && field.getName().equals("panorama");
             if (value == null || value.isJsonNull()) {
                 if (!optional) throw new IOException("Missing field: " + field.getName());
                 continue;

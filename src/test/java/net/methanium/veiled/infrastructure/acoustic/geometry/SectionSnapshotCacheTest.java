@@ -19,16 +19,21 @@ class SectionSnapshotCacheTest {
         AcousticClassifierTest.loadActualClassificationTags();
         var snapshot = new AcousticSectionSnapshot(new PalettedContainer<>(Blocks.AIR.defaultBlockState(),
             Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY)));
-        var captured = new HashMap<Long, AcousticSectionSnapshot>();
+        var captured = new TreeMap<Long, AcousticSectionSnapshot>();
         for (long i = 0; i < 1500; i++) captured.put(i, snapshot);
         var cache = new SectionSnapshotCache(8);
         var revision = new GeometryRevision(new CircularPlayArea(0, 0, 100), new VerticalPlayBounds(0, 100), 1);
         var dirty = new DirtySectionTracker(); dirty.markCapturedRevision();
-        cache.replace(revision, captured);
+        var first = cache.beginCapture(revision);
+        captured.forEach(first::retain);
+        assertTrue(first.install());
         assertEquals(8, cache.retainedSections());
         assertEquals(8, cache.reusable(revision, dirty).size());
         assertSame(snapshot, cache.reusable(revision, dirty).get(0L));
-        cache.reused(0); captured.remove(1L); cache.replace(revision, captured);
+        captured.remove(1L);
+        var second = cache.beginCapture(revision);
+        captured.forEach(second::retain);
+        assertTrue(second.install());
         assertEquals(8, cache.retainedSections());
         assertFalse(cache.reusable(revision, dirty).containsKey(1L));
         dirty.invalidateAll(); assertTrue(cache.reusable(revision, dirty).isEmpty());

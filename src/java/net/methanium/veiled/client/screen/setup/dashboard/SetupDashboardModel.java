@@ -95,13 +95,9 @@ public final class SetupDashboardModel {
         if (pendingStart != null) { ClientPlayNetworking.send(pendingStart); return; }
         var snapshot = ClientSetupSnapshotState.available();
         if (dirty() || busy() || snapshot == null || !ClientSetupSnapshotState.revisionsCurrent() || !snapshot.matchSetup().ready()) return;
-        boolean privateReview = reviewed != null && reviewed.mode() == net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM;
-        var unready=!privateReview?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && player.online() && player.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY)
-            .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
-        var offline=!privateReview?Set.<UUID>of():reviewed.players().stream().filter(player -> player.included() && !player.online())
-            .map(RoomPlayerView::playerId).collect(java.util.stream.Collectors.toSet());
         pendingStart = new net.methanium.veiled.network.payload.match.StartMatchPayload(epoch, UUID.randomUUID(), snapshot.revision(),
-            reviewed==null?snapshot.configRevision():reviewed.configRevision(),reviewed==null?null:reviewed.readyToken(),unready,offline);
+            reviewed == null ? snapshot.configRevision() : reviewed.configRevision(), reviewed == null ? null : reviewed.readyToken(),
+            reviewed == null ? -1 : reviewed.roster().revision());
         ClientPlayNetworking.send(pendingStart); generation++;
     }
     public static void startResult(SetupApplyResultPayload result) {

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.navigation;
 import java.io.IOException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
@@ -10,10 +11,13 @@ import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -22,16 +26,14 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 
-final class ClientNavigationPages implements NavigationGraphAccess, AutoCloseable {
+final class ClientNavigationPages implements NavigationGraphAccess.Sharded, AutoCloseable {
     private static final int MAX_OUTSTANDING = 8;
-    private static final int MAX_RESIDENT = 64;
-    private static final long MAX_RESIDENT_UNITS = 2_000_000;
     private final NavigationArtifactIdentity identity;
     private final ClientPathAssets paths;
-    private final ClientNavigationDownloads<NavigationPageId, NavigationPageLookup> downloads;
-    private final LinkedHashMap<NavigationPageId, NavigationPageLookup> cache = new LinkedHashMap<>(64, .75f, true);
+    private final ClientNavigationDownloads<ShardedNavigationPage.Key, Map<ShardedNavigationPage.Key, NavigationPageLookup>> downloads;
+    private final NavigationPageCache cache = new NavigationPageCache();
+    private final boolean sharded;
     private int tick;
-    private long retainedUnits;
     private boolean closed;
 
     ClientNavigationPages(NavigationManifestPayload manifest, NavigationAccounting accounting, WorldIoExecutor worker) throws IOException {
@@ -40,31 +42,46 @@ final class ClientNavigationPages implements NavigationGraphAccess, AutoCloseabl
         identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, () -> {}),
             PagedNavigationFile.version(header), NavigationGraph.STANDARD_PLAYER);
         paths = new ClientPathAssets(manifest, header, accounting, worker);
+        sharded = identity.formatVersion() == PagedNavigationFile.SHARDED_ROUTED_FORMAT;
         downloads = new ClientNavigationDownloads<>(manifest, accounting, worker,
-            paths.hasCatalogue() ? MAX_OUTSTANDING / 2 : MAX_OUTSTANDING, NavigationPageId::value, (page, bytes, checkpoint) -> {
-                var decoded = PagedNavigationFile.receive(header, page, bytes, checkpoint);
-                return decoded.page() == null ? new NavigationPageLookup.Absent(decoded.successor())
+            paths.hasCatalogue() ? MAX_OUTSTANDING / 2 : MAX_OUTSTANDING,
+            key -> sharded ? new NavigationTransferAddress(key) : new NavigationTransferAddress(key.coordinate().value()),
+            (key, bytes, checkpoint) -> {
+                if (sharded) {
+                    var decoded = PagedNavigationFile.receiveBatch(header, key, bytes, checkpoint);
+                    var lookups = new LinkedHashMap<ShardedNavigationPage.Key, NavigationPageLookup>();
+                    for (var page : decoded.reversed()) {
+                        lookups.put(page.page() == null ? key : page.page().key(), page.lookup(accounting));
+                    }
+                    return lookups;
+                }
+                var decoded = PagedNavigationFile.receive(header, key.coordinate(), bytes, checkpoint);
+                var lookup = decoded.page() == null ? new NavigationPageLookup.Absent(decoded.successor())
                     : new NavigationPageLookup.Available(new NavigationPageLease(decoded.page(), accounting));
-            }, ClientNavigationPages::release);
+                return Map.of(key, lookup);
+            }, lookups -> lookups.values().forEach(NavigationPageCache::close), false);
     }
 
     @Override public NavigationArtifactIdentity identity() { return identity; }
 
-    @Override public synchronized NavigationPageLookup acquire(NavigationPageId page) {
-        if (closed) return new NavigationPageLookup.Failed(page, new java.util.concurrent.CancellationException("Navigation pages retired"));
-        var result = cache.get(page);
-        if (result instanceof NavigationPageLookup.Available available)
-            return new NavigationPageLookup.Available(available.lease().retain());
-        return result == null ? new NavigationPageLookup.Missing(page) : result;
+    @Override public synchronized NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
+        if (closed) return new NavigationPageLookup.Failed(key.coordinate(), new java.util.concurrent.CancellationException("Navigation pages retired"));
+        return cache.acquire(transferKey(key));
     }
 
-    synchronized void request(Set<NavigationPageId> pages, int tick) {
-        downloads.request(pages, tick, cache::containsKey, this::fail);
+    synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick) {
+        var keys = new java.util.LinkedHashSet<ShardedNavigationPage.Key>();
+        for (var page : pages) keys.add(transferKey(page));
+        downloads.request(keys, tick, cache::contains, this::fail);
     }
 
-    synchronized boolean ready(Set<NavigationPageId> pages) {
-        for (var page : pages) if (cache.containsKey(page)) return true;
+    synchronized boolean ready(Set<ShardedNavigationPage.Key> pages) {
+        for (var page : pages) if (cache.contains(transferKey(page))) return true;
         return pages.isEmpty();
+    }
+
+    private ShardedNavigationPage.Key transferKey(ShardedNavigationPage.Key key) {
+        return sharded ? key : ShardedNavigationPage.Key.nodes(key.coordinate(), 0);
     }
 
     PathGraphAccess pathAccess() { return paths; }
@@ -76,36 +93,22 @@ final class ClientNavigationPages implements NavigationGraphAccess, AutoCloseabl
     synchronized void tick(int tick) {
         this.tick = tick;
         paths.tick(tick);
-        downloads.tick(tick, this::finish, this::fail);
+        downloads.tick(tick, (key, lookups) -> lookups.forEach(cache::put), this::fail);
     }
 
     synchronized void fragment(NavigationGraphFragmentPayload payload, int tick) {
         if (payload.page() < -1) paths.fragment(payload, tick);
-        else downloads.fragment(new NavigationPageId(payload.page()), payload, tick, this::fail);
-    }
-
-    private void fail(NavigationPageId page, Throwable failure) {
-        finish(page, new NavigationPageLookup.Failed(page, failure));
-        ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
-    }
-
-    private void finish(NavigationPageId page, NavigationPageLookup result) {
-        var previous = cache.put(page, result);
-        retainedUnits += units(result) - units(previous);
-        release(previous);
-        while (cache.size() > MAX_RESIDENT || cache.size() > 1 && retainedUnits > MAX_RESIDENT_UNITS) {
-            var evicted = cache.pollFirstEntry().getValue();
-            retainedUnits -= units(evicted);
-            release(evicted);
+        else {
+            var key = payload.address().physical();
+            if (sharded == (key != null))
+                downloads.fragment(sharded ? key : ShardedNavigationPage.Key.nodes(new NavigationPageId(payload.page()), 0),
+                    payload, tick, this::fail);
         }
     }
 
-    private static long units(NavigationPageLookup result) {
-        return result instanceof NavigationPageLookup.Available available ? available.lease().units() : 0;
-    }
-
-    private static void release(NavigationPageLookup result) {
-        if (result instanceof NavigationPageLookup.Available available) available.lease().close();
+    private void fail(ShardedNavigationPage.Key page, Throwable failure) {
+        if (!cache.contains(page)) cache.put(page, new NavigationPageLookup.Failed(page.coordinate(), failure));
+        ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
     }
 
     synchronized void cancelRequests() {
@@ -117,8 +120,6 @@ final class ClientNavigationPages implements NavigationGraphAccess, AutoCloseabl
         closed = true;
         paths.close();
         downloads.close();
-        cache.values().forEach(ClientNavigationPages::release);
-        cache.clear();
-        retainedUnits = 0;
+        cache.close();
     }
 }

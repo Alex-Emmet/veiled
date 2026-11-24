@@ -10,13 +10,13 @@ public record MapEditorStatus(UUID administrator, UUID sessionId, long draftRevi
         MapDefinition definition, ValidationReport validation, java.util.List<String> editorNames, boolean saving, String undoAuthor, long cartographyRevision,
         boolean canUndoCartography, boolean canRedoCartography,
         net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence evidence,
-        net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress) {
+        net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress, long pathSourceRevision) {
     public MapEditorStatus(UUID administrator, UUID sessionId, long draftRevision, long viewRevision, boolean dirty,
             boolean canUndo, boolean canRedo, MapDefinition definition, ValidationReport validation, java.util.List<String> editorNames,
             boolean saving, String undoAuthor, long cartographyRevision, boolean canUndoCartography, boolean canRedoCartography) {
         this(administrator, sessionId, draftRevision, viewRevision, dirty, canUndo, canRedo, definition, validation, editorNames,
             saving, undoAuthor, cartographyRevision, canUndoCartography, canRedoCartography,
-            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null);
+            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, 0);
     }
     public MapEditorStatus(UUID administrator, UUID sessionId, long draftRevision, long viewRevision, boolean dirty,
             boolean canUndo, boolean canRedo, MapDefinition definition, ValidationReport validation) {

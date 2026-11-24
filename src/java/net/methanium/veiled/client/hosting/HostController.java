@@ -192,7 +192,8 @@ public final class HostController implements AutoCloseable {
                 failureKey="hosting.veiled.approval_store_unreadable";
                 try {
                     if (cancelled.get()) throw new java.util.concurrent.CancellationException();
-                    var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,lease,ApprovedPlayersStore.load(profile),
+                    var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,
+                        PrivateHosting.configuration().admissions(),lease,ApprovedPlayersStore.load(profile),
                         launch,saved==null?null:saved.commitId(),profileLease,new java.util.concurrent.atomic.AtomicReference<>());
                     preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) lease.close(); });
                     if (reserved!=null) preparation.own(reserved);

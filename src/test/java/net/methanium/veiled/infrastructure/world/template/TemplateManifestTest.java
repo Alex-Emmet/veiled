@@ -42,15 +42,34 @@ class TemplateManifestTest {
         Path path = root.resolve("manifest.json");
         String versioned = Files.readString(path);
         var invalidDocuments = List.of(
-            versioned.replace("\"formatVersion\": 1", "\"formatVersion\": 99"),
-            versioned.replace("veiled-template-manifest", "unknown-template-document"),
+            versioned.replace("INVENTORY_1", "INVENTORY_99"),
+            versioned.replace("\"entryCount\":1", "\"entryCount\":2"),
             versioned.replace("\"templateId\":", "\"unknown\": null, \"templateId\":"),
-            versioned.replace("\"revision\": 1", "\"revision\": 1, \"revision\": 1"));
+            versioned.replace("\"revision\":1", "\"revision\":1, \"revision\":1"));
         for (var malformed : invalidDocuments) {
             Files.writeString(path, malformed);
             assertThrows(TemplateManifest.InvalidManifest.class, () -> TemplateManifest.validate(root, "test", 1, true));
             assertEquals(malformed, Files.readString(path));
         }
+    }
+
+    @Test
+    void streamedManifestRejectsUndeclaredFilesAndCorruptInventory() throws IOException {
+        arrangeTemplate();
+        Path region = root.resolve("dimension/region");
+        for (int i = 0; i < 2050; i++) Files.createFile(region.resolve("r." + i + ".0.mca"));
+        TemplateManifest.write(root, "test", 1, "minecraft:overworld");
+        TemplateManifest.validate(root, "test", 1, true);
+        Path manifest = root.resolve("manifest.json");
+        var original = Files.readString(manifest);
+        TemplateManifest.makePortable(root, "test", 1);
+        assertEquals(original, Files.readString(manifest));
+
+        Path extra = Files.createFile(region.resolve("extra.mca"));
+        assertThrows(TemplateManifest.InvalidManifest.class, () -> TemplateManifest.validate(root, "test", 1, false));
+        Files.delete(extra);
+        Files.writeString(manifest, original.replaceFirst("(\\t0\\t)[0-9a-f]{64}", "$1" + "f".repeat(64)));
+        assertThrows(TemplateManifest.InvalidManifest.class, () -> TemplateManifest.validate(root, "test", 1, false));
     }
 
     private void arrangeTemplate() throws IOException {

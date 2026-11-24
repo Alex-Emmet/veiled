@@ -48,9 +48,9 @@ class PathEditorStateTest {
         long previousGeneration = tool.generation();
 
         var connect = click(tool, new PathEditorHit.Point(b), true, false);
-        tool.reconcile(a::equals);
+        tool.reconcile(a::equals, id -> false);
         assertEquals(a, tool.source());
-        tool.reconcile(b::equals);
+        tool.reconcile(b::equals, id -> false);
         assertNull(tool.source());
         click(tool, new PathEditorHit.Point(b), true, false);
         tool.accepted(connect, previousGeneration);
@@ -66,11 +66,35 @@ class PathEditorStateTest {
         var tool = new PathEditorState();
         tool.setEnabled(true);
         tool.renderHit(new PathEditorHit.Point(UUID.randomUUID()));
-        tool.reconcile(point -> false);
+        tool.reconcile(point -> false, link -> false);
 
         assertNull(tool.click(true, false));
         tool.renderHit(new PathEditorHit.Terrain(new Vec3(2, 7, 3), true));
         assertInstanceOf(MapEditorAction.CreatePathPoint.class, tool.click(true, false));
+    }
+
+    @Test
+    void moveAndSplitWaitForPlacementAndOldAcknowledgementsLeaveNewGesturesAlone() {
+        var tool = new PathEditorState();
+        var point = UUID.randomUUID();
+        var link = UUID.randomUUID();
+        var feet = new Vec3(2, 7, 3);
+        tool.setEnabled(true);
+        tool.setMode(PathEditorTool.Mode.MOVE);
+        assertNull(click(tool, new PathEditorHit.Point(point), true, false));
+        assertNull(click(tool, new PathEditorHit.Terrain(feet, false), true, false));
+        var move = click(tool, new PathEditorHit.Terrain(feet, true), true, false);
+        assertEquals(new MapEditorAction.MovePathPoint(point, 2, 7, 3), move);
+        long moveGeneration = tool.generation();
+
+        tool.setMode(PathEditorTool.Mode.SPLIT);
+        assertNull(click(tool, new PathEditorHit.Link(link), true, false));
+        tool.accepted(move, moveGeneration);
+        var split = assertInstanceOf(MapEditorAction.SplitPathLink.class,
+            click(tool, new PathEditorHit.Terrain(feet, true), true, false));
+        assertEquals(link, split.linkId());
+        tool.accepted(split, tool.generation());
+        assertNull(tool.editHint());
     }
 
     @Test

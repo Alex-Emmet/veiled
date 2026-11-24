@@ -29,17 +29,17 @@ import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.ActionResolutionStatus;
 import net.methanium.veiled.game.history.action.ChoiceInputOrigin;
+import net.methanium.veiled.game.history.action.ChoiceInputWindowChanged;
 import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
 import net.methanium.veiled.game.mechanics.death.model.DeathEventId;
-import net.methanium.veiled.game.mechanics.resolution.ResolutionStatus;
 import net.methanium.veiled.game.participant.admin.AdminResult;
-import net.methanium.veiled.game.session.random.TickMath;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.prompt.PendingAbilityPrompt;
 import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
 import net.methanium.veiled.game.mechanics.prompt.PromptRoute;
 import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutContext;
+import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies;
 import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicy;
 import net.methanium.veiled.game.mechanics.win.model.WinClaim;
 import net.methanium.veiled.game.session.error.GameRuleException;
@@ -56,7 +56,8 @@ public final class DeferredChoiceService {
         private final AbilityInstance capability;
         private final boolean triggerEligible;
         private final RolePolicy rolePolicy;
-        private final ChoiceTiming timing;
+        private final ChoiceEffectDue effectDue;
+        private final ChoiceResponseWindow responseWindow;
         private final PromptTimeoutPolicy fallbackPolicy;
         private final Set<UUID> dependencies;
         private final UUID simultaneousGroup;
@@ -80,8 +81,9 @@ public final class DeferredChoiceService {
             this.capability = capability.lockedCopy();
             this.triggerEligible = triggerEligible;
             this.rolePolicy = rolePolicy;
-            this.timing = timing;
-            inputUnlocked = !(timing.effectDue() instanceof ChoiceEffectDue.InCascade);
+            this.effectDue = timing.effectDue();
+            this.responseWindow = new ChoiceResponseWindow(timing.inputClose());
+            inputUnlocked = timing.inputClose() instanceof ChoiceInputClose.AtBoundary;
             this.fallbackPolicy = fallbackPolicy;
             this.dependencies = Set.copyOf(dependencies);
             this.simultaneousGroup = simultaneousGroup;
@@ -92,7 +94,10 @@ public final class DeferredChoiceService {
 
         public UUID id() { return input.promptId(); }
         public UUID owner() { return input.player(); }
-        public PendingAbilityPrompt input() { return input; }
+        public PendingAbilityPrompt input() {
+            return responseWindow.close() instanceof ChoiceInputClose.AtDeadline deadline
+                ? input.withTimeoutTick(deadline.tick()) : input;
+        }
         public AbilityInstance capability() { return capability; }
         public State state() { return state; }
         public PromptAnswer answer() { return answer; }
@@ -101,7 +106,7 @@ public final class DeferredChoiceService {
         public boolean fallbackSelected() { return commitment != null && commitment.value().recoveryReason() != null; }
         public boolean triggerEligible() { return triggerEligible; }
         public RolePolicy rolePolicy() { return rolePolicy; }
-        public ChoiceTiming timing() { return timing; }
+        public ChoiceTiming timing() { return new ChoiceTiming(responseWindow.close(), effectDue); }
         public PromptTimeoutPolicy fallbackPolicy() { return fallbackPolicy; }
         public Set<UUID> dependencies() { return dependencies; }
         public UUID simultaneousGroup() { return simultaneousGroup; }
@@ -112,6 +117,8 @@ public final class DeferredChoiceService {
 
     private final GameSession session;
     private final Map<UUID, Obligation> obligations = new LinkedHashMap<>();
+    private final Map<UUID, Obligation> activeCascadeInputs = new LinkedHashMap<>();
+    private boolean synchronizedInputUnavailable;
     private final Set<ChoiceBoundaryId> closedBoundaries = new HashSet<>();
     private final Map<DeathChoice, Obligation> acquiredDeaths = new LinkedHashMap<>();
     private ChoiceBoundaryId boundary = new ChoiceBoundaryId(UUID.randomUUID());
@@ -134,9 +141,14 @@ public final class DeferredChoiceService {
     public List<Obligation> pending() {
         return obligations.values().stream().filter(value -> value.state != State.RESOLVED).toList();
     }
+    public Obligation pending(UUID id) {
+        var choice = obligations.get(id);
+        return choice == null || choice.state() == State.RESOLVED ? null : choice;
+    }
+
     public boolean contains(UUID id) { return obligations.containsKey(id); }
     public boolean settlesOnTick(UUID id) {
-        return obligations.get(id).timing.effectDue() instanceof ChoiceEffectDue.InCascade;
+        return obligations.get(id).effectDue instanceof ChoiceEffectDue.InCascade;
     }
     public ChoiceBoundaryId preparationBoundary() { return boundary; }
 
@@ -155,7 +167,7 @@ public final class DeferredChoiceService {
 
     public boolean pendingAtBoundary(ChoiceBoundaryId id) {
         return obligations.values().stream().anyMatch(choice -> choice.state != State.RESOLVED
-            && choice.timing.effectDue() instanceof ChoiceEffectDue.AtBoundary due && due.boundary().equals(id));
+            && choice.effectDue instanceof ChoiceEffectDue.AtBoundary due && due.boundary().equals(id));
     }
 
     public List<WinClaim> claims() { return List.copyOf(claims); }
@@ -178,19 +190,18 @@ public final class DeferredChoiceService {
             throw new IllegalArgumentException("Invalid simultaneous choice group");
 
         requestSettlement();
-        boolean cascading = session.phase() == MatchPhase.NIGHT_RESOLUTION || closedBoundaries.contains(boundary);
-        long deadline = cascading
-            ? TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks())
-            : Long.MAX_VALUE;
+        boolean lateNight = session.phase() == MatchPhase.NIGHT_RESOLUTION;
+        boolean cascading = lateNight || closedBoundaries.contains(boundary);
         UUID id = UUID.randomUUID();
         ChoiceTiming timing = cascading
-            ? new ChoiceTiming(new ChoiceInputClose.AtDeadline(new ChoiceBoundaryId(id), deadline),
+            ? new ChoiceTiming(lateNight ? new ChoiceInputClose.UntilAnswered()
+                : new ChoiceInputClose.WhenOpened(new ChoiceBoundaryId(id), session.config().triggeredPromptTimeoutTicks()),
                 new ChoiceEffectDue.InCascade(session.resolution().cascade()))
             : new ChoiceTiming(new ChoiceInputClose.AtBoundary(boundary), checkpoint == Checkpoint.NIGHT_PREPARATION
                 ? new ChoiceEffectDue.AtBoundary(boundary) : new ChoiceEffectDue.OnAcceptance());
         var actor = session.player(owner);
         var input = new PendingAbilityPrompt(id, owner, capability.instanceId(), event, targets,
-            PromptVisibility.PRIVATE, deadline, actor.roleGeneration(), PromptRoute.TRIGGER_NOW);
+            PromptVisibility.PRIVATE, Long.MAX_VALUE, actor.roleGeneration(), PromptRoute.TRIGGER_NOW);
         var role = actor.role().definition();
         var obligation = new Obligation(input, capability, true, rolePolicy, timing, fallback, dependencies, simultaneousGroup,
             outcomeRelevance, contingencies.get(new ContingencyKey(owner, capability.instanceId(), boundary)),
@@ -214,13 +225,15 @@ public final class DeferredChoiceService {
     public boolean canAnswer(UUID owner, UUID id, long tick) {
         var choice = obligations.get(id);
         return visibleTo(owner, id) && choice.state == State.OPEN && !inputClosed(choice, tick)
-            && !session.paused() && !session.resolution().evaluating() && session.resolution().status() != ResolutionStatus.FAILED;
+            && !session.paused() && session.resolution().acceptsPromptInput();
     }
 
     private boolean inputClosed(Obligation choice, long tick) {
-        return switch (choice.timing.inputClose()) {
+        return switch (choice.responseWindow.close()) {
             case ChoiceInputClose.AtBoundary window -> closedBoundaries.contains(window.boundary());
-            case ChoiceInputClose.AtDeadline window -> tick >= window.tick();
+            case ChoiceInputClose.UntilAnswered ignored -> !choice.inputUnlocked;
+            case ChoiceInputClose.WhenOpened ignored -> true;
+            case ChoiceInputClose.AtDeadline ignored -> choice.responseWindow.remainingAt(tick) == 0;
         };
     }
 
@@ -229,7 +242,7 @@ public final class DeferredChoiceService {
     }
 
     private void confirm(UUID owner, UUID id, AbilityTarget target, ChoiceInputOrigin origin, Runnable beforeCommit) {
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         var choice = requireOwnedChoice(owner, id);
         if (choice.state != State.OPEN) throw new GameRuleException("PROMPT_ALREADY_ANSWERED");
         if (!roleCurrent(choice)) throw new GameRuleException("UNKNOWN_PROMPT");
@@ -253,7 +266,7 @@ public final class DeferredChoiceService {
     public AdminResult recoverIfMissing(UUID owner, UUID id, Runnable beforeCommit) {
         var choice = requireOwnedChoice(owner, id);
         if (choice.state != State.OPEN) return AdminResult.unchanged("already_answered");
-        requireHealthyResolution();
+        session.resolution().requirePromptInput();
         if (!roleCurrent(choice)) throw new GameRuleException("STALE_ADMIN_DECISION");
         if (!canAnswer(owner, id, session.currentTick())) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
         var answer = fallbackAnswer(choice, ChoiceRecoveryReason.ADMINISTRATOR);
@@ -276,20 +289,16 @@ public final class DeferredChoiceService {
             || session.player(choice.owner()).roleGeneration() == choice.input.ownerRoleGeneration();
     }
 
-    private void requireHealthyResolution() {
-        if (session.resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
-        if (session.resolution().status() == ResolutionStatus.FAILED)
-            throw new GameRuleException("RESOLUTION_FAILED");
-    }
 
     private void commitAnswer(Obligation choice, PromptAnswer answer, ChoiceInputOrigin origin, ChoiceRecoveryReason reason) {
         FactContext selectedAt = session.factContext();
         var execution = ActionExecutionId.create();
         var commitment = new DeferredChoiceCommitted(choice.id(), choice.owner(), choice.capability.instanceId(),
-            choice.capability.definition().id(), answer, origin, reason, execution, selectedAt, choice.timing.effectDue());
+            choice.capability.definition().id(), answer, origin, reason, execution, selectedAt, choice.effectDue);
         choice.commitment = session.ledger().recordFact(selectedAt, commitment);
         choice.answer = answer;
         choice.state = State.READY;
+        activeCascadeInputs.remove(choice.id());
         if (answer instanceof PromptAnswer.Target target && session.journal() != null)
             session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.AbilityChoice(
                 choice.owner(), commitment.abilityId(), target.value())));
@@ -317,20 +326,21 @@ public final class DeferredChoiceService {
     private Optional<PromptAnswer> fallbackAnswer(Obligation choice, ChoiceRecoveryReason reason) {
         var actor = session.player(choice.owner());
         var targets = choice.input.targetSpec();
+        var context = new PromptTimeoutContext(session, choice.input(), actor, choice.capability, reason);
+        if (reason == ChoiceRecoveryReason.DISCONNECT && choice.timing().inputClose() instanceof ChoiceInputClose.UntilAnswered)
+            return PromptTimeoutPolicies.randomLegalTarget(context);
         if (choice.contingency != null && AbilityTargetValidator.valid(session, actor, choice.capability, targets, choice.contingency))
             return Optional.of(new PromptAnswer.Target(choice.contingency));
-        var context = new PromptTimeoutContext(session, choice.input, actor, choice.capability, reason);
         return choice.fallbackPolicy.resolve(context).filter(answer -> !(answer instanceof PromptAnswer.Target target)
             || AbilityTargetValidator.valid(session, actor, choice.capability, targets, target.value()));
     }
 
     public boolean tick(long tick) {
-        if (session.resolution().status() == ResolutionStatus.FAILED || session.resolution().evaluating()) return false;
+        synchronizeInputDeadlines(tick);
+        if (!session.resolution().acceptsPromptInput()) return false;
         boolean changed = false;
         try {
-            for (var choice : obligations.values()) {
-                if (choice.state != State.OPEN || !choice.inputUnlocked
-                        || !(choice.timing.inputClose() instanceof ChoiceInputClose.AtDeadline)) continue;
+            for (var choice : List.copyOf(activeCascadeInputs.values())) {
                 if (!roleCurrent(choice)) changed |= recover(choice, ChoiceRecoveryReason.ROLE_REPLACED);
                 else if (!session.player(choice.owner()).connected()) changed |= recover(choice, ChoiceRecoveryReason.DISCONNECT);
                 else if (inputClosed(choice, tick)) changed |= recover(choice, ChoiceRecoveryReason.DEADLINE);
@@ -360,16 +370,16 @@ public final class DeferredChoiceService {
     }
 
     public boolean hasDueCascadeInput(CascadeId cascade) {
-        return obligations.values().stream().anyMatch(choice -> inCascade(choice, cascade) && choice.state == State.OPEN && choice.inputUnlocked);
+        return activeCascadeInputs.values().stream().anyMatch(choice -> inCascade(choice, cascade));
     }
 
     public boolean hasUnsettledDueEffects(CascadeId cascade) {
         return obligations.values().stream().anyMatch(choice -> choice.state != State.RESOLVED && (inCascade(choice, cascade)
-            || choice.timing.effectDue() instanceof ChoiceEffectDue.AtBoundary value && closedBoundaries.contains(value.boundary())));
+            || choice.effectDue instanceof ChoiceEffectDue.AtBoundary value && closedBoundaries.contains(value.boundary())));
     }
 
     private static boolean inCascade(Obligation choice, CascadeId cascade) {
-        return choice.timing.effectDue() instanceof ChoiceEffectDue.InCascade due && due.cascade().equals(cascade);
+        return choice.effectDue instanceof ChoiceEffectDue.InCascade due && due.cascade().equals(cascade);
     }
 
     public void restorePrivateInput(UUID owner) {
@@ -380,13 +390,60 @@ public final class DeferredChoiceService {
         }
     }
 
-    public void unlockCascadeInput(CascadeId cascade) {
+    public void openCascadeInput(CascadeId cascade, long tick) {
+        synchronizeInputDeadlines(tick);
+        if (!session.resolution().acceptsPromptInput()) return;
         for (var choice : obligations.values()) {
             if (!inCascade(choice, cascade) || choice.inputUnlocked) continue;
+            boolean timed = choice.responseWindow.openAt(tick);
+            if (!timed && !(choice.responseWindow.close() instanceof ChoiceInputClose.UntilAnswered))
+                throw new IllegalStateException("Cascade input has no opening policy");
+            choice.inputUnlocked = true;
+            activeCascadeInputs.put(choice.id(), choice);
+            if (timed) recordInputWindowChange(choice, ChoiceInputWindowChanged.Transition.OPENED, tick);
             if (choice.input.trigger() instanceof GameEvent.PlayerDied death && death.death().eventId() != null)
                 session.discloseDeathToOwner(choice.owner(), death.death().eventId());
-            choice.inputUnlocked = true;
+            session.views().publish(choice.owner());
         }
+    }
+
+    public void synchronizeInputDeadlines(long tick) {
+        boolean unavailable = !session.resolution().acceptsPromptInput();
+        if (synchronizedInputUnavailable == unavailable) return;
+        synchronizedInputUnavailable = unavailable;
+        session.views().mutate(() -> {
+            for (var prompt : session.prompts().pending()) session.views().publish(prompt.player());
+            for (var choice : activeCascadeInputs.values()) {
+                if (choice.responseWindow.synchronize(unavailable, tick)) {
+                    recordInputWindowChange(choice, unavailable ? ChoiceInputWindowChanged.Transition.SUSPENDED
+                        : ChoiceInputWindowChanged.Transition.RESUMED, tick);
+                }
+                session.views().publish(choice.owner());
+            }
+        });
+    }
+
+    public long responseTicksRemaining(UUID id, long tick) {
+        var choice = obligations.get(id);
+        if (choice == null) throw new IllegalArgumentException("Unknown choice");
+        return choice.responseWindow.remainingAt(tick);
+    }
+
+    public boolean responseClockRunning(UUID id) {
+        var choice = activeCascadeInputs.get(id);
+        return choice != null && choice.responseWindow.close() instanceof ChoiceInputClose.AtDeadline
+            && visibleTo(choice.owner(), id) && !choice.responseWindow.suspended()
+            && !session.paused() && session.resolution().acceptsPromptInput();
+    }
+
+    private void recordInputWindowChange(Obligation choice,
+            ChoiceInputWindowChanged.Transition transition, long tick) {
+        if (!(choice.responseWindow.close() instanceof ChoiceInputClose.AtDeadline deadline))
+            throw new IllegalStateException("Input-window transition requires a deadline");
+        var recorded = session.ledger().recordFact(session.factContext(), new ChoiceInputWindowChanged(
+            choice.id(), choice.owner(), deadline.window(), transition, deadline.tick(), choice.responseWindow.remainingAt(tick)));
+        if (session.journal() != null)
+            session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.InputWindowTransition(recorded)));
     }
 
     public void recordTerminalCancellations() {
@@ -397,6 +454,7 @@ public final class DeferredChoiceService {
                 choice.owner(), choice.capability.instanceId(), commitment.abilityId(), commitment.selectedAt().round(),
                 commitment.selectedAt().phase(), ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
         }
+        activeCascadeInputs.clear();
     }
 
     public void failed(String reason) {
@@ -407,7 +465,7 @@ public final class DeferredChoiceService {
         for (var choice : obligations.values()) {
             if (choice.state != State.OPEN || !choice.inputUnlocked) continue;
             if (!roleCurrent(choice)) recover(choice, ChoiceRecoveryReason.ROLE_REPLACED);
-            else if (choice.timing.inputClose() instanceof ChoiceInputClose.AtBoundary && inputClosed(choice, session.currentTick()))
+            else if (choice.responseWindow.close() instanceof ChoiceInputClose.AtBoundary && inputClosed(choice, session.currentTick()))
                 recover(choice, ChoiceRecoveryReason.BOUNDARY);
         }
         var ready = obligations.values().stream().filter(choice -> ready(choice, cascade)).toList();
@@ -444,6 +502,7 @@ public final class DeferredChoiceService {
                         .map(WinClaim.class::cast).forEach(claims::add);
                 }
                 choice.state = State.RESOLVED;
+                session.views().publish(choice.owner());
                 if (!choice.revealAtMorning && choice.result != null && choice.result.successful()) publishSelection(choice);
             }
         });
@@ -456,7 +515,7 @@ public final class DeferredChoiceService {
     }
 
     private boolean effectDue(Obligation choice, CascadeId cascade) {
-        return switch (choice.timing.effectDue()) {
+        return switch (choice.effectDue) {
             case ChoiceEffectDue.OnAcceptance ignored -> true;
             case ChoiceEffectDue.InCascade due -> due.cascade().equals(cascade);
             case ChoiceEffectDue.AtBoundary due -> closedBoundaries.contains(due.boundary());

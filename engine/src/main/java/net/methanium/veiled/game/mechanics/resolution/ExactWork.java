@@ -1,6 +1,5 @@
 package net.methanium.veiled.game.mechanics.resolution;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -17,7 +16,8 @@ public interface ExactWork<T> {
 
     static <T, V> ExactWork<List<V>> sequence(List<T> inputs, Function<T, ExactWork<V>> begin) {
         return new ExactWork<>() {
-            private final List<V> values = new ArrayList<>();
+            private final SegmentedList.Builder<V> values = new SegmentedList.Builder<>();
+            private List<V> result;
             private int index;
             private ExactWork<V> current;
 
@@ -35,7 +35,8 @@ public interface ExactWork<T> {
 
             public List<V> completedValue() {
                 if (index != inputs.size()) throw new IllegalStateException("Work batch is incomplete");
-                return List.copyOf(values);
+                if (result == null) result = values.seal();
+                return result;
             }
 
             public void cancel() {

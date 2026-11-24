@@ -1,12 +1,16 @@
 package net.methanium.veiled.mixin.hosting;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.authlib.GameProfile;
+import java.util.UUID;
 import net.methanium.veiled.server.hosting.*;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -45,6 +49,23 @@ public abstract class HostingLoginMixin {
                 ci.cancel();
             }
         }
+    }
+
+    @ModifyExpressionValue(method = "verifyLoginAndFinishConnectionSetup", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/players/PlayerList;canPlayerLogin(Ljava/net/SocketAddress;Lnet/minecraft/server/players/NameAndId;)Lnet/minecraft/network/chat/Component;"))
+    private Component veiled$checkManagedCapacity(Component error, GameProfile profile) {
+        if (HostedServerContexts.get(server) == null || connection.isMemoryConnection()) return error;
+
+        var full = Component.translatable("multiplayer.disconnect.server_full");
+        if (full.equals(error) && HostedAdmissions.replacingPlayer(server, connection)) return null;
+        if (error == null && !HostedAdmissions.hasAdmissionCapacity(server, connection, profile)) return full;
+        return error;
+    }
+
+    @WrapOperation(method = "verifyLoginAndFinishConnectionSetup", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/players/PlayerList;disconnectAllPlayersWithProfile(Ljava/util/UUID;)Z"))
+    private boolean veiled$deferManagedReplacement(PlayerList players, UUID account, Operation<Boolean> original) {
+        return (HostedServerContexts.get(server) == null || connection.isMemoryConnection()) && original.call(players, account);
     }
 
     @Inject(method = "onDisconnect", at = @At("HEAD"))

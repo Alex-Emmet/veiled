@@ -53,5 +53,6 @@ public final class MatchSetupService {
         }
         net.methanium.veiled.game.content.core.roles.state.GrantedInstigatorAbilities.refreshPermissions(session);
         session.lunaticObservations().initialize();
+        session.lunaticObservations().presentOtherStartingInstigatorAsLunatic();
     }
 }

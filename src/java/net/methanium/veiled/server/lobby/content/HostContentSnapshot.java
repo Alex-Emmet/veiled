@@ -166,7 +166,8 @@ public record HostContentSnapshot(Map<EntryKey, Definition> definitions, Map<Str
         });
 
         return new HostContentSnapshot(definitions, providers, embedded, AcousticTopologyCodec.SEMANTICS,
-            NavigationMetadata.AUTHORED_PATH_SEMANTICS);
+            NavigationMetadata.compilationSemantics(
+                net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile.FORMAT_VERSION));
     }
 
     private static <T> void captureRegistry(Map<EntryKey, Definition> target, Map<EntryKey, String> owners,

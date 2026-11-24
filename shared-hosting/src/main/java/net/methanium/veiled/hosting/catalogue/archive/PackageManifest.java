@@ -13,9 +13,11 @@ import java.util.Objects;
 
 public record PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision,
         String worldTemplateId, String definitionPath, String readinessProfile, MapCompatibility compatibility,
-        List<PackageFile> files, PackagePreview preview, PanoramaDescriptor panorama) {
+        List<PackageFile> files, PackagePreview preview, PanoramaDescriptor panorama, Inventory inventory) {
     public static final String FORMAT = "veiled-map-package-v1";
     public static final String FORMAT_V2 = "veiled-map-package-v2";
+    public static final String FORMAT_V3 = "veiled-map-package-v3";
+    public static final String INVENTORY_PATH = "package.inventory";
     public static final String READINESS = "veiled-precompiled-match-v1";
 
     public PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision, String worldTemplateId,
@@ -23,20 +25,40 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         this(format, mapId, metadataRevision, artifactRevision, worldTemplateId, definitionPath, readinessProfile, compatibility, files, preview, null);
     }
 
+    public PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision, String worldTemplateId,
+            String definitionPath, String readinessProfile, MapCompatibility compatibility, List<PackageFile> files,
+            PackagePreview preview, PanoramaDescriptor panorama) {
+        this(format, mapId, metadataRevision, artifactRevision, worldTemplateId, definitionPath, readinessProfile,
+            compatibility, files, preview, panorama, null);
+    }
+
+    public record Inventory(long records, long bytes, String sha256, long payloadBytes) {
+        public Inventory {
+            PackagePaths.requireHash(sha256);
+            if (records <= 0 || bytes <= 0 || payloadBytes <= 0 || bytes > Long.MAX_VALUE - payloadBytes)
+                throw new IllegalArgumentException("Invalid package inventory descriptor");
+        }
+    }
+
     public PackageManifest {
         PackagePaths.requireId(mapId);
         PackagePaths.requireId(worldTemplateId);
         Objects.requireNonNull(compatibility);
-        if ((!FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
+        boolean streamed = FORMAT_V3.equals(format);
+        if ((!streamed && !FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
+                || streamed != (inventory != null)
                 || !READINESS.equals(readinessProfile) || metadataRevision <= 0
                 || artifactRevision <= 0 || artifactRevision > metadataRevision
                 || !("payload/maps/" + mapId + "/map.json").equals(definitionPath)) {
             throw new IllegalArgumentException("Invalid package identity");
         }
         files = List.copyOf(files);
-        if (files.isEmpty() || files.size() >= PackageLimits.DEFAULT.maximumFiles()) throw new IllegalArgumentException("Invalid inventory size");
-        String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(worldTemplateId.getBytes(StandardCharsets.UTF_8));
-        String revision = encoded + "/revisions/" + artifactRevision;
+        if (streamed != files.isEmpty()) throw new IllegalArgumentException("Invalid inventory representation");
+        if (!streamed) validateLegacy(files, definitionPath, revisionPath(worldTemplateId, artifactRevision), preview, panorama);
+    }
+
+    private static void validateLegacy(List<PackageFile> files, String definitionPath, String revision,
+            PackagePreview preview, PanoramaDescriptor panorama) {
         var names = new HashSet<String>();
         var folded = new HashSet<String>();
         long expanded = 0;
@@ -45,14 +67,10 @@ public record PackageManifest(String format, String mapId, long metadataRevision
             if (!names.add(path) || !folded.add(path.toLowerCase(Locale.ROOT)) || !allowed(path, definitionPath, revision, preview, panorama)) {
                 throw new IllegalArgumentException("Invalid package membership");
             }
-            if (file.bytes() > PackageLimits.DEFAULT.maximumFileBytes()
-                    || file.bytes() > PackageLimits.DEFAULT.maximumExpandedBytes() - expanded) throw new IllegalArgumentException("Package size limit");
+            if (file.bytes() > Long.MAX_VALUE - expanded) throw new IllegalArgumentException("Package inventory size overflow");
             expanded += file.bytes();
         }
-        for (String required : List.of(definitionPath, "payload/worlds/acoustics/" + revision + ".bin",
-                "payload/worlds/navigation/" + revision + ".bin", "payload/worlds/templates/" + revision + "/stem",
-                "payload/worlds/templates/" + revision + "/manifest.json", "payload/worlds/match-templates/" + revision + "/stem",
-                "payload/worlds/match-templates/" + revision + "/manifest.json")) {
+        for (String required : requiredPaths(definitionPath, revision)) {
             if (!names.contains(required)) throw new IllegalArgumentException("Missing required artifact");
         }
         for (String kind : List.of("templates", "match-templates")) {
@@ -65,7 +83,19 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         if (panorama != null && !files.contains(panorama.manifest())) throw new IllegalArgumentException("Missing panorama manifest");
     }
 
-    private static boolean allowed(String path, String definition, String revision, PackagePreview preview, PanoramaDescriptor panorama) {
+    static String revisionPath(String worldTemplateId, long revision) {
+        String template = Base64.getUrlEncoder().withoutPadding().encodeToString(worldTemplateId.getBytes(StandardCharsets.UTF_8));
+        return template + "/revisions/" + revision;
+    }
+
+    static List<String> requiredPaths(String definition, String revision) {
+        return List.of(definition, "payload/worlds/acoustics/" + revision + ".bin",
+            "payload/worlds/navigation/" + revision + ".bin", "payload/worlds/templates/" + revision + "/stem",
+            "payload/worlds/templates/" + revision + "/manifest.json", "payload/worlds/match-templates/" + revision + "/stem",
+            "payload/worlds/match-templates/" + revision + "/manifest.json");
+    }
+
+    static boolean allowed(String path, String definition, String revision, PackagePreview preview, PanoramaDescriptor panorama) {
         if (panorama != null && (path.equals(panorama.manifest().path()) || PanoramaManifest.FACE_ORDER.stream()
                 .anyMatch(face -> path.equals(panorama.root() + "faces/" + face.toLowerCase(Locale.ROOT) + ".png")))) return true;
         if (path.equals(definition) || path.equals("payload/worlds/acoustics/" + revision + ".bin")

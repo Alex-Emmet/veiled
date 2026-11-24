@@ -102,8 +102,11 @@ public final class EditorValidationWorklist {
     }
     public State state(MapEditorView view) {
         if (selected == null || view == null) return State.TARGET_CHANGED;
-        if (selected.subject() instanceof net.methanium.veiled.map.authoring.diagnostic.EditorIssueSubject.Path path
-                && !path.target().exists(view.paths())) return State.TARGET_CHANGED;
+        if (selected.subject() instanceof net.methanium.veiled.map.authoring.diagnostic.EditorIssueSubject.Path path) {
+            var source = net.methanium.veiled.client.editor.navigation.ClientPathSource.source(view);
+            if (source == null) return State.RESULT_NOT_LOADED;
+            if (!path.target().exists(source)) return State.TARGET_CHANGED;
+        }
         int count = matches(view).size();
         if (count > 1 || count == 1 && view.evidence().ambiguous().contains(matches(view).getFirst())) return State.TARGET_CHANGED;
         if (selected.subject() instanceof net.methanium.veiled.map.authoring.diagnostic.EditorIssueSubject.Marker subject

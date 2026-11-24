@@ -135,6 +135,32 @@ class LunaticObservationTest {
         assertEquals(before, view(session, 2).roleState().observedLunaticDecisions(), "No transitive forwarding");
     }
 
+    @Test void startupShowsASeparateInstigatorAsLunaticWithoutForwardingChoices() {
+        var session = session("lunatic", "imp", "shabaloth", "poisoner", "monk", "soldier", "chef");
+        session.start();
+        var owner = session.players().getFirst();
+        var observer = net.methanium.veiled.game.content.core.roles.policies.InstigatorLeadership.startingLeader(session).orElseThrow();
+        var subject = session.playersBySeat().stream().filter(player -> player != observer
+            && player.role().definition().archetype() == RoleArchetype.INSTIGATOR).findFirst().orElseThrow();
+        var service = session.lunaticObservations();
+        assertTrue(service.knownIdentityPlayersFor(owner.id()).isEmpty());
+        assertEquals(List.of(subject.id()), new PlayerViewService().build(session, owner.id()).roleState().knownLunaticPlayers());
+        assertEquals(List.of(owner.id()), service.knownIdentityPlayersFor(observer.id()));
+        assertEquals(List.of(owner.id()), service.knownIdentityPlayersFor(subject.id()));
+
+        var type = net.methanium.veiled.game.knowledge.information.lunatic.LunaticPresentedIdentity.Assigned.class;
+        var fact = session.ledger().facts(type).getFirst().value();
+        assertEquals(observer.id(), fact.link().actionObserver());
+        assertEquals(subject.id(), fact.subjectAtAssignment().player());
+        assertEquals(subject.role().definition().id(), fact.subjectAtAssignment().actualRoleId());
+        assertTrue(owner.knowledge().entries().stream().anyMatch(entry -> entry.source().equals("lunatic_identity")
+            && entry.subject().players().equals(List.of(subject.id())) && "lunatic".equals(entry.value().roleId())));
+        service.presentOtherStartingInstigatorAsLunatic();
+        assertEquals(1, session.ledger().facts(type).size());
+        owner.nextRoleGeneration();
+        assertTrue(service.presentedLunaticPlayersFor(owner.id()).isEmpty());
+    }
+
     @Test void changedInputStaysAutomaticallyConfirmedButStillAdvancesRevision() {
         var session = fixture();
         select(session, 0, "imp_kill", 4);

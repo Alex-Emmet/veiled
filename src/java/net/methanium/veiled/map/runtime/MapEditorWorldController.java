@@ -108,6 +108,7 @@ public final class MapEditorWorldController {
             return;
         }
         MapDefinition definition = repository.requireEditable(mapId);
+        requireBoundaryProtocol(editor, definition);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
             throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
                 mapId, definition.worldTemplateId());
@@ -138,7 +139,7 @@ public final class MapEditorWorldController {
             legacy.daySpawn(), legacy.playerSlots(), legacy.executionPositions(),
             legacy.gameDefaults() == null ? net.methanium.veiled.config.model.GameConfigs.standard() : legacy.gameDefaults(),
             Math.max(1L, legacy.revision() + 1L), legacy.meetingArea(), legacy.cartography(),
-            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama(), legacy.paths());
+            Math.max(1L, legacy.revision() + 1L), legacy.kind(), legacy.spatial(), legacy.panorama(), legacy.paths(), legacy.boundaryCompilerVersion());
         queue(administrator, mapId, worlds.createMigrationWorldAsync(legacy, administrator.getUUID()),
             runtime -> {
                 revisionCommitter.commitDraft(runtime, migrated, new MapRevisionCommitter.MetadataCommit(
@@ -183,6 +184,7 @@ public final class MapEditorWorldController {
         requireNoPending(editor, targetId);
         maps.requireCanCreate(editor, targetId);
         MapDefinition source = repository.require(sourceId);
+        requireBoundaryProtocol(editor, source);
         if (worlds.templateState(source, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
         }
@@ -232,6 +234,7 @@ public final class MapEditorWorldController {
 
     private void openExistingEditor(ServerPlayer editor, String mapId,
             RuntimeMap runtime, MapDefinition definition) {
+        requireBoundaryProtocol(editor, definition);
         UUID id = editor.getUUID();
         var workspace = maps.workspace(mapId);
         if (workspace == null) runtimes.bind(id, runtime);
@@ -248,6 +251,12 @@ public final class MapEditorWorldController {
         if (spawn == null) spawn = worlds.finishNewEditorWorld(runtime);
         worlds.leaveScene(editor);
         MinecraftPlayerAdapter.teleport(editor, runtime.level(), spawn);
+    }
+
+    private static void requireBoundaryProtocol(ServerPlayer editor, MapDefinition definition) {
+        if (definition.boundaryContract().equals(net.methanium.veiled.position.boundary.BoundaryGeometryContract.V2)
+                && !net.methanium.veiled.server.spatial.SpatialBoundaryService.supportsV2(editor))
+            throw VeiledOperationException.translated("disconnect.veiled.boundary_protocol");
     }
 
     private void requireNoPending(ServerPlayer editor, String mapId) {

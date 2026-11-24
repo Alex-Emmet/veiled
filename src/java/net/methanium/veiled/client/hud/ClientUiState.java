@@ -28,6 +28,7 @@ import net.methanium.veiled.client.hud.PointingNomination;
 public final class ClientUiState {
 
     private static long clientTick;
+    private static final PromptCountdownState promptCountdowns = new PromptCountdownState();
     private static net.methanium.veiled.client.session.CountdownProjection phaseCountdown;
     private static net.methanium.veiled.client.session.CountdownProjection voteCountdown;
     private static net.methanium.veiled.client.session.CountdownProjection earlyEndCountdown;
@@ -52,6 +53,7 @@ public final class ClientUiState {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
         if (endedMatches.contains(current.matchId())) return;
         acceptMatch(current.matchId());
+        promptCountdowns.accept(current.matchId(), current.selfId(), current.prompts(), current.paused(), clientTick);
         phaseCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(current.ticksRemaining(), clientTick, current.paused());
         arrivalCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(
             current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining(), clientTick, current.paused());
@@ -110,6 +112,7 @@ public final class ClientUiState {
             interactionFeedback = null;
             timedActionBar = null;
             activeNoticeMatch = matchId;
+            promptCountdowns.clear();
             phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         }
         List<SplashPayload> buffered = earlySplashes.remove(matchId);
@@ -173,6 +176,8 @@ public final class ClientUiState {
     }
 
     public static long clientTick() { return clientTick; }
+
+    public static long promptRemainingTicks(UUID promptId) { return promptCountdowns.remaining(promptId, clientTick); }
 
     public static long remainingTicks() { return remaining(phaseCountdown); }
     public static long voteRemainingTicks() { return remaining(voteCountdown); }
@@ -362,6 +367,7 @@ public final class ClientUiState {
 
     public static void endMatch(Minecraft minecraft) {
         clearActionBar(minecraft);
+        promptCountdowns.clear();
         phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         NOTICES.clear();
         receivedEvents.clear();

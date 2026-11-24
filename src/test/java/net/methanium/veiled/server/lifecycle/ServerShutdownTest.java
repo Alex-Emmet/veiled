@@ -6,13 +6,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
+import java.nio.file.Path;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.server.connection.DetachedPlayerTag;
+import net.methanium.veiled.server.connection.MinecraftPlayerDataFiles;
+import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
+import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ServerShutdownTest {
     @Test
@@ -85,5 +92,21 @@ class ServerShutdownTest {
         } finally {
             releaseWriter.countDown();
         }
+    }
+
+    @Test
+    void failedPlayerCheckpointKeepsSaveOwnership(@TempDir Path directory) throws Exception {
+        var persistence = MinecraftPlayerDataFiles.coordinator(directory.resolve("missing-playerdata"));
+        var id = UUID.randomUUID();
+        var checkpoint = persistence.submit(new DetachedPlayerTag(id, new CompoundTag()), 1, SavePurpose.RELEASE).orElseThrow();
+        var playerData = new DetachedStorageDrain("player data", persistence.drain().toCompletableFuture());
+        var released = new AtomicBoolean();
+        var save = DetachedStorageDrain.releaseAfter("save", playerData.settled(), () -> released.set(true));
+
+        checkpoint.workerFinished().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+            () -> save.settled().get(5, TimeUnit.SECONDS));
+        assertFalse(released.get());
+        assertTrue(persistence.latestForLoad(id).isPresent());
     }
 }

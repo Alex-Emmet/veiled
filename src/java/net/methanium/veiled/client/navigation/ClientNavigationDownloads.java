@@ -9,14 +9,16 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.function.ToLongFunction;
+import java.util.function.Function;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentAssembler;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
@@ -25,6 +27,7 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestP
 
 final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     private static final int RETRY_TICKS = 400;
+    static final int OPTIONAL_RETRY_COOLDOWN_TICKS = RETRY_TICKS;
     private static final int MAX_ATTEMPTS = 3;
 
     @FunctionalInterface
@@ -54,15 +57,17 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     private final NavigationAccounting accounting;
     private final WorldIoExecutor worker;
     private final int capacity;
-    private final ToLongFunction<K> address;
+    private final Function<K, NavigationTransferAddress> address;
     private final Decoder<K, T> decoder;
     private final Consumer<T> release;
+    private final boolean optionalPathAssets;
     private final LinkedHashMap<K, Request<T>> outstanding = new LinkedHashMap<>();
     private final ArrayDeque<Completion<K, T>> completed = new ArrayDeque<>();
     private boolean closed;
 
     ClientNavigationDownloads(NavigationManifestPayload manifest, NavigationAccounting accounting, WorldIoExecutor worker,
-            int capacity, ToLongFunction<K> address, Decoder<K, T> decoder, Consumer<T> release) {
+            int capacity, Function<K, NavigationTransferAddress> address, Decoder<K, T> decoder, Consumer<T> release,
+            boolean optionalPathAssets) {
         this.manifest = manifest;
         this.accounting = accounting;
         this.worker = worker;
@@ -70,6 +75,7 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
         this.address = address;
         this.decoder = decoder;
         this.release = release;
+        this.optionalPathAssets = optionalPathAssets;
     }
 
     synchronized void request(Set<K> keys, int tick, Predicate<K> cached, BiConsumer<K, Throwable> failed) {
@@ -108,7 +114,11 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
             if (request.decode != null || tick < request.deadline) continue;
             request.releaseAssembly();
             if (request.attempts >= MAX_ATTEMPTS) {
-                fail(entry.getKey(), new IOException("Navigation asset transfer exhausted its retries"), failed);
+                var message = "Navigation asset transfer exhausted its retries";
+                var failure = optionalPathAssets
+                    ? new NavigationAssetException(NavigationAssetException.Kind.TRANSIENT_TRANSFER, message, null)
+                    : new IOException(message);
+                fail(entry.getKey(), failure, failed);
             } else {
                 send(entry.getKey(), request, tick, failed);
             }
@@ -120,7 +130,7 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
         request.deadline = tick + RETRY_TICKS;
         try {
             ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.contextSequence(),
-                manifest.hash(), address.applyAsLong(key)));
+                manifest.hash(), address.apply(key)));
         } catch (RuntimeException failure) {
             fail(key, failure, failed);
         }

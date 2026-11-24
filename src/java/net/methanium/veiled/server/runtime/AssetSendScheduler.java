@@ -13,7 +13,7 @@ public final class AssetSendScheduler {
     private static final int MAX_JOBS = 256;
     private static final int MAX_PER_PEER = 8;
     private static final int MAX_PER_TICK = 16;
-    private static final int MAX_PEER_PER_TICK = 4;
+    public static final int MAX_PEER_PER_TICK = 4;
     private static final int MAX_BYTES_PER_TICK = 512 * 1024;
     private static final int MAX_PEER_BYTES_PER_TICK = 128 * 1024;
     private record Job(ServerPlayer player, Object connection, IntSupplier bytes, BooleanSupplier send, AutoCloseable ownership) {}

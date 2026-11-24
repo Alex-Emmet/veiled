@@ -31,6 +31,35 @@ public final class NavigationGraphCompiler {
 
     static Compilation compile(CapturedMapGeometry geometry, NavigationCompileWindow window,
             NavigationSamplingAnchors anchors, Runnable checkpoint) {
+        var output = new LegacyOutput();
+        var stats = compileWindow(geometry, window, anchors, checkpoint, output);
+        var map = geometry.definition();
+        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, output.nodes,
+            output.adjacency, List.copyOf(output.portals.keySet()), checkpoint);
+        if (window == null) {
+            var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
+            NavigationGraphValidator.validateDestinations(graph, targets, checkpoint);
+            var performance = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_CANDIDATE_COLUMNS, stats.candidateColumns());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_VALID_LANDINGS, stats.validNodes());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_NODES, stats.validNodes());
+            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_EDGES, stats.acceptedEdges());
+        }
+        return new Compilation(graph, stats);
+    }
+
+    interface WindowOutput {
+        void nodes(List<NavigationNode> nodes);
+
+        default Iterable<NavigationNode> sourceOrder(List<NavigationNode> nodes) { return nodes; }
+
+        void arc(NavigationNode from, NavigationNode to, TraversalType traversal, double cost,
+            List<Vec3> passage, List<BlockPos> doors);
+    }
+
+    static NavigationCompilationStats compileWindow(CapturedMapGeometry geometry, NavigationCompileWindow window,
+            NavigationSamplingAnchors anchors, Runnable checkpoint, WindowOutput output) {
+        int nodeLimit = output instanceof LegacyOutput ? NavigationGraphValidator.MAX_NODES : Integer.MAX_VALUE;
         var sectionKeys = window == null ? geometry.sections().keySet().stream().sorted().toList() : window.sections(geometry);
         var world = new NavigationCollisionSnapshot(geometry);
         var evaluator = new WalkabilityEvaluator(world, WalkabilityEvaluator.STANDARD_BODY_WIDTH,
@@ -39,9 +68,8 @@ public final class NavigationGraphCompiler {
         var nodes = new ArrayList<NavigationNode>();
         var columns = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<List<NavigationNode>>();
         var special = new HashMap<Anchor, List<NavigationNode>>();
-        var boundary = NavigationBoundaryClearance.compile(map.playArea());
+        var boundary = NavigationBoundaryClearance.compile(map.playArea(), map.boundaryContract());
         var surfaces = NavigationSurfaceScanner.scan(geometry, world, boundary, sectionKeys, checkpoint);
-        var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
         long candidateLandings = 0;
         int columnsVisited = 0;
         for (long key : surfaces.keys()) {
@@ -51,7 +79,7 @@ public final class NavigationGraphCompiler {
                 candidateLandings++;
                 var point = new Vec3(NavigationSampling.x(key), y, NavigationSampling.z(key));
                 if (window != null && !window.contains(point) || !evaluator.standing(point)) continue;
-                if (nodes.size() == NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
+                if (nodes.size() == nodeLimit) throw limitFailure("node_limit", nodeLimit);
                 var node = new NavigationNode(nodes.size(), point);
                 nodes.add(node); landings.add(node);
             }
@@ -75,7 +103,7 @@ public final class NavigationGraphCompiler {
             if (minSampleY > maxSampleY) continue;
             for (var point : evaluator.landings(anchor.x(), anchor.z(), minSampleY, maxSampleY)) {
                 if (window != null && !window.contains(point)) continue;
-                if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
+                if (nodes.size() >= nodeLimit) throw limitFailure("node_limit", nodeLimit);
                 var node = new NavigationNode(nodes.size(), point);
                 nodes.add(node); landings.add(node);
             }
@@ -98,18 +126,17 @@ public final class NavigationGraphCompiler {
                     if (window != null && !window.contains(point)
                             || !boundary.contains(NavigationBoundaryClearance.body(point.x, point.z))
                             || !ladderPoints.add(point) || !evaluator.climbing(point)) continue;
-                    if (nodes.size() >= NavigationGraphValidator.MAX_NODES) throw limitFailure("node_limit", NavigationGraphValidator.MAX_NODES);
+                    if (nodes.size() >= nodeLimit) throw limitFailure("node_limit", nodeLimit);
                     var node = new NavigationNode(nodes.size(), point, NavigationNodeKind.LADDER);
                     nodes.add(node);
                     ladderColumns.computeIfAbsent(NavigationSampling.columnKey(point.x, point.z), ignored -> new ArrayList<>()).add(node);
                 }
             });
         }
-        var adjacency = new ArrayList<List<NavigationEdge>>();
-        var portals = new LinkedHashMap<BlockPos, Integer>();
-        int edgeCount = 0;
+        output.nodes(nodes);
+        long edgeCount = 0;
         long candidateEdges = 0;
-        for (var from : nodes) {
+        for (var from : output.sourceOrder(nodes)) {
             if ((from.id() & 255) == 0) checkpoint.run();
             var candidates = new LinkedHashSet<NavigationNode>();
             var point = from.position();
@@ -131,7 +158,6 @@ public final class NavigationGraphCompiler {
                 if (from.kind() == NavigationNodeKind.LADDER) candidates.addAll(columns.getOrDefault(key, List.of()));
             }
             anchors.addNearby(point, special, candidates);
-            var edges = new ArrayList<NavigationEdge>();
             for (var to : candidates) {
                 if (to.id() == from.id()) continue;
                 boolean climb = from.kind() == NavigationNodeKind.LADDER || to.kind() == NavigationNodeKind.LADDER;
@@ -143,27 +169,34 @@ public final class NavigationGraphCompiler {
                 var passage = climb ? evaluator.climb(point, to.position()) : walk.or(() -> evaluator.jump(point, to.position()));
                 if (passage.isEmpty() || !NavigationBoundaryClearance.allows(boundary, point, passage.get())) continue;
                 if (point.equals(to.position()) && !climb) continue;
-                var required = world.doors(point, passage.get()).stream().map(pos -> portals.computeIfAbsent(pos, ignored -> portals.size())).toList();
                 double cost = traversal.passageCost(point, passage.get());
-                edges.add(new NavigationEdge(from.id(), to.id(), traversal, cost, passage.get(), required));
-                if (edges.size() > 256) throw limitFailure("edge_limit", 256);
-                if (++edgeCount > NavigationGraphValidator.MAX_EDGES) throw limitFailure("edge_limit", NavigationGraphValidator.MAX_EDGES);
+                output.arc(from, to, traversal, cost, passage.get(), world.doors(point, passage.get()));
+                edgeCount++;
             }
-            adjacency.add(List.copyOf(edges));
         }
-        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, nodes, adjacency,
-            List.copyOf(portals.keySet()), checkpoint);
-        if (window == null) NavigationGraphValidator.validateDestinations(graph, targets, checkpoint);
-        var stats = new NavigationCompilationStats(sectionKeys.size(), sectionKeys.size() * 4096L,
+        return new NavigationCompilationStats(sectionKeys.size(), sectionKeys.size() * 4096L,
             surfaces.size(), candidateLandings, nodes.size(), candidateEdges, edgeCount, candidateEdges - edgeCount, world.cacheEntries());
-        if (window == null) {
-            var performance = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
-            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_CANDIDATE_COLUMNS, surfaces.size());
-            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_VALID_LANDINGS, nodes.size());
-            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_NODES, nodes.size());
-            performance.add(net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_GRAPH_EDGES, edgeCount);
+    }
+
+    private static final class LegacyOutput implements WindowOutput {
+        private List<NavigationNode> nodes;
+        private final List<List<NavigationEdge>> adjacency = new ArrayList<>();
+        private final Map<BlockPos, Integer> portals = new LinkedHashMap<>();
+        private int edges;
+
+        @Override public void nodes(List<NavigationNode> nodes) {
+            this.nodes = nodes;
+            for (int index = 0; index < nodes.size(); index++) adjacency.add(new ArrayList<>());
         }
-        return new Compilation(graph, stats);
+
+        @Override public void arc(NavigationNode from, NavigationNode to, TraversalType traversal, double cost,
+                List<Vec3> passage, List<BlockPos> doors) {
+            var outgoing = adjacency.get(from.id());
+            if (outgoing.size() == 256) throw limitFailure("edge_limit", 256);
+            if (edges++ == NavigationGraphValidator.MAX_EDGES) throw limitFailure("edge_limit", NavigationGraphValidator.MAX_EDGES);
+            var required = doors.stream().map(pos -> portals.computeIfAbsent(pos, ignored -> portals.size())).toList();
+            outgoing.add(new NavigationEdge(from.id(), to.id(), traversal, cost, passage, required));
+        }
     }
 
     private static net.methanium.veiled.map.validation.MapCompilationException limitFailure(String code, int limit) {

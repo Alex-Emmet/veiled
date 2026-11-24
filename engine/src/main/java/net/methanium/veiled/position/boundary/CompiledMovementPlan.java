@@ -22,17 +22,8 @@ public final class CompiledMovementPlan {
 
     // Publication can validate a required placement with room for the contact skin on every face.
     public void requirePlacement(BoundaryBox body) {
-        double skin = contract.contactSkin();
         for (var volume : volumes) {
-            var local = body.relativeTo(volume.origin());
-            boolean nearPlane = volume.planes().stream().anyMatch(plane -> {
-                var normal = plane.normal();
-                return plane.offset() - local.support(normal) <= skin * (Math.abs(normal.x()) + Math.abs(normal.z()));
-            });
-            boolean nearSolid = volume.forbidden().stream().anyMatch(solid ->
-                solid.minX() - local.maxX() <= skin && local.minX() - solid.maxX() <= skin
-                    && solid.minZ() - local.maxZ() <= skin && local.minZ() - solid.maxZ() <= skin);
-            if (nearPlane || nearSolid) {
+            if (!volume.hasPlacementClearance(body)) {
                 throw new IllegalArgumentException("Insufficient body clearance in " + volume.source().id());
             }
         }
@@ -42,8 +33,11 @@ public final class CompiledMovementPlan {
         if (!contains(start)) {
             return false;
         }
-        var hit = firstHit(start, delta);
-        return completes(hit) && contains(start.moved(delta));
+        try {
+            return completes(firstHit(start, delta)) && contains(start.moved(delta));
+        } catch (BoundarySolidIndex.SweepBudgetExceeded exhausted) {
+            return false;
+        }
     }
 
     public BoundaryMove slide(BoundaryBox start, BoundaryVector wanted) {
@@ -63,7 +57,12 @@ public final class CompiledMovementPlan {
                 break;
             }
             var body = start.moved(accepted);
-            var hit = firstHit(body, remaining);
+            final ContactHit hit;
+            try {
+                hit = firstHit(body, remaining);
+            } catch (BoundarySolidIndex.SweepBudgetExceeded exhausted) {
+                break;
+            }
             double fraction = hit == null ? 1 : hit.fraction();
             if (hit != null) {
                 double retreat = 0;
@@ -119,8 +118,11 @@ public final class CompiledMovementPlan {
 
     private boolean checkedContactLeg(BoundaryBox start, BoundaryBox body, BoundaryVector accepted,
                                       BoundaryVector step) {
-        var hit = firstHit(body, step);
-        return completes(hit) && contains(start.moved(accepted.add(step)));
+        try {
+            return completes(firstHit(body, step)) && contains(start.moved(accepted.add(step)));
+        } catch (BoundarySolidIndex.SweepBudgetExceeded exhausted) {
+            return false;
+        }
     }
 
     private static boolean completes(ContactHit hit) {
@@ -133,7 +135,7 @@ public final class CompiledMovementPlan {
         double earliest = Double.POSITIVE_INFINITY;
         var contacts = new ArrayList<BoundaryContact>();
         for (var volume : volumes) {
-            var hit = HorizontalBoundaryMath.firstHit(body, delta, volume, contract.contactSkin());
+            var hit = volume.firstHit(body, delta);
             if (hit == null) {
                 continue;
             }

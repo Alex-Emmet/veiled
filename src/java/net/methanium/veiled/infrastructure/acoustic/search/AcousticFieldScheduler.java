@@ -71,7 +71,7 @@ public final class AcousticFieldScheduler {
     }
 
     public AcousticFieldScheduler(Executor worker, Consumer<AcousticFieldResult> completed, Consumer<Throwable> failed) {
-        this(worker, completed, failed, new IndexedAcousticPathfinder()::search);
+        this(worker, completed, failed, new IndexedAcousticPathfinder()::searchOnWorker);
     }
 
     AcousticFieldScheduler(Executor worker, Consumer<AcousticFieldResult> completed, Consumer<Throwable> failed,
@@ -111,6 +111,8 @@ public final class AcousticFieldScheduler {
             try {
                 PerformanceRegistry.shared.recordQueueWait(PerformanceStage.ACOUSTIC_RUNTIME_SEARCH, System.nanoTime() - submitted);
                 outcome = new Outcome(new AcousticFieldResult(key, search.apply(request)), null);
+            } catch (AcousticPagesPending pendingPages) {
+                outcome = new Outcome(null, null);
             } catch (RuntimeException | Error failure) {
                 outcome = new Outcome(null, failure);
             }
@@ -143,7 +145,7 @@ public final class AcousticFieldScheduler {
 
             jobs.remove();
             if (outcome.result() != null) completed.accept(outcome.result());
-            else failed.accept(outcome.failure());
+            else if (outcome.failure() != null) failed.accept(outcome.failure());
         }
         reportPending();
     }

@@ -49,7 +49,7 @@ public final class MatchSetupViewCodecGameTests {
         var request = java.util.UUID.randomUUID();
         var key = new net.methanium.veiled.network.view.cartography.CartographyDocumentKey("catalogue", "village", "release-2", "a".repeat(64));
         var row = new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("release:release-2", "village", "Village", key, false, true, false, false);
-        var metadata = new PublishedCartographyProtocol.Catalogue(epoch, 4, 0, 1, List.of(row));
+        var metadata = new PublishedCartographyProtocol.Catalogue(epoch, 4, 0, true, List.of(row));
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         try {
             PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer, metadata);

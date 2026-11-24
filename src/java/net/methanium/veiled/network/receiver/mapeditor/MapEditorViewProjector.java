@@ -58,7 +58,7 @@ public final class MapEditorViewProjector {
             }).toList();
 
         return new MapEditorView(status.sessionId(), status.draftRevision(), status.viewRevision(), map.id(), map.displayName(), levelId,
-            area(map.playArea()), map.verticalBounds() == null ? null :
+            area(map), map.verticalBounds() == null ? null :
                 new net.methanium.veiled.network.view.cartography.MapEditorVerticalBoundsView(map.verticalBounds().minY(), map.verticalBounds().maxY()),
             region(map.daySpawn()), slots,
             map.executionPositions().stream().map(MapEditorViewProjector::region).toList(),
@@ -77,7 +77,8 @@ public final class MapEditorViewProjector {
                 ? net.methanium.veiled.network.view.cartography.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(true, map.cartography().basePageId(),
                     map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.cartography.MapPageSummary(page.id(), page.displayName())).toList(),
-                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress(), map.paths());
+                    status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress(),
+            new net.methanium.veiled.network.view.cartography.PathSourceRef(status.pathSourceRevision(), map.paths()));
     }
 
     private static MapEditorRegionView region(PositionRegion value) {
@@ -85,8 +86,8 @@ public final class MapEditorViewProjector {
         return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius(), value.yaw(), value.pitch(), value.target().verticalTolerance());
     }
 
-    private static MapEditorAreaView area(PlayArea value) {
-        if (value == null) return null;
-        return new MapEditorAreaView(value);
+    private static MapEditorAreaView area(MapDefinition map) {
+        if (map.playArea() == null) return null;
+        return new MapEditorAreaView(map.playArea(), map.boundaryContract());
     }
 }

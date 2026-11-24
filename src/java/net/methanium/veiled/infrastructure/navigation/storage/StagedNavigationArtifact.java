@@ -16,20 +16,29 @@ public final class StagedNavigationArtifact implements AutoCloseable {
     private final List<ValidationIssue> issues;
     private final String pathDigest;
     private final String destinationDigest;
+    private final String compilationFingerprint;
+    private final net.methanium.veiled.map.navigation.PathNetworkDefinition paths;
 
     StagedNavigationArtifact(Path path, long revision, List<ValidationIssue> issues, NavigationValidationInput input) throws IOException {
         this.path = path;
         this.issues = List.copyOf(issues);
         this.pathDigest = input.pathDigest();
         this.destinationDigest = NavigationValidationReceipt.digestDestinations(input.destinations());
+        this.compilationFingerprint = input.compilationFingerprint();
+        this.paths = input.paths();
         this.revision = revision;
         this.length = Files.size(path);
+    }
+
+    public PathPreviewStore readPathPreview(Runnable checkpoint) throws IOException {
+        return PathPreviewReader.read(path, paths, pathDigest, compilationFingerprint, checkpoint);
     }
 
     public List<ValidationIssue> issues() { return issues; }
 
     public boolean matches(long expectedRevision, NavigationValidationInput input) {
         return revision == expectedRevision && pathDigest.equals(input.pathDigest())
+            && compilationFingerprint.equals(input.compilationFingerprint())
             && destinationDigest.equals(NavigationValidationReceipt.digestDestinations(input.destinations()));
     }
 

@@ -12,13 +12,19 @@ public final class AcousticTopologyCodec {
     private static final String MAGIC = "VEILED_ACOUSTICS";
     public static final int FORMAT_VERSION = 11;
     public static final String SEMANTICS = "acoustic-topology-v1";
-    private static final int MAX_CELLS = 64 * 1024 * 1024;
+    static final int MAX_CELLS = 64 * 1024 * 1024;
 
     private AcousticTopologyCodec() {}
+
+    public static boolean hasHeader(DataInputStream input) throws IOException {
+        return MAGIC.equals(input.readUTF()) && input.readInt() == FORMAT_VERSION;
+    }
 
     public static void write(OutputStream output, AcousticTopology topology) throws IOException {
         var data = new DataOutputStream(new BufferedOutputStream(output));
         var grid = topology.grid();
+        if (grid.cellCount() > MAX_CELLS)
+            throw new InvalidAcousticArtifactException("Acoustic artifact exceeds maximum decoded cell count");
         data.writeUTF(MAGIC);
         data.writeInt(FORMAT_VERSION);
         data.writeBoolean(topology.requiresNavigation());

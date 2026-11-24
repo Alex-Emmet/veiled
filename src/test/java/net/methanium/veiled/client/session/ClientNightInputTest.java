@@ -17,6 +17,8 @@ import net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceProgressView;
+import net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState;
 import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 
 final class ClientNightInputTest {
@@ -47,6 +49,19 @@ final class ClientNightInputTest {
 
         assertTrue(input.pending());
         assertTrue(input.hasRequiredChoice());
+    }
+
+    @Test
+    void ordinaryAndDeferredPromptsCountTogetherDuringResolution() {
+        var ordinary = prompt(UUID.randomUUID(), ChoiceRequirement.REQUIRED, true);
+        var deferred = new PendingPromptView(UUID.randomUUID(), ordinary.ownerId(), "test", "test.name",
+            "test.description", "test", TargetSpec.none(), PromptVisibility.PRIVATE, ChoiceRequirement.REQUIRED,
+            10, true, java.util.Set.of(), new ChoiceProgressView(ChoiceViewState.AWAITING_INPUT, null, "test.timing"));
+        var first = ClientNightInput.from(MatchPhase.NIGHT_RESOLUTION, List.of(), List.of(ordinary));
+        var mixed = ClientNightInput.from(MatchPhase.NIGHT_RESOLUTION, List.of(), List.of(ordinary, deferred));
+
+        assertEquals(2, mixed.total());
+        assertTrue(mixed.hasNewInputComparedTo(first));
     }
 
     @Test

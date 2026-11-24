@@ -5,7 +5,7 @@ import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public sealed interface DomainInputs permits LiteralInputs, LookoutInputs, PublicNightDomainInputs, NobleInputs,
-        PublicInformationDomains.RegisteredRoleInputs, PublicInformationDomains.JugglerInputs,
+        PlayerListInputs, PublicInformationDomains.RegisteredRoleInputs, PublicInformationDomains.JugglerInputs,
         PublicInformationDomains.SageInputs, PublicInformationDomains.StewardInputs, PublicInformationDomains.KnightInputs,
         PublicInformationDomains.RoleHolderInputs, PublicInformationDomains.GoodClaimInputs,
         PublicInformationDomains.CandidateRoleInputs, PublicInformationDomains.DreamerPairInputs,

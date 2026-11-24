@@ -2,6 +2,7 @@ package net.methanium.veiled.map.packageio;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
 import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
+import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
 import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
@@ -20,11 +21,14 @@ import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 
 /** Blocking installation work. Call from a bounded content worker, never a Minecraft thread. */
 public final class MapPackageInstaller implements AutoCloseable {
+    private static final Duration DOWNLOAD_STALL = Duration.ofMillis(
+        Math.max(1, Long.getLong("veiled.package.downloadStallMillis", Duration.ofMinutes(10).toMillis())));
     private final URI origin;
     private final Path packages;
     private final InstalledPackageRegistry registry;
     private final HttpClient http;
     private final net.methanium.veiled.hosting.catalogue.PublishedCatalogue catalogue;
+    private final PackageLimits limits = PackageLimits.deployment();
 
     public MapPackageInstaller(URI origin, Path packages, InstalledPackageRegistry registry) {
         if (!("http".equals(origin.getScheme()) || "https".equals(origin.getScheme())) || origin.getHost() == null || origin.getUserInfo() != null
@@ -72,25 +76,38 @@ public final class MapPackageInstaller implements AutoCloseable {
         catalogue.authenticate(release);
         var family=catalogue.family(release);
         var indexed=family.releases().stream().filter(v -> v.release().equals(release)).findFirst().orElseThrow();
-        StorageBudget.require(Files.getFileStore(packages).getUsableSpace(),StorageBudget.requiredBeforeDownload(
-            release.archiveBytes(),indexed.expandedBytes(),StorageBudget.RESERVE_BYTES));
+        if (release.archiveBytes() > limits.maximumArchiveBytes()
+                || indexed.expandedBytes() > limits.maximumExpandedBytes()) {
+            throw new IOException("Package size exceeds deployment limit");
+        }
+        try (var scratch = PackageScratch.reserve(packages,
+                StorageBudget.requiredBeforeDownload(release.archiveBytes(), indexed.expandedBytes(), 0))) {
+            return stage(release, expected, cancelled, progress, phase, family, indexed.expandedBytes(), scratch);
+        }
+    }
+
+    private PreparedPackage stage(MapRelease release, MapCompatibility expected, BooleanSupplier cancelled, LongConsumer progress,
+            java.util.function.Consumer<PackageWorkPhase> phase,
+            net.methanium.veiled.hosting.catalogue.release.MapFamily family, long expansion, PackageScratch scratch)
+            throws IOException, InterruptedException {
         Path work = Files.createTempDirectory(packages, ".install-");
-        var ownership=PackageSourceLocks.exclusive(PreparedPackage.lockPath(work));
+        java.io.Closeable ownership = null;
         boolean prepared=false;
         try {
+            ownership = PackageSourceLocks.exclusive(PreparedPackage.lockPath(work));
             Path archive = work.resolve("download.part");
             Path staging = Files.createDirectory(work.resolve("payload"));
             URI uri = origin.resolve("v1/map-packages/" + release.selection().archiveSha256());
-            var request = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(10)).GET().build();
+            var request = HttpRequest.newBuilder(uri).timeout(DOWNLOAD_STALL).GET().build();
             phase.accept(PackageWorkPhase.DOWNLOADING);
             var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (var input = response.body(); var output = Files.newOutputStream(archive);
+            try (var input = response.body(); var output = scratch.open(archive, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                     var guard = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
                         Thread.ofPlatform().daemon().name("Veiled-Download-Cancellation").factory())) {
-                long started = System.nanoTime();
+                var lastProgress = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
                 var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
                 guard.scheduleAtFixedRate(() -> {
-                    boolean expired = System.nanoTime() - started >= Duration.ofMinutes(10).toNanos();
+                    boolean expired = System.nanoTime() - lastProgress.get() >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(DOWNLOAD_STALL.toMillis());
                     if (expired || cancelled.getAsBoolean()) {
                         timedOut.set(expired);
                         try { input.close(); }
@@ -109,29 +126,35 @@ public final class MapPackageInstaller implements AutoCloseable {
                         if (read > release.archiveBytes() - received) throw new IOException("Download exceeds release size");
                         output.write(buffer, 0, read);
                         received += read;
+                        if (read > 0) lastProgress.set(System.nanoTime());
                         progress.accept(received);
                     }
                     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Download cancelled");
-                    if (timedOut.get()) throw new IOException("Map download timed out");
+                    if (timedOut.get()) throw new IOException("Map download stalled");
                     if (received != release.archiveBytes()) throw new IOException("Truncated map download");
                 } catch (IOException failure) {
                     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Download cancelled");
                     throw failure;
                 } finally { guard.shutdownNow(); }
             }
-            if(PackageArchive.expandedBytes(archive,PackageLimits.DEFAULT)!=indexed.expandedBytes())throw new IOException("Indexed expansion size differs from authenticated archive plan");
-            StorageBudget.require(Files.getFileStore(packages).getUsableSpace(),Math.addExact(indexed.expandedBytes(),StorageBudget.RESERVE_BYTES));
-            PackageArchive.extract(archive, staging, release, PackageLimits.DEFAULT, cancelled,phase);
+            if (PackageArchive.expandedBytes(archive, limits, cancelled) != expansion)
+                throw new IOException("Indexed expansion size differs from authenticated archive plan");
+            PackageArchive.extract(archive, staging, release, limits, cancelled, phase, scratch);
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Installation cancelled");
             phase.accept(PackageWorkPhase.VALIDATING_CONTENT);
-            MapPackageValidator.validate(staging,release,expected);
+            MapPackageValidator.validate(staging, release, expected, limits);
             registry.rememberProvenance(family,release);
             prepared=true;
             return new PreparedPackage(work,release,ownership);
         } finally {
             if(!prepared) {
                 try {FileTreeOps.deleteTree(work);}
-                finally {ownership.close();Files.deleteIfExists(PreparedPackage.lockPath(work));}
+                finally {
+                    if (ownership != null) {
+                        ownership.close();
+                        Files.deleteIfExists(PreparedPackage.lockPath(work));
+                    }
+                }
             }
         }
     }

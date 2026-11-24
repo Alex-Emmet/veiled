@@ -58,6 +58,8 @@ class MapEditorActionCodecTest {
             new MapEditorAction.ConnectPathPoints(link, from, to, net.methanium.veiled.map.navigation.PathLink.Direction.FORWARD),
             new MapEditorAction.ConnectPathPoints(link, to, from, net.methanium.veiled.map.navigation.PathLink.Direction.BOTH),
             new MapEditorAction.DeletePathPoint(from), new MapEditorAction.DeletePathLink(link),
+            new MapEditorAction.MovePathPoint(from, -12.75, 88.5, -7.25),
+            new MapEditorAction.SplitPathLink(link, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 6, 89, 3.25),
             new MapEditorAction.Place(house), new MapEditorAction.Goto(day),
             new MapEditorAction.Resize(house, 2.5), new MapEditorAction.SetVerticalTolerance(house, 4.0),
             new MapEditorAction.Rotate(day, 90, -30), new MapEditorAction.Undo(), new MapEditorAction.Redo(),

@@ -111,12 +111,12 @@ public final class MapCanvasRenderer {
                     new Matrix3x2f(graphics.pose()), scissor, scissor));
             graphics.nextStratum();
             boolean previewPresent = false;
-            var occupied = new ArrayList<UiRect>();
+            var occupied = options.declutterLabels() && transform.scale() < 1 ? new LabelOcclusionGrid() : null;
             var labels = sortedLabels(page.drawing());
             for (var element : labels) {
                 var rendered = options.preview() != null && options.preview().id().equals(element.id()) ? options.preview() : element;
                 previewPresent |= rendered == options.preview();
-                label(graphics, transform, rendered, top, bottom, options.declutterLabels() && transform.scale() < 1 ? occupied : null);
+                label(graphics, transform, rendered, top, bottom, occupied);
                 if (element.id().equals(options.selectedId())) outline(graphics, transform, CartographyValidator.points(rendered), 0xFF367FA0, false);
             }
             if (options.preview() != null && !previewPresent) label(graphics, transform, options.preview(), top, bottom, null);
@@ -212,22 +212,25 @@ public final class MapCanvasRenderer {
             Math.clamp(position.y(), min.y() + insetY, max.y() - insetY));
     }
 
-    private static void label(GuiGraphicsExtractor graphics, MapCanvasTransform transform, MapElement element, MapPoint top, MapPoint bottom, List<UiRect> occupied) {
+    private static void label(GuiGraphicsExtractor graphics, MapCanvasTransform transform, MapElement element,
+            MapPoint top, MapPoint bottom, LabelOcclusionGrid occupied) {
         if (!(element instanceof MapElement.Label label)) return;
         if (transform.scale() < label.style().minimumZoom() || transform.scale() > label.style().maximumZoom()) return;
         var font = Minecraft.getInstance().font;
         double factor = MapLabelLayout.canvasScale(transform.scale());
-        if (label.position().x() > bottom.x() || label.position().x() + font.width(label.text()) * factor < top.x()
-                || label.position().y() > bottom.y() || label.position().y() + font.lineHeight * factor < top.y()) return;
+        if (label.position().x() > bottom.x() || label.position().y() > bottom.y()
+                || label.position().y() + font.lineHeight * factor < top.y()) return;
+        int width = font.width(label.text());
+        if (label.position().x() + width * factor < top.x()) return;
         var point = transform.toScreen(label.position());
+        double scale = MapLabelLayout.screenScale(transform.scale());
         if (occupied != null) {
-            double scale = MapLabelLayout.screenScale(transform.scale());
-            var bounds = new UiRect((int) point.x() - 2, (int) point.y() - 2, (int) Math.ceil(point.x() + font.width(label.text()) * scale) + 2, (int) Math.ceil(point.y() + font.lineHeight * scale) + 2);
-            if (occupied.stream().anyMatch(other -> bounds.left() < other.right() && bounds.right() > other.left() && bounds.top() < other.bottom() && bounds.bottom() > other.top())) return;
-            occupied.add(bounds);
+            var bounds = new UiRect((int) point.x() - 2, (int) point.y() - 2,
+                (int) Math.ceil(point.x() + width * scale) + 2, (int) Math.ceil(point.y() + font.lineHeight * scale) + 2);
+            if (!occupied.admit(bounds)) return;
         }
         graphics.pose().pushMatrix(); graphics.pose().translate((float) point.x(), (float) point.y());
-        graphics.pose().scale((float) MapLabelLayout.screenScale(transform.scale()), (float) MapLabelLayout.screenScale(transform.scale()));
+        graphics.pose().scale((float) scale, (float) scale);
         graphics.text(font, label.text(), 0, 0, label.color(), false); graphics.pose().popMatrix();
     }
 

@@ -50,8 +50,6 @@ public final class ActionFailureProjector {
 
     public static View project(Throwable failure) {
         Throwable cause = unwrap(failure);
-        if (cause instanceof net.methanium.veiled.game.content.role.roster.search.RosterSearchBudgetExceededException)
-            return new View("error.veiled.roster_search_budget_exceeded", List.of(), List.of(), true);
         if (cause instanceof GameRuleException rule) {
             return new View("error.veiled." + rule.code().toLowerCase(Locale.ROOT), rule.arguments(), List.of(), true);
         }

@@ -33,8 +33,8 @@ final class AcousticPairPublisher {
                     if (speaker.equals(listener) || observer != (profile == AcousticListeningProfile.OBSERVER)) return;
                     if (source.medium() != target.medium()) return;
                     if (profile.requiresSameNightRoom() && mode == AcousticMode.NIGHT) {
-                        var room = topology.nightRooms().roomAt(source.pos());
-                        if (room == null || !room.equals(topology.nightRooms().roomAt(target.pos()))) return;
+                        var room = topology.roomAt(source.pos());
+                        if (room == null || !room.equals(topology.roomAt(target.pos()))) return;
                     }
                     if (field.costAt(target.pos()) <= profile.maxCost())
                         audible.computeIfAbsent(speaker, ignored -> new HashSet<>()).add(listener);

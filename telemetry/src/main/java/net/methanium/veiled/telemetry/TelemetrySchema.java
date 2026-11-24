@@ -60,7 +60,7 @@ final class TelemetrySchema {
         add(rules, Type.OBSERVATION, "relay.started", "", "", null);
 
         add(rules, Type.OPERATION, "client.operation", CLIENT + " stage requested_surface content_source background_source end_reason",
-            "units queue_wait_nanos execution_nanos input_to_request_nanos input_to_response_nanos input_to_screen_nanos input_to_background_nanos input_to_content_nanos input_to_menu_nanos request_to_response_nanos background_to_content_nanos", null);
+            "units queue_wait_nanos assembly_nanos execution_nanos input_to_request_nanos input_to_response_nanos input_to_screen_nanos input_to_background_nanos input_to_content_nanos input_to_menu_nanos request_to_response_nanos background_to_content_nanos", null);
         add(rules, Type.OPERATION, "server.startup.operation", "operation_id match_id coverage",
             "operation_ns map_revision participants omitted_spans", "counter_(requiredChunks|completedChunks)");
         add(rules, Type.OPERATION, "server.publication.operation", "operation_id",

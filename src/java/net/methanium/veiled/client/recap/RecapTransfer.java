@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
-/** One bounded, connection-owned transfer. All methods run on the client thread. */
+/** Receives one bounded document on the client thread and seals it for the decoder. */
 public final class RecapTransfer {
     private final Object key;
     private final long revision;
@@ -14,9 +14,9 @@ public final class RecapTransfer {
     private final String hash;
     private final int totalBytes;
     private final int fragmentBytes;
-    private final byte[][] fragments;
-    private final long startedNanos;
+    private byte[][] fragments;
     private final long timeoutNanos;
+    private long lastProgressNanos;
     private int received;
     private boolean failed;
 
@@ -37,18 +37,19 @@ public final class RecapTransfer {
         this.totalBytes = totalBytes;
         this.fragmentBytes = fragmentBytes;
         this.fragments = new byte[count][];
-        this.startedNanos = startedNanos;
+        this.lastProgressNanos = startedNanos;
         this.timeoutNanos = timeoutNanos;
     }
 
     public boolean expired(long nowNanos, long generation) {
-        return failed || generation != connectionGeneration || nowNanos - startedNanos >= timeoutNanos;
+        return failed || fragments == null || generation != connectionGeneration || nowNanos - lastProgressNanos >= timeoutNanos;
     }
 
     public boolean matchesHash(String candidate) { return hash.equals(candidate); }
 
-    /** Returns the verified bytes when complete, otherwise null. */
-    public byte[] accept(Object key, long revision, String hash, int index, byte[] bytes,
+    int totalBytes() { return totalBytes; }
+
+    public Sealed accept(Object key, long revision, String hash, int index, byte[] bytes,
             long nowNanos, long generation) {
         if (expired(nowNanos, generation)) throw new IllegalStateException("Recap transfer expired");
         if (!this.key.equals(key) || this.revision != revision || !this.hash.equals(hash)) {
@@ -68,22 +69,43 @@ public final class RecapTransfer {
         } else {
             fragments[index] = bytes.clone();
             received++;
+            lastProgressNanos = nowNanos;
         }
         if (received != fragments.length) return null;
-        byte[] result = new byte[totalBytes];
-        int offset = 0;
-        for (byte[] fragment : fragments) {
-            System.arraycopy(fragment, 0, result, offset, fragment.length);
-            offset += fragment.length;
+        var sealed = new Sealed(fragments, totalBytes, hash);
+        fragments = null;
+        return sealed;
+    }
+
+    public static final class Sealed {
+        private final byte[][] fragments;
+        private final int totalBytes;
+        private final String hash;
+
+        private Sealed(byte[][] fragments, int totalBytes, String hash) {
+            this.fragments = fragments;
+            this.totalBytes = totalBytes;
+            this.hash = hash;
         }
-        try {
-            if (!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(result)).equals(hash)) {
-                failed = true;
-                throw new IllegalArgumentException("Recap hash mismatch");
+
+        public byte[] assemble() {
+            try {
+                var digest = MessageDigest.getInstance("SHA-256");
+                for (byte[] fragment : fragments) digest.update(fragment);
+                if (!HexFormat.of().formatHex(digest.digest()).equals(hash)) {
+                    throw new IllegalArgumentException("Recap hash mismatch");
+                }
+            } catch (NoSuchAlgorithmException impossible) {
+                throw new AssertionError(impossible);
             }
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+
+            byte[] result = new byte[totalBytes];
+            int offset = 0;
+            for (byte[] fragment : fragments) {
+                System.arraycopy(fragment, 0, result, offset, fragment.length);
+                offset += fragment.length;
+            }
+            return result;
         }
-        return result;
     }
 }

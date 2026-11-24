@@ -61,6 +61,27 @@ final class PathNetworkDefinitionTest {
             List.of(START, new PathPoint(B, 0, 64, 0)), List.of(IN)));
     }
 
+    @Test void movingRetainsIncidentLinksAndSplittingRetainsTravelDirection() {
+        var moved = new PathPoint(B, 2, 64, 0);
+        var withBinding = ROADS.setBinding(new DestinationKey("0".repeat(64)), List.of(B));
+        var updated = withBinding.withMovedPoint(moved);
+        assertEquals(moved, updated.requirePoint(B));
+        assertEquals(ROADS.links(), updated.links());
+        assertEquals(withBinding.destinationBindings(), updated.destinationBindings());
+        assertThrows(IllegalArgumentException.class, () -> ROADS.withMovedPoint(new PathPoint(B, 0, 64, 0)));
+
+        var inserted = new PathPoint(new UUID(0, 6), 1, 64, 0);
+        var firstLinkId = new UUID(0, 7);
+        var secondLinkId = new UUID(0, 8);
+        var split = updated.splitLink(IN.id(), inserted, firstLinkId, secondLinkId);
+        assertEquals(List.of(OUT,
+            new PathLink(firstLinkId, A, inserted.id(), PathLink.Direction.FORWARD),
+            new PathLink(secondLinkId, inserted.id(), B, PathLink.Direction.FORWARD)), split.links());
+        assertEquals(withBinding.destinationBindings(), split.destinationBindings());
+        assertThrows(IllegalArgumentException.class, () -> updated.splitLink(IN.id(), inserted, IN.id(), secondLinkId));
+        assertThrows(IllegalArgumentException.class, () -> updated.splitLink(IN.id(), inserted, firstLinkId, firstLinkId));
+    }
+
     @Test void installedReadersProjectHistoricalMetadataAndRequireCurrentPaths(@TempDir Path root) throws Exception {
         var draft = MapDraft.from(MapFixtures.map("paths", 1));
         draft.setPaths(ROADS);

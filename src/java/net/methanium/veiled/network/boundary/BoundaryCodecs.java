@@ -2,6 +2,7 @@ package net.methanium.veiled.network.boundary;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.BoundaryLimits;
 import net.methanium.veiled.position.boundary.BoundaryReason;
 import net.methanium.veiled.position.boundary.BoundarySnapshot;
@@ -20,7 +21,7 @@ public final class BoundaryCodecs {
         out.writeUUID(update.contextId().value());
         out.writeVarLong(update.contextSequence());
         out.writeVarLong(update.boundaryRevision());
-        writeSnapshot(out, update.snapshot());
+        writeSnapshot(out, update.snapshot(), true);
         if (out.writerIndex() - start > BoundaryLimits.MAX_PAYLOAD_BYTES)
             throw new IllegalArgumentException("Boundary payload exceeds limit");
     }
@@ -31,38 +32,42 @@ public final class BoundaryCodecs {
         long sequence = in.readVarLong();
         long revision = in.readVarLong();
         if (sequence < 0 || revision < 0) throw new IllegalArgumentException("Negative boundary ordering");
-        BoundarySnapshot snapshot = readSnapshot(in);
+        BoundarySnapshot snapshot = readSnapshot(in, true);
         if (in.readerIndex() - start > BoundaryLimits.MAX_PAYLOAD_BYTES)
             throw new IllegalArgumentException("Boundary payload exceeds limit");
         return new BoundaryUpdate(id, sequence, revision, snapshot);
     }
 
-    static void writeSnapshot(FriendlyByteBuf out, BoundarySnapshot snapshot) {
+    static void writeSnapshot(FriendlyByteBuf out, BoundarySnapshot snapshot, boolean legacy) {
+        if (legacy && !BoundaryGeometryContract.V1.equals(snapshot.contract()))
+            throw new IllegalArgumentException("Boundary snapshot requires a different spatial protocol");
         var volumes = snapshot.volumes();
-        requireVolumeCount(volumes.size());
+        if (legacy) requireVolumeCount(volumes.size());
         out.writeVarInt(volumes.size());
         for (BoundaryVolume volume : volumes) {
             out.writeUtf(volume.id(), BoundaryLimits.MAX_VOLUME_ID_CHARS);
             out.writeByte(volume.reason().wireTag());
-            BoundaryShapeCodecs.write(out, volume.geometry());
+            BoundaryShapeCodecs.write(out, volume.geometry(), legacy);
             writeVerticalPolicy(out, volume.verticalPolicy());
         }
     }
 
-    static BoundarySnapshot readSnapshot(FriendlyByteBuf in) {
+    static BoundarySnapshot readSnapshot(FriendlyByteBuf in, boolean legacy) {
         int count = in.readVarInt();
-        requireVolumeCount(count);
+        if (legacy) requireVolumeCount(count);
+        else if (count < 0 || count > in.readableBytes() / 28)
+            throw new IllegalArgumentException("Invalid boundary volume count");
         var volumes = new ArrayList<BoundaryVolume>(count);
         var ids = new HashSet<String>();
         for (int index = 0; index < count; index++) {
             String id = in.readUtf(BoundaryLimits.MAX_VOLUME_ID_CHARS);
             if (id.isBlank() || !ids.add(id)) throw new IllegalArgumentException("Invalid or duplicate boundary ID");
             var reason = BoundaryReason.fromWire(in.readUnsignedByte());
-            var geometry = BoundaryShapeCodecs.read(in);
+            var geometry = BoundaryShapeCodecs.read(in, legacy);
             var vertical = readVerticalPolicy(in);
             volumes.add(new BoundaryVolume(id, reason, geometry, vertical));
         }
-        return new BoundarySnapshot(volumes);
+        return new BoundarySnapshot(volumes, legacy ? BoundaryGeometryContract.V1 : BoundaryGeometryContract.V2);
     }
 
     private static void requireVolumeCount(int count) {

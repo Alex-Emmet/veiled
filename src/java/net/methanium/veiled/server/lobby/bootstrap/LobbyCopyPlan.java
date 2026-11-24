@@ -7,7 +7,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,11 +17,12 @@ import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 
 record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity identity,
-        List<String> directories, List<File> files) {
+        List<String> directories, List<File> files) implements LobbyCopyInventory {
     record File(String path, long length, String sha256) {
         File {
             PackagePaths.requireCanonical(path);
@@ -57,48 +57,14 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         return slash < 0 || directories.contains(path.substring(0, slash));
     }
 
-    static LobbyCopyPlan terrain(UUID owner, UUID installation, VerifiedLobbyBundle bundle, Path dimension,
-            IoCancellation cancellation) throws IOException {
-        String prefix = PackagePaths.relative(bundle.worldRoot(), dimension) + "/";
-        var artifacts = new HashMap<String, LobbyCopyPlan.File>();
-        for (var artifact : bundle.release().artifacts()) {
-            if (!artifact.path().startsWith(prefix)) continue;
-            String relative = artifact.path().substring(prefix.length());
-            if (PrimaryLobbyJournalStore.DIRECTORIES.contains(relative.split("/", 2)[0])) {
-                artifacts.put(relative, new File(relative, artifact.length(), artifact.sha256()));
-            }
-        }
-        var directories = new ArrayList<String>();
-        var files = new ArrayList<File>();
-        for (String name : PrimaryLobbyJournalStore.DIRECTORIES) {
-            directories.add(name);
-            Path directory = dimension.resolve(name);
-            PrimaryLobbyFiles.checkDirectories(directory);
-            if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) continue;
-
-            visit(directory, cancellation, path -> {
-                if (path.equals(directory)) return;
-
-                String relative = PackagePaths.relative(dimension, path);
-                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                    directories.add(relative);
-                    return;
-                }
-                PrimaryLobbyFiles.checkFile(path);
-                var expected = artifacts.remove(relative);
-                if (expected == null || expected.length() != Files.size(path)) {
-                    throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
-                        "Terrain differs from the sealed inventory: " + path, null);
-                }
-                files.add(expected);
-            });
-        }
-        if (!artifacts.isEmpty()) {
-            throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_MISSING,
-                "Terrain files are missing from the retained bundle: " + artifacts.keySet(), null);
-        }
-        return new LobbyCopyPlan(owner, installation, bundle.identity(), directories.stream().sorted().toList(),
-            files.stream().sorted(java.util.Comparator.comparing(File::path)).toList());
+    @Override public Rows rows() {
+        var directoryRows = directories.iterator();
+        var fileRows = files.iterator();
+        return new Rows() {
+            @Override public String nextDirectory() { return directoryRows.hasNext() ? directoryRows.next() : null; }
+            @Override public File nextFile() { return fileRows.hasNext() ? fileRows.next() : null; }
+            @Override public void close() {}
+        };
     }
 
     void requireSpace(Path storage) throws IOException {
@@ -109,17 +75,6 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
             throw new IOException("Lobby copy storage budget overflow", overflow);
         }
         StorageBudget.require(Files.getFileStore(storage).getUsableSpace(), bytes);
-    }
-
-    void copy(Path staging, Path source, IoCancellation cancellation) throws IOException {
-        PrimaryLobbyFiles.mkdir(staging);
-        for (String directory : directories) {
-            cancellation.check();
-            PrimaryLobbyFiles.mkdir(PackagePaths.resolve(staging, directory));
-        }
-        for (File file : files) {
-            copyFile(PackagePaths.resolve(source, file.path()), PackagePaths.resolve(staging, file.path()), cancellation);
-        }
     }
 
     static void copyFile(Path source, Path destination, IoCancellation cancellation) throws IOException {
@@ -167,15 +122,10 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         var allowedDirectories = new HashSet<>(directories);
         var allowedFiles = new HashMap<String, File>();
         for (File file : files) allowedFiles.put(file.path(), file);
-        visit(staging, cancellation, path -> {
+        FileTreeOps.visit(staging, cancellation, path -> {
             if (path.equals(staging)) return;
 
-            String name;
-            try {
-                name = PackagePaths.relative(staging, path);
-            } catch (IllegalArgumentException invalid) {
-                throw new PrimaryLobbyInstaller.IdentityException("Undeclared lobby copy path " + path, invalid);
-            }
+            String name = copyPath(staging, path);
             if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && allowedDirectories.remove(name)) return;
 
             var file = allowedFiles.remove(name);
@@ -192,19 +142,11 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         }
     }
 
-    @FunctionalInterface
-    private interface PathCheck {
-        void check(Path path) throws IOException;
-    }
-
-    private static void visit(Path directory, IoCancellation cancellation, PathCheck check) throws IOException {
-        try (var walk = Files.walk(directory)) {
-            for (Path path : (Iterable<Path>) walk::iterator) {
-                cancellation.check();
-                check.check(path);
-            }
-        } catch (java.io.UncheckedIOException failure) {
-            throw failure.getCause();
+    static String copyPath(Path staging, Path path) throws IOException {
+        try {
+            return PackagePaths.relative(staging, path);
+        } catch (IllegalArgumentException invalid) {
+            throw new PrimaryLobbyInstaller.IdentityException("Undeclared lobby copy path " + path, invalid);
         }
     }
 
@@ -214,7 +156,7 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         }
     }
 
-    private static boolean isPrefix(Path partial, Path source, long length, IoCancellation cancellation) throws IOException {
+    static boolean isPrefix(Path partial, Path source, long length, IoCancellation cancellation) throws IOException {
         PrimaryLobbyFiles.checkFile(source);
         try (var actual = Files.newInputStream(partial, LinkOption.NOFOLLOW_LINKS);
                 var expected = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {

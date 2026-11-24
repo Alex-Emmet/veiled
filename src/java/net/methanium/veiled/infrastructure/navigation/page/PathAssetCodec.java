@@ -33,9 +33,15 @@ final class PathAssetCodec {
     static final int MAX_TERMINALS = (MAX_BYTES - CATALOGUE_PREFIX_BYTES - POINT_BYTES * PathNetworkDefinition.MAX_POINTS
         - CONNECTION_BYTES * MAX_CONNECTIONS) / TERMINAL_BYTES;
 
+    record Chunk(List<CompiledPathPiece> pieces, List<PhysicalArcRef> witnesses) {}
+
     private PathAssetCodec() {}
 
     static byte[] encodeCatalogue(PathCatalogue catalogue, Runnable checkpoint) throws IOException {
+        return encodeCatalogue(catalogue, false, checkpoint);
+    }
+
+    static byte[] encodeCatalogue(PathCatalogue catalogue, boolean sharded, Runnable checkpoint) throws IOException {
         if (catalogue.terminals().size() > MAX_TERMINALS) throw invalid("Too many path terminal approaches");
         var bytes = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(bytes)) {
@@ -46,8 +52,7 @@ final class PathAssetCodec {
                 checkpoint.run();
                 writeId(out, point.id());
                 writePosition(out, point.position());
-                out.writeLong(point.binding().page().value());
-                out.writeInt(point.binding().localId());
+                writeRef(out, point.binding(), sharded);
             }
             for (var connection : catalogue.connections()) {
                 checkpoint.run();
@@ -69,19 +74,23 @@ final class PathAssetCodec {
     }
 
     static PathCatalogue decodeCatalogue(byte[] bytes, Runnable checkpoint) throws IOException {
+        return decodeCatalogue(bytes, false, checkpoint);
+    }
+
+    static PathCatalogue decodeCatalogue(byte[] bytes, boolean sharded, Runnable checkpoint) throws IOException {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int pointCount = count(in, PathNetworkDefinition.MAX_POINTS);
             int connectionCount = count(in, MAX_CONNECTIONS);
             int terminalCount = count(in, MAX_TERMINALS);
-            if (POINT_BYTES * pointCount + CONNECTION_BYTES * connectionCount + TERMINAL_BYTES * terminalCount != in.available())
+            if ((POINT_BYTES + (sharded ? Long.BYTES : 0)) * pointCount
+                    + CONNECTION_BYTES * connectionCount + TERMINAL_BYTES * terminalCount != in.available())
                 throw invalid("Invalid path catalogue extent");
             var points = new ArrayList<CompiledPathNetwork.Point>(pointCount);
             var connections = new ArrayList<PathCatalogue.Connection>(connectionCount);
             var terminals = new ArrayList<PathCatalogue.Terminal>(terminalCount);
             for (int i = 0; i < pointCount; i++) {
                 checkpoint.run();
-                points.add(new CompiledPathNetwork.Point(readId(in), readPosition(in),
-                    new NavigationNodeRef(new NavigationPageId(in.readLong()), in.readInt())));
+                points.add(new CompiledPathNetwork.Point(readId(in), readPosition(in), readRef(in, sharded)));
             }
             for (int i = 0; i < connectionCount; i++) {
                 checkpoint.run();
@@ -99,12 +108,28 @@ final class PathAssetCodec {
         }
     }
 
-    static byte[] encodeChunk(List<CompiledPathPiece> pieces, Runnable checkpoint) throws IOException {
+    static byte[] encodeChunk(List<CompiledPathPiece> pieces, List<PhysicalArcRef> witnesses, Runnable checkpoint)
+            throws IOException {
+        return encodeChunk(pieces, witnesses, false, checkpoint);
+    }
+
+    static byte[] encodeChunk(List<CompiledPathPiece> pieces, List<PhysicalArcRef> witnesses, boolean sharded,
+            Runnable checkpoint) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(bytes)) {
             out.writeInt(pieces.size());
-            for (var piece : pieces) {
+            for (int i = 0; i < pieces.size(); i++) {
                 checkpoint.run();
+                if (!witnesses.isEmpty()) {
+                    var witness = witnesses.get(i);
+                    writeRef(out, witness.from(), sharded);
+                    if (sharded) out.writeLong(witness.outgoingOrdinal());
+                    else {
+                        if (witness.outgoingOrdinal() > Integer.MAX_VALUE) throw invalid("Historical physical arc ordinal exceeds its representation");
+                        out.writeInt((int) witness.outgoingOrdinal());
+                    }
+                }
+                var piece = pieces.get(i);
                 writePosition(out, piece.from());
                 out.writeByte(piece.traversal().id());
                 out.writeDouble(piece.cost());
@@ -117,13 +142,24 @@ final class PathAssetCodec {
         return bytes.toByteArray();
     }
 
-    static List<CompiledPathPiece> decodeChunk(byte[] bytes, Runnable checkpoint) throws IOException {
+    static Chunk decodeChunk(byte[] bytes, boolean routed, Runnable checkpoint) throws IOException {
+        return decodeChunk(bytes, routed, false, checkpoint);
+    }
+
+    static Chunk decodeChunk(byte[] bytes, boolean routed, boolean sharded, Runnable checkpoint) throws IOException {
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             int pieceCount = count(in, PIECES_PER_CHUNK);
-            if (pieceCount == 0 || 59L * pieceCount > in.available()) throw invalid("Invalid path chunk extent");
+            long minimumPieceBytes = sharded ? 87 : routed ? 75 : 59;
+            if (pieceCount == 0 || minimumPieceBytes * pieceCount > in.available())
+                throw invalid("Invalid path chunk extent");
             var pieces = new ArrayList<CompiledPathPiece>(pieceCount);
+            var witnesses = new ArrayList<PhysicalArcRef>(routed ? pieceCount : 0);
             for (int i = 0; i < pieceCount; i++) {
                 checkpoint.run();
+                if (routed) {
+                    var ref = readRef(in, sharded);
+                    witnesses.add(new PhysicalArcRef(ref, sharded ? in.readLong() : in.readInt()));
+                }
                 var from = readPosition(in);
                 var traversal = TraversalType.fromId(in.readUnsignedByte());
                 double cost = in.readDouble();
@@ -140,13 +176,27 @@ final class PathAssetCodec {
                 pieces.add(piece);
             }
             if (in.available() != 0) throw invalid("Trailing path chunk bytes");
-            return List.copyOf(pieces);
+            return new Chunk(List.copyOf(pieces), List.copyOf(witnesses));
         } catch (IllegalArgumentException failure) {
             throw new InvalidNavigationArtifactException("Invalid path chunk", failure);
         }
     }
 
-    private static int count(DataInputStream in, int limit) throws IOException {
+    private static void writeRef(DataOutputStream out, NavigationNodeRef ref, boolean sharded) throws IOException {
+        if (sharded) {
+            if (ref.localId() >= ShardedNavigationPage.NODES_PER_SHARD) throw invalid("Physical reference exceeds its shard");
+            ShardedNavigationPageCodec.writeRef(out, ref);
+        } else NavigationPageCodec.writeHistoricalRef(out, ref);
+    }
+
+    private static NavigationNodeRef readRef(DataInputStream in, boolean sharded) throws IOException {
+        if (!sharded) return new NavigationNodeRef(new NavigationPageId(in.readLong()), in.readInt());
+        var ref = ShardedNavigationPageCodec.readRef(in);
+        if (ref.localId() >= ShardedNavigationPage.NODES_PER_SHARD) throw invalid("Physical reference exceeds its shard");
+        return ref;
+    }
+
+    static int count(DataInputStream in, int limit) throws IOException {
         int count = in.readInt();
         if (count < 0 || count > limit) throw invalid("Invalid path record count");
         return count;
@@ -164,26 +214,26 @@ final class PathAssetCodec {
         out.write(HexFormat.of().parseHex(portalDigest));
     }
 
-    private static void writeId(DataOutputStream out, UUID id) throws IOException {
+    static void writeId(DataOutputStream out, UUID id) throws IOException {
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
     }
 
-    private static UUID readId(DataInputStream in) throws IOException {
+    static UUID readId(DataInputStream in) throws IOException {
         return new UUID(in.readLong(), in.readLong());
     }
 
-    private static void writePosition(DataOutputStream out, Vec3 position) throws IOException {
+    static void writePosition(DataOutputStream out, Vec3 position) throws IOException {
         out.writeDouble(position.x);
         out.writeDouble(position.y);
         out.writeDouble(position.z);
     }
 
-    private static Vec3 readPosition(DataInputStream in) throws IOException {
+    static Vec3 readPosition(DataInputStream in) throws IOException {
         return new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
     }
 
-    private static void writeTarget(DataOutputStream out, PositionRegion target) throws IOException {
+    static void writeTarget(DataOutputStream out, PositionRegion target) throws IOException {
         out.writeDouble(target.x());
         out.writeDouble(target.y());
         out.writeDouble(target.z());
@@ -193,7 +243,7 @@ final class PathAssetCodec {
         out.writeDouble(target.target().verticalTolerance());
     }
 
-    private static PositionRegion readTarget(DataInputStream in) throws IOException {
+    static PositionRegion readTarget(DataInputStream in) throws IOException {
         return new PositionRegion(new PositionTarget(new PositionAnchor(in.readDouble(), in.readDouble(), in.readDouble(),
             in.readFloat(), in.readFloat()), in.readDouble(), in.readDouble()));
     }

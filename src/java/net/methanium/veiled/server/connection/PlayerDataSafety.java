@@ -25,11 +25,12 @@ public final class PlayerDataSafety {
             .veiled$playerDataStorage();
         java.nio.file.Path playerDirectory = ((net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess)
             playerStorage).veiled$playerDirectory().toPath();
-        int repaired = PlayerDataSafety.repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(waitingAnchor));
-        if (repaired > 0) {
-            net.methanium.veiled.Veiled.LOGGER.warn(
-                "Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
-        }
+        ((MinecraftPlayerDataSave) playerStorage).veiled$persistence().repairBeforeUse(() -> {
+            int repaired = repairDirectory(playerDirectory, PlayerPersistenceAnchor.from(waitingAnchor));
+            if (repaired > 0) {
+                Veiled.LOGGER.warn("Repaired {} player data file(s) that referenced disposable Veiled runtime dimensions", repaired);
+            }
+        });
     }
 
     public static boolean pointsAtRuntime(CompoundTag tag) {

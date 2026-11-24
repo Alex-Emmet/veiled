@@ -37,11 +37,10 @@ import java.util.UUID;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 public final class MatchLedger implements HistoryView {
-    private final List<RecordedFact<?>> timeline = new ArrayList<>();
-    private List<RecordedFact<?>> timelineSnapshot = List.of();
-    private long timelineSnapshotRevision;
+    private final SegmentedList.Builder<RecordedFact<?>> timeline = new SegmentedList.Builder<>();
     private final java.util.Map<Class<?>, FactProjection<?>> projections = new java.util.HashMap<>();
     private final java.util.Map<UUID, List<RecordedFact<RoleChangeRecord>>> changesByPlayer = new java.util.HashMap<>();
     private final java.util.Map<Integer, List<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
@@ -50,21 +49,14 @@ public final class MatchLedger implements HistoryView {
 
     private static final class FactProjection<T> {
         private final Class<T> type;
-        private final List<RecordedFact<T>> entries = new ArrayList<>();
-        private List<RecordedFact<T>> snapshot = List.of();
-        private List<T> values = List.of();
-        private boolean dirty;
+        private final SegmentedList.Builder<RecordedFact<T>> entries = new SegmentedList.Builder<>();
+        private final SegmentedList.Builder<T> values = new SegmentedList.Builder<>();
         FactProjection(Class<T> type) { this.type = type; }
         void append(RecordedFact<?> fact) {
             if (!type.isInstance(fact.value())) return;
-            entries.add(new RecordedFact<>(fact.id(), fact.context(), type.cast(fact.value())));
-            dirty = true;
-        }
-        void refresh() {
-            if (!dirty) return;
-            snapshot = List.copyOf(entries);
-            values = entries.stream().map(RecordedFact::value).toList();
-            dirty = false;
+            var value = type.cast(fact.value());
+            entries.add(new RecordedFact<>(fact.id(), fact.context(), value));
+            values.add(value);
         }
     }
 
@@ -72,16 +64,16 @@ public final class MatchLedger implements HistoryView {
     private <T> FactProjection<T> projection(Class<T> type) {
         return (FactProjection<T>) projections.computeIfAbsent(type, ignored -> {
             var projection = new FactProjection<>(type);
-            timeline.forEach(projection::append);
+            timeline().forEach(projection::append);
             return projection;
         });
     }
 
     public <T> List<RecordedFact<T>> facts(Class<T> type) {
-        var projection = projection(type); projection.refresh(); return projection.snapshot;
+        return projection(type).entries.snapshot();
     }
     public <T> List<T> factValues(Class<T> type) {
-        var projection = projection(type); projection.refresh(); return projection.values;
+        return projection(type).values.snapshot();
     }
     public Optional<RecordedFact<?>> fact(long id) {
         return id < 1 || id > timeline.size() ? Optional.empty() : Optional.of(timeline.get((int)(id - 1)));
@@ -132,8 +124,9 @@ public final class MatchLedger implements HistoryView {
     private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value) {
         java.util.Objects.requireNonNull(value);
         if (!value.getClass().isRecord()) throw new IllegalArgumentException("History facts must be immutable records");
-        RecordedFact<T> fact = new RecordedFact<>(nextFactId++, context, value);
+        RecordedFact<T> fact = new RecordedFact<>(nextFactId, java.util.Objects.requireNonNull(context), value);
         timeline.add(fact);
+        nextFactId++;
         projections.values().forEach(projection -> projection.append(fact));
         if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
             .add(new RecordedFact<>(fact.id(), context, change));
@@ -147,11 +140,7 @@ public final class MatchLedger implements HistoryView {
     private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
 
     public List<RecordedFact<?>> timeline() {
-        if (timelineSnapshotRevision != latestFactId()) {
-            timelineSnapshot = List.copyOf(timeline);
-            timelineSnapshotRevision = latestFactId();
-        }
-        return timelineSnapshot;
+        return timeline.snapshot();
     }
 
     public net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot(
@@ -160,11 +149,11 @@ public final class MatchLedger implements HistoryView {
     }
 
     public boolean diedAfter(java.util.UUID playerId, long tick) {
-        return timeline.stream().filter(record -> record.context().tick() > tick)
+        return timeline().stream().filter(record -> record.context().tick() > tick)
             .map(RecordedFact::value).filter(DeathRecord.class::isInstance).map(DeathRecord.class::cast)
             .anyMatch(death -> death.victim().equals(playerId));
     }
-    public long latestFactId() { return timeline.isEmpty() ? 0 : timeline.getLast().id(); }
+    public long latestFactId() { return nextFactId - 1; }
 
     public void nomination(FactContext context, NominationRecord record) { nominations.add(record); append(context, record); }
     public void nomination(NominationRecord record) { nomination(unspecified(), record); }

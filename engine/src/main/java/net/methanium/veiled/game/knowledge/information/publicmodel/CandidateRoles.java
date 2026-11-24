@@ -1,26 +1,37 @@
 package net.methanium.veiled.game.knowledge.information.publicmodel;
 
-import net.methanium.veiled.game.knowledge.information.value.*;
-
-import net.methanium.veiled.game.session.state.*;
-
 import java.util.List;
 import java.util.TreeSet;
-import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.content.ContentCatalog;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.RoleFamilies;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.knowledge.information.value.InformationValue;
+import net.methanium.veiled.game.session.state.GameSession;
 
 /** Publicly reachable identities, including roles created outside the starting roster. */
 public final class CandidateRoles {
     private CandidateRoles() {}
 
     public static List<String> ids(GameSession session) {
-        var ids = new TreeSet<>(session.possibleRoleIds());
-        if (ids.contains("snake_charmer") && ids.stream().map(session.content()::role)
-                .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)) ids.add("lunatic");
-        if (ids.stream().anyMatch(RoleFamilies.GOON::contains)) ids.add("goon");
+        return session.publicRoleDomain().orderedIds();
+    }
+
+    public static List<String> ids(ContentCatalog content, RosterConfiguration configuration) {
+        var ids = new TreeSet<>(configuration.possibleRoleIds());
+        if (ids.contains("snake_charmer") && ids.stream().map(content::role)
+                .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)) {
+            content.role("lunatic");
+            ids.add("lunatic");
+        }
+
+        if (ids.stream().anyMatch(RoleFamilies.GOON::contains)) {
+            content.role("goon");
+            ids.add("goon");
+        }
+
         return List.copyOf(ids);
     }
 

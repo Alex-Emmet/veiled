@@ -26,6 +26,18 @@ public final class PathDefinitionDigest {
             record.put((byte) (link.direction() == PathLink.Direction.BOTH ? 2 : 1));
             hash.update(record.flip());
         }
+        if (!network.destinationBindings().isEmpty()) {
+            hash.update("veiled-path-destination-bindings-v1".getBytes(StandardCharsets.US_ASCII));
+            hash.update(record.clear().putInt(network.destinationBindings().size()).flip());
+            for (var binding : network.destinationBindings()) {
+                hash.update(HexFormat.of().parseHex(binding.destination().digest()));
+                hash.update(record.clear().putInt(binding.pointIds().size()).flip());
+                for (UUID pointId : binding.pointIds()) {
+                    putId(record.clear(), pointId);
+                    hash.update(record.flip());
+                }
+            }
+        }
         return HexFormat.of().formatHex(hash.digest());
     }
 

@@ -60,7 +60,8 @@ public final class LobbyReleaseCodec {
                 case LobbyRelease.LEGACY_FORMAT -> LobbyReleaseV1Reader.read(expectedId, object);
                 case LobbyRelease.HOST_FORMAT -> LobbyReleaseV2Reader.read(expectedId, object);
                 case LobbyRelease.CONTENT_FORMAT -> LobbyReleaseContentCodec.readV3(expectedId, object);
-                case LobbyRelease.FORMAT -> LobbyReleaseContentCodec.readV4(expectedId, object);
+                case LobbyRelease.PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV4(expectedId, object);
+                case LobbyRelease.BOUND_PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV5(expectedId, object);
                 default -> throw new RepublishingRequired("Unsupported lobby release format " + format);
             };
             return new Document(bytes, decoded);
@@ -72,7 +73,7 @@ public final class LobbyReleaseCodec {
     }
 
     static byte[] encode(LobbyRelease release) {
-        return LobbyReleaseContentCodec.writeV4(release);
+        return LobbyReleaseContentCodec.writeV5(release);
     }
 
     static boolean sameSealedContent(Document stored, Document requested) {

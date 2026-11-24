@@ -1,4 +1,5 @@
 package net.methanium.veiled.server;
+import net.methanium.veiled.server.spatial.PublishedCartographyService;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
@@ -413,25 +414,27 @@ public final class GameManager {
     private CompletableFuture<Void> configurationDrain;
     private DetachedStorageDrain detachedLobby;
     private DetachedStorageDrain detachedApprovals;
+    private DetachedStorageDrain detachedRecaps;
 
     boolean shutdownSettled() {
         return shutdownCompletion != null && shutdownCompletion.isSettled();
     }
 
     public void shutdown() {
-        advanceShutdown(false);
+        advanceShutdown(null);
     }
 
-    ServerShutdownCompletion finishShutdown() {
+    ServerShutdownCompletion finishShutdown(CompletableFuture<Void> playerData) {
         if (shutdownCompletion == null) {
-            var dependencies = advanceShutdown(true);
+            var dependencies = CompletableFuture.allOf(advanceShutdown(playerData), playerData);
             shutdownCompletion = new ServerShutdownCompletion(PrimaryLobbyBootstrap.releaseAfter(server, dependencies));
         }
         return shutdownCompletion;
     }
 
-    private CompletableFuture<Void> advanceShutdown(boolean finalPass) {
+    private CompletableFuture<Void> advanceShutdown(CompletableFuture<Void> playerData) {
         if (!server.isSameThread()) throw new IllegalStateException("Shutdown requires the server thread");
+        boolean finalPass = playerData != null;
         if (shutdownOwner == null) {
             stopping.set(true);
             shutdownDeadline = ShutdownDeadline.after(java.time.Duration.ofMillis(worldHost.shutdownBudgetMillis()), System::nanoTime);
@@ -462,7 +465,7 @@ public final class GameManager {
         var match = cleanup.drain("match and editor storage", () -> shutdown.shutdown(deadline));
         var detachedMatch = shutdown.detachedStorage();
         cleanup.drain("recaps", () -> {
-            recaps.close();
+            detachedRecaps = new DetachedStorageDrain("recaps", recaps.drain());
             return DrainOutcome.settled("recaps");
         }, match);
         var evacuation = cleanup.run("runtime evacuation", scenes::evacuateRuntimes);
@@ -506,7 +509,8 @@ public final class GameManager {
             return DrainOutcome.settled("waiting configuration storage");
         }, configurationAdmission);
         var worlds = cleanup.drain("world host", () -> worldHost.finishShutdown(deadline), worldAdmission, lobby, match, evacuation, maps, hosted);
-        if (bootstrap != null && detachedLobby == null
+        if (finalPass && playerData.isDone() && !playerData.isCompletedExceptionally()
+                && bootstrap != null && detachedLobby == null
                 && (detachedMatch == null || detachedMatch.current().isSettled())) {
             var prerequisites = cleanup.drain("primary save dependencies", () -> DrainOutcome.settled("primary save dependencies"),
                 tutorial, roster, lobby, maps, waiting, worlds, sceneAdmission);
@@ -529,6 +533,7 @@ public final class GameManager {
         if (detachedLobby != null) detached.add(detachedLobby.current());
         if (detachedMatch != null) detached.add(detachedMatch.current());
         if (detachedApprovals != null) detached.add(detachedApprovals.current());
+        if (detachedRecaps != null) detached.add(detachedRecaps.current());
         if (report.isSettled() && detached.stream().allMatch(DrainOutcome::isSettled))
             Veiled.LOGGER.info("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
         else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
@@ -540,6 +545,7 @@ public final class GameManager {
         dependencies.add(detachedApprovals.settled());
         if (detachedLobby != null) dependencies.add(detachedLobby.settled());
         if (detachedMatch != null) dependencies.add(detachedMatch.settled());
+        if (detachedRecaps != null) dependencies.add(detachedRecaps.settled());
         return CompletableFuture.allOf(dependencies.toArray(CompletableFuture[]::new));
     }
 

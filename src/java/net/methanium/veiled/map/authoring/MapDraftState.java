@@ -26,14 +26,15 @@ public record MapDraftState(
     MapKind kind,
     net.methanium.veiled.map.spatial.SpatialMetadata spatial,
     net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama,
-    PathNetworkDefinition paths
+    PathNetworkDefinition paths,
+    Integer boundaryCompilerVersion
 ) {
     public MapDraftState(String displayName, PlayArea playArea, VerticalPlayBounds verticalBounds,
             PositionRegion daySpawn, List<PlayerSlot> playerSlots, List<PositionRegion> executionPositions,
             GameConfig gameDefaults, PositionRegion meetingArea, CartographyDefinition cartography, MapKind kind,
             net.methanium.veiled.map.spatial.SpatialMetadata spatial) {
         this(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions, gameDefaults,
-            meetingArea, cartography, kind, spatial, null, PathNetworkDefinition.EMPTY);
+            meetingArea, cartography, kind, spatial, null, PathNetworkDefinition.EMPTY, null);
     }
     public MapDraftState(String displayName, PlayArea playArea, VerticalPlayBounds verticalBounds,
             PositionRegion daySpawn, List<PlayerSlot> playerSlots, List<PositionRegion> executionPositions,

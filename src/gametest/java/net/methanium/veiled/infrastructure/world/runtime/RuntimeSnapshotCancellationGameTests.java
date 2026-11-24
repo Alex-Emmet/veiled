@@ -86,7 +86,10 @@ public final class RuntimeSnapshotCancellationGameTests {
                     throw new AssertionError("Delayed cleanup released a replacement runtime");
                 backend.deleteWorld(id);
             } else {
-                backend.tick();
+                server.managedBlock(() -> {
+                    backend.tick();
+                    return backend.diagnostics().activeRuntimes() == 0 || System.nanoTime() >= deadline;
+                });
                 if (backend.diagnostics().activeRuntimes() != 0)
                     throw new AssertionError("Retry left the cancelled attached runtime behind");
             }

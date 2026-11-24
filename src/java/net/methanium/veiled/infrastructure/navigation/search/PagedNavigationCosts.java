@@ -10,7 +10,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 
 final class PagedNavigationCosts implements Closeable {
     static final double INFINITY = Double.POSITIVE_INFINITY;
@@ -27,8 +27,8 @@ final class PagedNavigationCosts implements Closeable {
         boolean dirty;
     }
 
-    private final LinkedHashMap<NavigationPageId, CostPage> resident = new LinkedHashMap<>(16, .75f, true);
-    private final HashMap<NavigationPageId, SpillBlock> spilled = new HashMap<>();
+    private final LinkedHashMap<ShardedNavigationPage.Key, CostPage> resident = new LinkedHashMap<>(16, .75f, true);
+    private final HashMap<ShardedNavigationPage.Key, SpillBlock> spilled = new HashMap<>();
     private final int allowance;
     private final Path directory;
     private Path path;
@@ -44,23 +44,25 @@ final class PagedNavigationCosts implements Closeable {
     long retainedUnits() { return residentNodes * 4 + resident.size() + spilled.size(); }
 
     State get(NavigationNodeRef ref) throws IOException {
-        var page = page(ref.page());
+        var key = ShardedNavigationPage.Key.nodes(ref.page(), ref.shard());
+        var page = page(key);
         return page == null ? UNSEEN : page.nodes.getOrDefault(ref.localId(), UNSEEN);
     }
 
     void put(NavigationNodeRef ref, State state) throws IOException {
-        var page = page(ref.page());
+        var key = ShardedNavigationPage.Key.nodes(ref.page(), ref.shard());
+        var page = page(key);
         if (page == null) {
             evictIfFull();
             page = new CostPage();
-            resident.put(ref.page(), page);
+            resident.put(key, page);
         }
 
         if (page.nodes.put(ref.localId(), state) == null) residentNodes++;
         page.dirty = true;
     }
 
-    private CostPage page(NavigationPageId id) throws IOException {
+    private CostPage page(ShardedNavigationPage.Key id) throws IOException {
         var cached = resident.get(id);
         if (cached != null) return cached;
         var block = spilled.get(id);
@@ -96,7 +98,7 @@ final class PagedNavigationCosts implements Closeable {
         residentNodes -= page.nodes.size();
     }
 
-    private void spill(NavigationPageId id, CostPage page) throws IOException {
+    private void spill(ShardedNavigationPage.Key id, CostPage page) throws IOException {
         ensureFile();
         int count = page.nodes.size();
         var block = spilled.get(id);

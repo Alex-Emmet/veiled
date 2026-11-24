@@ -30,18 +30,51 @@ public final class PublishedCatalogue implements AutoCloseable {
     private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
     public PublishedCatalogue(URI origin) { this.origin=Objects.requireNonNull(origin); }
     public List<MapRelease> list() throws IOException,InterruptedException {
-        return MapReleaseIndexJson.decode(StrictJson.parseDocument(fetch("v2/maps", CatalogueIndexLimits.INDEX_BYTES)));
+        var response = exchange("v3/maps", CatalogueIndexLimits.INDEX_BYTES);
+        byte[] encoded = response.statusCode() == 404 ? fetch("v2/maps", CatalogueIndexLimits.INDEX_BYTES) : body(response);
+        return MapReleaseIndexJson.decode(StrictJson.parseDocument(encoded));
     }
     public List<MapFamily> families() throws IOException,InterruptedException {
-        return MapFamilyJson.decode(StrictJson.parse(fetch("v3/map-families",CatalogueIndexLimits.INDEX_BYTES)));
+        var result = new ArrayList<MapFamily>();
+        var seen = new HashSet<net.methanium.veiled.hosting.catalogue.release.MapFamilyKey>();
+        String cursor = null;
+        String endpoint = "v5/map-families";
+        do {
+            var response = exchange(cursor == null ? endpoint : endpoint + "?cursor=" + cursor,
+                CatalogueIndexLimits.INDEX_BYTES);
+            if (cursor == null && response.statusCode() == 404) {
+                endpoint = "v4/map-families";
+                response = exchange(endpoint, CatalogueIndexLimits.INDEX_BYTES);
+                if (response.statusCode() == 404)
+                    return MapFamilyJson.decode(StrictJson.parse(fetch("v3/map-families", CatalogueIndexLimits.INDEX_BYTES)));
+            }
+            if (response.statusCode() == 409) throw new IOException("Catalogue changed during page traversal");
+            for (var family : MapFamilyJson.decode(StrictJson.parse(body(response)))) {
+                if (!seen.add(family.key())) throw new IOException("Duplicate catalogue family across pages");
+                result.add(family);
+            }
+            String next = response.headers().firstValue("Veiled-Next-Cursor").orElse(null);
+            if (next != null && (!next.matches("[a-f0-9]{64}\\.[1-9][0-9]{0,9}")
+                    || !next.substring(65).equals(Integer.toString(result.size()))
+                    || cursor != null && (next.equals(cursor) || !next.regionMatches(0, cursor, 0, 64)))) {
+                throw new IOException("Invalid catalogue cursor");
+            }
+            cursor = next;
+        } while (cursor != null);
+        return List.copyOf(result);
     }
     public MapFamily family(MapRelease release) throws IOException,InterruptedException {
-        var matches=families().stream().filter(f -> f.releases().stream().anyMatch(v -> v.release().equals(release))).toList();
+        var response = exchange("v5/map-release-family/" + release.releaseId(), CatalogueIndexLimits.INDEX_BYTES);
+        if (response.statusCode() == 404 && release.wireVersion() < 3)
+            response = exchange("v4/map-release-family/" + release.releaseId(), CatalogueIndexLimits.INDEX_BYTES);
+        var candidates = response.statusCode() == 404 ? families() : MapFamilyJson.decode(StrictJson.parse(body(response)));
+        var matches=candidates.stream().filter(f -> f.releases().stream().anyMatch(v -> v.release().equals(release))).toList();
         if(matches.size()!=1)throw new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Release has missing or ambiguous catalogue provenance");
         return matches.getFirst();
     }
     public MapRelease authenticate(MapRelease selected) throws IOException,InterruptedException {
-        var descriptor=VersionedCatalogueJson.decodeRelease(StrictJson.parse(fetch("v2/map-releases/"+selected.releaseId(),CatalogueIndexLimits.RELEASE_BYTES)));
+        String version = selected.wireVersion() == 3 ? "v3" : "v2";
+        var descriptor=VersionedCatalogueJson.decodeRelease(StrictJson.parse(fetch(version + "/map-releases/"+selected.releaseId(),CatalogueIndexLimits.RELEASE_BYTES)));
         if (!descriptor.equals(selected)) throw new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Pinned catalogue release changed"); return descriptor;
     }
     public CartographyDefinition preview(MapRelease selected) throws Exception {
@@ -73,10 +106,23 @@ public final class PublishedCatalogue implements AutoCloseable {
         return manifest;
     }
     private byte[] fetch(String relative,int maximum) throws IOException,InterruptedException {
+        return body(exchange(relative, maximum));
+    }
+
+    private HttpResponse<byte[]> exchange(String relative, int maximum) throws IOException, InterruptedException {
         try {
-            var response=client.send(HttpRequest.newBuilder(origin.resolve(relative)).timeout(Duration.ofSeconds(30)).GET().build(),info -> new BoundedHttpBody(maximum));
-            if (response.statusCode()!=200) throw new IOException("Catalogue request failed, HTTP "+response.statusCode()); return response.body();
+            return client.send(HttpRequest.newBuilder(origin.resolve(relative)).timeout(Duration.ofSeconds(30)).GET().build(),
+                info -> new BoundedHttpBody(maximum));
         } catch(IOException failure) {throw new CatalogueException(CatalogueException.Reason.UNAVAILABLE,"Catalogue request failed",failure);}
     }
+
+    private static byte[] body(HttpResponse<byte[]> response) throws IOException {
+        if (response.statusCode() != 200) {
+            throw new CatalogueException(CatalogueException.Reason.UNAVAILABLE,
+                "Catalogue request failed, HTTP " + response.statusCode());
+        }
+        return response.body();
+    }
+
     @Override public void close() { client.shutdownNow(); }
 }

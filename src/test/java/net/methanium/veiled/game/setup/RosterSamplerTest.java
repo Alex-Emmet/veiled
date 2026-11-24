@@ -3,7 +3,6 @@ package net.methanium.veiled.game.setup;
 import net.methanium.veiled.game.content.*;
 
 import net.methanium.veiled.game.content.ContentCatalog;
-import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -101,16 +100,21 @@ class RosterSamplerTest {
     }
 
     @Test
-    void nearImpossibleConstraintsStopAtTheExactSearchBudget() {
+    void exhaustiveFallbackCanRejectAConstraintAfterTheFormerWorkLimit() {
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(5, 0, 0, 1),
-            TestSessionFactory.allRoleIds());
+        var pool = new java.util.HashSet<>(content.allRoles().stream()
+            .filter(role -> role.rosterArchetype() == net.methanium.veiled.game.content.role.definition.RoleArchetype.VILLAGER
+                && !role.rosterModifier().changesRoster() && role.setupConstraints().isEmpty())
+            .map(role -> role.id()).sorted().limit(20).toList());
+        pool.add("imp");
+        var configuration = new RosterConfiguration(new RosterCounts(5, 0, 0, 1), pool);
         var sampler = new RosterSampler(content, new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content));
 
         var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
             () -> sampler.sample(configuration, 6, List.of(),
                 new net.methanium.veiled.game.content.role.roster.model.RosterSamplingRules(roster -> false, "reject-all"), new Random(7)));
 
-        assertTrue(failure.getMessage().contains("work budget"));
+        assertEquals("Match constraints reject every legal roster.", failure.getMessage());
+        assertEquals(1, sampler.diagnostics().exactFallbacks());
     }
 }

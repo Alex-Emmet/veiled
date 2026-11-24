@@ -21,8 +21,6 @@ public final class MapEditorGeometryRenderer {
             net.methanium.veiled.map.validation.IssueLocation issue, double playAreaY) {}
     private static final List<String> OVERLAYS = List.of("day", "meeting", "houses", "seats", "execution",
         "issues", "play-area", "pairing", "order");
-    private static final net.methanium.veiled.position.boundary.BoundaryCompiler boundaries =
-        new net.methanium.veiled.position.boundary.BoundaryCompiler();
     private static GeometryKey cachedKey;
     private static List<Line> cachedGeometry = List.of();
 
@@ -119,7 +117,7 @@ public final class MapEditorGeometryRenderer {
         if (ClientMapEditorState.overlay("play-area")) for (var volume : view.spatial().triggerVolumes())
             cuboid(lines, volume.minX(), volume.minY(), volume.minZ(), volume.maxX(), volume.maxY(), volume.maxZ(), 0xB0E46820);
         if (ClientMapEditorState.overlay("play-area") && view.playArea() != null) {
-            addPlayAreaContour(lines, view.playArea().shape(), minecraft.player.getY() + .08);
+            addPlayAreaContour(lines, view.playArea(), minecraft.player.getY() + .08);
         }
         for (int i = 0; i < view.slots().size(); i++) {
             var slot = view.slots().get(i);
@@ -134,11 +132,11 @@ public final class MapEditorGeometryRenderer {
         return List.copyOf(lines);
     }
 
-    private static void addPlayAreaContour(List<Line> lines, net.methanium.veiled.map.model.geometry.PlayArea area, double y) {
+    private static void addPlayAreaContour(List<Line> lines, net.methanium.veiled.network.view.cartography.MapEditorAreaView area, double y) {
         net.methanium.veiled.position.boundary.CompiledBoundaryVolume volume;
         try {
-            volume = boundaries.compile(new net.methanium.veiled.position.boundary.BoundaryVolume("editor",
-                net.methanium.veiled.position.boundary.BoundaryReason.MAP, area,
+            volume = net.methanium.veiled.position.boundary.BoundaryCompiler.forContract(area.contract()).compile(new net.methanium.veiled.position.boundary.BoundaryVolume("editor",
+                net.methanium.veiled.position.boundary.BoundaryReason.MAP, area.shape(),
                 new net.methanium.veiled.position.boundary.VerticalPolicy.Unbounded()));
         } catch (IllegalArgumentException rejected) {
             return;

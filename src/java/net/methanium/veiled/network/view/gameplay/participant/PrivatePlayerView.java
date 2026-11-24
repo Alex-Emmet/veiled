@@ -12,6 +12,7 @@ import net.methanium.veiled.network.view.recap.*;
 
 
 import java.util.List;
+import net.methanium.veiled.network.history.HistoryRows;
 import java.util.UUID;
 import net.methanium.veiled.network.history.HistoryHead;
 
@@ -43,7 +44,7 @@ public record PrivatePlayerView(
         ownWinConditions = List.copyOf(ownWinConditions);
         abilities = List.copyOf(abilities);
         prompts = List.copyOf(prompts);
-        knowledge = List.copyOf(knowledge);
+        knowledge = HistoryRows.freeze(knowledge);
         badTeamMembers = List.copyOf(badTeamMembers);
     }
 

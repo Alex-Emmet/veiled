@@ -8,6 +8,7 @@ import java.util.*;
 import net.methanium.veiled.game.mechanics.meeting.*;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.network.recap.*;
+import net.methanium.veiled.presentation.recap.ending.MatchEndPlan;
 import net.methanium.veiled.presentation.recap.model.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,6 +39,24 @@ class RecapCodecTest {
     @Test void roundTripPreservesTypedMessagesBallotStatusesAndEvidence() {
         var recap = sample();
         assertEquals(recap, RecapCodec.decode(RecapCodec.encode(recap)));
+    }
+
+    @Test void terminalFallbackKeepsPersonalResultsWithoutEncodingTheRoster() {
+        var sample = sample();
+        var players = new ArrayList<>(sample.players());
+        for (int seat = 1; seat <= RecapProtocol.MAX_PLAYERS; seat++) {
+            players.add(new RecapPlayer(new UUID(0, seat), "Player " + seat, seat,
+                "imp", "imp", Team.BAD, true, PersonalResult.WIN));
+        }
+        var recap = new MatchRecap(sample.matchId(), sample.revision(), sample.bounds(),
+            sample.winningTeam(), sample.aborted(), players, sample.story(), sample.rows());
+
+        var plan = MatchEndPlan.fallback(recap);
+        var decoded = RecapCodec.decode(plan.content());
+        assertTrue(decoded.players().isEmpty());
+        assertEquals(recap.winningTeam(), decoded.winningTeam());
+        assertEquals(PersonalResult.LOSS, plan.personalResult(PLAYER));
+        assertEquals(PersonalResult.WIN, plan.personalResult(players.getLast().id()));
     }
     @Test void finalPublicHistorySurvivesArchiveEncoding() {
         var target = net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData.player(PLAYER);

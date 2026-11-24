@@ -76,12 +76,14 @@ public final class MapStore {
         if (schema >= MapDefinition.HISTORICAL_SCHEMA && json.has("kind")
                 && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
             try {
-                return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeCurrentLobby(json);
+                return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeLobbyPaths(json, schema);
             } catch (IOException invalid) {
                 throw new com.google.gson.JsonParseException("Invalid lobby metadata", invalid);
             }
         }
-        if (schema < MapDefinition.CURRENT_SCHEMA) json.add("paths", GSON.toJsonTree(PathNetworkDefinition.EMPTY));
+        if (schema < MapDefinition.PATH_SOURCE_SCHEMA) json.add("paths", GSON.toJsonTree(PathNetworkDefinition.EMPTY));
+        if (schema == MapDefinition.PATH_SOURCE_SCHEMA) projectHistoricalPaths(json);
+        if (schema == MapDefinition.CURRENT_SCHEMA) requireCurrentPaths(json.get("paths"));
         if (schema == 3) {
             var config = net.methanium.veiled.config.persistence.LegacyGameConfigMigration.fromTiming(GSON, json.get("gameDefaults"));
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
@@ -431,25 +433,58 @@ public final class MapStore {
             throw new IOException("Unsupported installed map metadata");
         }
         if (json.has("kind") && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
-            return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeCurrentLobby(json);
+            return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeLobbyPaths(json, schema);
         }
         if (schema == MapDefinition.HISTORICAL_SCHEMA) {
             json = json.deepCopy();
             json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
             json.add("paths", GSON.toJsonTree(PathNetworkDefinition.EMPTY));
+        } else if (schema == MapDefinition.PATH_SOURCE_SCHEMA) {
+            json = json.deepCopy();
+            projectHistoricalPaths(json);
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+        } else {
+            requireCurrentPaths(json.get("paths"));
         }
         return GSON.fromJson(json, MapDefinition.class);
     }
 
-    private static MapDefinition decodeCurrentLobby(JsonObject json) throws IOException {
+    private static void projectHistoricalPaths(JsonObject json) {
+        json.add("paths", GSON.toJsonTree(historicalPaths(json.get("paths"))));
+    }
+
+    private static MapDefinition decodeLobbyPaths(JsonObject json, long schema) throws IOException {
         var common = json.deepCopy();
-        var paths = GSON.fromJson(common.remove("paths"), PathNetworkDefinition.class);
-        if (paths == null) throw new IOException("Missing lobby paths");
+        var source = common.remove("paths");
+        var paths = schema == MapDefinition.PATH_SOURCE_SCHEMA ? historicalPaths(source)
+            : GSON.fromJson(requireCurrentPaths(source), PathNetworkDefinition.class);
         common.addProperty("schemaVersion", MapDefinition.HISTORICAL_SCHEMA);
         var base = LobbyMapV9Reader.editable(common);
         var draft = MapDraft.from(base);
         draft.setPaths(paths);
         return draft.build(base.revision()).withArtifactRevision(base.artifactRevision());
+    }
+
+    private static PathNetworkDefinition historicalPaths(com.google.gson.JsonElement source) {
+        if (source == null || !source.isJsonObject()) throw new com.google.gson.JsonParseException("Missing historical paths");
+        var paths = source.getAsJsonObject();
+        if (!paths.keySet().equals(java.util.Set.of("points", "links")))
+            throw new com.google.gson.JsonParseException("Invalid historical path fields");
+        for (var entry : paths.getAsJsonArray("points")) {
+            var point = entry.getAsJsonObject();
+            for (var name : java.util.List.of("x", "y", "z")) {
+                var coordinate = point.get(name);
+                if (coordinate == null || !coordinate.isJsonPrimitive() || !coordinate.getAsJsonPrimitive().isNumber())
+                    throw new com.google.gson.JsonParseException("Invalid historical path coordinate " + name);
+            }
+        }
+        return GSON.fromJson(paths, PathSourceV1.class).runtimeProjection();
+    }
+
+    private static JsonObject requireCurrentPaths(com.google.gson.JsonElement source) {
+        if (source == null || !source.isJsonObject() || !source.getAsJsonObject().has("destinationBindings"))
+            throw new com.google.gson.JsonParseException("Current path source requires destination bindings");
+        return source.getAsJsonObject();
     }
 
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {

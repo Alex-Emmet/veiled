@@ -1,9 +1,35 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import java.io.IOException;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 public interface NavigationGraphAccess {
+    interface Sharded extends NavigationGraphAccess {
+        @Override default NavigationPageLookup acquire(NavigationPageId page) {
+            return acquire(ShardedNavigationPage.Key.nodes(page, 0));
+        }
+
+        @Override NavigationPageLookup acquire(ShardedNavigationPage.Key key);
+    }
+
     NavigationArtifactIdentity identity();
     NavigationPageLookup acquire(NavigationPageId page);
+    default NavigationPageLookup acquire(ShardedNavigationPage.Key key) { return acquire(key.coordinate()); }
+    default NavigationPageLease require(ShardedNavigationPage.Key key) throws IOException {
+        return switch (acquire(key)) {
+            case NavigationPageLookup.Missing ignored -> throw new NavigationPagePending(key);
+            case NavigationPageLookup.Absent ignored -> throw new IOException("Route references an absent navigation page " + key);
+            case NavigationPageLookup.Failed(var page, var failure) -> throw new IOException("Navigation page " + page.value() + " failed", failure);
+            case NavigationPageLookup.Available(var lease) -> lease;
+        };
+    }
+
+    default ShardedNavigationPage.Node requireNode(NavigationNodeRef ref) throws IOException {
+        try (var lease = require(ShardedNavigationPage.Key.nodes(ref.page(), ref.shard()))) {
+            if (ref.localId() >= lease.nodeCount()) throw new IOException("Route references an absent navigation node " + ref);
+            return lease.node(ref.localId());
+        }
+    }
+
     default NavigationGoalCursor goalsIn(PositionRegion target) { return new NavigationGoalCursor(target); }
 }

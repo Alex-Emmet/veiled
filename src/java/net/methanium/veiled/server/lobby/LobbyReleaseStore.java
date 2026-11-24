@@ -190,7 +190,8 @@ public final class LobbyReleaseStore {
         var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime, navigation.compilationSemantics());
         return new LobbyRelease(id, LobbyRelease.FORMAT, NavigationGraph.STANDARD_PLAYER, definition, artifacts,
-            host.mapCompatibility().withNavigationFormat(navigation.formatVersion()), host.adapterContract(), requirements);
+            host.mapCompatibility().withAcousticFormat(acousticFormat(definition)).withNavigationFormat(navigation.formatVersion()),
+            host.adapterContract(), requirements);
     }
 
     public String runtimeStem(LobbyRelease release) throws IOException {
@@ -212,6 +213,8 @@ public final class LobbyReleaseStore {
 
     public void verify(LobbyRelease release, IoCancellation cancellation) throws IOException {
         var navigation = verifyDefinition(release.definition(), cancellation);
+        if (release.compatibility() != null && release.compatibility().acousticFormat() != acousticFormat(release.definition()))
+            throw new LobbyArtifactIntegrityException("Lobby acoustic format differs from its published contract");
         if (release.compatibility() != null && release.compatibility().navigationFormat() != navigation.formatVersion())
             throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
         if (release.contentRequirements() != null
@@ -223,6 +226,10 @@ public final class LobbyReleaseStore {
 
     private static Map<String, LobbyRelease.Artifact> inventoryByPath(List<LobbyRelease.Artifact> artifacts) {
         return artifacts.stream().collect(java.util.stream.Collectors.toMap(LobbyRelease.Artifact::path, artifact -> artifact));
+    }
+
+    private int acousticFormat(MapDefinition map) throws IOException {
+        return AcousticArtifactStore.format(acoustics.path(map.worldTemplateId(), map.artifactRevision()));
     }
 
     private NavigationMetadata verifyDefinition(MapDefinition map, IoCancellation cancellation) throws IOException {
@@ -244,11 +251,12 @@ public final class LobbyReleaseStore {
         }
         verifySourcePath(acoustics.path(template, revision));
         verifySourcePath(acoustics.navigationArtifacts().path(template, revision));
-        var topology = acoustics.load(template, revision, cancellation);
-        cancellation.check();
-        if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()
-                || !new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator().validate(map, topology).valid())
-            throw new LobbyArtifactIntegrityException("Lobby compiled capabilities are invalid");
+        try (var topology = acoustics.load(template, revision, cancellation)) {
+            cancellation.check();
+            if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()
+                    || !new net.methanium.veiled.infrastructure.acoustic.compilation.AcousticMapValidator().validate(map, topology, cancellation::check).valid())
+                throw new LobbyArtifactIntegrityException("Lobby compiled capabilities are invalid");
+        }
         try {
             var navigation = acoustics.navigationArtifacts().validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
             cancellation.check();

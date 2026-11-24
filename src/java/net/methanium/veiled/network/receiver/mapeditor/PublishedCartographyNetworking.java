@@ -39,11 +39,14 @@ public final class PublishedCartographyNetworking {
         PayloadTypeRegistry.clientboundPlay().register(Fragment.TYPE, Fragment.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Failure.TYPE, Failure.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, Request.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(CatalogueAck.TYPE, CatalogueAck.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Cancel.TYPE, Cancel.CODEC);
     }
     public static void registerServer() {
         ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (payload, context) ->
             ServerRuntime.get(context.server()).publishedCartography().request(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(CatalogueAck.TYPE, (payload, context) ->
+            ServerRuntime.get(context.server()).publishedCartography().acknowledge(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(Cancel.TYPE, (payload, context) ->
             ServerRuntime.get(context.server()).publishedCartography().cancel(context.player(), payload));
     }

@@ -6,9 +6,9 @@ import java.util.function.BooleanSupplier;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetAddress;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.server.runtime.AssetSendScheduler;
@@ -19,14 +19,14 @@ final class NavigationPageDelivery {
     private static final int FRAGMENT_BYTES = NavigationTransferData.FRAGMENT_BYTES;
 
     private static final class Send {
-        final long address;
+        final NavigationTransferAddress address;
         WorldIoExecutor.CancellableSubmission<NavigationTransferData.Fragment> buffer;
         int next;
 
-        Send(long address) { this.address = address; }
+        Send(NavigationTransferAddress address) { this.address = address; }
     }
 
-    private final LinkedHashMap<Long, Send> sends = new LinkedHashMap<>();
+    private final LinkedHashMap<NavigationTransferAddress, Send> sends = new LinkedHashMap<>();
     private final AssetSendScheduler scheduler;
     private final NavigationTransferData data;
     private final SpatialContextView context;
@@ -40,7 +40,7 @@ final class NavigationPageDelivery {
         this.recipient = recipient;
     }
 
-    void request(long address) {
+    void request(NavigationTransferAddress address) {
         if (sends.size() < REQUESTS_PER_PEER) sends.computeIfAbsent(address, Send::new);
     }
 
@@ -50,8 +50,10 @@ final class NavigationPageDelivery {
         int started = 0;
         for (var send : List.copyOf(sends.values())) {
             if (send.buffer == null && started < availableSlots) {
-                var work = send.address >= 0 ? data.prefetch(new NavigationPageId(send.address))
-                    : data.prefetch(PathAssetAddress.decode(send.address));
+                var address = send.address;
+                var work = address.physical() != null ? data.prefetch(address.physical(), FRAGMENT_BYTES * AssetSendScheduler.MAX_PEER_PER_TICK)
+                    : address.value() >= 0 ? data.prefetch(new NavigationPageId(address.value()))
+                    : data.prefetch(address.authored());
                 if (!work.admitted()) break;
                 send.buffer = work;
                 started++;

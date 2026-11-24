@@ -3,17 +3,18 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.util.Objects;
 import java.util.UUID;
 
-record AttachmentScore(double connectorCost, double remainingCost, UUID pointId) implements Comparable<AttachmentScore> {
+record AttachmentScore(double totalCost, double connectorCost, UUID pointId) implements Comparable<AttachmentScore> {
     AttachmentScore {
         Objects.requireNonNull(pointId);
-        if (!Double.isFinite(connectorCost) || connectorCost < 0 || !Double.isFinite(remainingCost) || remainingCost < 0)
+        if (!Double.isFinite(totalCost) || !Double.isFinite(connectorCost) || connectorCost < 0 || totalCost < connectorCost)
             throw new IllegalArgumentException("Invalid attachment score");
     }
 
     @Override public int compareTo(AttachmentScore other) {
+        int total = Double.compare(totalCost, other.totalCost);
+        if (total != 0) return total;
         int local = Double.compare(connectorCost, other.connectorCost);
         if (local != 0) return local;
-        int tail = Double.compare(remainingCost, other.remainingCost);
-        return tail != 0 ? tail : pointId.compareTo(other.pointId);
+        return pointId.compareTo(other.pointId);
     }
 }

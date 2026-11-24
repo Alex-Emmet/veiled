@@ -41,6 +41,7 @@ import net.methanium.veiled.game.mechanics.resolution.RuleResolutionCoordinator;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.knowledge.information.delivery.InformationService;
 import net.methanium.veiled.game.knowledge.information.registration.RegistrationService;
+import net.methanium.veiled.game.knowledge.information.publicmodel.PublicRoleDomain;
 import net.methanium.veiled.game.history.MatchLedger;
 import net.methanium.veiled.game.mechanics.meeting.MeetingController;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
@@ -52,6 +53,8 @@ import net.methanium.veiled.game.content.role.roster.model.RoleRoster;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
 import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
+import net.methanium.veiled.game.content.role.roster.search.PreparedPublicRoster;
+import net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService;
 import net.methanium.veiled.game.content.role.roster.model.RosterScenario;
 import net.methanium.veiled.game.content.role.transition.RoleKnowledgeService;
 import net.methanium.veiled.game.mechanics.status.StatusService;
@@ -107,6 +110,7 @@ public final class GameSession {
     }
     private final ContentCatalog content;
     private final RosterConfiguration rosterConfiguration;
+    private final PreparedPublicRoster publicRoster;
     private final MatchParameters matchParameters;
     private final SessionRoleSystems roleSystems;
     private final net.methanium.veiled.game.mechanics.effect.CommittedEffectService committedEffects;
@@ -115,6 +119,8 @@ public final class GameSession {
     private final MatchMap map;
 
     private final Map<UUID, GamePlayer> players;
+    private final List<GamePlayer> participantsInJoinOrder;
+    private final SeatOrder seatOrder;
 
     private final ActionEngine actions;
     private final CollectiveNightActionService collectiveNightActions;
@@ -192,26 +198,30 @@ public final class GameSession {
             HandStateService hands, MatchAuditOutput auditStore, ContentCatalog content,
             net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan) {
         this(matchId, host, config, rosterConfiguration, map, players, preparedRoster, seed, hands, auditStore, content,
-            setupPlan, new net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService(new RosterPlanner(content)));
+            setupPlan, PreparedPublicRoster.capture(content, rosterConfiguration, players.size(),
+                new RosterAnalysisService(new RosterPlanner(content))));
     }
 
     public GameSession(MatchId matchId, MatchHost host, GameConfig config, RosterConfiguration rosterConfiguration,
             MatchMap map, Map<UUID, GamePlayer> players, RoleRoster preparedRoster, long seed,
             HandStateService hands, MatchAuditOutput auditStore, ContentCatalog content,
-            net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan,
-            net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService rosterAnalysis) {
+            net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan, PreparedPublicRoster publicRoster) {
+        publicRoster.requireInputs(content, rosterConfiguration, players.size());
         this.matchId = java.util.Objects.requireNonNull(matchId);
         this.content = java.util.Objects.requireNonNull(content);
         this.rosterConfiguration = java.util.Objects.requireNonNull(rosterConfiguration);
+        this.publicRoster = publicRoster;
         this.config = config;
         this.map = map;
         this.players = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(java.util.Objects.requireNonNull(players)));
+        this.participantsInJoinOrder = List.copyOf(this.players.values());
+        this.seatOrder = new SeatOrder(participantsInJoinOrder);
         this.roster = preparedRoster;
         this.setupPlan = java.util.Objects.requireNonNull(setupPlan);
         this.seed = seed;
         this.hands = hands;
         this.host = java.util.Objects.requireNonNull(host);
-        var assembly = SessionAssembly.prepare(matchId, config, rosterConfiguration, this.players, seed, host, rosterAnalysis);
+        var assembly = SessionAssembly.prepare(matchId, config, rosterConfiguration, this.players, seed, host, publicRoster.scenarios());
         this.matchParameters = assembly.parameters();
         this.publicRosterScenarios = assembly.scenarios();
         this.randomStreams = assembly.random();
@@ -272,6 +282,11 @@ public final class GameSession {
         return content;
     }
 
+    public PreparedPublicRoster publicRoster() { return publicRoster; }
+    public PublicRoleDomain publicRoleDomain() { return publicRoster.domain(); }
+    public java.util.Set<String> publicReachableRoleIds() { return publicRoleDomain().membership(); }
+
+    /** Roles eligible for starting allocation. */
     public java.util.Set<String> possibleRoleIds() {
         return rosterConfiguration.possibleRoleIds();
     }
@@ -344,11 +359,11 @@ public final class GameSession {
     }
 
     public List<GamePlayer> players() {
-        return List.copyOf(players.values());
+        return participantsInJoinOrder;
     }
 
     public List<GamePlayer> playersBySeat() {
-        return SessionParticipants.playersBySeat(players());
+        return seatOrder.current();
     }
 
     public RoleRoster roster() {

@@ -39,7 +39,7 @@ import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.ability.policy.ResolutionTiming;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
-import net.methanium.veiled.game.mechanics.ability.target.AbilityTargetValidator;
+import net.methanium.veiled.game.mechanics.ability.target.TargetFeasibility;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
@@ -53,6 +53,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
     private final AbilityExecutor executor;
     private final NightInputWindow input = new NightInputWindow();
     private final NightCompletion completion;
+    private final NightTargetFeasibility targets;
     private final NightAdmission admission = new NightAdmission();
     private long selectionSequence;
     private boolean inputsFrozen;
@@ -92,6 +93,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
 
     public NightDecisionCoordinator(GameSession session, AbilityExecutor executor) {
         this.session = session;
+        this.targets = new NightTargetFeasibility(session);
         this.completion = new NightCompletion(session, this::peekNightDecisionState);
         this.validator = new AbilityUseValidator(session, this);
         this.executor = executor;
@@ -208,6 +210,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
     public List<NightSelection> freeze() {
         if (!inputsFrozen) freezePassedDecisions();
         inputsFrozen = true;
+        targets.clear();
         finalizedPlayers.addAll(session.players().stream().map(GamePlayer::id).toList());
         return input.selections().stream().filter(value -> input.choice(value.ability().instanceId()) instanceof NightChoice.Selected)
             .sorted(java.util.Comparator.comparingInt((NightSelection value) -> session.player(value.intent().actorId()).seatIndex())
@@ -242,6 +245,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
 
     public void beginNight() {
         selectionWindowId = UUID.randomUUID();
+        targets.clear();
         session.adminDecisionProvenance().beginNight();
         lockedSnapshot = null;
         decisionCommit = new NightPreparation.DecisionCommit(List.of());
@@ -260,8 +264,11 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
     }
 
     public boolean manualSelectionAvailable(GamePlayer player, AbilityInstance ability) {
-        return ownsAbility(player, ability.instanceId())
-            && validator.manualSelectionAvailable(player, ability, editingPaidNightSelection(ability));
+        if (!ownsAbility(player, ability.instanceId())
+                || !validator.manualSelectionAvailable(player, ability, editingPaidNightSelection(ability))) return false;
+        return ability.definition().actionWindow() != ActionWindow.NIGHT
+            || peekNightDecisionState(player, ability) == NightDecisionState.SELECTED
+            || targetFeasibility(player, ability) == TargetFeasibility.State.YES;
     }
 
     private boolean editingPaidNightSelection(AbilityInstance ability) {
@@ -331,6 +338,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
     }
 
     public void tickAutoPass() {
+        targets.advance();
         for (GamePlayer player : session.players()) {
             boolean changed = false;
             for (AbilityInstance ability : player.abilities()) {
@@ -538,9 +546,14 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         if (!ability.hasUses()) return false;
         if (!AbilityUseValidator.lifePolicyAllows(player, definition.ownerLifePolicy())) return false;
         if (session.statuses().hasFlag(player, StatusFlag.BLOCK_ACTIVE_ABILITIES)) return false;
-        if (definition.choiceRequirement() == ChoiceRequirement.REQUIRED && !AbilityTargetValidator.hasLegalTarget(
-                session, player, ability, definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability)))) return false;
-        return definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null));
+        if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null))) return false;
+        return targetFeasibility(player, ability) != TargetFeasibility.State.NO;
+    }
+
+    private TargetFeasibility.State targetFeasibility(GamePlayer player, AbilityInstance ability) {
+        var definition = ability.definition();
+        if (definition.choiceRequirement() != ChoiceRequirement.REQUIRED) return TargetFeasibility.State.YES;
+        return targets.status(player, ability, definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability)));
     }
 
     private void recordPublicAction(GamePlayer actor, AbilityInstance ability, AbilityTarget target) {

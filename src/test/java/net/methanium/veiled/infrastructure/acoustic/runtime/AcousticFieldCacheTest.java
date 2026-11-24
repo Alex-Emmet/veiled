@@ -19,8 +19,8 @@ class AcousticFieldCacheTest {
         var topology = AcousticTestGrid.topology(grid);
         var traversal = new IndexedAcousticTraversal(topology, new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid()));
         var wanted = java.util.stream.IntStream.range(0, 81).mapToObj(index ->
-            cache.request(cache.key(index, new AcousticLocation(new BlockPos(index, 0, 0), AcousticMedium.AIR),
-                AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, 0), grid, traversal, Set.of())).toList();
+            cache.request(cache.key(new AcousticLocation(new BlockPos(index, 0, 0), AcousticMedium.AIR),
+                AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, 0), traversal, Set.of())).toList();
 
         assertTrue(cache.plan(wanted, 0).isEmpty());
         assertFalse(worker.isEmpty());
@@ -34,7 +34,7 @@ class AcousticFieldCacheTest {
         var fields = cache.plan(wanted, 0);
         assertEquals(wanted.size(), fields.size());
         assertTrue(worker.isEmpty());
-        wanted.forEach(request -> assertEquals(0, cache.get(request.key()).costAt(request.key().sourceIndex())));
+        wanted.forEach(request -> assertEquals(0, cache.get(request.key()).costAt(request.key().source())));
         assertEquals(fields, cache.plan(wanted, 0));
         assertTrue(worker.isEmpty());
 
@@ -52,11 +52,11 @@ class AcousticFieldCacheTest {
         var grid = AcousticTestGrid.line(40, AcousticCellType.AIR);
         var topology = AcousticTestGrid.topology(grid);
         var traversal = new IndexedAcousticTraversal(topology, new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid()));
-        var key = cache.key(0, new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+        var key = cache.key(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
             AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, 0);
-        var oldListener = List.of(cache.request(key, grid, traversal, Set.of(2)));
-        var movedListener = List.of(cache.request(key, grid, traversal, Set.of(9)));
-        var laterListener = List.of(cache.request(key, grid, traversal, Set.of(12)));
+        var oldListener = List.of(cache.request(key, traversal, Set.of(new BlockPos(2, 0, 0))));
+        var movedListener = List.of(cache.request(key, traversal, Set.of(new BlockPos(9, 0, 0))));
+        var laterListener = List.of(cache.request(key, traversal, Set.of(new BlockPos(12, 0, 0))));
 
         assertTrue(cache.plan(oldListener, 0).isEmpty());
         worker.removeFirst().run();
@@ -65,12 +65,12 @@ class AcousticFieldCacheTest {
         worker.removeFirst().run();
         var field = cache.plan(movedListener, 0).get(key);
         assertTrue(field.projected());
-        assertEquals(9, field.costAt(9));
+        assertEquals(9, field.costAt(new BlockPos(9, 0, 0)));
         assertTrue(worker.isEmpty());
 
         assertTrue(cache.plan(laterListener, 0).isEmpty());
         assertNull(cache.get(key));
         worker.removeFirst().run();
-        assertEquals(12, cache.plan(laterListener, 0).get(key).costAt(12));
+        assertEquals(12, cache.plan(laterListener, 0).get(key).costAt(new BlockPos(12, 0, 0)));
     }
 }

@@ -1,15 +1,16 @@
 package net.methanium.veiled.infrastructure.acoustic.search;
 
 import java.util.Set;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.minecraft.core.BlockPos;
 
-public record AcousticFieldRequest(AcousticFieldKey key, AcousticGrid grid, IndexedAcousticTraversal traversal,
-        Set<Integer> listenerCells, long projectionThreshold) {
+public record AcousticFieldRequest(AcousticFieldKey key, IndexedAcousticTraversal traversal,
+        Set<BlockPos> listenerCells, long projectionThreshold) {
     public AcousticFieldRequest {
-        listenerCells = Set.copyOf(listenerCells);
+        listenerCells = listenerCells.stream().map(BlockPos::immutable)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
-    public AcousticFieldRequest(AcousticFieldKey key, AcousticGrid grid, IndexedAcousticTraversal traversal) {
-        this(key, grid, traversal, Set.of(), Long.MAX_VALUE);
+    public AcousticFieldRequest(AcousticFieldKey key, IndexedAcousticTraversal traversal) {
+        this(key, traversal, Set.of(), Long.MAX_VALUE);
     }
 }

@@ -15,6 +15,8 @@ final class BoundaryRenderExtractor {
 
     private BoundaryRenderExtractor() {}
 
+    static double textureScale() { return presentation.textureScale(); }
+
     static BoundaryRenderFrame extract(LevelExtractionContext context, CapturePurpose purpose) {
         var player = Minecraft.getInstance().player;
         var installed = ClientBoundaryState.installed().orElse(null);
@@ -24,7 +26,8 @@ final class BoundaryRenderExtractor {
         if (plan == null || plan.volumes().isEmpty()) return null;
         // Proximity follows the physical body, never the camera, so a third-person camera cannot reveal a distant wall.
         var body = player.getBoundingBox();
-        var mesh = meshes.mesh(plan, presentation.textureScale(), body.minY, body.maxY, BoundaryMaterial.OUTER_FAR_DISTANCE);
+        var mesh = meshes.mesh(plan, ClientBoundaryTransfer.renderIndex(plan), presentation.textureScale(),
+            body, BoundaryMaterial.OUTER_FAR_DISTANCE);
         if (mesh == null) return null;
         var cameraState = context.levelState().cameraRenderState;
         var camera = cameraState.pos;

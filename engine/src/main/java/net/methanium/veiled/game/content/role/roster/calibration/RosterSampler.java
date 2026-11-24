@@ -24,12 +24,13 @@ import net.methanium.veiled.game.content.ContentCatalog;
 /** Samples complete rosters independently of the planner's first-witness search. */
 public final class RosterSampler {
     private static final int PROPOSAL_BUDGET = 10_000;
-    private static final int EXACT_SEARCH_BUDGET = 50_000;
+    private static final int EXACT_SEARCH_SLICE = 256;
     private final ContentCatalog content;
     private final RosterPlanner planner;
     private final RosterRoleWeights weights = new RosterRoleWeights();
     private final Map<String, List<Scenario>> scenarioCache = new LinkedHashMap<>(16, 0.75f, true);
     private final RosterCalibrationCache calibrationCache;
+    private final Runnable checkCancellation;
     private record Scenario(List<RoleDefinition> modifiers, RosterCounts actual, double weight) {}
     private record CanonicalPlan(String key, List<RoleDefinition> roles, RosterCounts counts, double weight) {}
     public record Diagnostics(long proposals, long accepted, long rejected, long exactFallbacks,
@@ -54,8 +55,8 @@ public final class RosterSampler {
             + "|" + playerCount + "|" + forcedRoles.stream().map(RoleDefinition::id).sorted().toList()
             + "|" + rules.cacheKey();
         var cached = calibrationCache.getOrCompute(content, key, () -> {
-            var workPlanner = new RosterPlanner(content);
-            var work = new RosterSampler(content, workPlanner);
+            var workPlanner = new RosterPlanner(content, checkCancellation);
+            var work = new RosterSampler(content, workPlanner, new RosterCalibrationCache(content, 64), checkCancellation);
             var result = new RosterWeightCalibrator(content, workPlanner)
                 .calibrate(work, configuration, playerCount, forcedRoles, rules, 0x6A09E667F3BCC909L);
             proposals += work.proposals; accepted += work.accepted;
@@ -74,6 +75,11 @@ public final class RosterSampler {
     }
 
     public RosterSampler(ContentCatalog content, RosterPlanner planner, RosterCalibrationCache cache) {
+        this(content, planner, cache, () -> {});
+    }
+
+    public RosterSampler(ContentCatalog content, RosterPlanner planner, RosterCalibrationCache cache, Runnable checkCancellation) {
+        this.checkCancellation = checkCancellation;
         this.content = content;
         this.planner = planner;
         this.calibrationCache = cache;
@@ -114,6 +120,7 @@ public final class RosterSampler {
         if (weightedScenarios.isEmpty()) throw new IllegalStateException("No positive-weight roster scenario exists.");
 
         for (int attempt = 0; attempt < PROPOSAL_BUDGET; attempt++) {
+            checkCancellation.run();
             proposals++;
             Scenario scenario = chooseScenario(weightedScenarios, random);
             List<RoleDefinition> selectedModifiers = scenario.modifiers();
@@ -179,8 +186,8 @@ public final class RosterSampler {
             List<RoleDefinition> forcedRoles, Set<String> requiredFamilies, RosterSamplingRules rules,
             List<Scenario> scenarios, Random random) {
         Map<String, Map<String, CanonicalPlan>> canonical = new LinkedHashMap<>();
-        int[] visited = {0};
         for (Scenario scenario : scenarios) {
+            checkCancellation.run();
             List<RoleDefinition> initial = new ArrayList<>(scenario.modifiers());
             Set<String> selectedIds = new HashSet<>();
             initial.forEach(role -> selectedIds.add(role.id()));
@@ -188,6 +195,7 @@ public final class RosterSampler {
             int[] occupied = new int[RoleArchetype.values().length];
             initial.forEach(role -> occupied[role.rosterArchetype().ordinal()]++);
             List<List<RoleDefinition>> pools = new ArrayList<>();
+            int[] slotsByArchetype = new int[RoleArchetype.values().length];
             boolean impossible = false;
             for (RoleArchetype archetype : RoleArchetype.values()) {
                 int slots = scenario.actual().get(archetype) - occupied[archetype.ordinal()];
@@ -195,9 +203,13 @@ public final class RosterSampler {
                         && role.rosterArchetype() == archetype && !selectedIds.contains(role.id())).toList();
                 if (slots < 0 || slots > pool.size()) { impossible = true; break; }
                 pools.add(pool);
+                slotsByArchetype[archetype.ordinal()] = slots;
             }
-            if (!impossible) enumerateArchetype(configuration, rules, requiredFamilies,
-                pools, 0, scenario.actual(), initial, canonical, visited);
+            if (impossible) continue;
+
+            var search = new ExactRosterSearch(pools, slotsByArchetype, requiredFamilies, initial,
+                selected -> recordExactPlan(configuration, rules, requiredFamilies, scenario.actual(), selected, canonical));
+            while (!search.advance(EXACT_SEARCH_SLICE)) checkCancellation.run();
         }
         if (canonical.isEmpty()) {
             if (planner.findWithForcedRoles(configuration, configuration.publicCounts().total(), forcedRoles).isEmpty())
@@ -216,75 +228,25 @@ public final class RosterSampler {
         return new RosterPlan(result.roles(), result.counts());
     }
 
-    private void enumerateArchetype(RosterConfiguration configuration, RosterSamplingRules rules,
-            Set<String> requiredFamilies,
-            List<List<RoleDefinition>> pools, int archetypeIndex, RosterCounts actual,
-            List<RoleDefinition> selected, Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
-        if (++visited[0] > EXACT_SEARCH_BUDGET)
-            throw new RosterSearchBudgetExceededException();
-        if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, 0, selected)) return;
-        if (archetypeIndex == pools.size()) {
-            RoleRoster roster = new RoleRoster(java.util.Map.of(), selected, actual);
-            if (!hasRequiredFamilies(roster, requiredFamilies)
-                    || !RosterPreflight.validate(configuration, roster, content).isEmpty() || !rules.accepts(roster)) return;
-            String key = selected.stream().map(role -> RoleSamplingIdentity.of(role.id())).sorted()
-                .collect(java.util.stream.Collectors.joining("\u0000"));
-            String variantKey = selected.stream().map(RoleDefinition::id).sorted()
-                .collect(java.util.stream.Collectors.joining("\u0000"));
-            double weight = selected.stream().mapToDouble(weights::weight).reduce(1.0, (left, right) -> left * right);
-            output.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).putIfAbsent(variantKey,
-                new CanonicalPlan(key, List.copyOf(selected), actual, weight));
-            return;
-        }
-        RoleArchetype archetype = RoleArchetype.values()[archetypeIndex];
-        int occupied = (int) selected.stream().filter(role -> role.rosterArchetype() == archetype).count();
-        int slots = actual.get(archetype) - occupied;
-        enumerateCombination(configuration, rules, requiredFamilies, pools, archetypeIndex,
-            actual, selected, 0, slots, output, visited);
-    }
-
-    private void enumerateCombination(RosterConfiguration configuration, RosterSamplingRules rules,
-            Set<String> requiredFamilies, List<List<RoleDefinition>> pools, int archetypeIndex, RosterCounts actual,
-            List<RoleDefinition> selected, int index, int remaining,
-            Map<String, Map<String, CanonicalPlan>> output, int[] visited) {
-        if (++visited[0] > EXACT_SEARCH_BUDGET)
-            throw new RosterSearchBudgetExceededException();
-        if (!canStillMeetRequiredFamilies(requiredFamilies, pools, archetypeIndex, index, selected)) return;
-        List<RoleDefinition> pool = pools.get(archetypeIndex);
-        if (remaining == 0) {
-            enumerateArchetype(configuration, rules, requiredFamilies, pools, archetypeIndex + 1,
-                actual, selected, output, visited);
-            return;
-        }
-        for (int i = index; i <= pool.size() - remaining; i++) {
-            RoleDefinition role = pool.get(i);
-            selected.add(role);
-            enumerateCombination(configuration, rules, requiredFamilies, pools, archetypeIndex, actual,
-                selected, i + 1, remaining - 1, output, visited);
-            selected.removeLast();
-        }
-    }
-
-    private static boolean canStillMeetRequiredFamilies(Set<String> requiredFamilies,
-            List<List<RoleDefinition>> pools, int archetypeIndex, int candidateIndex, List<RoleDefinition> selected) {
-        Set<String> present = selected.stream().map(role -> RoleSamplingIdentity.of(role.id()))
-            .collect(java.util.stream.Collectors.toSet());
-        for (String family : requiredFamilies) {
-            if (present.contains(family)) continue;
-            boolean available = false;
-            for (int poolIndex = archetypeIndex; poolIndex < pools.size() && !available; poolIndex++) {
-                int start = poolIndex == archetypeIndex ? candidateIndex : 0;
-                available = pools.get(poolIndex).subList(start, pools.get(poolIndex).size()).stream()
-                    .anyMatch(role -> RoleSamplingIdentity.of(role.id()).equals(family));
-            }
-            if (!available) return false;
-        }
-        return true;
+    private void recordExactPlan(RosterConfiguration configuration, RosterSamplingRules rules,
+            Set<String> requiredFamilies, RosterCounts actual, List<RoleDefinition> selected,
+            Map<String, Map<String, CanonicalPlan>> output) {
+        var roster = new RoleRoster(Map.of(), selected, actual);
+        if (!hasRequiredFamilies(roster, requiredFamilies)
+                || !RosterPreflight.validate(configuration, roster, content).isEmpty() || !rules.accepts(roster)) return;
+        String key = selected.stream().map(role -> RoleSamplingIdentity.of(role.id())).sorted()
+            .collect(java.util.stream.Collectors.joining("\u0000"));
+        String variantKey = selected.stream().map(RoleDefinition::id).sorted()
+            .collect(java.util.stream.Collectors.joining("\u0000"));
+        double weight = selected.stream().mapToDouble(weights::weight).reduce(1.0, (left, right) -> left * right);
+        output.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).putIfAbsent(variantKey,
+            new CanonicalPlan(key, List.copyOf(selected), actual, weight));
     }
 
     private void collectScenarios(RosterConfiguration configuration, int playerCount, List<RoleDefinition> roles,
             List<RoleDefinition> modifiers, List<RoleDefinition> forcedRoles, int index,
             List<RoleDefinition> selected, List<Scenario> output) {
+        checkCancellation.run();
         if (index < modifiers.size()) {
             RoleDefinition modifier = modifiers.get(index);
             boolean required = forcedRoles.stream().anyMatch(role -> role.id().equals(modifier.id()));
@@ -362,6 +324,7 @@ public final class RosterSampler {
 
     private int countVariantRealizations(RosterConfiguration configuration, List<RoleDefinition> roles,
             List<RoleDefinition> forcedRoles, RosterSamplingRules rules, int familyIndex) {
+        checkCancellation.run();
         List<Set<String>> families = List.of(RoleFamilies.GOON, RoleFamilies.POTENTIAL_MAN);
         if (familyIndex == families.size()) {
             RosterCounts counts = configuration.publicCounts();

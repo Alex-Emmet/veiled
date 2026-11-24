@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import net.fabricmc.loader.api.FabricLoader;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapContentProfile;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -37,7 +37,7 @@ public final class HostCompatibility {
             String content=contentProfile();
             net.methanium.veiled.Veiled.LOGGER.info("Host compatibility: build={}, content={}, installed mods={}",build.getProperty("fingerprint"),content,registry);
             return new MapCompatibility(net.minecraft.SharedConstants.getCurrentVersion().name(), MapDefinition.CURRENT_SCHEMA,
-                AcousticTopologyCodec.FORMAT_VERSION, PagedNavigationFile.FORMAT_VERSION, NavigationGraph.STANDARD_PLAYER,
+                PagedAcousticFile.FORMAT_VERSION, PagedNavigationFile.FORMAT_VERSION, NavigationGraph.STANDARD_PLAYER,
                 Objects.requireNonNull(build.getProperty("fingerprint")), content, List.of("minecraft:overworld"));
         } catch (java.io.IOException | java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException("Cannot identify host profile", failure); }
     }

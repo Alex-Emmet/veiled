@@ -20,6 +20,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
 public final class MatchRecapScreen extends Screen implements VeiledScreenInputPolicy, RecapOwnedSurface {
+    private static final int HISTORY_ROWS_PER_FRAME = 12;
     private record Line(int y, List<FormattedCharSequence> text, RecapRow row, List<Long> evidence) {}
     private final RecapKey key;
     private final long connectionGeneration = ClientMatchRecapStore.generation();
@@ -31,6 +32,7 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
     private Page layoutPage;
     private RecapLoadState layoutState;
     private RecapTextRenderer text;
+    private RecapHistoryLayout historyLayout;
     private int contentHeight;
     private Button previous, next, retry;
     private String language;
@@ -62,6 +64,9 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         }).bounds(Math.max(0, width - 112), Math.max(0, height - 28), 100, 20).build());
         retry = addRenderableWidget(Button.builder(Component.translatable("result.veiled.button.retry"), b -> ClientMatchRecapStore.retry(key))
             .bounds(Math.max(0, width / 2 - 50), Math.max(0, height - 28), 100, 20).build());
+        var entry = entry();
+        if (entry != null && entry.page == Page.HISTORY) saveAnchor(entry);
+        historyLayout = null;
         clearTransient(); layoutPage = null;
     }
     private void clearTransient() { tooltip.clear(); links.clear(); details.clear(); focusedRow = null; focusedLink = null; }
@@ -105,17 +110,23 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
             setFocused(null); focusedLink = links.links().getFirst();
             minecraft.getNarrator().saySystemNow(text.reference(focusedLink, null)); return true;
         }
-        if (code == InputConstants.KEY_F6 && entry() != null && entry().page == Page.HISTORY) {
-            var rows = lines.stream().filter(line -> line.row() != null && (!line.row().details().isEmpty() || line.row().ballot().isPresent())).toList();
-            int index = -1;
-            for (int i = 0; i < rows.size(); i++) if (Objects.equals(focusedRow, rows.get(i).row().rowId())) index = i;
-            if (index + 1 < rows.size()) {
-                var line = rows.get(index + 1); focusedRow = line.row().rowId(); focusedLink = null; setFocused(null);
-                entry().historyScroll = Math.clamp(line.y(), 0, Math.max(0, contentHeight - Math.max(0, height - 58)));
-                saveAnchor(entry());
-                showRow(line.row(), new Rect(24, 18, Math.max(0, width - 48), font.lineHeight), Math.max(0, width - 260), 18);
-                tooltip.focus(true); minecraft.getNarrator().saySystemNow(tooltip.narration());
-            } else { focusedRow = null; tooltip.clear(); }
+        var entry = entry();
+        if (code == InputConstants.KEY_F6 && entry != null && entry.page == Page.HISTORY && entry.historyIndex != null) {
+            layout();
+            int index = entry.historyIndex.nextDetailRow(focusedRow);
+            if (index >= 0) {
+                var row = entry.recap.rows().get(index);
+                focusedRow = row.rowId();
+                focusedLink = null;
+                setFocused(null);
+                scrollToHistoryRow(entry, index);
+                showRow(row, new Rect(24, 18, Math.max(0, width - 48), font.lineHeight), Math.max(0, width - 260), 18);
+                tooltip.focus(true);
+                minecraft.getNarrator().saySystemNow(tooltip.narration());
+            } else {
+                focusedRow = null;
+                tooltip.clear();
+            }
             return true;
         }
         return super.keyPressed(event);
@@ -138,7 +149,11 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         boolean resourcesChanged = !Objects.equals(language, currentLanguage) || resourceGeneration != ClientMatchRecapStore.resourceGeneration();
         if (resourcesChanged || laidOut != e.recap) {
             language = currentLanguage; resourceGeneration = ClientMatchRecapStore.resourceGeneration();
-            text = e.recap == null ? null : new RecapTextRenderer(e.recap); clearTransient(); layoutPage = null;
+            if (laidOut == e.recap && e.page == Page.HISTORY) saveAnchor(e);
+            historyLayout = null;
+            text = e.recap == null ? null : new RecapTextRenderer(e.recap);
+            clearTransient();
+            layoutPage = null;
         }
         if (layoutPage == e.page && laidOut == e.recap && layoutState == e.loadState) return;
         var work = net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
@@ -153,44 +168,97 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
                 for (var subtitle : e.recap.story().subtitles()) add(message(subtitle.message()), null, subtitle.supportingFactIds());
             } else add(Component.translatable(errorKey(e)), null, List.of());
         } else if (e.recap == null) add(Component.translatable(errorKey(e)), null, List.of());
+        else if (e.paged() && e.recap.rows().isEmpty()) {
+            e.loadHistory();
+            add(Component.translatable("result.veiled.details_pending"), null, List.of());
+        }
         else {
-            RecapSectionId section = null;
-            for (var row : e.recap.rows()) {
-                if (!row.section().equals(section)) {
-                    section = row.section();
-                    add(Component.translatable("result.veiled.section." + section.kind().name().toLowerCase(Locale.ROOT), section.round()), null, List.of());
+            if (historyLayout == null) historyLayout = new RecapHistoryLayout(
+                e.recap.rows(), text, font, Math.max(1, width - 48), Math.max(0, height - 58));
+            if (e.historyIndex != null && e.historyAnchor != null) {
+                int anchor = e.historyIndex.row(e.historyAnchor);
+                if (anchor >= 0) {
+                    historyLayout.wrap(anchor);
+                    long start = historyLayout.position(anchor);
+                    long lastPixel = historyLayout.position(anchor + 1) - 1;
+                    e.historyScroll = Math.min(lastPixel, start + e.historyAnchorOffset);
                 }
-                add(message(row.sentence()), row, List.of());
-            }
-            if (e.historyAnchor != null) for (var line : lines) if (line.row() != null && line.row().rowId() == e.historyAnchor) {
-                e.historyScroll = Math.clamp(line.y() + e.historyAnchorOffset, 0, Math.max(0, contentHeight - Math.max(0, height - 58))); break;
+                else if (e.paged()) e.historyScroll = 0;
             }
         }
         net.methanium.veiled.client.diagnostics.ClientDiagnostics.completeWork(net.methanium.veiled.debug.client.DiagnosticStage.RECAP_LAYOUT,
             work, lines.size(), net.methanium.veiled.client.diagnostics.WorkOutcome.COMPLETED, null, null);
     }
+
+    private List<Line> historyWindow(ClientMatchRecapStore.Entry entry, int viewportHeight) {
+        var rows = entry.recap.rows();
+        if (rows.isEmpty() || viewportHeight == 0) return List.of();
+
+        var layout = historyLayout;
+        entry.historyScroll = Math.clamp(entry.historyScroll, 0, Math.max(0, layout.position(rows.size()) - 1));
+        int first = layout.at(entry.historyScroll);
+        if (first == rows.size()) return List.of();
+        long offset = entry.historyScroll - layout.position(first);
+        long started = net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();
+        int remaining = HISTORY_ROWS_PER_FRAME;
+        var visible = new ArrayList<Line>();
+        for (int index = first; index < rows.size(); index++) {
+            long position = layout.position(index) - entry.historyScroll;
+            if (position >= viewportHeight) break;
+            var wrapped = layout.cached(index);
+            if (wrapped == null) {
+                if (remaining == 0) break;
+                wrapped = layout.wrap(index);
+                remaining--;
+                if (index == first) {
+                    offset = Math.min(offset, layout.position(first + 1) - layout.position(first) - 1);
+                    entry.historyScroll = layout.position(first) + offset;
+                    position = -offset;
+                }
+            }
+            int y = Math.toIntExact(position);
+            if (!wrapped.heading().isEmpty()) {
+                visible.add(new Line(y, wrapped.heading(), null, List.of()));
+                y += layout.lineHeight(wrapped.heading());
+            }
+            visible.add(new Line(y, wrapped.body(), rows.get(index), List.of()));
+        }
+        int wrappedRows = HISTORY_ROWS_PER_FRAME - remaining;
+        if (wrappedRows > 0) net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(
+            net.methanium.veiled.debug.client.DiagnosticStage.RECAP_LAYOUT, started, wrappedRows);
+        saveAnchor(entry);
+        return visible;
+    }
+
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
         var e = entry(); if (e == null) return;
         layout();
         var work = net.methanium.veiled.client.diagnostics.ClientDiagnostics.beginWork();
-        int scroll = e.page == Page.SUMMARY ? e.summaryScroll : e.historyScroll, top = 18, bottom = Math.max(top, height - 40);
+        int top = 18, bottom = Math.max(top, height - 40);
+        int scroll = e.page == Page.SUMMARY ? e.summaryScroll : 0;
+        var currentLines = e.page == Page.HISTORY && historyLayout != null && e.recap != null
+            ? historyWindow(e, bottom - top) : lines;
         var clip = new Rect(24, top, Math.max(0, width - 48), bottom - top);
         RecapRow hovered = null; Rect rowRect = null; int visibleRows = 0; links.clear();
-        int low = 0, high = lines.size();
-        while (low < high) { int mid = (low + high) >>> 1; var line = lines.get(mid);
+        int low = 0, high = currentLines.size();
+        while (low < high) { int mid = (low + high) >>> 1; var line = currentLines.get(mid);
             if (line.y() + line.text().size() * (font.lineHeight + 2) < scroll) low = mid + 1; else high = mid; }
         if (clip.width() > 0 && clip.height() > 0) graphics.enableScissor(clip.x(), clip.y(), clip.x() + clip.width(), clip.y() + clip.height());
-        for (int index = low; index < lines.size(); index++) {
-            var line = lines.get(index); int y = top + line.y() - scroll; if (y >= bottom) break; visibleRows++;
+        for (int index = low; index < currentLines.size(); index++) {
+            var line = currentLines.get(index); int y = top + line.y() - scroll; if (y >= bottom) break; visibleRows++;
             var bounds = new Rect(24, Math.max(top, y), Math.max(0, width - 48), Math.max(0, Math.min(bottom, y + line.text().size() * (font.lineHeight + 2)) - Math.max(top, y)));
             if (line.row() != null && bounds.contains(mouseX, mouseY)) { hovered = line.row(); rowRect = bounds; }
-            for (var value : line.text()) {
-                if (y + font.lineHeight > top && y < bottom && clip.width() > 0 && clip.height() > 0) {
+            if (clip.width() > 0 && clip.height() > 0) {
+                int spacing = font.lineHeight + 2;
+                int firstGlyphLine = Math.max(0, Math.floorDiv(top - y - font.lineHeight, spacing) + 1);
+                y += firstGlyphLine * spacing;
+                for (int glyphLine = firstGlyphLine; glyphLine < line.text().size() && y < bottom; glyphLine++) {
+                    var value = line.text().get(glyphLine);
                     int x = e.page == Page.SUMMARY ? (width - font.width(value)) / 2 : 24;
                     graphics.text(font, value, x, y, 0xFFFFFFFF, true);
                     links.line(font, value, x, y, clip, text);
+                    y += spacing;
                 }
-                y += font.lineHeight + 2;
             }
         }
         if (clip.width() > 0 && clip.height() > 0) graphics.disableScissor();
@@ -226,20 +294,43 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         if (text == null || !text.references().permits(link)) return;
         clearTransient(); RoomNavigation.openChild(new RecapReferenceScreen(this, link));
     }
-    private void saveAnchor(ClientMatchRecapStore.Entry e) {
-        Line anchor = null;
-        for (var line : lines) { if (line.y() > e.historyScroll) break; if (line.row() != null) anchor = line; }
-        if (anchor == null) { e.historyAnchor = null; e.historyAnchorOffset = 0; }
-        else { e.historyAnchor = anchor.row().rowId(); e.historyAnchorOffset = e.historyScroll - anchor.y(); }
+    private void saveAnchor(ClientMatchRecapStore.Entry entry) {
+        if (historyLayout == null || laidOut != entry.recap) return;
+        int anchor = historyLayout.at(entry.historyScroll);
+        if (anchor >= entry.recap.rows().size()) return;
+
+        entry.historyAnchor = entry.recap.rows().get(anchor).rowId();
+        entry.historyAnchorOffset = Math.toIntExact(entry.historyScroll - historyLayout.position(anchor));
     }
+
+    private void scrollToHistoryRow(ClientMatchRecapStore.Entry entry, int row) {
+        historyLayout.wrap(row);
+        moveHistory(entry, historyLayout.position(row));
+    }
+
+    private void moveHistory(ClientMatchRecapStore.Entry entry, long position) {
+        if (historyLayout == null) return;
+        long max = historyLayout.position(entry.recap.rows().size()) - Math.max(0, height - 58);
+        entry.historyScroll = Math.clamp(position, 0, Math.max(0, max));
+        saveAnchor(entry);
+    }
+
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
         var e = entry(); if (e == null) return false;
         if (tooltip.contains(x, y) || tooltip.focused()) { tooltip.scroll(vertical, font); return true; }
-        int old = e.page == Page.SUMMARY ? e.summaryScroll : e.historyScroll;
-        int value = Math.clamp(old - (int) (vertical * 24), 0, Math.max(0, contentHeight - Math.max(0, height - 58)));
-        if (e.page == Page.SUMMARY) e.summaryScroll = value; else { e.historyScroll = value; saveAnchor(e); }
+
+        int delta = (int) (vertical * 24);
+        if (e.page == Page.SUMMARY) {
+            if (e.paged() && delta < 0 && e.summaryScroll >= contentHeight - Math.max(0, height - 58)) e.loadMore();
+            e.summaryScroll = Math.clamp(e.summaryScroll - delta, 0, Math.max(0, contentHeight - Math.max(0, height - 58)));
+        } else {
+            if (e.paged() && delta < 0 && historyLayout != null
+                    && e.historyScroll >= historyLayout.position(e.recap.rows().size()) - Math.max(0, height - 58)) e.loadMore();
+            moveHistory(e, e.historyScroll - delta);
+        }
         return true;
     }
+
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             var link = tooltip.linkAt(event.x(), event.y()); if (link == null && !tooltip.contains(event.x(), event.y())) link = links.at(event.x(), event.y());
@@ -251,11 +342,11 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
             int y = (int) event.y() - 18 + e.summaryScroll;
             for (var line : lines) {
                 if (line.evidence().isEmpty() || y < line.y() || y >= line.y() + line.text().size() * (font.lineHeight + 2)) continue;
-                var evidence = line.evidence(); change(Page.HISTORY); layout();
-                for (var target : lines) if (target.row() != null && target.row().supportingFactIds().stream().anyMatch(evidence::contains)) {
-                    e.historyScroll = Math.min(target.y(), Math.max(0, contentHeight - Math.max(0, height - 58))); break;
-                }
-                saveAnchor(e); return true;
+                int target = e.historyIndex == null ? -1 : e.historyIndex.firstEvidenceRow(line.evidence());
+                change(Page.HISTORY);
+                layout();
+                if (target >= 0) scrollToHistoryRow(e, target);
+                return true;
             }
         }
         return super.mouseClicked(event, doubleClick);

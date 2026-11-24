@@ -7,7 +7,7 @@ import net.minecraft.core.SectionPos;
 
 /** Server-thread mutation tracking. Unknown writes invalidate the entire captured revision. */
 public final class DirtySectionTracker {
-    private final Set<Long> dirty = new HashSet<>();
+    private Set<Long> dirty = new HashSet<>();
     private boolean all = true;
     private long revision;
     public void blockChanged(BlockPos position) {
@@ -18,10 +18,11 @@ public final class DirtySectionTracker {
             dirty.add(SectionPos.asLong(x + dx, y + dy, z + dz));
     }
     public void blockEntityChanged(BlockPos position) { blockChanged(position); }
-    public void invalidateAll() { revision++; all = true; dirty.clear(); }
+    public void invalidateAll() { revision++; all = true; dirty = new HashSet<>(); }
     public Set<Long> dirtySections() { return Set.copyOf(dirty); }
+    boolean isDirty(long key) { return dirty.contains(key); }
     public boolean allDirty() { return all; }
     public long revision() { return revision; }
     /** Acknowledges physical capture, independently of publication commit or compiler success. */
-    public void markCapturedRevision() { all = false; dirty.clear(); }
+    public void markCapturedRevision() { all = false; dirty = new HashSet<>(); }
 }

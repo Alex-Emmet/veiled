@@ -38,12 +38,6 @@ final class SessionParticipants {
         return map.playerSlots().get(index);
     }
 
-    static java.util.List<GamePlayer> playersBySeat(java.util.List<GamePlayer> players) {
-        return players.stream()
-            .sorted(java.util.Comparator.comparingInt(GamePlayer::seatIndex).thenComparing(GamePlayer::id))
-            .toList();
-    }
-
     void start() {
         prepareRules();
         for (GamePlayer player : session.players()) initializeParticipant(player.id());

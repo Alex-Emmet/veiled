@@ -85,9 +85,9 @@ final class EditorAcousticInspections {
         return acoustics.progress(key).map(value -> new MatchPreparationProgress(
             value.phase() == net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationJob.Phase.BUILDING_ROOMS
                 ? MatchPreparationStage.BUILDING_ROOMS : MatchPreparationStage.SCANNING_ACOUSTICS,
-            value.totalSections() > 0 ? value.processedSections() : value.scannedCells(),
-            value.totalSections() > 0 ? value.totalSections() : value.totalCells(),
-            value.totalSections() > 0 ? "copied=" + value.copiedSections() + ", reused=" + value.reusedSections() : "cells"));
+            value.totalSections() != 0 ? value.processedSections() : value.scannedCells(),
+            value.totalSections() != 0 ? Math.max(0, value.totalSections()) : value.totalCells(),
+            value.totalSections() != 0 ? "copied=" + value.copiedSections() + ", reused=" + value.reusedSections() : "cells"));
     }
 
     void invalidate(String runtimeId, java.util.function.Supplier<ServerLevel> currentLevel) {

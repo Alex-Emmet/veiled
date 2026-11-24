@@ -8,13 +8,14 @@ import net.minecraft.world.phys.Vec3;
 public final class NightMovementBoundary {
     private NightMovementBoundary() {}
 
-    public static boolean belongsToRoom(AcousticTopology topology, BlockPos pos, AcousticRoomId required) {
-        return topology.publishedGeometry().mediumAt(topology.grid().index(pos)) != null
-            && required.equals(topology.nightRooms().roomAt(pos));
+    public static boolean belongsToRoom(AcousticGeometryView topology, BlockPos pos, AcousticRoomId required) {
+        return topology.lookupRoom(pos) instanceof AcousticGeometryView.KnownRoom known && required.equals(known.room())
+            && topology.sampleAt(pos) instanceof AcousticCellSource.Ready cell
+            && PublishedAcousticGeometry.medium(cell.type(), cell.portal(), true) != null;
     }
 
     // Integer voxel DDA. At tied crossings check every touched cell, including edges and corners.
-    public static boolean segmentStaysInRoom(AcousticTopology topology, Vec3 from, Vec3 to, AcousticRoomId required) {
+    public static boolean segmentStaysInRoom(AcousticGeometryView topology, Vec3 from, Vec3 to, AcousticRoomId required) {
         if (!finite(from) || !finite(to)) return false;
         var start = BlockPos.containing(from);
         var end = BlockPos.containing(to);
@@ -52,8 +53,7 @@ public final class NightMovementBoundary {
                         default -> step[axis] > 0 ? Direction.SOUTH : Direction.NORTH;
                     };
                     var predecessor = touched.relative(direction.getOpposite());
-                    if (!topology.publishedGeometry().canCross(topology.grid().index(predecessor),
-                            topology.grid().index(touched), direction)) return false;
+                    if (topology.publishedCrossing(predecessor, touched, direction) != AcousticGeometryView.Crossing.OPEN) return false;
                 }
             }
             for (int axis = 0; axis < 3; axis++) {

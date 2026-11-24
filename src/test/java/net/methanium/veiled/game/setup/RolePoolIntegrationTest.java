@@ -101,6 +101,28 @@ class RolePoolIntegrationTest {
     }
 
     @Test
+    void reachableLunaticIsNamedInTheBookAndAcceptedAsAGuess() {
+        var pool = new java.util.HashSet<>(POOL);
+        pool.add("snake_charmer");
+        var session = sessionWithPool(pool);
+        var reference = BookReferenceProjector.project(0, session.content(), session.rosterConfiguration());
+        assertTrue(reference.availableRoleIds().contains("lunatic"));
+        assertFalse(reference.guaranteedRoleIds().contains("lunatic"));
+        assertFalse(session.possibleRoleIds().contains("lunatic"));
+
+        var gambler = session.players().getFirst();
+        gambler.setRole(new RoleInstance(session.content().role("gambler")));
+        var ability = new AbilityInstance(session.content().ability("gambler_guess"));
+        var spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, gambler, ability));
+        var target = session.players().get(1);
+        var reachable = new AbilityTarget.PlayerRoleGuessTarget(target.id(), "lunatic");
+        var unreachable = new AbilityTarget.PlayerRoleGuessTarget(target.id(), "monk");
+        assertTrue(AbilityTargetValidator.valid(session, gambler, ability, spec, reachable));
+        assertFalse(AbilityTargetValidator.valid(session, gambler, ability, spec, unreachable));
+        assertFalse(AbilityTargetValidator.valid(session, gambler, ability, spec.withAllowedRoles(Set.of("chef")), reachable));
+    }
+
+    @Test
     void drunkApparentIdentityIsReservedFromSafeClaims() {
         Set<String> pool = Set.of("washerwoman", "chef", "drunk", "snitch", "butler", "poisoner", "imp", "monk", "empath", "soldier", "slayer");
         var counts = new RosterCounts(2, 2, 1, 1);

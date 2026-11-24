@@ -137,6 +137,11 @@ final class PrimaryLobbyAbandoned {
         DurableFiles.forceDirectory(transaction);
         LobbyDeploymentOperations.write(operation, Intent.class, new Intent(intent.operation(), plan, true, false));
         if (indexed) {
+            if (record.cleanupState() != CleanupState.CLEANUP_COMPLETE) {
+                var cleaned = record.update(record.progress(), CleanupState.CLEANUP_COMPLETE);
+                store.replace(record, cleaned);
+                record = cleaned;
+            }
             store.archive(owner, record);
         } else {
             store.verifyArchived(record);

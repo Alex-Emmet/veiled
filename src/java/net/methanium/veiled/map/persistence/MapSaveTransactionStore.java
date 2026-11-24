@@ -91,7 +91,7 @@ public final class MapSaveTransactionStore {
         try (var paths = Files.list(abandoned)) {
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json")).toList()) {
                 try {
-                    var transaction = GSON.fromJson(net.methanium.veiled.hosting.catalogue.json.StrictJson.read(path, 34 * 1024 * 1024), MapSaveTransaction.class);
+                    var transaction = readTransaction(path);
                     if (transaction == null || transaction.templateId() == null) return true;
                     if (transaction.templateId().equals(templateId)) return true;
                 } catch (IOException | RuntimeException failure) {
@@ -142,11 +142,7 @@ public final class MapSaveTransactionStore {
             for (Path path : paths.filter(value -> value.getFileName().toString().endsWith(".json"))
                     .sorted().toList()) {
                 try {
-                    var json = net.methanium.veiled.hosting.catalogue.json.StrictJson.read(path, 34 * 1024 * 1024);
-                    if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
-                        json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
-                    }
-                    MapSaveTransaction transaction = GSON.fromJson(json, MapSaveTransaction.class);
+                    MapSaveTransaction transaction = readTransaction(path);
                     if (transaction == null || transaction.targetDefinition() == null || transaction.stage() == null
                             || !path.equals(path(transaction.mapId()))
                             || !transaction.mapId().equals(transaction.targetDefinition().id())
@@ -167,6 +163,14 @@ public final class MapSaveTransactionStore {
         } catch (IOException failure) {
             throw new IllegalStateException("Could not load map save transactions", failure);
         }
+    }
+
+    private static MapSaveTransaction readTransaction(Path path) throws IOException {
+        var json = net.methanium.veiled.hosting.catalogue.json.StrictJson.read(path, 34 * 1024 * 1024);
+        if (json.has("targetDefinition") && json.get("targetDefinition").isJsonObject()) {
+            json.add("targetDefinition", GSON.toJsonTree(MapStore.migrate(json.getAsJsonObject("targetDefinition"))));
+        }
+        return GSON.fromJson(json, MapSaveTransaction.class);
     }
 
     private Path path(String mapId) {

@@ -304,6 +304,8 @@ final class VeiledActionRail {
                 var progress = promptEntry.prompt().progress();
                 if (progress != null) {
                     text.append("\n").append(Component.translatable(progress.timingTranslationKey()));
+                    if (progress.inputDeadline() != null)
+                        text.append("\n").append(Component.translatable(progress.inputDeadline().expiryTranslationKey()));
                     if (progress.state() != net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.AWAITING_INPUT) {
                         text.append("\n").append(Component.translatable(progress.state()
                             == net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState.RESOLVING

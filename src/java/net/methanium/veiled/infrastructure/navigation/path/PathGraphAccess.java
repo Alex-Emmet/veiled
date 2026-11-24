@@ -2,15 +2,38 @@ package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public interface PathGraphAccess {
     boolean hasCatalogue();
     Asset<PathCatalogue> catalogue();
     Asset<List<CompiledPathPiece>> chunk(PathAssetKey key);
 
+    default boolean pagedRoads() { return false; }
+    default Asset<RoadIndex.Page> page(RoadAssetKey key) {
+        throw new UnsupportedOperationException("Historical authored navigation has no road index pages");
+    }
+
     sealed interface Asset<T> {
-        record Available<T>(T value) implements Asset<T> {
-            public Available { Objects.requireNonNull(value); }
+        final class Available<T> implements Asset<T>, AutoCloseable {
+            private final T value;
+            private final Runnable release;
+            private final AtomicBoolean closed = new AtomicBoolean();
+
+            public Available(T value) {
+                this(value, () -> {});
+            }
+
+            public Available(T value, Runnable release) {
+                this.value = Objects.requireNonNull(value);
+                this.release = Objects.requireNonNull(release);
+            }
+
+            public T value() { return value; }
+
+            @Override public void close() {
+                if (closed.compareAndSet(false, true)) release.run();
+            }
         }
 
         record Missing<T>() implements Asset<T> {}

@@ -80,6 +80,8 @@ public final class VeiledClientNetworking {
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result.TYPE,
             (p, c) -> net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel.receive(p));
         ClientCartographyCatalogueState.register();
+        registerRoomReceiver(net.methanium.veiled.network.payload.setup.room.RoomRosterPayload.Page.TYPE,
+            (payload, context) -> ClientRoomState.receiveRoster(payload));
         registerRoomReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.TYPE, (payload, context) -> {
             ClientSetupOperations.receive(payload);
             if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer consumer)
@@ -296,6 +298,12 @@ public final class VeiledClientNetworking {
                     ClientUiRefresh.request(context.client(), java.util.Set.of(UiDomain.REFERENCE));
                 });
             });
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.TYPE,
+            (payload, context) -> net.methanium.veiled.client.editor.navigation.ClientPathSource.accept(payload));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathPreviewProtocol.Page.TYPE,
+            (payload, context) -> net.methanium.veiled.client.editor.navigation.PathEditorTool.installPreviewPage(payload));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.MapEditorPathPreviewPayload.TYPE,
+            (payload, context) -> net.methanium.veiled.client.editor.navigation.PathEditorTool.installPreview(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload.TYPE,
             (payload, context) -> ClientMapEditorState.acceptIssuePage(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.MapEditorViewPayload.TYPE,
@@ -389,6 +397,10 @@ public final class VeiledClientNetworking {
             (payload, context) -> net.methanium.veiled.client.recap.ClientMatchRecapStore.manifest(payload));
         registerRoomReceiver(net.methanium.veiled.network.recap.RecapFragmentPayload.TYPE,
             (payload, context) -> net.methanium.veiled.client.recap.ClientMatchRecapStore.fragment(payload));
+        registerRoomReceiver(net.methanium.veiled.network.recap.RecapArchiveManifestPayload.TYPE,
+            (payload, context) -> net.methanium.veiled.client.recap.ClientMatchRecapStore.archiveManifest(payload));
+        registerRoomReceiver(net.methanium.veiled.network.recap.RecapArchivePagePayload.TYPE,
+            (payload, context) -> net.methanium.veiled.client.recap.ClientMatchRecapStore.archivePage(payload));
         registerRoomReceiver(net.methanium.veiled.network.recap.RecapUnavailablePayload.TYPE,
             (payload, context) -> net.methanium.veiled.client.recap.ClientMatchRecapStore.unavailable(payload));
     }

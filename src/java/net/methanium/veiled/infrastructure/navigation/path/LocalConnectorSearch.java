@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
@@ -17,18 +18,21 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPagePending;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class LocalConnectorSearch {
-    record Candidate(CompiledPathNetwork.Point point, double remainingCost) {}
+    record Attachment(CompiledPathNetwork.Point point, double cost) {}
     sealed interface Step {
-        record Found(AttachmentScore score, NavigationRoute route, Set<BlockPos> portals) implements Step {}
-        record AwaitingPage(NavigationPageId page) implements Step {}
+        record Found(NavigationRoute route, Set<BlockPos> portals) implements Step {}
+        record AwaitingPage(Key page) implements Step {}
         record Incomplete() implements Step {}
         record LimitReached() implements Step {}
-        record NoAttachment() implements Step {}
+        record Complete(List<Attachment> attachments) implements Step {}
     }
 
     private record Frontier(NavigationNodeRef node, double cost) {}
@@ -40,55 +44,44 @@ final class LocalConnectorSearch {
     private final NavigationGraphAccess graph;
     private final PathSearchContext context;
     private final PathAttachmentPolicy policy;
-    private final ConnectorSeeds seeds;
-    private final List<Candidate> candidates;
-    private final int firstCandidate;
+    private final NavigationSeedValidator seeds;
     private final List<NavigationPageId> seedPages = new ArrayList<>();
     private final Map<NavigationNodeRef, Label> labels = new HashMap<>();
     private final Set<NavigationNodeRef> settled = new HashSet<>();
     private final PriorityQueue<Frontier> frontier = new PriorityQueue<>(Comparator.comparingDouble(Frontier::cost)
-        .thenComparing(entry -> entry.node().page()).thenComparingInt(entry -> entry.node().localId()));
+        .thenComparing(Frontier::node));
 
-    private int seedPage, seedOffset, edgeOffset;
+    private int seedPage, seedOffset;
+    private long seedShard, edgeOffset, edgeCount;
     private Frontier expanding;
     private Extracting extracting;
-    private AttachmentScore best;
-    private NavigationNodeRef winner;
     private long labelUnits;
 
-    LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy, List<Candidate> candidates) {
+    LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy) {
         this.graph = graph;
         this.context = context;
         this.policy = policy;
-        this.candidates = candidates;
-        seeds = new ConnectorSeeds(context);
-        int first = 0;
-        while (first < candidates.size() && !Double.isFinite(candidates.get(first).remainingCost())) first++;
-        firstCandidate = first / policy.initialCandidates() * policy.initialCandidates();
+        seeds = new NavigationSeedValidator(context.origin(), context.climbing(), context.seedGeometry(),
+            context.boundary(), context.blocked());
+        seedPages.addAll(NavigationSeedValidator.candidatePages(context.origin()));
+    }
 
-        var origin = context.origin();
-        var min = NavigationPageId.containing(origin.add(-ConnectorSeeds.RADIUS, -ConnectorSeeds.VERTICAL, -ConnectorSeeds.RADIUS));
-        var max = NavigationPageId.containing(origin.add(ConnectorSeeds.RADIUS, ConnectorSeeds.VERTICAL, ConnectorSeeds.RADIUS));
-        for (int x = min.x(); x <= max.x(); x++) {
-            for (int z = min.z(); z <= max.z(); z++) {
-                for (int y = min.y(); y <= max.y(); y++) seedPages.add(NavigationPageId.at(x, y, z));
-            }
+    Step advance(List<CompiledPathNetwork.Point> candidates, PathWork work) throws IOException {
+        try {
+            return advanceAvailable(candidates, work);
+        } catch (NavigationPagePending pending) {
+            return new Step.AwaitingPage(pending.key());
         }
     }
 
-    Step advance(PathWork work) throws IOException {
+    private Step advanceAvailable(List<CompiledPathNetwork.Point> candidates, PathWork work) throws IOException {
         var seed = seed(work);
         if (seed != null) return seed;
+        if (allSettled(candidates)) return complete(candidates);
         while (work.available()) {
-            if (extracting != null) return extract(work);
             if (expanding == null) {
                 var next = frontier.peek();
-                if (next == null || best != null && next.cost() > best.connectorCost()) {
-                    if (winner == null) chooseWidenedCandidate();
-                    if (winner == null) return new Step.NoAttachment();
-                    extracting = new Extracting(winner);
-                    continue;
-                }
+                if (next == null) return complete(candidates);
 
                 if (settled.contains(next.node()) || next.cost() != labels.get(next.node()).cost()) {
                     work.take();
@@ -100,32 +93,32 @@ final class LocalConnectorSearch {
             }
 
             var ref = expanding.node();
-            switch (graph.acquire(ref.page())) {
-                case NavigationPageLookup.Missing(var page) -> { return new Step.AwaitingPage(page); }
-                case NavigationPageLookup.Absent ignored -> throw new IOException("Connector references an absent page");
-                case NavigationPageLookup.Failed(var page, var failure) -> throw pageFailure(page, failure);
-                case NavigationPageLookup.Available(var lease) -> {
-                    try (lease) {
-                        if (ref.localId() >= lease.page().nodes().size())
-                            throw new IOException("Connector references an absent node");
-                        var node = lease.page().nodes().get(ref.localId());
-                        var position = node.geometry().position();
-                        if (!position.equals(labels.get(ref).position())) throw new IOException("Connector endpoint mismatch");
-                        if (!settled.contains(ref)) {
-                            work.take();
-                            frontier.remove();
-                            settled.add(ref);
-                            evaluate(ref, firstCandidate, Math.min(firstCandidate + policy.initialCandidates(), candidates.size()));
-                        }
-                        if (best != null && expanding.cost() >= best.connectorCost()) {
-                            expanding = null;
-                            continue;
-                        }
-                        while (edgeOffset < node.outgoing().size() && work.take()) {
-                            if (!relax(position, node.outgoing().get(edgeOffset++))) return new Step.LimitReached();
-                        }
-                        if (edgeOffset == node.outgoing().size()) expanding = null;
-                    }
+            var position = labels.get(ref).position();
+            if (!settled.contains(ref)) {
+                var node = graph.requireNode(ref);
+                if (!node.geometry().position().equals(position)) throw new IOException("Connector endpoint mismatch");
+                edgeCount = node.outgoing();
+                work.take();
+                frontier.remove();
+                settled.add(ref);
+                if (allSettled(candidates)) return complete(candidates);
+            }
+
+            if (edgeOffset == edgeCount) {
+                expanding = null;
+                continue;
+            }
+            if (!work.available()) break;
+
+            var key = Key.adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, edgeOffset);
+            try (var lease = graph.require(key)) {
+                var edges = lease.outgoing(ref, key.firstOrdinal());
+                if (edges.size() != Math.min(edgeCount - key.firstOrdinal(), ShardedNavigationPage.ADJACENCY_PER_PAGE))
+                    throw new IOException("Connector references an incomplete continuation");
+                int offset = Math.toIntExact(edgeOffset - key.firstOrdinal());
+                while (offset < edges.size() && work.take()) {
+                    if (!relax(position, edges.get(offset++))) return new Step.LimitReached();
+                    edgeOffset++;
                 }
             }
         }
@@ -136,32 +129,35 @@ final class LocalConnectorSearch {
         while (seedPage < seedPages.size()) {
             if (!work.available()) return new Step.Incomplete();
             var page = seedPages.get(seedPage);
-            switch (graph.acquire(page)) {
-                case NavigationPageLookup.Missing(var missing) -> { return new Step.AwaitingPage(missing); }
+            var key = Key.nodes(page, seedShard);
+            switch (graph.acquire(key)) {
+                case NavigationPageLookup.Missing ignored -> { return new Step.AwaitingPage(key); }
                 case NavigationPageLookup.Absent ignored -> {
                     work.take();
                     seedPage++;
+                    seedShard = 0;
                 }
                 case NavigationPageLookup.Failed(var id, var failure) -> throw pageFailure(id, failure);
                 case NavigationPageLookup.Available(var lease) -> {
                     boolean climbing = context.climbing();
                     try (lease) {
-                        var nodes = lease.page().nodes();
-                        while (seedOffset < nodes.size() && work.take()) {
-                            var geometry = nodes.get(seedOffset++).geometry();
+                        while (seedOffset < lease.nodeCount() && work.take()) {
+                            var geometry = lease.node(seedOffset++).geometry();
                             if ((geometry.kind() == NavigationNodeKind.LADDER) != climbing) continue;
                             var point = geometry.position();
                             var seed = seeds.to(point);
                             if (seed == null) continue;
-                            var traversal = climbing ? TraversalType.CLIMB : TraversalType.WALK;
-                            double cost = seed.passage().isEmpty() ? 0 : traversal.passageCost(context.origin(), seed.passage());
-                            var parent = new Parent(null, seed.passage(), seed.portals(), traversal);
-                            if (!offer(new NavigationNodeRef(page, geometry.id()), new Label(cost, point, parent)))
+                            var parent = new Parent(null, seed.passage(), seed.portals(), seed.traversal());
+                            if (!offer(new NavigationNodeRef(page, seedShard, geometry.id()), new Label(seed.cost(), point, parent)))
                                 return new Step.LimitReached();
                         }
-                        if (seedOffset == nodes.size()) {
-                            seedPage++;
+                        if (seedOffset == lease.nodeCount()) {
                             seedOffset = 0;
+                            if (lease.mayHaveMoreNodes()) seedShard++;
+                            else {
+                                seedPage++;
+                                seedShard = 0;
+                            }
                         }
                     }
                 }
@@ -189,33 +185,27 @@ final class LocalConnectorSearch {
         return true;
     }
 
-    private void evaluate(NavigationNodeRef ref, int first, int afterLast) throws IOException {
-        var label = labels.get(ref);
-        for (int i = first; i < afterLast; i++) {
-            var candidate = candidates.get(i);
-            if (!candidate.point().binding().equals(ref) || !Double.isFinite(candidate.remainingCost())) continue;
-            if (!label.position().equals(candidate.point().position()))
+    private boolean allSettled(List<CompiledPathNetwork.Point> candidates) {
+        for (var candidate : candidates) {
+            if (!settled.contains(candidate.binding())) return false;
+        }
+        return true;
+    }
+
+    private Step complete(List<CompiledPathNetwork.Point> candidates) throws IOException {
+        var attachments = new ArrayList<Attachment>(candidates.size());
+        for (var point : candidates) {
+            if (!settled.contains(point.binding())) continue;
+            var label = labels.get(point.binding());
+            if (!label.position().equals(point.position()))
                 throw new IOException("Compiled path point binding mismatch");
-            var score = new AttachmentScore(label.cost(), candidate.remainingCost(), candidate.point().id());
-            if (best == null || score.compareTo(best) < 0) {
-                best = score;
-                winner = ref;
-            }
+            attachments.add(new Attachment(point, label.cost()));
         }
+        return new Step.Complete(List.copyOf(attachments));
     }
 
-    private void chooseWidenedCandidate() throws IOException {
-        for (int first = firstCandidate + policy.initialCandidates(); first < candidates.size() && winner == null;
-                first += policy.initialCandidates()) {
-            int end = Math.min(first + policy.initialCandidates(), candidates.size());
-            for (int i = first; i < end; i++) {
-                var ref = candidates.get(i).point().binding();
-                if (settled.contains(ref)) evaluate(ref, i, i + 1);
-            }
-        }
-    }
-
-    private Step extract(PathWork work) {
+    Step extract(NavigationNodeRef target, PathWork work) {
+        if (extracting == null) extracting = new Extracting(target);
         while (extracting.current != null && work.take()) {
             var parent = labels.get(extracting.current).parent();
             var passage = parent.passage();
@@ -230,7 +220,7 @@ final class LocalConnectorSearch {
         if (extracting.current != null) return new Step.Incomplete();
         extracting.points.addFirst(context.origin());
         var route = new NavigationRoute(List.copyOf(extracting.points), List.copyOf(extracting.types));
-        return new Step.Found(best, route, Set.copyOf(extracting.portals));
+        return new Step.Found(route, Set.copyOf(extracting.portals));
     }
 
     private boolean inBounds(Vec3 point) {
@@ -240,7 +230,7 @@ final class LocalConnectorSearch {
     }
 
     long retainedUnits() {
-        long units = labelUnits + frontier.size() + settled.size() + seedPages.size() + candidates.size();
+        long units = labelUnits + frontier.size() + settled.size() + seedPages.size();
         if (extracting != null) units += extracting.points.size() + extracting.types.size() + extracting.portals.size();
         return units;
     }

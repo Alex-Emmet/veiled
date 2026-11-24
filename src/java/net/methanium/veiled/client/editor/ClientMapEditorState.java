@@ -7,6 +7,7 @@ import net.methanium.veiled.client.cartography.*;
 import net.methanium.veiled.client.*;
 
 import java.util.UUID;
+import net.methanium.veiled.client.editor.navigation.ClientPathSource;
 
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.methanium.veiled.map.authoring.target.EditorTarget;
@@ -155,7 +156,10 @@ public final class ClientMapEditorState {
 
     public static net.methanium.veiled.map.validation.IssueLocation issueLocation() {
         if (view == null || focusedIssue == null) return null;
-        if (focusedIssue.pathSubject() != null && !focusedIssue.pathSubject().exists(view.paths())) return null;
+        if (focusedIssue.pathSubject() != null) {
+            var paths = ClientPathSource.source(view);
+            if (paths == null || !focusedIssue.pathSubject().exists(paths)) return null;
+        }
         var target = focusedIssue.target();
         if (target != null && (target.kind() == EditorTargetKind.HOUSE || target.kind() == EditorTargetKind.SEAT
                 || target.kind() == EditorTargetKind.EXECUTION) && (focusedIssue.positionalGeneration() < 0 || view.evidence().positionalGeneration() != focusedIssue.positionalGeneration())) return null;
@@ -216,13 +220,16 @@ public final class ClientMapEditorState {
         if (!validation.query().equals(payload.query()) || !validation.severityId().equals(payload.severity()) || !validation.categoryId().equals(payload.category())
                 || !validation.translatedCodes().equals(payload.translatedCodes()) || validation.requestedOffset() != incoming.evidence().offset()) return;
         if (view == null || !view.sessionId().equals(incoming.sessionId()) || view.viewRevision() != incoming.viewRevision()
-                || !view.evidence().reportId().equals(incoming.evidence().reportId())) return;
+                || !view.evidence().reportId().equals(incoming.evidence().reportId())
+                || !view.pathSource().equals(incoming.pathSource())) return;
         view = incoming;
     }
 
     public static void update(MapEditorView incoming) {
         boolean newSession = view == null || !view.sessionId().equals(incoming.sessionId());
-        if (!newSession && incoming.viewRevision() < view.viewRevision()) return;
+        if (!newSession && (incoming.viewRevision() < view.viewRevision()
+                || incoming.pathSource().revision() < view.pathSource().revision()
+                || incoming.pathSource().revision() == view.pathSource().revision() && !incoming.pathSource().equals(view.pathSource()))) return;
         if (newSession) { clearCartography(); validation.clear(); saveProgress = null; }
         else if (incoming.cartography().revision() != view.cartography().revision()) {
             pendingStroke = java.util.List.of(); cartographySnapshot = null; cartographyTransfer = null;
@@ -230,6 +237,7 @@ public final class ClientMapEditorState {
         if (!incoming.cartography().configured()) clearCartography();
         view = incoming;
         net.methanium.veiled.client.editor.navigation.PathEditorTool.install(incoming);
+        ClientPathSource.install(incoming);
         if (incoming.saveProgress() != null) acceptSaveProgress(incoming.sessionId(), incoming.saveProgress());
         cartographyWorkspace.accept(incoming);
         if (!validation.query().isEmpty() || validation.severity() != null || validation.category() != null) validation.requestPage(incoming, 0);
@@ -263,6 +271,7 @@ public final class ClientMapEditorState {
         saveProgress = null;
         validation.clear();
         resetSelection();
+        ClientPathSource.install(null);
         net.methanium.veiled.client.editor.navigation.PathEditorTool.install(null);
     }
 

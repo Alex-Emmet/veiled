@@ -28,6 +28,7 @@ final class LobbyPreparationJob {
     private final OwnedSpatialPreparation handle;
     private RuntimeArtifactResidency.LoadedArtifacts retained;
     private LobbyChunkPreparation chunks;
+    private AcousticRuntime acoustic;
 
     LobbyPreparationJob(RuntimeMap runtime, InstalledLobby installed, SpatialContextId context,
             VoiceContributionSink sink, IoCancellation cancellation,
@@ -68,19 +69,19 @@ final class LobbyPreparationJob {
 
     private void attach(AcousticSearchMode searchMode, ExecutorService acousticWorkers,
             java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes) {
-        var acoustic = AcousticRuntime.forLobby(runtime.level(), retained.topology(), searchMode,
-            acousticWorkers, context, sink);
-        try {
-            var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial());
-            runtimes.put(runtime.runtimeId(),
-                new RuntimePreparationCoordinator.SpatialRuntime(acoustic, chunks.transferToRuntime()));
-            chunks = null;
-            retained = null;
-            handle.complete(prepared);
-        } catch (RuntimeException failure) {
-            ResourceCleanup.closeAfterFailure(acoustic::release, failure);
-            throw failure;
+        if (acoustic == null) {
+            acoustic = AcousticRuntime.forLobby(runtime.level(), retained.topology(), searchMode, acousticWorkers, context, sink);
+            if (retained.topology().paged()) acoustic.retainArtifact(retained.retain().get());
         }
+
+        if (!acoustic.prepareLobbyPortals()) return;
+        var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial());
+        runtimes.put(runtime.runtimeId(),
+            new RuntimePreparationCoordinator.SpatialRuntime(acoustic, chunks.transferToRuntime()));
+        acoustic = null;
+        chunks = null;
+        retained = null;
+        handle.complete(prepared);
     }
 
     private void acceptRead(WorldPreparationService worlds, RuntimeArtifactResidency artifacts) {
@@ -99,8 +100,7 @@ final class LobbyPreparationJob {
             throw failure;
         }
         retained = artifacts.retainLobby(runtime, loaded, installed);
-        var plan = worlds.planLobbyChunks(runtime.definition(), retained.topology());
-        chunks = worlds.prepareLobby(runtime.level(), plan);
+        chunks = worlds.prepareLobby(runtime.level(), retained.lobbyPlan());
         handle.advance(LobbyPreparationStage.LOADING_CHUNKS);
     }
 
@@ -118,6 +118,10 @@ final class LobbyPreparationJob {
     private void cancel() {
         cancellation.request();
         read.close();
+        if (acoustic != null) {
+            acoustic.release();
+            acoustic = null;
+        }
         if (chunks != null) {
             chunks.close();
             chunks = null;

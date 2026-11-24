@@ -7,10 +7,14 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.IntFunction;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
+import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetAddress;
@@ -19,8 +23,12 @@ import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
 import net.methanium.veiled.infrastructure.navigation.path.PathPortalDigest;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathDefinitionDigest;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 final class PathAssetDirectory {
     private static final int HASH_BYTES = 32;
@@ -28,7 +36,9 @@ final class PathAssetDirectory {
     private static final int MAX_ASSETS = 1 << 18;
     static final int ROOT_BYTES = 2 * Long.BYTES + Integer.BYTES + 3 * HASH_BYTES;
     static final int MAX_TRANSFER_BYTES = PathAssetCodec.MAX_BYTES + DESCRIPTOR_BYTES + Integer.BYTES + 18 * HASH_BYTES;
-    private static final byte[] CONTRACT = digest(NavigationMetadata.AUTHORED_PATH_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
+    private static final byte[] STRAIGHT_CONTRACT = digest(NavigationMetadata.AUTHORED_PATH_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
+    private static final byte[] ROUTED_CONTRACT = digest(NavigationMetadata.ROUTED_OVERLAY_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
+    private static final byte[] SHARDED_CONTRACT = digest(NavigationMetadata.SHARDED_ROUTED_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
     private static final byte[] EMPTY_HASH = digest(new byte[] {2});
     private static final String EMPTY_PATHS = PathDefinitionDigest.of(PathNetworkDefinition.EMPTY);
 
@@ -40,13 +50,15 @@ final class PathAssetDirectory {
     static final class Writer implements PathNetworkCompiler.Output {
         private final FileChannel file;
         private final Runnable checkpoint;
+        private final int format;
         private final List<byte[]> entries = new ArrayList<>();
         private final List<PathCatalogue.Connection> connections = new ArrayList<>();
         private final List<PathCatalogue.Terminal> terminals = new ArrayList<>();
         private List<CompiledPathNetwork.Point> points = List.of();
 
-        Writer(FileChannel file, Runnable checkpoint) {
+        Writer(FileChannel file, int format, Runnable checkpoint) {
             this.file = file;
+            this.format = format;
             this.checkpoint = checkpoint;
         }
 
@@ -55,6 +67,9 @@ final class PathAssetDirectory {
         }
 
         @Override public void connection(CompiledPathNetwork.Connection route) throws IOException {
+            if (format != PagedNavigationFile.STRAIGHT_PATH_FORMAT) throw invalid("Missing physical connection witnesses");
+            if (route.pieces().stream().anyMatch(piece -> piece.traversal() != TraversalType.WALK))
+                throw invalid("Straight authored connections require walking pieces");
             int owner = connections.size();
             int pieces = route.pieces().size();
             connections.add(new PathCatalogue.Connection(route.linkId(), route.fromId(), route.toId(),
@@ -63,6 +78,7 @@ final class PathAssetDirectory {
         }
 
         @Override public void terminal(CompiledPathNetwork.Terminal route) throws IOException {
+            if (format != PagedNavigationFile.STRAIGHT_PATH_FORMAT) throw invalid("Missing physical terminal witnesses");
             int owner = terminals.size();
             if (owner == PathAssetCodec.MAX_TERMINALS) throw invalid("Too many path terminal approaches");
             int pieces = route.pieces().size();
@@ -72,17 +88,81 @@ final class PathAssetDirectory {
             appendChunks(file, entries, route.pieces(), index -> new PathAssetKey.TerminalChunk(owner, index), checkpoint);
         }
 
+        @Override public void routedConnection(UUID link, CompiledPathNetwork.Point from, CompiledPathNetwork.Point to,
+                PathNetworkCompiler.RouteSteps steps) throws IOException {
+            int owner = connections.size();
+            var route = writeRoute(from.position(), steps, index -> new PathAssetKey.ConnectionChunk(owner, index));
+            if (!to.position().equals(route.endpoint)) throw invalid("Wrong routed connection endpoint");
+            connections.add(new PathCatalogue.Connection(link, from.id(), to.id(), route.cost, route.count,
+                route.chunks, PathPortalDigest.ofPositions(route.portals)));
+        }
+
+        @Override public void routedTerminal(CompiledPathNetwork.Point point, DestinationKey destination, PositionRegion target,
+                PathNetworkCompiler.RouteSteps steps) throws IOException {
+            int owner = terminals.size();
+            if (owner == PathAssetCodec.MAX_TERMINALS) throw invalid("Too many path terminal approaches");
+            var route = writeRoute(point.position(), steps, index -> new PathAssetKey.TerminalChunk(owner, index));
+            terminals.add(new PathCatalogue.Terminal(point.id(), destination, target, route.endpoint, route.cost,
+                route.count, route.chunks, PathPortalDigest.ofPositions(route.portals)));
+        }
+
+        private RouteWriter writeRoute(Vec3 start, PathNetworkCompiler.RouteSteps steps, IntFunction<PathAssetKey> key)
+                throws IOException {
+            if (!PagedNavigationFile.routedPaths(format)) throw invalid("Cannot write routed paths to a straight artifact");
+            var writer = new RouteWriter(start, key);
+            steps.writeTo(writer);
+            writer.flush();
+            return writer;
+        }
+
+        private final class RouteWriter implements PathNetworkCompiler.RouteSink {
+            private final IntFunction<PathAssetKey> key;
+            private final List<CompiledPathPiece> pieces = new ArrayList<>(PathAssetCodec.PIECES_PER_CHUNK);
+            private final List<PhysicalArcRef> witnesses = new ArrayList<>(PathAssetCodec.PIECES_PER_CHUNK);
+            private final HashSet<BlockPos> portals = new HashSet<>();
+            private Vec3 endpoint;
+            private double cost;
+            private int count;
+            private int chunks;
+
+            RouteWriter(Vec3 start, IntFunction<PathAssetKey> key) {
+                this.endpoint = start;
+                this.key = key;
+            }
+
+            @Override public void accept(PhysicalArcRef arc, CompiledPathPiece piece) throws IOException {
+                if (!endpoint.equals(piece.from())) throw invalid("Discontinuous routed passage");
+                endpoint = piece.to();
+                cost += piece.cost();
+                count = Math.incrementExact(count);
+                portals.addAll(piece.portals());
+                pieces.add(piece);
+                witnesses.add(arc);
+                if (pieces.size() == PathAssetCodec.PIECES_PER_CHUNK) flush();
+            }
+
+            void flush() throws IOException {
+                if (pieces.isEmpty()) return;
+                append(file, entries, key.apply(chunks++),
+                    PathAssetCodec.encodeChunk(pieces, witnesses, format == PagedNavigationFile.SHARDED_ROUTED_FORMAT, checkpoint),
+                    checkpoint);
+                pieces.clear();
+                witnesses.clear();
+            }
+        }
+
         void finish(PathNetworkDefinition source) throws IOException {
             if (!points.isEmpty()) {
                 append(file, entries, new PathAssetKey.Catalogue(),
-                    PathAssetCodec.encodeCatalogue(new PathCatalogue(points, connections, terminals), checkpoint), checkpoint);
+                    PathAssetCodec.encodeCatalogue(new PathCatalogue(points, connections, terminals),
+                        format == PagedNavigationFile.SHARDED_ROUTED_FORMAT, checkpoint), checkpoint);
                 entries.addFirst(entries.removeLast());
             }
             long directory = file.position();
             byte[] hash = writeDirectory(file, entries, checkpoint);
             long length = Math.addExact(file.position(), ROOT_BYTES);
             var encoded = ByteBuffer.allocate(ROOT_BYTES);
-            encoded.putLong(length).putLong(directory).putInt(entries.size()).put(CONTRACT).put(hash)
+            encoded.putLong(length).putLong(directory).putInt(entries.size()).put(contract(format)).put(hash)
                 .put(HexFormat.of().parseHex(PathDefinitionDigest.of(source)));
             PagedNavigationFile.writeFully(file, encoded.flip());
         }
@@ -93,11 +173,11 @@ final class PathAssetDirectory {
     }
 
     private static void appendChunks(FileChannel file, List<byte[]> entries, List<CompiledPathPiece> pieces,
-            java.util.function.IntFunction<PathAssetKey> key, Runnable checkpoint) throws IOException {
+            IntFunction<PathAssetKey> key, Runnable checkpoint) throws IOException {
         for (int index = 0; index < chunks(pieces.size()); index++) {
             int from = index * PathAssetCodec.PIECES_PER_CHUNK;
             int to = Math.min(pieces.size(), from + PathAssetCodec.PIECES_PER_CHUNK);
-            append(file, entries, key.apply(index), PathAssetCodec.encodeChunk(pieces.subList(from, to), checkpoint), checkpoint);
+            append(file, entries, key.apply(index), PathAssetCodec.encodeChunk(pieces.subList(from, to), List.of(), checkpoint), checkpoint);
         }
     }
 
@@ -136,7 +216,15 @@ final class PathAssetDirectory {
         return tree[1];
     }
 
-    static Root decodeRoot(ByteBuffer in, long physicalLength, long fileLength) throws IOException {
+    private static byte[] contract(int format) {
+        return switch (format) {
+            case PagedNavigationFile.SHARDED_ROUTED_FORMAT -> SHARDED_CONTRACT;
+            case PagedNavigationFile.ROUTED_OVERLAY_FORMAT -> ROUTED_CONTRACT;
+            default -> STRAIGHT_CONTRACT;
+        };
+    }
+
+    static Root decodeRoot(ByteBuffer in, long physicalLength, long fileLength, int format) throws IOException {
         long length = in.getLong();
         long directory = in.getLong();
         int count = in.getInt();
@@ -149,7 +237,7 @@ final class PathAssetDirectory {
             throw invalid("Invalid authored navigation file extent");
         long end = length - ROOT_BYTES;
         if (end < physicalLength || directory < physicalLength || directory > end
-                || count < 0 || count > MAX_ASSETS || !Arrays.equals(contract, CONTRACT)
+                || count < 0 || count > MAX_ASSETS || !Arrays.equals(contract, contract(format))
                 || (count == 0) != pathDigest.equals(EMPTY_PATHS)
                 || count == 0 && (directory != physicalLength || !Arrays.equals(hash, EMPTY_HASH))) {
             throw invalid("Invalid authored navigation root");

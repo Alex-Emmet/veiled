@@ -71,11 +71,11 @@ public final class TargetRules {
             public boolean hasLegalTargetList(net.methanium.veiled.game.session.state.GameSession session,
                     net.methanium.veiled.game.participant.player.GamePlayer actor, AbilityInstance ability, TargetSpec spec) {
                 var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
-                var candidates = session.playersBySeat().stream().filter(player ->
-                    (allowSelf || !player.id().equals(actor.id())) && !spec.excludedPlayers().contains(player.id())
-                    && spec.life().allows(context.alive(player.id()))).map(net.methanium.veiled.game.participant.player.GamePlayer::id).toList();
-                return spec.minimumPlayers() <= amount && spec.maximumPlayers() >= amount
-                    && candidates.size() >= amount;
+                if (spec.minimumPlayers() > amount || spec.maximumPlayers() < amount) return false;
+                var excluded = spec.excludedPlayers();
+                return session.playersBySeat().stream().filter(player ->
+                    ((allowSelf && spec.allowSelf()) || !player.id().equals(actor.id())) && !excluded.contains(player.id())
+                    && context.alive(player.id()) && spec.life().allows(true)).limit(amount).count() == amount;
             }
         };
     }

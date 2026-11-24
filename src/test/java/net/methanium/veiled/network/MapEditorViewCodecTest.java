@@ -57,6 +57,7 @@ class MapEditorViewCodecTest {
         var link = new PathLink(UUID.randomUUID(), from.id(), to.id(), PathLink.Direction.FORWARD);
         var paths = new PathNetworkDefinition(List.of(from, to), List.of(link));
 
+        var source = new net.methanium.veiled.network.view.cartography.PathSourceRef(3, paths);
         MapEditorView original = new MapEditorView(UUID.randomUUID(), 12, 18, "map", "Map", "veiled:editor",
             new MapEditorAreaView(1, 2, 30), new net.methanium.veiled.network.view.cartography.MapEditorVerticalBoundsView(-64, 100),
             new MapEditorRegionView(3, 4, 5, 2),
@@ -73,8 +74,8 @@ class MapEditorViewCodecTest {
             java.util.Map.of("morningTicks", "500", "returnHomeTicks", "300"), List.of("Alice", "Bob"), true, "Alice",
             CartographyEditorSummary.unavailable(), net.methanium.veiled.map.model.MapKind.MATCH,
             net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
-            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, paths);
-        assertEquals(paths, original.issuePage(UUID.randomUUID(), 0).paths());
+            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, source);
+        assertEquals(source, original.issuePage(UUID.randomUUID(), 0).pathSource());
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MapEditorViewCodec.CODEC.encode(buffer, original);

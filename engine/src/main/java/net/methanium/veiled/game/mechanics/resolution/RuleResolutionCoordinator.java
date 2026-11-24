@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.mechanics.choice.CascadeId;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -48,7 +49,9 @@ public final class RuleResolutionCoordinator {
         cursor = null;
         promptCursor = null;
         external = null;
+        session.choices().synchronizeInputDeadlines(session.currentTick());
     }
+
     public void requestSettlement() { if (!abandoned && status != ResolutionStatus.FAILED) unsettled(); }
     public void enqueueChoiceEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {
         if (abandoned || status == ResolutionStatus.FAILED) {
@@ -57,6 +60,7 @@ public final class RuleResolutionCoordinator {
         }
         pendingEvaluations.addLast(new PendingEvaluation(work, committed));
         unsettled();
+        session.choices().synchronizeInputDeadlines(session.currentTick());
     }
 
     // Dispatches only the filtered automatic abilities through the evaluation queue and this tick's candidate allowance.
@@ -117,11 +121,25 @@ public final class RuleResolutionCoordinator {
     private ExternalEvaluation external;
     public boolean evaluating() {
         return external != null || promptCursor != null || application != null || !pendingEvaluations.isEmpty()
-            || cursor != null && cursor.evaluating();
+            || session.nightContinuations().preparingPrompts() || cursor != null && cursor.evaluating();
     }
+    public void requirePromptInput() {
+        if (status == ResolutionStatus.FAILED)
+            throw new GameRuleException("RESOLUTION_FAILED");
+        if (evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
+        if (!acceptsPromptInput()) throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+    }
+
+    public boolean acceptsPromptInput() {
+        return !abandoned && status != ResolutionStatus.FAILED && !evaluating();
+    }
+
     public ExternalEvaluation beginExternalEvaluation() {
         if (!stable() || abandoned) throw new IllegalStateException("Resolution is unsettled");
-        external = new ExternalEvaluation(); unsettled(); return external;
+        external = new ExternalEvaluation();
+        unsettled();
+        session.choices().synchronizeInputDeadlines(session.currentTick());
+        return external;
     }
     public boolean owns(ExternalEvaluation token) { return external == token && !abandoned && status != ResolutionStatus.FAILED; }
     public boolean claimExternalCandidate(ExternalEvaluation token, long tick, String position) {
@@ -140,10 +158,25 @@ public final class RuleResolutionCoordinator {
     }
     public void commitExternalEvaluation(ExternalEvaluation token, List<AbilityResolution> results, DeathCause cause) {
         if (!owns(token)) throw new IllegalStateException("Stale evaluation");
-        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
-        external = null; status = ResolutionStatus.RUNNING; pump();
+        session.views().mutate(() -> {
+            try {
+                pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
+                external = null;
+                status = ResolutionStatus.RUNNING;
+                pump();
+            } finally {
+                session.choices().synchronizeInputDeadlines(session.currentTick());
+            }
+        });
     }
-    public void cancelExternalEvaluation(ExternalEvaluation token) { if (external == token) external = null; }
+
+    public void cancelExternalEvaluation(ExternalEvaluation token) {
+        if (external != token) return;
+        session.views().mutate(() -> {
+            external = null;
+            session.choices().synchronizeInputDeadlines(session.currentTick());
+        });
+    }
 
     private boolean claimCandidate(long tick, String position) {
         if (abandoned || status == ResolutionStatus.FAILED) return false;
@@ -226,7 +259,8 @@ public final class RuleResolutionCoordinator {
     public boolean stable() {
         return status != ResolutionStatus.FAILED && !pumping && cursor == null && eventBatches.isEmpty()
             && promptCursor == null && external == null && promptCandidates.isEmpty() && pendingEffects.isEmpty()
-            && application == null && pendingEvaluations.isEmpty() && !session.prompts().hasPending() && !session.execution().hasPending()
+            && application == null && pendingEvaluations.isEmpty() && !session.nightContinuations().preparingPrompts()
+            && !session.prompts().hasPending() && !session.execution().hasPending()
             && (abandoned || !session.choices().hasUnsettledDueEffects(cascade));
     }
 
@@ -263,14 +297,19 @@ public final class RuleResolutionCoordinator {
     public void pump() { pumpForTick(session.currentTick()); }
 
     public void pumpForTick(long tick) {
+        session.choices().synchronizeInputDeadlines(tick);
         if (abandoned || external != null || driving || pumping || notifying || blocked()) return;
         driving = true;
         try {
             session.views().mutate(() -> {
-                do {
-                    pumpSlice(tick);
-                } while (!blocked() && status == ResolutionStatus.RUNNING);
-                publishProgress();
+                try {
+                    do {
+                        pumpSlice(tick);
+                    } while (!blocked() && status == ResolutionStatus.RUNNING);
+                } finally {
+                    session.choices().synchronizeInputDeadlines(tick);
+                    publishProgress();
+                }
             });
         } finally {
             driving = false;
@@ -330,9 +369,10 @@ public final class RuleResolutionCoordinator {
                         if (!claimCandidate(tick, "prompt discovery")) return;
                         promptCursor.step();
                     }
-                    var prompts = promptCursor.completedPrompts(); promptCursor = null;
+                    var prompts = promptCursor.completedPrompts();
+                    promptCursor = null;
                     if (!prompts.isEmpty()) {
-                        session.prompts().openBatch(prompts);
+                        ResolutionInputOpening.open(session, cascade, tick, prompts);
                         waitForInput();
                         return;
                     }
@@ -349,16 +389,19 @@ public final class RuleResolutionCoordinator {
                 }
                 var choices = session.choices();
                 if (choices.drain(new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session), cascade)) continue;
-                choices.unlockCascadeInput(cascade);
-                if (choices.hasDueCascadeInput(cascade)) {
+                if (ResolutionInputOpening.open(session, cascade, tick, List.of())) {
                     waitForInput();
                     return;
                 }
                 if (choices.hasUnsettledDueEffects(cascade))
                     throw new IllegalStateException("Due choices have unresolved dependencies");
-                var continuations = session.nightContinuations().takeReadyPromptBatch();
+                var continuations = session.nightContinuations().advancePromptBatch(workBudgetForTick(tick));
+                if (continuations == null) {
+                    if (status != ResolutionStatus.FAILED) status = ResolutionStatus.DEFERRED;
+                    return;
+                }
                 if (!continuations.isEmpty()) {
-                    session.prompts().openBatch(continuations);
+                    ResolutionInputOpening.open(session, cascade, tick, continuations);
                     waitForInput();
                     return;
                 }
@@ -411,6 +454,7 @@ public final class RuleResolutionCoordinator {
         }
         catch (RuntimeException | LinkageError ignored) { }
         session.choices().failed(reason);
+        session.choices().synchronizeInputDeadlines(session.currentTick());
         session.audit("resolution_failed", incidentId + ":" + reason + ":events=" + cascadeEvents + ":candidates=" + cascadeCandidates);
         System.getLogger(RuleResolutionCoordinator.class.getName()).log(System.Logger.Level.ERROR,
             "Match " + session.matchId() + " rule resolution failed, incident " + incidentId + ": " + failure);

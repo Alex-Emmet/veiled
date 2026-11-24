@@ -199,7 +199,7 @@ public final class MinecraftWorldHost implements WorldHost {
         preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, artifactIo, acousticRuntimeWorkers);
         acousticArtifacts = artifacts;
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode(),
-            artifacts.navigationArtifacts());
+            artifacts.navigationArtifacts(), artifacts);
         inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
             runtime -> leases.require(runtime, WorldPurpose.EDIT));
         editors = new EditorWorldOwner(server, leases, config, preparations, preparation, inspections, this::acquireAsync);
@@ -547,7 +547,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void release(RuntimeMap runtimeMap) {
-        while (!advanceRelease(runtimeMap)) { }
+        while (!advanceRelease(runtimeMap)) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
     }
 
     @Override
@@ -603,7 +603,7 @@ public final class MinecraftWorldHost implements WorldHost {
                     throw new IllegalArgumentException("Lobby compiled bounds exceed dimension stem");
                 MapDefinition bounded = new MapDefinition(map.schemaVersion(), map.id(), map.displayName(), map.worldTemplateId(),
                     map.playArea(), map.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()), map.daySpawn(),
-                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial(), map.panorama(), map.paths());
+                    map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision(), map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial(), map.panorama(), map.paths(), map.boundaryCompilerVersion());
                 return new RuntimeMap(bounded, id, level, purpose);
             } catch (RuntimeException failure) {
                 if (leaseInstalled) {

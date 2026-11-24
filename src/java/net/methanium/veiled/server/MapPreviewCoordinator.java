@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.server.runtime.*;
 
@@ -281,7 +282,7 @@ public final class MapPreviewCoordinator {
         previewPins.remove(runtime.runtimeId()); previewVoices.remove(runtime.runtimeId()); compiledPreviews.remove(runtime.runtimeId());
     }
 
-    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, long page) {
+    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
         for (var runtime : compiledPreviews.values()) if (runtime.prepared().acoustics().contextId().value().equals(context)) {
             runtime.requestNavigation(player, context, sequence, hash, page);
             return true;

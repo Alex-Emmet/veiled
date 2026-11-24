@@ -4,6 +4,7 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
@@ -25,7 +26,10 @@ class AcousticCompilationTest {
         var grid = new AcousticGrid(-40, 40, 0, 1, -40, 40);
         var palettes = new java.util.HashMap<Long, net.minecraft.world.level.chunk.PalettedContainer<net.minecraft.world.level.block.state.BlockState>>();
         var previous = new java.util.HashMap<Long, AcousticSectionSnapshot>();
-        for (var key : AcousticSectionPlan.create(grid, definition.playArea())) {
+        var cursor = new AcousticSectionPlan.Cursor(AcousticBounds.from(grid), definition.playArea());
+        while (!cursor.complete()) {
+            var key = cursor.advance();
+            if (key == null) continue;
             var palette = new net.minecraft.world.level.chunk.PalettedContainer<>(Blocks.AIR.defaultBlockState(),
                 net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY));
             if (key.x() == 0) for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++)
@@ -34,7 +38,9 @@ class AcousticCompilationTest {
             palettes.put(packed, palette); previous.put(packed, new AcousticSectionSnapshot(palette));
         }
         var store = new GeometrySnapshotStore();
-        store.snapshots.replace(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 0), previous);
+        var firstCapture = store.snapshots.beginCapture(new GeometryRevision(definition.playArea(), definition.verticalBounds(), 0));
+        previous.forEach(firstCapture::retain);
+        firstCapture.install();
         store.dirty.markCapturedRevision();
         palettes.get(net.minecraft.core.SectionPos.asLong(0, 0, 0)).set(0, 0, 0, Blocks.AIR.defaultBlockState());
         store.dirty.blockChanged(BlockPos.ZERO);
@@ -209,6 +215,7 @@ class AcousticCompilationTest {
         var tasks = fixture.tasks();
         var job = fixture.job();
         job.cancel();
+        assertTrue(job.workerFinished().isDone());
         tasks.getFirst().run();
         assertTrue(job.future().isCompletedExceptionally());
         assertEquals(AcousticCompilationJob.Phase.CANCELLED, job.phase());

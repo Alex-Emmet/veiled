@@ -24,6 +24,9 @@ import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
+import net.methanium.veiled.game.knowledge.information.lunatic.LunaticPresentedIdentity;
 import net.methanium.veiled.game.history.meeting.VoteOutcomeRecord;
 import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
 import net.methanium.veiled.game.history.life.NightProtectionRecord;
@@ -79,6 +82,12 @@ public final class MatchJournal implements net.methanium.veiled.game.history.out
                 }
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.AbilityChoice value -> abilityChoice(value.actor(), value.abilityId(), value.target());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.AbilityResolved value -> abilityResolved(value.actor(), value.abilityId(), value.target(), value.successful());
+                case net.methanium.veiled.game.history.output.CommittedHistoryBatch.InputWindowTransition value -> {
+                    var window = value.fact().value();
+                    line("Private choice window " + window.window().value() + " for " + format.player(window.owner())
+                        + ": " + window.transition() + " at tick " + value.fact().context().tick()
+                        + ", deadline " + window.deadlineTick() + ", remaining " + window.remainingTicks() + ".");
+                }
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.InformationDelivered value -> {
                     if (value.deliveryId() == null) informationDelivered(value.observation());
                     else informationDeliveredOnce(value.deliveryId(), value.observation());
@@ -95,6 +104,7 @@ public final class MatchJournal implements net.methanium.veiled.game.history.out
                     line("Lethal attempt fact " + link.attemptFactId() + " contributed to death fact " + link.deathFactId()
                         + (link.executionId() == null ? "." : " in execution " + link.executionId().value() + "."));
                 }
+                case CommittedHistoryBatch.LunaticPresentationAssigned value -> writeLunaticPresentation(value.fact());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.GameEnded value -> gameEnded(value.outcome());
                 case net.methanium.veiled.game.history.output.CommittedHistoryBatch.UnresolvedEnd ignored -> unresolvedEnd();
             }
@@ -159,7 +169,7 @@ public final class MatchJournal implements net.methanium.veiled.game.history.out
             writePublicKnowledge(session);
             writeMatchRules(session);
             section("Possible Roles");
-            session.possibleRoleIds().stream()
+            session.publicRoleDomain().orderedIds().stream()
                 .map(session.content()::role)
                 .sorted(Comparator.comparing(role -> EnglishCatalog.text(role.nameTranslationKey())))
                 .forEach(role -> line(format.roleIdentity(role) + " - "
@@ -174,9 +184,17 @@ public final class MatchJournal implements net.methanium.veiled.game.history.out
                     line(name + " is shown " + format.roleIdentity(apparent) + " as their role.");
                 }
             }
+            session.ledger().facts(LunaticPresentedIdentity.Assigned.class).forEach(this::writeLunaticPresentation);
             writeSeating(session);
 
         });
+    }
+
+    private void writeLunaticPresentation(RecordedFact<LunaticPresentedIdentity.Assigned> fact) {
+        var link = fact.value().link();
+        line("Lunatic presentation " + fact.id() + ". " + format.player(link.recipient().playerId())
+            + " learns that " + format.player(link.subject()) + " is a Lunatic. "
+            + format.player(link.actionObserver()) + " observes their choices.");
     }
 
     private static Map<UUID, String> playerNames(GameSession session) {

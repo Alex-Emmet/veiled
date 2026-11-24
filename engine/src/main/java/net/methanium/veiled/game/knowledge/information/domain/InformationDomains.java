@@ -92,13 +92,12 @@ public final class InformationDomains {
     }
 
     public static InformationDomain playerList(int amount, Predicate<GamePlayer> predicate) {
-        return (session, request) -> {
-            List<UUID> eligible = session.playersBySeat().stream().filter(predicate).map(GamePlayer::id).toList();
-            if (eligible.size() < amount) throw new IllegalStateException("Not enough players for information domain");
-            List<InformationValue> values = new ArrayList<>();
-            combinations(eligible, amount, 0, new ArrayList<>(), values);
-            var truth = request == null ? null : request.mechanicalValue();
-            return values.stream().map(value -> presentPlayers(value.players(), truth)).toList();
+        return new InputInformationDomain() {
+            @Override
+            protected DomainInputs capture(GameSession session, ObservationRequest request) {
+                var eligible = session.playersBySeat().stream().filter(predicate).map(GamePlayer::id).toList();
+                return new PlayerListInputs(eligible, amount, request == null ? null : request.mechanicalValue());
+            }
         };
     }
 
@@ -140,19 +139,6 @@ public final class InformationDomains {
             if (legal.isEmpty()) throw new IllegalStateException("Candidate information domain is empty");
             return legal;
         };
-    }
-
-    private static void combinations(List<UUID> source, int amount, int next, List<UUID> current,
-            List<InformationValue> result) {
-        if (current.size() == amount) {
-            result.add(InformationValue.players(List.copyOf(current)));
-            return;
-        }
-        for (int index = next; index <= source.size() - (amount - current.size()); index++) {
-            current.add(source.get(index));
-            combinations(source, amount, index + 1, current, result);
-            current.removeLast();
-        }
     }
 
     private static List<String> publicRoleIds(GameSession session, Predicate<RoleDefinition> predicate) {

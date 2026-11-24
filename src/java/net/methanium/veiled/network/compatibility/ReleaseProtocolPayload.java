@@ -7,7 +7,8 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 // This generation is required in both directions before entering play.
 public record ReleaseProtocolPayload() implements CustomPacketPayload {
-    public static final Type<ReleaseProtocolPayload> TYPE = new Type<>(Veiled.id("release_contract_v14"));
+    private static final String PATH = "release_contract_v16";
+    public static final Type<ReleaseProtocolPayload> TYPE = new Type<>(Veiled.id(PATH));
     public static final StreamCodec<FriendlyByteBuf, ReleaseProtocolPayload> CODEC = StreamCodec.unit(new ReleaseProtocolPayload());
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

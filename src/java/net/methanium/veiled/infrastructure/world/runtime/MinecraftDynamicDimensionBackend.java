@@ -32,6 +32,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final RuntimeLevelRegistry runtimes;
     private final TemplateRevisionPublisher publisher;
     private final WorldIoExecutor io;
+    private final WorldIoExecutor releaseIo = new WorldIoExecutor("Veiled-Runtime-Release", 64);
     private final CompletableFuture<Void> recoveryReady;
     private boolean stopping;
     private final RuntimeDimensionCloner cloner;
@@ -50,14 +51,14 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
             WorldTemplateStore templates, Path runtimeRoot, WorldIoExecutor io) {
         this.server = server;
-        this.runtimes = new RuntimeLevelRegistry(server, lifecycle, runtimeRoot, runtimeRoot.resolveSibling("trash"), io);
+        this.runtimes = new RuntimeLevelRegistry(server, lifecycle, runtimeRoot, runtimeRoot.resolveSibling("trash"), releaseIo);
         Path trashRoot = runtimeRoot.resolveSibling("trash");
         this.templates = templates;
         WorldTemplateStore matchTemplates = templates.matchVariants();
         publisher = new TemplateRevisionPublisher(server, runtimes, templates, matchTemplates, io);
         this.io = io;
         var primaryRoot = ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(Level.OVERWORLD);
-        recoveryReady = io.run(() -> {
+        recoveryReady = RuntimeStorageRelease.workersForRoot(runtimeRoot).thenCompose(ignored -> io.run(() -> {
             refusePrimaryStorage(primaryRoot, runtimeRoot);
             refusePrimaryStorage(primaryRoot, trashRoot);
             Files.createDirectories(runtimeRoot);
@@ -65,7 +66,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
                 for (Path world : worlds) FileTreeOps.deleteTree(world);
             }
             FileTreeOps.deleteTree(trashRoot);
-        });
+        }));
         cloner = new RuntimeDimensionCloner(server, runtimes, templates, matchTemplates, io, recoveryReady, runtimeRoot);
         recoveryReady.whenComplete((ignored, failure) -> {
             if (failure != null) Veiled.LOGGER.error("Veiled runtime recovery failed; world allocation is blocked", failure);
@@ -141,11 +142,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (!deadline.await(server, () -> cloner.isSettled() && !runtimes.hasSourceSnapshots())) {
             return DrainOutcome.retained("dimension backend", "Runtime clones or source snapshots still own storage");
         }
-        cloner.retryCancelledReleases();
+        deadline.await(server, () -> !cloner.retryCancelledReleases() || !cloner.hasCancelledReleases());
         if (cloner.hasCancelledReleases()) {
             return DrainOutcome.retained("dimension backend", "Cancelled runtime cleanup remains pending");
         }
-        var drained = io.drain();
+        var drained = CompletableFuture.allOf(io.drain(), releaseIo.drain());
         if (!deadline.await(server, drained::isDone)) {
             return DrainOutcome.retained("dimension backend", "Backend workers still own storage");
         }

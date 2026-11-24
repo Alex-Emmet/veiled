@@ -33,7 +33,15 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport.*;
+
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.session.state.SessionTestAccess;
 import net.methanium.veiled.network.payload.match.PublicMatchViewPayload;
 import net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload;
 import net.methanium.veiled.network.payload.match.ObserverMatchViewPayload;
@@ -134,6 +142,56 @@ class PlayerGameViewCodecTest {
             "gui.veiled.choice.before_night_actions"), prompt.progress());
         assertEquals(List.of(), service.buildPrivate(session, target, 11, after).prompts());
         assertProductionRoundTrip(after, accepted);
+    }
+
+    @Test void lateNightChoicesRoundTripPrivatelyWithoutDeadlines() {
+        var session = session("moonchild", "ravenkeeper", "shabaloth", "klutz", "chef", "soldier", "slayer");
+        SessionTestAccess.beginLaterNight(session, 0);
+        var moonchild = session.players().getFirst().id();
+        var ravenkeeper = session.players().get(1).id();
+        var attacker = session.players().get(2);
+        session.selectAbility(attacker.id(), ability(attacker, "shabaloth_kill").instanceId(), pair(session, 0, 1));
+        session.forceCloseNightSelection();
+        for (int i = 0; i < 10 && !session.prompts().hasPending(); i++) session.tick(session.currentTick() + 1);
+
+        var views = new PlayerViewService();
+        var shared = views.buildPublic(session, 1);
+        var own = views.buildPrivate(session, moonchild, 2, shared);
+        assertTrue(own.prompts().getFirst().canAnswer());
+        assertNull(own.prompts().getFirst().progress().inputDeadline());
+        assertProductionRoundTrip(shared, own);
+
+        var ordinary = views.buildPrivate(session, ravenkeeper, 3, shared);
+        assertTrue(ordinary.prompts().getFirst().canAnswer());
+        assertNull(ordinary.prompts().getFirst().progress());
+        assertProductionRoundTrip(shared, ordinary);
+        var bystander = views.buildPrivate(session, attacker.id(), 4, shared);
+        assertTrue(bystander.prompts().isEmpty());
+        assertProductionRoundTrip(shared, bystander);
+
+        session.resolution().enqueueChoiceEvaluation(ExactWork.completed(List.of()), () -> {});
+        var sharedDuringEvaluation = views.buildPublic(session, 5);
+        var suspended = views.buildPrivate(session, moonchild, 6, sharedDuringEvaluation);
+        assertNull(suspended.prompts().getFirst().progress().inputDeadline());
+        assertFalse(suspended.prompts().getFirst().canAnswer());
+        assertFalse(views.buildPrivate(session, ravenkeeper, 7, sharedDuringEvaluation).prompts().getFirst().canAnswer());
+        assertProductionRoundTrip(sharedDuringEvaluation, suspended);
+    }
+
+    @Test void hostessMarkersWaitForPublicDeathReveal() {
+        var session = session("hostess", "ravenkeeper", "chef", "imp", "soldier");
+        var hostess = session.players().getFirst();
+        var neighbor = session.seats().nextAlive(hostess);
+        var views = new PlayerViewService();
+        var before = views.build(session, hostess.id()).roleState().hostessNeighbours();
+
+        neighbor.markDead();
+        assertTrue(session.presentation().publiclyAlive(neighbor.id()));
+        assertNotEquals(neighbor.id(), session.seats().nextAlive(hostess).id());
+        assertEquals(before, views.build(session, hostess.id()).roleState().hostessNeighbours());
+
+        session.presentation().revealLifeState(neighbor.id());
+        assertFalse(views.build(session, hostess.id()).roleState().hostessNeighbours().contains(neighbor.id()));
     }
 
     private static void assertProductionRoundTrip(PublicMatchView shared, PrivatePlayerView own) {

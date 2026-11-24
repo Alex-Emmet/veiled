@@ -58,7 +58,7 @@ public final class PublicationContentScanner {
         }
     }
 
-    private static final int MAX_FILES = PackageLimits.DEFAULT.maximumFiles();
+    private static final long MAX_FILES = PackageLimits.DEFAULT.maximumFiles();
     private static final int MAX_CHUNKS = 100_000;
     private static final Set<String> VANILLA_DIMENSION_STATE = Set.of(
         "minecraft/chunk_tickets.dat", "minecraft/raids.dat", "minecraft/world_border.dat");

@@ -14,7 +14,6 @@ import net.methanium.veiled.network.view.recap.*;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 
 public record MapEditorView(UUID sessionId, long draftRevision, long viewRevision,
         String mapId, String displayName, String levelId, MapEditorAreaView playArea,
@@ -27,7 +26,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         net.methanium.veiled.hosting.catalogue.release.MapPanoramaRef panorama,
         net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence evidence,
         net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress,
-        PathNetworkDefinition paths) {
+        PathSourceRef pathSource) {
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
             MapEditorAreaView playArea, MapEditorRegionView daySpawn, List<MapEditorSlotView> slots,
             List<MapEditorRegionView> executionPositions, List<MapEditorIssueView> issues,
@@ -44,7 +43,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
             executionPositions, issues, meetingArea, dirty, canUndo, canRedo, Map.of(), List.of(), false, "",
             CartographyEditorSummary.unavailable(), net.methanium.veiled.map.model.MapKind.MATCH,
             net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
-            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, PathNetworkDefinition.EMPTY);
+            net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null, PathSourceRef.EMPTY);
     }
 
     public MapEditorView(UUID sessionId, long revision, String mapId, String levelId,
@@ -76,7 +75,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
             evidence.positionalGeneration(), report, start, filtered.size(), errors, issues.size() - errors, ambiguous);
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
             slots, executionPositions, filtered.subList(start, end), meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames,
-            saving, undoAuthor, cartography, kind, spatial, panorama, pageEvidence, saveProgress, paths);
+            saving, undoAuthor, cartography, kind, spatial, panorama, pageEvidence, saveProgress, pathSource);
     }
 
     private Object issueIdentity(int index) {
@@ -93,6 +92,6 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
         gameDefaults = Map.copyOf(gameDefaults);
         editorNames = List.copyOf(editorNames);
         java.util.Objects.requireNonNull(evidence);
-        java.util.Objects.requireNonNull(paths);
+        java.util.Objects.requireNonNull(pathSource);
     }
 }

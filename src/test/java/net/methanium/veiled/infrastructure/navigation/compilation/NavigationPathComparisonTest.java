@@ -21,18 +21,20 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeo
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
-import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
-import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
+import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlanner;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -100,13 +102,21 @@ class NavigationPathComparisonTest {
         System.out.printf("comparison=%s publicationMs=%.3f checkpoints=%d artifactBytes=%d%n",
             label, millis(System.nanoTime() - start), checkpoints.get(), Files.size(path));
 
-        try (var file = PagedNavigationFile.open(path, CHECKPOINT); var cache = new Cache(file)) {
+        try (var file = PagedNavigationFile.open(path, CHECKPOINT); var baseline = new Cache(file, false);
+                var cache = new Cache(file, true)) {
+            var reference = route(baseline, hasRoad);
+            System.out.printf("comparison=%s cache=unbatched pages=%d transferBytes=%d%n", label, baseline.pageRequests, baseline.transferBytes);
             for (var temperature : List.of("cold", "warm")) {
                 cache.resetCounters();
                 var measurement = route(cache, hasRoad);
                 var result = measurement.route().waypoints().getLast();
                 assertTrue(TARGET.target().contains(result.x, result.y, result.z));
+                assertEquals(reference.route(), measurement.route());
                 if (temperature.equals("warm")) assertEquals(0, cache.transferBytes);
+                else {
+                    assertTrue(cache.pageRequests < baseline.pageRequests);
+                    assertTrue(cache.transferBytes < baseline.transferBytes);
+                }
                 var usage = cache.accounting.usage();
                 System.out.printf("comparison=%s cache=%s routeMs=%.3f slices=%d pages=%d pageLookups=%d catalogue=%d chunks=%d "
                         + "transferBytes=%d largestTransfer=%d graphUnits=%d pathUnits=%d peakPlannerUnits=%d fallback=%s%n",
@@ -122,7 +132,7 @@ class NavigationPathComparisonTest {
     private static Measurement route(Cache cache, boolean hasRoad) throws IOException {
         var boundary = NavigationBoundaryClearance.compile(AREA);
         var journey = new PathJourneyPlanner(cache, cache, TARGET, ORIGIN, false, SEED,
-            boundary, Set.of(), 1, 1, null);
+            boundary, Set.of());
         long started = System.nanoTime();
         long peakUnits = 0;
         String fallback;
@@ -131,9 +141,8 @@ class NavigationPathComparisonTest {
                 var state = journey.advance(SLICE, null);
                 peakUnits = Math.max(peakUnits, journey.retainedUnits());
                 switch (state) {
-                    case PathJourneyPlanner.Result.Ready(var window, var costs) -> {
+                    case PathJourneyPlanner.Result.Ready(var window) -> {
                         assertTrue(hasRoad && window.last());
-                        if (costs != null) peakUnits = Math.max(peakUnits, costs.retainedUnits());
                         return new Measurement(window.route(), "none", slice, peakUnits, millis(System.nanoTime() - started));
                     }
                     case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> cache.requestPages(pages);
@@ -184,59 +193,57 @@ class NavigationPathComparisonTest {
 
     private static double millis(long nanos) { return nanos / 1_000_000.0; }
 
-    private static final class Cache implements NavigationGraphAccess, PathGraphAccess, AutoCloseable {
+    private static final class Cache extends PagedRoadTestAssets implements NavigationGraphAccess.Sharded, AutoCloseable {
         final NavigationAccounting accounting = new NavigationAccounting();
-        final Map<NavigationPageId, NavigationPageLease> pages = new HashMap<>();
-        final Map<NavigationPageId, NavigationPageLookup.Absent> absent = new HashMap<>();
-        final Map<PathAssetKey, List<CompiledPathPiece>> chunks = new HashMap<>();
+        final NavigationPageCache pages = new NavigationPageCache();
+        final boolean batched;
+        final Map<RoadAssetKey, RoadIndex.Page> roads = new HashMap<>();
         final List<NavigationAccounting.Charge> pathCharges = new ArrayList<>();
         final PagedNavigationFile file;
         final byte[] header;
         final boolean present;
-        PathCatalogue catalogue;
         long pageRequests, pageLookups, catalogueRequests, chunkRequests, transferBytes, largestTransfer;
 
-        Cache(PagedNavigationFile file) throws IOException {
+        Cache(PagedNavigationFile file, boolean batched) throws IOException {
             this.file = file;
+            this.batched = batched;
             header = file.header();
             present = PagedNavigationFile.hasPaths(header);
         }
 
         @Override public NavigationArtifactIdentity identity() { return file.identity(); }
         @Override public boolean hasCatalogue() { return present; }
-        @Override public Asset<PathCatalogue> catalogue() { return asset(catalogue); }
-        @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) { return asset(chunks.get(key)); }
+        @Override public Asset<RoadIndex.Page> page(RoadAssetKey key) { return asset(roads.get(key)); }
 
-        @Override public NavigationPageLookup acquire(NavigationPageId id) {
+        @Override public NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
             pageLookups++;
-            var lease = pages.get(id);
-            if (lease != null) return new NavigationPageLookup.Available(lease.retain());
-            var missing = absent.get(id);
-            return missing == null ? new NavigationPageLookup.Missing(id) : missing;
+            return pages.acquire(key);
         }
 
-        void requestPages(Set<NavigationPageId> ids) throws IOException {
+        void requestPages(Set<ShardedNavigationPage.Key> ids) throws IOException {
+            int budget = NavigationTransferData.FRAGMENT_BYTES * AssetSendScheduler.MAX_PEER_PER_TICK;
             for (var id : ids.stream().sorted().toList()) {
-                if (pages.containsKey(id) || absent.containsKey(id)) continue;
+                if (pages.contains(id)) continue;
                 pageRequests++;
-                var received = PagedNavigationFile.receive(header, id, transfer(file.transfer(id, CHECKPOINT)), CHECKPOINT);
-                if (received.page() == null) absent.put(id, new NavigationPageLookup.Absent(received.successor()));
-                else pages.put(id, new NavigationPageLease(received.page(), accounting));
+                byte[] bytes = transfer(batched ? file.transferBatch(id, budget, CHECKPOINT) : file.transfer(id, CHECKPOINT));
+                var received = PagedNavigationFile.receiveBatch(header, id, bytes, CHECKPOINT);
+                for (var page : received.reversed()) pages.put(page.page() == null ? id : page.page().key(), page.lookup(accounting));
             }
         }
 
         void requestPaths(Set<PathAssetKey> keys) throws IOException {
             for (var key : keys) {
+                var road = (RoadAssetKey) key;
+                if (roads.containsKey(road)) continue;
                 byte[] bytes = transfer(file.transferPath(key, CHECKPOINT));
-                if (key instanceof PathAssetKey.Catalogue) {
-                    catalogueRequests++;
-                    catalogue = PagedNavigationFile.receiveCatalogue(header, bytes, CHECKPOINT);
-                    retain(catalogue.retainedUnits());
-                } else {
+                var page = PagedNavigationFile.receiveRoad(header, road, bytes, CHECKPOINT);
+                roads.put(road, page);
+                if (page instanceof RoadIndex.Geometry geometry) {
                     chunkRequests++;
-                    var pieces = PagedNavigationFile.receiveChunk(header, key, bytes, CHECKPOINT);
-                    chunks.put(key, pieces);
-                    retain(pieces.stream().mapToLong(piece -> 1L + piece.passage().size() + piece.portals().size()).sum());
+                    retain(geometry.pieces().stream().mapToLong(piece -> 1L + piece.passage().size() + piece.portals().size()).sum());
+                } else {
+                    catalogueRequests++;
+                    retain(1);
                 }
             }
         }
@@ -260,7 +267,7 @@ class NavigationPathComparisonTest {
         }
 
         @Override public void close() {
-            pages.values().forEach(NavigationPageLease::close);
+            pages.close();
             pathCharges.forEach(NavigationAccounting.Charge::close);
         }
     }

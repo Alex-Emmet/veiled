@@ -80,22 +80,22 @@ class RoomReadinessPayloadTest {
         } finally { buffer.release(); }
     }
 
-    @Test void startReviewPreservesSeparateOnlineAndOfflineAcknowledgements() {
+    @Test void startReviewPreservesTheReviewedRosterProjection() {
         var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
         try {
             UUID epoch=UUID.randomUUID();
-            var request=new StartMatchPayload(epoch,UUID.randomUUID(),22,23,new ReadyToken(epoch,24,25,26,27),Set.of(UUID.randomUUID()),Set.of(UUID.randomUUID()));
+            var request=new StartMatchPayload(epoch,UUID.randomUUID(),22,23,new ReadyToken(epoch,24,25,26,27),28);
             StartMatchPayload.CODEC.encode(buffer,request);
             assertEquals(request,StartMatchPayload.CODEC.decode(buffer));
             assertFalse(buffer.isReadable());
         } finally { buffer.release(); }
     }
 
-    @Test void contradictoryReviewEncodingRejectsDuplicateAccounts() {
+    @Test void reviewEncodingRequiresARoomContextForTheRosterRevision() {
         var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
         try {
             buffer.writeUUID(UUID.randomUUID()); buffer.writeUUID(UUID.randomUUID()); buffer.writeVarLong(0); buffer.writeVarLong(0); buffer.writeBoolean(false);
-            UUID player=UUID.randomUUID(); buffer.writeVarInt(2); buffer.writeUUID(player); buffer.writeUUID(player);
+            buffer.writeVarLong(1);
             assertThrows(IllegalArgumentException.class,() -> StartMatchPayload.CODEC.decode(buffer));
         } finally { buffer.release(); }
     }

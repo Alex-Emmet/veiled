@@ -36,7 +36,8 @@
     "inventory.MatchItemEntityMixin",
     "persistence.PlayerListPlayerDataMixin",
     "persistence.PlayerListLoginTraceMixin",
-    "persistence.PlayerDataStorageTraceMixin",
+    "persistence.PlayerDataStorageMixin",
+    "persistence.PlayerPersistenceShutdownMixin",
     "persistence.PrepareSpawnTaskTraceMixin",
     "movement.BoundaryCollisionMixin",
     "movement.BoundaryMovePacketMixin"

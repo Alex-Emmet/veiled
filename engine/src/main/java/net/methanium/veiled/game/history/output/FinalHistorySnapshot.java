@@ -3,12 +3,13 @@ package net.methanium.veiled.game.history.output;
 import java.util.List;
 import java.util.Objects;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.history.outcome.MatchOutcomeRecord;
 
 public record FinalHistorySnapshot(FinalResultSnapshot result, List<RecordedFact<?>> facts) {
     public FinalHistorySnapshot {
         Objects.requireNonNull(result);
-        facts = List.copyOf(facts);
+        facts = SegmentedList.freeze(facts);
         long previous = 0;
         boolean foundOutcome = result.outcomeFactId() == 0;
         for (var fact : facts) {

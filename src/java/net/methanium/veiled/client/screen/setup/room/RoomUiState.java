@@ -13,6 +13,7 @@ final class RoomUiState {
     final Owner owner;
     RoomRoute route = new RoomRoute.Page(RoomRoute.Section.LOBBY);
     Anchor lobbyAnchor;
+    int rosterOffset;
     private final Map<RoomRoute, EditBox> focus = new HashMap<>();
 
     RoomUiState(Owner owner) { this.owner = owner; }

@@ -3,6 +3,7 @@ package net.methanium.veiled.network.view.gameplay.participant;
 import java.util.List;
 import java.util.UUID;
 
+// The Lunatic markers contain the identities presented to this recipient.
 public record RolePrivateState(
         List<String> hitmanTargets, List<String> hitmanCompleted, int hunterTrophies,
         List<UUID> plaguePlayers, List<UUID> hostessNeighbours,

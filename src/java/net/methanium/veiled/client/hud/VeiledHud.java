@@ -11,7 +11,9 @@ import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import java.util.Comparator;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -89,18 +91,22 @@ public final class VeiledHud {
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
-        switch (view.progress().state()) {
-            case FAILED -> {
+        boolean answerable = view.prompts().stream().anyMatch(prompt ->
+            prompt.ownerId().equals(view.selfId()) && prompt.canAnswer());
+        switch (NightHudPresentation.mode(view.phase(), view.progress().state(), answerable)) {
+            case FAILURE -> {
                 renderLabel(graphics, Component.translatable("hud.veiled.resolution.failed", view.progress().incidentId().toString()));
                 return;
             }
-            case PROCESSING -> {
-                boolean waitingForYou = view.prompts().stream().anyMatch(prompt -> prompt.canAnswer());
-                renderLabel(graphics, Component.translatable(waitingForYou
-                    ? "hud.veiled.resolution.waiting_for_you" : "hud.veiled.resolution.processing"));
+            case PRIVATE_INPUT -> {
+                renderPrivateInputTimer(graphics, view);
                 return;
             }
-            case READY -> { }
+            case PROCESSING -> {
+                renderLabel(graphics, Component.translatable("hud.veiled.resolution.processing"));
+                return;
+            }
+            case NIGHT, PHASE -> { }
         }
         if (view.phase() == MatchPhase.MEETING
                 && view.meeting().state() == MeetingState.VOTING) {
@@ -116,6 +122,19 @@ public final class VeiledHud {
         Component text = Component.empty().append(timerLabel(view)).append(
             Component.literal("  " + formatTicks(ticks)));
         renderText(graphics, text);
+    }
+
+    private record TimedPrompt(PendingPromptView prompt, long remaining) {}
+
+    private static void renderPrivateInputTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        var next = view.prompts().stream()
+            .filter(prompt -> prompt.ownerId().equals(view.selfId()) && prompt.canAnswer())
+            .map(prompt -> new TimedPrompt(prompt, ClientUiState.promptRemainingTicks(prompt.promptId())))
+            .filter(value -> value.remaining() >= 0)
+            .min(Comparator.comparingLong(TimedPrompt::remaining));
+        renderLabel(graphics, next.<Component>map(value -> Component.translatable("hud.veiled.choice.remaining",
+            Component.translatable(value.prompt().abilityName()), formatTicks(value.remaining())))
+            .orElseGet(() -> Component.translatable("hud.veiled.resolution.waiting_for_you")));
     }
 
     private static void renderLabel(GuiGraphicsExtractor graphics, Component label) {
@@ -144,7 +163,7 @@ public final class VeiledHud {
     }
 
     private static String formatTicks(long ticks) {
-        long seconds = (ticks + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND;
+        long seconds = Math.ceilDiv(ticks, TICKS_PER_SECOND);
         return "%d:%02d".formatted(seconds / 60, seconds % 60);
     }
 }

@@ -24,8 +24,11 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationBudget;
-import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationJob;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 
@@ -89,6 +92,10 @@ public final class MapPublicationGameTests {
                     var map = (MapDefinition) arguments[0];
                     yield artifacts.exists(map.worldTemplateId(), map.artifactRevision());
                 }
+                case "hasRuntimeTemplate" -> {
+                    var map = (MapDefinition) arguments[0];
+                    yield templates.matchVariants().exists(map.worldTemplateId(), map.artifactRevision());
+                }
                 case "publishEditorWorldAsync" -> {
                     copies.incrementAndGet();
                     var source = Files.createDirectories(root.resolve("source/region"));
@@ -137,8 +144,10 @@ public final class MapPublicationGameTests {
                 .setValue(net.minecraft.world.level.block.DoorBlock.HINGE,
                     net.minecraft.world.level.block.state.properties.DoorHingeSide.RIGHT), 18);
         }
-        var compiler = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true).validateForPublication(true);
-        while (!compiler.future().isDone()) compiler.step(new AcousticCompilationBudget(1000, 1_000_000_000));
+        var compiler = new AcousticCompilationCoordinator(new AcousticCompilationBudget(1000, 1_000_000_000), Runnable::run,
+            NavigationPublicationMode.REQUIRED, artifacts.navigationArtifacts(), artifacts);
+        var compilation = compiler.submit(AcousticCompilationKey.publication(id, definition.revision(), 0), helper.getLevel(), definition);
+        while (!compilation.isDone()) compiler.tick();
         var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
         var controller = new MapEditorWorldController(helper.getLevel().getServer(), new ServerNextTickQueue(), admin,
             repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions")),
@@ -162,7 +171,7 @@ public final class MapPublicationGameTests {
             helper.assertFalse(admin.hasActiveSession(player.getUUID()), "Disconnect must detach the requester");
             helper.assertTrue(admin.hasActiveSessions(), "An in-flight workspace must keep match start and incompatible operations blocked");
         }
-        compiler.future().whenComplete((topology, failure) -> {
+        compilation.whenComplete((topology, failure) -> {
             if (failure == null) compiled.get().complete(topology);
             else compiled.get().completeExceptionally(failure);
         });
@@ -179,6 +188,14 @@ public final class MapPublicationGameTests {
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
             helper.assertTrue(templates.exists(id, 1) == valid, "Template publication must match save success");
             helper.assertTrue(artifacts.exists(id, 1) == valid, "Acoustic publication must match save success");
+            if (valid) {
+                try (var topology = artifacts.load(id, 1, new net.methanium.veiled.infrastructure.world.storage.IoCancellation())) {
+                    helper.assertTrue(AcousticArtifactStore.format(artifacts.path(id, 1)) == PagedAcousticFile.FORMAT_VERSION,
+                        "Publication must adopt the paged acoustic artifact");
+                    helper.assertTrue(topology.requiresNavigation() && topology.requiresMatchTemplate(),
+                        "Paged acoustics must retain the published navigation and template requirements");
+                } catch (java.io.IOException failureToRead) { throw new java.io.UncheckedIOException(failureToRead); }
+            }
             helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1) == valid, "Navigation publication must match save success");
             helper.assertTrue(templates.matchVariants().exists(id, 1) == valid, "Match template publication must match save success");
             helper.assertTrue((repository.get(id) != null) == valid, "Map definition must commit only after validation");
@@ -234,9 +251,9 @@ public final class MapPublicationGameTests {
                 helper.assertFalse(admin.status(player.getUUID()).validation().issues().contains(issue), "Old diagnostic survived a world revision change");
                 compiled.set(new CompletableFuture<>());
                 var retry = controller.checkpoint(player, definition);
-                var corrected = new AcousticCompilationJob(helper.getLevel(), definition, Runnable::run, true).validateForPublication(true);
-                while (!corrected.future().isDone()) corrected.step(new AcousticCompilationBudget(1000, 1_000_000_000));
-                compiled.get().complete(corrected.future().join());
+                var corrected = compiler.submit(AcousticCompilationKey.publication(id, definition.revision(), 1), helper.getLevel(), definition);
+                while (!corrected.isDone()) compiler.tick();
+                compiled.get().complete(corrected.join());
                 retry.whenComplete((result, retryFailure) -> helper.runAfterDelay(1, () -> {
                     helper.assertTrue(retryFailure == null, "Corrected geometry did not publish: " + retryFailure);
                     helper.assertTrue(repository.get(id) != null && artifacts.exists(id, 1) && templates.exists(id, 1), "Successful retry must commit artifacts");

@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
+import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.network.*;
@@ -64,7 +65,15 @@ public final class MapEditorNetworking {
     private MapEditorNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.TYPE,
+            net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.TYPE,
+            net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.TYPE, net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PathPreviewProtocol.Request.TYPE, PathPreviewProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PathPreviewProtocol.Page.TYPE, PathPreviewProtocol.Page.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorPathPreviewPayload.TYPE,
+            net.methanium.veiled.network.payload.cartography.MapEditorPathPreviewPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload.TYPE, net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,
@@ -78,6 +87,10 @@ public final class MapEditorNetworking {
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(PathPreviewProtocol.Request.TYPE, (payload, context) ->
+            context.server().execute(() -> MapEditorViewPublisher.requestPathPreview(context.player(), payload)));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.TYPE, (payload, context) ->
+            context.server().execute(() -> MapEditorViewPublisher.requestPathSource(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.TYPE, (payload, context) ->
             context.server().execute(() -> MapEditorViewPublisher.requestPage(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,

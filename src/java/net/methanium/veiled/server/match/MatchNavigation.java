@@ -45,6 +45,6 @@ public final class MatchNavigation {
                 guide ? assignment.target().target() : null);
         }
     }
-    public void request(ServerPlayer player, UUID id, long sequence, String hash, long page) { delivery.request(player, id, sequence, hash, page); }
+    public void request(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress page) { delivery.request(player, id, sequence, hash, page); }
     public void forget(UUID player) { delivery.forget(player); }
 }

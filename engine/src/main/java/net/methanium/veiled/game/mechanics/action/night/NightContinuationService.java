@@ -4,6 +4,12 @@ import net.methanium.veiled.game.session.random.*;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityContext;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.mechanics.ability.target.TargetFeasibility;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSearchInputs;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
 import net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility;
 import net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep;
@@ -32,47 +38,113 @@ public final class NightContinuationService {
         if (session.phase() == MatchPhase.NIGHT_RESOLUTION) requests.add(new Request(player, generation, session.player(player).lifeRevision(), before));
     }
 
-    public List<PendingAbilityPrompt> takeReadyPromptBatch() {
+    private record Offer(Request request, AbilityInstance ability, TargetSpec spec, PromptRoute route) {}
+    private PromptBatch preparation;
+
+    public boolean preparingPrompts() { return preparation != null; }
+
+    // Returns null while the ordered batch needs another work slice.
+    public List<PendingAbilityPrompt> advancePromptBatch(ResolutionWorkBudget budget) {
+        if (requests.isEmpty()) return List.of();
+        if (preparation == null || !preparation.current()) {
+            if (preparation != null) preparation.cancel();
+            preparation = new PromptBatch();
+        }
+        if (!preparation.advance(budget)) return null;
+
+        var batch = preparation;
+        preparation = null;
+        requests.clear();
+        for (var request : batch.automatic) resolver.captureAcquiredAutomatic(request.player());
         var result = new ArrayList<PendingAbilityPrompt>();
-        for (var request : List.copyOf(requests)) {
-            requests.remove(request);
-            var player = session.player(request.player());
-            if (!player.alive() || player.roleGeneration() != request.generation() || player.lifeRevision() != request.lifeRevision()) continue;
-            if (request.hydra() != null) {
-                if (!resolver.future(ResolutionStep.PROTECTION_AND_LETHAL)) continue;
-                var ability = player.abilities().stream().filter(value -> value.definition().id().equals("hydra_resolve")).findFirst().orElseThrow();
-                var id = UUID.randomUUID();
-                offered.put(id, request);
-                result.add(new PendingAbilityPrompt(id, player.id(), ability.instanceId(), null,
-                    CollectiveNightActionService.HYDRA_TARGETS, PromptVisibility.PRIVATE,
-                    TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks()), player.roleGeneration(), PromptRoute.HYDRA_HOLDER_HANDOFF));
-            }
-            resolver.captureAcquiredAutomatic(player.id());
-            for (var ability : player.abilities()) {
-                var definition = ability.definition();
-                if (definition.actionWindow() != ActionWindow.NIGHT) continue;
-                if (!resolver.future(definition.resolutionStep())) {
-                    session.audit("continuation_deferred", player.id() + ":" + definition.id());
-                    continue;
-                }
-                if (!ability.hasUses() || !definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null))) {
-                    session.audit("continuation_unavailable", player.id() + ":" + definition.id());
-                    continue;
-                }
-                var spec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
-                if (!AbilityTargetValidator.hasLegalTarget(session, player, ability, spec)) {
-                    session.audit("continuation_impossible", player.id() + ":" + definition.id());
-                    continue;
-                }
-                var id = UUID.randomUUID();
-                offered.put(id, request);
-                session.audit("continuation_offered", player.id() + ":" + definition.id());
-                result.add(new PendingAbilityPrompt(id, player.id(), ability.instanceId(), null, spec,
-                    PromptVisibility.PRIVATE, TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks()),
-                    player.roleGeneration(), PromptRoute.QUEUE_NIGHT_ACTION));
-            }
+        for (var offer : batch.offers) {
+            var request = offer.request();
+            var id = UUID.randomUUID();
+            offered.put(id, request);
+            session.audit("continuation_offered", request.player() + ":" + offer.ability().definition().id());
+            result.add(new PendingAbilityPrompt(id, request.player(), offer.ability().instanceId(), null, offer.spec(),
+                PromptVisibility.PRIVATE, TickMath.deadline(session.currentTick(), session.config().triggeredPromptTimeoutTicks()),
+                request.generation(), offer.route()));
         }
         return List.copyOf(result);
+    }
+
+    private final class PromptBatch {
+        private final TargetSearchInputs inputs = new TargetSearchInputs(session);
+        private final int requestCount = requests.size();
+        private final List<Offer> offers = new ArrayList<>();
+        private final List<Request> automatic = new ArrayList<>();
+        private int index;
+        private GamePlayer player;
+        private Iterator<AbilityInstance> abilities;
+        private TargetFeasibility feasibility;
+        private Offer checking;
+
+        boolean current() { return inputs.matches(session) && requests.size() == requestCount; }
+
+        boolean advance(ResolutionWorkBudget budget) {
+            while (index < requestCount) {
+                var request = requests.get(index);
+                if (abilities == null) {
+                    if (!budget.trySpend()) return false;
+                    if (!begin(request)) {
+                        index++;
+                        continue;
+                    }
+                }
+
+                if (feasibility != null) {
+                    var status = feasibility.advance(budget);
+                    if (status == TargetFeasibility.State.PENDING) return false;
+                    if (status == TargetFeasibility.State.YES) offers.add(checking);
+                    else session.audit("continuation_impossible", player.id() + ":" + checking.ability().definition().id());
+                    feasibility = null;
+                    checking = null;
+                }
+
+                if (!abilities.hasNext()) {
+                    abilities = null;
+                    index++;
+                    continue;
+                }
+                if (!budget.trySpend()) return false;
+                beginAbility(request, abilities.next());
+            }
+            return true;
+        }
+
+        private boolean begin(Request request) {
+            player = session.player(request.player());
+            if (!player.alive() || player.roleGeneration() != request.generation() || player.lifeRevision() != request.lifeRevision()) return false;
+            if (request.hydra() != null) {
+                if (!resolver.future(ResolutionStep.PROTECTION_AND_LETHAL)) return false;
+                var hydra = player.abilities().stream().filter(value -> value.definition().id().equals("hydra_resolve")).findFirst().orElseThrow();
+                offers.add(new Offer(request, hydra, CollectiveNightActionService.HYDRA_TARGETS, PromptRoute.HYDRA_HOLDER_HANDOFF));
+            }
+            automatic.add(request);
+            abilities = List.copyOf(player.abilities()).iterator();
+            return true;
+        }
+
+        private void beginAbility(Request request, AbilityInstance ability) {
+            var definition = ability.definition();
+            if (definition.actionWindow() != ActionWindow.NIGHT) return;
+            if (!resolver.future(definition.resolutionStep())) {
+                session.audit("continuation_deferred", player.id() + ":" + definition.id());
+                return;
+            }
+            if (!ability.hasUses() || !definition.availabilityRule().available(new AbilityAvailabilityContext(session, player, ability, null))) {
+                session.audit("continuation_unavailable", player.id() + ":" + definition.id());
+                return;
+            }
+            var spec = definition.effectiveTargetSpec(new TargetSpecContext(session, player, ability));
+            checking = new Offer(request, ability, spec, PromptRoute.QUEUE_NIGHT_ACTION);
+            feasibility = AbilityTargetValidator.beginFeasibility(session, player, ability, spec);
+        }
+
+        void cancel() {
+            if (feasibility != null) feasibility.cancel();
+        }
     }
 
     public void accept(PendingAbilityPrompt prompt, PromptAnswer answer) {
@@ -105,5 +177,10 @@ public final class NightContinuationService {
         resolver.enqueueContinuation(action);
     }
 
-    public void clear() { requests.clear(); offered.clear(); }
+    public void clear() {
+        if (preparation != null) preparation.cancel();
+        preparation = null;
+        requests.clear();
+        offered.clear();
+    }
 }

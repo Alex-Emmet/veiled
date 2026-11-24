@@ -169,11 +169,14 @@ public final class SpatialNavigationDelivery {
     }
 
     public void request(ServerPlayer player, UUID id, long sequence, String hash) {
-        request(player, id, sequence, hash, -1);
+        request(player, id, sequence, hash, new NavigationTransferAddress(-1));
     }
 
-    public void request(ServerPlayer player, UUID id, long sequence, String hash, long page) {
+    public void request(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress address) {
+        long page = address.value();
         if (data == null || !data.hash().equals(hash) || data.paged() != (page != -1) || page < -1 && !data.hasPaths()) return;
+        if (page >= 0 && data.sharded() != (address.physical() != null)) return;
+        if (page < -1 && data.sharded() != (address.road() != null)) return;
         if (page == -1) {
             deliveries.request(player, id, sequence, data.fragments());
             return;
@@ -182,7 +185,7 @@ public final class SpatialNavigationDelivery {
         if (recipient == null) return;
         if (recipient.pages == null) recipient.pages = new NavigationPageDelivery(
             ServerRuntime.get(server).assetSendScheduler(), data, context, recipient);
-        recipient.pages.request(page);
+        recipient.pages.request(address);
     }
     public void forget(UUID player) { deliveries.forget(player); }
     public void forget(ServerPlayer player) { deliveries.forget(player); }

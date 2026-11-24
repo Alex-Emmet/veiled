@@ -3,10 +3,8 @@ package net.methanium.veiled.client.history;
 import io.netty.buffer.Unpooled;
 import java.nio.ByteBuffer;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +18,7 @@ import net.methanium.veiled.network.history.HistoryHead;
 import net.methanium.veiled.network.history.HistoryHead.Kind;
 import net.methanium.veiled.network.history.HistoryPagePayload;
 import net.methanium.veiled.network.history.HistoryRequestPayload;
+import net.methanium.veiled.network.history.HistoryRows;
 import net.methanium.veiled.network.history.HistoryTransportLimits;
 import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
 import net.minecraft.core.RegistryAccess;
@@ -51,9 +50,10 @@ final class HistoryTransferState {
         private List<?> initial;
         private UUID continuation;
         private HistoryHead pinned;
-        private ArrayList<Object> stage;
-        private LinkedHashMap<UUID, KnowledgeView> knowledge = new LinkedHashMap<>();
-        private LinkedHashMap<UUID, KnowledgeView> stagedKnowledge;
+        private HistoryRows<Object> publicRows = HistoryRows.empty();
+        private HistoryRows<Object> stagedPublicRows;
+        private HistoryRows<KnowledgeView> knowledge = HistoryRows.empty();
+        private HistoryRows<KnowledgeView> stagedKnowledge;
         private HistoryRequestPayload pending;
         private FragmentStage fragment;
 
@@ -152,9 +152,9 @@ final class HistoryTransferState {
     private void start(Stream stream) {
         stream.pinned = stream.desired;
         if (stream.pinned.kind() == Kind.KNOWLEDGE) {
-            stream.stagedKnowledge = stream.continuation == null ? new LinkedHashMap<>() : new LinkedHashMap<>(stream.knowledge);
+            stream.stagedKnowledge = stream.continuation == null ? HistoryRows.empty() : stream.knowledge;
         } else {
-            stream.stage = stream.continuation == null ? new ArrayList<>() : new ArrayList<>(stream.complete);
+            stream.stagedPublicRows = stream.continuation == null ? HistoryRows.empty() : stream.publicRows;
         }
         request(stream, null);
     }
@@ -225,9 +225,10 @@ final class HistoryTransferState {
     private void finish(Stream stream, UUID continuation) {
         if (stream.pinned.kind() == Kind.KNOWLEDGE) {
             stream.knowledge = stream.stagedKnowledge;
-            stream.complete = List.copyOf(stream.knowledge.values());
+            stream.complete = stream.knowledge;
         } else {
-            stream.complete = List.copyOf(stream.stage);
+            stream.publicRows = stream.stagedPublicRows;
+            stream.complete = stream.publicRows;
         }
         if (!complete && stream.initial == null) stream.initial = stream.complete;
         stream.installed = stream.pinned;
@@ -266,7 +267,7 @@ final class HistoryTransferState {
     private static void discardAttempt(Stream stream) {
         stream.pending = null;
         stream.pinned = null;
-        stream.stage = null;
+        stream.stagedPublicRows = null;
         stream.stagedKnowledge = null;
         stream.fragment = null;
     }
@@ -287,11 +288,13 @@ final class HistoryTransferState {
     private static void decodeRow(RegistryFriendlyByteBuf body, Kind kind, Stream stream) {
         switch (kind) {
             case KNOWLEDGE -> {
-                if (body.readBoolean()) stream.stagedKnowledge.remove(body.readUUID());
-                if (body.readBoolean()) stream.stagedKnowledge.put(body.readUUID(), KnowledgeViewCodec.CODEC.decode(body));
+                if (body.readBoolean()) stream.stagedKnowledge = stream.stagedKnowledge.removed(body.readUUID());
+                if (body.readBoolean()) {
+                    stream.stagedKnowledge = stream.stagedKnowledge.upserted(body.readUUID(), KnowledgeViewCodec.CODEC.decode(body));
+                }
             }
-            case PUBLIC_ACTIONS -> stream.stage.add(PlayerGameViewCodec.publicAction(body));
-            case PUBLIC_DECLARATIONS -> stream.stage.add(PlayerGameViewCodec.publicDeclaration(body));
+            case PUBLIC_ACTIONS -> stream.stagedPublicRows = stream.stagedPublicRows.appended(PlayerGameViewCodec.publicAction(body));
+            case PUBLIC_DECLARATIONS -> stream.stagedPublicRows = stream.stagedPublicRows.appended(PlayerGameViewCodec.publicDeclaration(body));
         }
     }
 

@@ -43,6 +43,7 @@ public final class MapEditorDocument {
     private long nextHistorySequence;
     private boolean dirty;
     private long draftRevision;
+    private long pathSourceRevision;
     private long positionalGeneration;
     private long cartographyRevision;
     private long viewRevision;
@@ -74,6 +75,7 @@ public final class MapEditorDocument {
     public boolean canUndo() { return !undo.isEmpty(); }
     public boolean canRedo() { return !redo.isEmpty(); }
     public long draftRevision() { return draftRevision; }
+    public long pathSourceRevision() { return pathSourceRevision; }
     public long positionalGeneration() { return positionalGeneration; }
     void positionalStructureChanged() { positionalGeneration++; }
     public long cartographyRevision() { return cartographyRevision; }
@@ -87,7 +89,9 @@ public final class MapEditorDocument {
             throw new IllegalStateException("Document has already been edited");
         MapDraft candidate = draft.isolatedCopy();
         MapDraft normalized = Objects.requireNonNull(normalizer.apply(candidate));
+        var previousPaths = draft.paths();
         draft.restore(normalized.snapshot());
+        if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
         cleanState = draft.snapshot();
         dirty = false;
     }
@@ -121,6 +125,7 @@ public final class MapEditorDocument {
             : 0L;
 
         draft.restore(next);
+        if (!previous.paths().equals(next.paths())) pathSourceRevision++;
         if (cartographyChanged) {
             pushCartography(cartographyUndo, previous.cartography(), previousCartographyBytes);
             clearHistory(cartographyRedo);
@@ -144,7 +149,9 @@ public final class MapEditorDocument {
         historyBytes -= entry.bytes();
         push(to, draft.snapshot(), entry.author());
         CartographyDefinition previousCartography = draft.cartography();
+        var previousPaths = draft.paths();
         draft.restore(entry.state());
+        if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
         positionalGeneration++;
         if (!Objects.equals(previousCartography, draft.cartography())) {
             clearHistory(cartographyUndo);

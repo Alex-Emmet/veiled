@@ -19,7 +19,7 @@ public final class AcousticDiagnostics {
 
     public static List<String> inspectEditor(net.methanium.veiled.map.model.MapDefinition map, AcousticTopology topology,
             net.minecraft.core.BlockPos pos) {
-        var room = topology.nightRooms().roomAt(pos);
+        var room = topology.roomAt(pos);
         var nearest = topology.portals().stream().min(Comparator.comparingDouble(portal -> portal.position().distSqr(pos)));
         List<String> lines = new ArrayList<>(List.of("Night room: " + (room == null ? "none" : room.value()),
             "Cell: " + topology.typeAt(pos), "Nearest portal: " + nearest.map(portal ->
@@ -30,7 +30,7 @@ public final class AcousticDiagnostics {
             if (portal.kind() == net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.TRAPDOOR)
                 lines.add("Published blocked face: " + (portal.decorative() ? "none" : portal.referenceFace()));
             lines.add("Published medium: " + portal.medium());
-            lines.add("Connected night rooms: " + new net.methanium.veiled.infrastructure.acoustic.access.PortalRoomIndex(topology).rooms(portal.position()));
+            lines.add("Connected night rooms: " + topology.portalRooms().rooms(portal.position()));
         });
         new AcousticMapValidator().validate(map, topology).issues().forEach(issue -> lines.addAll(issue.arguments()));
         return List.copyOf(lines);
@@ -59,7 +59,7 @@ public final class AcousticDiagnostics {
             "room borders on path: " + borders,
             "portals on path: " + portals));
         if (speaker.level() == active.runtimeMap().level()) {
-            runtime.topology().portals().stream().min(Comparator.comparingDouble(portal -> portal.position().distSqr(speaker.blockPosition())))
+            runtime.nearestPortal(speaker.blockPosition())
                 .ifPresent(portal -> {
                     lines.add("Nearest portal: " + portal.kind() + " at " + portal.position().toShortString());
                     lines.add("Portal classification: " + portal.classification());
@@ -70,7 +70,7 @@ public final class AcousticDiagnostics {
                         .filter(state.blockedFaces()::blocks).toList() + ", valid=" + state.valid() + ", medium=" + state.medium());
                     var access = active.portalAccess();
                     if (access == null) return;
-                    var rooms = access.rooms().rooms(portal.position());
+                    var rooms = access.connectedRooms(portal.position());
                     lines.add("Connected night rooms: " + rooms);
                     lines.add("Owners: " + rooms.stream().filter(access.ownership().owners()::containsKey)
                         .map(room -> room + " -> " + playerName.apply(access.ownership().owners().get(room))).toList());

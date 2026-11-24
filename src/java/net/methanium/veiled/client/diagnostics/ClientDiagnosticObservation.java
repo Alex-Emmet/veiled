@@ -102,7 +102,7 @@ final class ClientDiagnosticObservation {
             var longs = new HashMap<String, Long>();
             measurements.forEach((key, value) -> {
                 if (!(stage == DiagnosticStage.UI_OPEN && UI_OPEN_METRICS.contains(key)
-                        || stage == DiagnosticStage.RECAP_DECODE && Set.of("queue_wait_nanos", "execution_nanos").contains(key))
+                        || stage == DiagnosticStage.RECAP_DECODE && Set.of("queue_wait_nanos", "assembly_nanos", "execution_nanos").contains(key))
                         || value == null || value < 0) throw new IllegalArgumentException("Invalid UI diagnostic duration");
                 longs.put(key, value);
             });

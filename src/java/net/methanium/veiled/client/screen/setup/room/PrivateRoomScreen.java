@@ -44,6 +44,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     void readyControl(Button button) { readyControl = button; }
     private Button apply, discard, start, preview, hostControls;
     private long roomRevision = -1;
+    private long rosterUpdates = -1;
     private net.methanium.veiled.network.view.setup.room.SetupCapabilities capabilities;
     private final VerticalScrollState scroll = new VerticalScrollState();
     private int contentHeight;
@@ -387,6 +388,26 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         scroll.clamp(contentHeight, layout.body().height());
     }
 
+    int rosterOffset() {
+        var room = ClientRoomState.view();
+        if (room == null) return 0;
+        var limit = net.methanium.veiled.network.codec.setup.RoomProtocolLimits.lastPageOffset(room.roster().size());
+        state.rosterOffset = Math.min(state.rosterOffset, limit);
+        return state.rosterOffset;
+    }
+
+    java.util.List<RoomPlayerView> rosterRows() {
+        return ClientRoomState.rosterRows(rosterOffset(), net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE);
+    }
+
+    void moveRosterPage(int direction) {
+        int step = net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE;
+        state.rosterOffset = (int) Math.clamp((long) rosterOffset() + direction * step, 0, Integer.MAX_VALUE);
+        state.lobbyAnchor = null;
+        scroll.reset();
+        rebuildWidgets();
+    }
+
     private Button bodyButton(Component text, int x, int y, int w, Runnable action) {
         var button = addRenderableWidget(Button.builder(text, ignored -> action.run()).bounds(x, y, w, 20).build());
         button.visible = y >= layout.body().top() && y + 20 <= layout.body().bottom();
@@ -395,10 +416,8 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     private void start() {
         var room = ClientRoomState.view();
         if (room == null) return;
-        var unready = room.players().stream().filter(p -> p.included() && p.online() && p.readiness() != net.methanium.veiled.network.view.setup.room.ReadyState.READY).map(RoomPlayerView::name).toList();
-        var offline = room.players().stream().filter(p -> p.included() && !p.online()).map(RoomPlayerView::name).toList();
-        if ((!unready.isEmpty() || !offline.isEmpty()) && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this,
-            Component.translatable("screen.veiled.room.start_review", unready.isEmpty() ? Component.translatable("command.veiled.none") : Component.literal(String.join(", ", unready)), offline.isEmpty() ? Component.translatable("command.veiled.none") : Component.literal(String.join(", ", offline))), () -> model.start(room)));
+        var review = RoomStartReview.message(room);
+        if (review != null && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this, review, () -> model.start(room)));
         else model.start(room);
     }
     private void updateActions() {
@@ -428,7 +447,10 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         if (state == null) { rebuildWidgets(); return; }
         var next = HostInvitePanel.forLocalOwner(invite);
         boolean rebuild = next != invite || !room.capabilities().equals(capabilities)
-            || activePage == null && roomRevision != room.roomRevision() || accessChanged();
+            || activePage == null && roomRevision != room.roomRevision()
+            || isLobby() && rosterUpdates != ClientRoomState.rosterUpdates() || accessChanged();
+        if (isLobby()) rosterRows();
+        rosterUpdates = ClientRoomState.rosterUpdates();
         invite = next; roomRevision = room.roomRevision();
         if (invite != null && layout != null && layout.header().height() >= HostInvitePanel.COMPACT_HEIGHT + 16 && width >= 80) invite.tick(font);
         if (rebuild) {
@@ -504,18 +526,20 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
     }
     private int lobbyPlayersTop(net.methanium.veiled.network.view.setup.room.RoomView room) {
         boolean hasReadyControl = !capabilities.manageSharing() && minecraft.player != null
-            && room.players().stream().anyMatch(player -> player.playerId().equals(minecraft.player.getUUID()));
-        return hasReadyControl ? 28 : 4;
+            && room.player(minecraft.player.getUUID()) != null;
+        int pageControls = room.roster().size() > net.methanium.veiled.network.codec.setup.RoomProtocolLimits.ROSTER_PAGE_SIZE ? 24 : 0;
+        return (hasReadyControl ? 28 : 4) + pageControls;
     }
     private void rememberLobbyAnchor() {
         var room = ClientRoomState.view();
-        if (!isLobby() || room == null || room.players().isEmpty()) return;
+        if (!isLobby() || room == null) return;
+        var rows = rosterRows();
         int top = lobbyPlayersTop(room);
         int width = Math.max(1, layout.body().width() - 16);
-        for (int i = 0; i < room.players().size(); i++) {
-            var player = room.players().get(i);
+        for (int i = 0; i < rows.size(); i++) {
+            var player = rows.get(i);
             int next = top + RoomPlayerRows.rowHeight(font, player, room.stage(), room.mode(), width);
-            if (scroll.offset() < next || i + 1 == room.players().size()) {
+            if (scroll.offset() < next || i + 1 == rows.size()) {
                 state.lobbyAnchor = new RoomUiState.Anchor(player.playerId().toString(), scroll.offset() - top);
                 return;
             }
@@ -528,7 +552,7 @@ public final class PrivateRoomScreen extends Screen implements VeiledScreenInput
         if (anchor == null) return;
         int top = lobbyPlayersTop(room);
         int width = Math.max(1, layout.body().width() - 16);
-        for (var player : room.players()) {
+        for (var player : rosterRows()) {
             if (player.playerId().toString().equals(anchor.rowKey())) {
                 scroll.scrollTo(top + anchor.offsetInRow(), Integer.MAX_VALUE, layout.body().height());
                 return;

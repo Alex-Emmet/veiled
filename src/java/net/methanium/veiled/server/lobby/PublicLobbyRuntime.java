@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
 
 import java.util.*;
@@ -67,7 +68,7 @@ public final class PublicLobbyRuntime {
         destinations.forget(player);
     }
     public void requestCartography(ServerPlayer player, UUID id, long sequence, String hash) { cartography.request(player, id, sequence, hash); }
-    public void requestNavigation(ServerPlayer player, UUID id, long sequence, String hash, long page) { navigation.request(player, id, sequence, hash, page); }
+    public void requestNavigation(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress page) { navigation.request(player, id, sequence, hash, page); }
     public void selectLocation(ServerPlayer player, String id) {
         if (!contains(player)) throw new IllegalArgumentException("Not a lobby occupant");
         var location = release.definition().spatial().locations().stream().filter(value -> value.id().equals(id)).findFirst()

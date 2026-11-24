@@ -20,6 +20,10 @@ import net.methanium.veiled.game.content.ContentCatalog;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.roster.model.RoleRoster;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.content.role.roster.search.PreparedPublicRoster;
+import net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService;
+import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
+import net.methanium.veiled.game.content.setup.MatchSetupPlan;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.server.MinecraftServer;
@@ -32,7 +36,6 @@ public final class GameSessionFactory {
     private final MatchAuditStore audits;
     private final VoicePolicyService voice;
     private final ContentCatalog content;
-    private final net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService rosterAnalysis;
 
     public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
             MatchAuditStore audits, VoicePolicyService voice) {
@@ -41,25 +44,25 @@ public final class GameSessionFactory {
 
     public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
             MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content) {
-        this(server, hands, enterLobby, audits, voice, content, new net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService(
-            new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content)));
-    }
-
-    public GameSessionFactory(MinecraftServer server, HandStateService hands, java.util.function.Consumer<net.minecraft.server.level.ServerPlayer> enterLobby,
-            MatchAuditStore audits, VoicePolicyService voice, ContentCatalog content,
-            net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService rosterAnalysis) {
         this.server = server;
         this.hands = hands;
         this.enterLobby = java.util.Objects.requireNonNull(enterLobby);
         this.audits = audits;
         this.voice = voice;
         this.content = content;
-        this.rosterAnalysis = rosterAnalysis;
     }
 
     public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
             Set<UUID> connectedParticipants, Map<UUID, String> participantNames, PreparedMatchRuntime runtime,
-            RoleRoster roster, net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan, long seed) {
+            RoleRoster roster, MatchSetupPlan setupPlan, long seed) {
+        var analysis = new RosterAnalysisService(new RosterPlanner(content));
+        return create(matchId, config, rosterConfiguration, participants, connectedParticipants, participantNames, runtime,
+            roster, setupPlan, seed, PreparedPublicRoster.capture(content, rosterConfiguration, participants.size(), analysis));
+    }
+
+    public GameSession create(MatchId matchId, GameConfig config, RosterConfiguration rosterConfiguration, List<UUID> participants,
+            Set<UUID> connectedParticipants, Map<UUID, String> participantNames, PreparedMatchRuntime runtime,
+            RoleRoster roster, MatchSetupPlan setupPlan, long seed, PreparedPublicRoster publicRoster) {
         net.methanium.veiled.game.content.core.roles.policies.GeneralRules.validate(config, rosterConfiguration);
         var players = new LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : participants) {
@@ -69,6 +72,6 @@ public final class GameSessionFactory {
         }
         return new GameSession(matchId, new MinecraftMatchHost(server, runtime, enterLobby, participantNames, voice), config, rosterConfiguration,
             runtime.world().definition().matchMap(),
-            players, roster, seed, hands, audits, content, setupPlan, rosterAnalysis);
+            players, roster, seed, hands, audits, content, setupPlan, publicRoster);
     }
 }

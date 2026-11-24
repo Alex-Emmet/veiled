@@ -74,9 +74,7 @@ final class TemplateRevisionPublisher {
             progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COPYING_WORLD);
             var copy = io.<Void>submitTimed(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
                 long start = System.nanoTime();
-                long timeout = java.time.Duration.ofMinutes(10).toNanos();
-                destination.publish(targetId, revision, dimension, stemSourceId,
-                    () -> Thread.currentThread().isInterrupted() || System.nanoTime() - start > timeout);
+                destination.publish(targetId, revision, dimension, stemSourceId);
                 Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
                 return null;
             });

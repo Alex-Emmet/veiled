@@ -4,7 +4,7 @@ import net.methanium.veiled.client.screen.cartography.support.CartographyToolbar
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.map.cartography.model.*;
-import net.methanium.veiled.client.screen.cartography.viewer.CartographyValidationCache;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 
 import net.methanium.veiled.client.editor.*;
 
@@ -56,9 +56,13 @@ final class CartographyCanvasToolbar {
     }
 
     private final Port port;
+    private final CartographyValidationCache validation;
     private Button undo, redo, save, saveDraft;
 
-    CartographyCanvasToolbar(Port port) { this.port = port; }
+    CartographyCanvasToolbar(CartographyValidationCache validation, Port port) {
+        this.validation = validation;
+        this.port = port;
+    }
 
     void build(int width, int height, boolean configured, boolean dirty, MapEditorView view) {
         var toolbar = CartographyToolbarLayout.calculate(width, dirty);
@@ -101,10 +105,18 @@ final class CartographyCanvasToolbar {
         if (book == null || port.source() == null) return;
         var pages = port.pageList();
         pages.reorder = port.choosingDestination() || port.choosingCopy() || port.choosingRedirect() ? null : (id, index) -> port.commit(new MapEditorAction.MoveMapPage(id, index));
-        if (port.pageBounds() != null) pages.build(port.pageBounds(), port.font(), book,
-            port.choosingDestination() ? port.destinationPageId() : port.choosingRedirect() ? port.deletingPageId() : port.source().id(),
-            CartographyValidationCache.invalidPages(view.sessionId().toString(), view.draftRevision(), book),
-            port::add, port::choosePage, port::rebuildPages, port::newPage);
+        if (port.pageBounds() != null) {
+            var snapshot = ClientMapEditorState.cartographyReady() ? book : null;
+            var result = validation.update(view.sessionId().toString(), view.cartography().revision(), snapshot, () -> {
+                var current = ClientMapEditorState.view();
+                return current != null && current.sessionId().equals(view.sessionId())
+                    && current.cartography().revision() == view.cartography().revision()
+                    && ClientMapEditorState.cartographyReady() && ClientMapEditorState.cartography() == book;
+            });
+            pages.build(port.pageBounds(), port.font(), book,
+                port.choosingDestination() ? port.destinationPageId() : port.choosingRedirect() ? port.deletingPageId() : port.source().id(),
+                result, port::add, port::choosePage, port::rebuildPages, port::newPage);
+        }
     }
 
     void update(MapEditorView view, boolean editable, boolean dirty, boolean conflicted, boolean gesture) {

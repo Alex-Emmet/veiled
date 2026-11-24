@@ -235,13 +235,9 @@ public final class LobbyManifestRecovery {
         if (!attributes.isRegularFile() || !path.equals(path.toRealPath())) {
             throw new IOException("Raw manifest is not a regular file: " + path);
         }
-        long deadline = System.nanoTime() + java.time.Duration.ofMinutes(2).toNanos();
         PackageHashes.Content raw;
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            raw = PackageHashes.inspect(input, () -> {
-                cancellation.check();
-                if (System.nanoTime() - deadline >= 0) throw new IOException("Raw manifest inspection exceeded its time budget");
-            });
+            raw = PackageHashes.inspect(input, cancellation::check);
         }
         long bytes = raw.byteLength();
         var after = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
