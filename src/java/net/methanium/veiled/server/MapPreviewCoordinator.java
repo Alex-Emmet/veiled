@@ -292,11 +292,4 @@ public final class MapPreviewCoordinator {
     public net.methanium.veiled.server.lobby.PublicLobbyRuntime compiledRuntime(net.minecraft.world.level.Level level) {
         return compiledPreviews.values().stream().filter(runtime -> runtime.prepared().world().level() == level).findFirst().orElse(null);
     }
-    boolean requestCartography(ServerPlayer player, UUID context, long sequence, String hash) {
-        for (var runtime : compiledPreviews.values()) if (runtime.prepared().acoustics().contextId().value().equals(context)) {
-            runtime.requestCartography(player, context, sequence, hash);
-            return true;
-        }
-        return false;
-    }
 }

@@ -9,9 +9,10 @@ import net.methanium.veiled.client.editor.*;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Supplier;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.ClientEditorOverlays;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.ObjectKind;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector;
@@ -43,6 +44,7 @@ final class CartographyInspectorController {
     private final CartographyElementInspector elementInspector;
     private final CartographyRegionInspector regionInspector;
     private Object inspectedObject;
+    private ClientEditorOverlays.Pinned observedObject;
     private String inspectedPageId;
     private boolean formConflict;
 
@@ -99,13 +101,8 @@ final class CartographyInspectorController {
             case PAGE -> List.of(page.displayName(), page.width(), page.height());
             case PROJECTION -> page.projection();
             case REGIONS -> page.worldRegions().stream().filter(region -> region.id().equals(regionInspector.selectedRegionId())).findFirst();
-            case LABEL -> List.of(Optional.ofNullable(tools.selection.element(page)), page.width(), page.height());
-            case LINK -> {
-                var target = ClientMapEditorState.cartography().page(elementInspector.destinationPageId());
-                MapHotspot selected = elementInspector.selectedHotspot();
-                yield List.of(page.hotspots().stream().filter(hotspot -> selected != null && hotspot.id().equals(selected.id())).findFirst(),
-                    page.width(), page.height(), target == null ? -1 : target.width(), target == null ? -1 : target.height());
-            }
+            case LABEL -> tools.selection.element(page);
+            case LINK -> elementInspector.authoritativeLink();
             case SETTINGS -> { var book = ClientMapEditorState.cartography(); yield List.of(book.basePageId(), book.automaticPageSelection(), book.fallback()); }
             case WORLD_BRUSH -> "world_brush";
             case DRAWING -> "drawing";
@@ -158,8 +155,7 @@ final class CartographyInspectorController {
         MapPage page = this.page.get();
         return switch (inspector()) {
             case LABEL -> tools.selection.id() != null && tools.selection.element(page) == null;
-            case LINK -> elementInspector.replacingLink() && elementInspector.selectedHotspot() != null && (page == null || page.hotspots().stream()
-                .noneMatch(hotspot -> hotspot.id().equals(elementInspector.selectedHotspot().id())));
+            case LINK -> elementInspector.replacingLink() && elementInspector.authoritativeLink() == null;
             case REGIONS -> regionInspector.selectedRegionId() != null && (page == null || page.worldRegions().stream().noneMatch(region -> region.id().equals(regionInspector.selectedRegionId())));
             default -> false;
         };
@@ -170,11 +166,37 @@ final class CartographyInspectorController {
         openInspectorDraft(revision);
     }
 
-    void observeSelection(long documentRevision) {
+    boolean observeSelection(long documentRevision) {
+        var pin = selectedPin();
+        boolean changed = !Objects.equals(observedObject, pin);
+        observedObject = pin;
+        if (awaiting(pin) || awaitingRegions()) return changed;
+
+        if (changed && pin != null) reconcile(ClientMapEditorState.cartographyContentRevision(), documentRevision);
         if (!formConflict && Objects.equals(inspectedObject, inspectorObject())) ClientMapEditorState.cartographyWorkspace().selectionDraft(documentRevision);
+        return changed;
+    }
+
+    private ClientEditorOverlays.Pinned selectedPin() {
+        return switch (inspector()) {
+            case LABEL -> tools.selection.labelPin(page.get());
+            case LINK -> elementInspector.linkPin();
+            default -> null;
+        };
+    }
+
+    private static boolean awaiting(ClientEditorOverlays.Pinned pin) {
+        return pin != null && (pin.status() == ClientEditorOverlays.Status.LOADING || pin.status() == ClientEditorOverlays.Status.FAILED);
+    }
+
+    private boolean awaitingRegions() {
+        if (inspector() != Inspector.REGIONS) return false;
+        var selected = page.get();
+        return selected == null || !ClientMapEditorState.cartographyRegionsReady(selected.id());
     }
 
     void reconcile(long revision, long documentRevision) {
+        if (awaiting(selectedPin()) || awaitingRegions()) return;
         var current = inspectorObject();
         var key = formKey(inspector(), page.get() == null ? inspectedPageId : page.get().id());
         formHost.forms().observeServer(key, current, revision, inspectedTargetMissing());
@@ -200,7 +222,7 @@ final class CartographyInspectorController {
         if (key.section().equals("PAGE_CREATE")) creatingPage = true;
         if (key.section().equals("REGION_CREATE")) regionInspector.resumeCreate(key.objectId());
         else if (key.section().equals("REGION")) regionInspector.selectRegion(key.objectId());
-        if (key.section().equals("LABEL")) tools.selection.id(key.objectId());
+        if (key.section().equals("LABEL")) tools.selection.id(key.objectId(), ObjectKind.LABEL);
         showPages = false; showInspector = true;
     }
     void setInspector(Inspector next) {
@@ -214,7 +236,7 @@ final class CartographyInspectorController {
         navigation.clearError(); ClientMapEditorState.cartographyWorkspace().selectionDraft(navigation.documentRevision());
         inspectedPageId = pageId;
         inspectedObject = inspectorObject();
-        openInspectorDraft(view == null ? -1 : view.cartography().revision());
+        openInspectorDraft(ClientMapEditorState.cartographyContentRevision());
         showInspector = true; showPages = false; navigation.refresh();
     }
 
@@ -229,7 +251,7 @@ final class CartographyInspectorController {
             chooseCopy = false; showPages = false; showInspector = true;
             if (!id.equals(page.get().id())) {
                 var action = new MapEditorAction.CopyMapDrawing(page.get().id(), id);
-                if (page.get().drawing().pixels().tiles().isEmpty() && page.get().drawing().elements().isEmpty()) navigation.commit(action);
+                if (!ClientMapEditorState.cartographyHasDrawing(page.get().id())) navigation.commit(action);
                 else navigation.confirm("screen.veiled.cartography.copy_drawing", action);
             }
         } else {
@@ -237,7 +259,7 @@ final class CartographyInspectorController {
             ClientMapEditorState.cartographyPage(id); tools.selection.id(null); ClientMapEditorState.cartographyWorkspace().inspector(Inspector.PAGE);
             showPages = false; showInspector = true;
             inspectedPageId = id; inspectedObject = inspectorObject();
-            openInspectorDraft(ClientMapEditorState.view().cartography().revision());
+            openInspectorDraft(ClientMapEditorState.cartographyContentRevision());
             ClientMapEditorState.cartographyWorkspace().selectionDraft(navigation.documentRevision());
         }
         navigation.refresh();
@@ -251,12 +273,16 @@ final class CartographyInspectorController {
     void focusTarget(CartographyIssueTarget target) {
         if (target == null || ClientMapEditorState.cartography().page(target.pageId()) == null) { setInspector(Inspector.SETTINGS); return; }
         navigation.cancelGesture(); ClientMapEditorState.cartographyPage(target.pageId());
-        tools.selection.id(target.objectId());
-        regionInspector.selectRegion(target.objectId());
+        switch (target.section()) {
+            case "hotspots" -> tools.selection.id(target.objectId(), ObjectKind.HOTSPOT);
+            case "drawing.elements" -> tools.selection.id(target.objectId(), ObjectKind.LABEL);
+            default -> tools.selection.id(null);
+        }
+        regionInspector.selectRegion(target.section().equals("worldRegions") ? target.objectId() : null);
         switch (target.section()) {
             case "hotspots" -> {
                 var hotspot = tools.selection.hotspot(page.get());
-                if (hotspot != null) elementInspector.openLink(page.get(), hotspot); else setInspector(Inspector.PAGE);
+                if (hotspot != null) elementInspector.openLink(page.get(), hotspot, true); else setInspector(Inspector.PAGE);
             }
             case "drawing.elements" -> setInspector(tools.selection.element(page.get()) == null ? Inspector.PAGE : Inspector.LABEL);
             case "worldRegions" -> setInspector(Inspector.REGIONS);
@@ -266,7 +292,10 @@ final class CartographyInspectorController {
         }
         navigation.syncTransform();
         var element = tools.selection.element(page.get()); var hotspot = tools.selection.hotspot(page.get());
-        var region = page.get().worldRegions().stream().filter(candidate -> candidate.id().equals(regionInspector.selectedRegionId())).findFirst().orElse(null);
+        String regionId = regionInspector.selectedRegionId();
+        var pinned = regionId == null ? null : ClientMapEditorState.pinCartographyObject(
+            page.get().id(), ObjectKind.REGION, regionId);
+        var region = pinned != null && pinned.value() instanceof MapWorldRegion found ? found : null;
         MapPoint center = hotspot != null ? MapPolygons.interiorPoint(hotspot.polygon()) : element instanceof MapElement.Label label ? label.position()
             : region != null ? page.get().projection().project((region.minX() + (double) region.maxX()) / 2, (region.minZ() + (double) region.maxZ()) / 2) : null;
         if (center != null) navigation.centerCanvas(center);

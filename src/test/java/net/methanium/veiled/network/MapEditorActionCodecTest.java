@@ -31,9 +31,11 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -42,6 +44,7 @@ import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.authoring.target.EditorTargetKind;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
+import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
@@ -60,6 +63,11 @@ class MapEditorActionCodecTest {
             new MapEditorAction.DeletePathPoint(from), new MapEditorAction.DeletePathLink(link),
             new MapEditorAction.MovePathPoint(from, -12.75, 88.5, -7.25),
             new MapEditorAction.SplitPathLink(link, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 6, 89, 3.25),
+            new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.ADD, from),
+            new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.REMOVE, from),
+            new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.AUTOMATIC, null),
+            new MapEditorAction.EditPathBinding(null, new net.methanium.veiled.map.navigation.DestinationKey("0".repeat(64)),
+                MapEditorAction.EditPathBinding.Mode.AUTOMATIC, null),
             new MapEditorAction.Place(house), new MapEditorAction.Goto(day),
             new MapEditorAction.Resize(house, 2.5), new MapEditorAction.SetVerticalTolerance(house, 4.0),
             new MapEditorAction.Rotate(day, 90, -30), new MapEditorAction.Undo(), new MapEditorAction.Redo(),
@@ -81,13 +89,38 @@ class MapEditorActionCodecTest {
 
         for (MapEditorAction action : actions) {
             var original = new MapEditorActionPayload(UUID.randomUUID(), 27, action);
-            RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
-            try {
+            withPacketBuffer(buffer -> {
                 MapEditorActionPayload.CODEC.encode(buffer, original);
                 assertEquals(original, MapEditorActionPayload.CODEC.decode(buffer));
-            } finally {
-                buffer.release();
-            }
+                if (action instanceof MapEditorAction.PathEdit) {
+                    buffer.clear();
+                    var request = new PathEditProtocol.Request("village", 63, false, original);
+                    PathEditProtocol.Request.CODEC.encode(buffer, request);
+                    assertEquals(request, PathEditProtocol.Request.CODEC.decode(buffer));
+                }
+            });
+        }
+    }
+
+    @Test
+    void rejectsANonPathCommandBeforeReadingItsPayload() {
+        withPacketBuffer(buffer -> {
+            buffer.writeUtf("village");
+            buffer.writeVarLong(63);
+            buffer.writeBoolean(false);
+            MapEditorActionPayload.CODEC.encode(buffer,
+                new MapEditorActionPayload(UUID.randomUUID(), 27, new MapEditorAction.SetDisplayName("unused")));
+            assertThrows(IllegalArgumentException.class, () -> PathEditProtocol.Request.CODEC.decode(buffer));
+            assertEquals(7, buffer.readableBytes());
+        });
+    }
+
+    private static void withPacketBuffer(Consumer<RegistryFriendlyByteBuf> test) {
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            test.accept(buffer);
+        } finally {
+            buffer.release();
         }
     }
 }

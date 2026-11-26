@@ -15,6 +15,7 @@ import net.methanium.veiled.server.item.*;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateStore;
 
 import java.util.UUID;
 import java.util.Map;
@@ -30,6 +31,7 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.position.PlayerMovementPort;
 import net.methanium.veiled.server.runtime.InventoryPolicy;
@@ -54,13 +56,18 @@ import net.minecraft.world.item.Items;
 import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
 
 public final class MinecraftMatchHost implements MatchHost {
+    private final InformationCandidateStore informationCandidates;
+
+    @Override public InformationCandidateStore informationCandidateStore() {
+        return informationCandidates;
+    }
+
     @Override public net.methanium.veiled.presentation.journal.storage.MatchJournal createJournal(GameSession session) {
         return net.methanium.veiled.presentation.journal.storage.MatchJournal.open(session);
     }
     @Override public void openJournal(GameSession session, net.methanium.veiled.game.history.output.MatchHistoryOutput output) {
         var journal = (net.methanium.veiled.presentation.journal.storage.MatchJournal) output;
         journal.startOpening();
-        journal.writeIntroduction(session);
     }
 
     private MatchViewPublisher viewPublisher;
@@ -314,8 +321,12 @@ public final class MinecraftMatchHost implements MatchHost {
         if (navigation != null) navigation.request(player, context, sequence, hash, page);
     }
 
-    public void requestCartography(ServerPlayer player, UUID context, long sequence, String hash) {
-        if (cartography != null) cartography.request(player, context, sequence, hash);
+    public void requestCartography(ServerPlayer player, net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Request request) {
+        if (cartography != null) cartography.request(player, request);
+    }
+
+    public void cancelCartography(ServerPlayer player, net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Cancel cancel) {
+        if (cartography != null) cartography.cancel(player, cancel);
     }
 
     public void resynchronizeCartography(UUID player) {
@@ -329,11 +340,16 @@ public final class MinecraftMatchHost implements MatchHost {
     public MinecraftMatchHost(MinecraftServer server, PreparedMatchRuntime runtime, java.util.function.Consumer<ServerPlayer> lobbyEntry,
             Map<UUID, String> participantNames, VoicePolicyService voice) {
         this.server = server;
+        this.informationCandidates = ServerRuntime.informationCandidates(server);
         this.runtime = runtime;
         movement = new MinecraftMovementPort(this, correction -> MovementCorrectionWindows.record(runtime.acoustics().contextId().value(), correction));
         this.lobbyEntry = lobbyEntry;
         this.participantNames = Map.copyOf(participantNames);
         this.voice = voice;
+    }
+
+    @Override public long resolutionNanosPerTick() {
+        return Long.getLong("veiled.resolution.nanosPerTick", 5_000_000L);
     }
 
     @Override public net.methanium.veiled.game.mechanics.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
@@ -342,6 +358,7 @@ public final class MinecraftMatchHost implements MatchHost {
                 var metrics = net.methanium.veiled.debug.performance.PerformanceRegistry.shared;
                 metrics.record(net.methanium.veiled.debug.performance.PerformanceStage.RULE_RESOLUTION, observation.executionNanos());
                 metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_CANDIDATES_PROCESSED, observation.candidatesProcessed());
+                if (observation.timeOverrun()) metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_OVERRUN, 1);
                 switch (observation.status()) {
                     case DEFERRED -> metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_DEFERRED, 1);
                     case WAITING_FOR_PROMPT -> metrics.add(net.methanium.veiled.debug.performance.PerformanceCounter.RULE_PUMP_PROMPT_WAIT, 1);
@@ -550,9 +567,8 @@ public final class MinecraftMatchHost implements MatchHost {
     public String runtimeWorldId() { return runtimeMap().level().dimension().identifier().toString(); }
 
     @Override public net.methanium.veiled.game.items.photography.PhotographRepository photographRepository(UUID matchId) {
-        var directory = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-            .resolve("veiled/runtime").resolve(matchId.toString()).resolve("photographs");
+        var photographs = net.methanium.veiled.server.ServerRuntime.get(server).maps().photographs();
         return new net.methanium.veiled.server.photography.PhotoStorageLease(
-            new net.methanium.veiled.server.photography.PhotographStore(directory));
+            new net.methanium.veiled.server.photography.PhotographStore(photographs, matchId));
     }
 }

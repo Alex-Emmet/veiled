@@ -112,9 +112,9 @@ public final class SpatialNavigationDelivery {
                 continue;
             }
             int index = delivery.next;
-            scheduler.offer(delivery, delivery.player, () -> fragment.length() + 512, () -> {
+            scheduler.offer(delivery, delivery.player, () -> fragment.length() + 512, sender -> {
                 if (deliveries.canPublish(delivery) && delivery.next == index && delivery.prefetch == work) {
-                    ServerPlayNetworking.send(delivery.player, new NavigationGraphFragmentPayload(context.id().value(),
+                    sender.send(new NavigationGraphFragmentPayload(context.id().value(),
                         delivery.sequence, data.hash(), index, fragment.bytes()));
                     fragment.close();
                     delivery.next++;

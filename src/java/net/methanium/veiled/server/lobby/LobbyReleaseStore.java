@@ -1,6 +1,11 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.packageio.PackageNavigation;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.publication.MapValidationService;
@@ -19,10 +24,14 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
+import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
 import net.methanium.veiled.server.lobby.content.PublicationContentScanner;
 
@@ -34,6 +43,7 @@ public final class LobbyReleaseStore {
     private final AcousticArtifactStore acoustics;
     private final LobbyReleaseInventory inventory;
     private final LobbySealOperations seals;
+    private final LobbyPublication publication;
 
     public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
             AcousticArtifactStore acoustics, SpatialArtifactPins pins) {
@@ -57,11 +67,24 @@ public final class LobbyReleaseStore {
 
     private LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
             AcousticArtifactStore acoustics, SpatialArtifactPins pins, IoCancellation cancellation, InventoryStartup startup) {
+        this(directory, worldRoot, templates, acoustics, pins, cancellation, startup, null);
+    }
+
+    public LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates, AcousticArtifactStore acoustics,
+            SpatialArtifactPins pins, InventoryStartup startup, MapRepository maps, Path sourceDirectory) {
+        this(directory, worldRoot, templates, acoustics, pins, new IoCancellation(), startup,
+            new LobbyPublication(maps, sourceDirectory));
+    }
+
+    private LobbyReleaseStore(Path directory, Path worldRoot, WorldTemplateStore templates,
+            AcousticArtifactStore acoustics, SpatialArtifactPins pins, IoCancellation cancellation, InventoryStartup startup,
+            LobbyPublication publication) {
         cancellation.check();
         this.directory = directory.toAbsolutePath().normalize();
         this.worldRoot = worldRoot.toAbsolutePath().normalize();
         this.templates = templates;
         this.acoustics = acoustics;
+        this.publication = publication;
         inventory = new LobbyReleaseInventory(this, this.directory, pins);
         seals = new LobbySealOperations(this, pins);
         switch (startup) {
@@ -174,24 +197,44 @@ public final class LobbyReleaseStore {
 
     public LobbyRelease previewSnapshot(String id, MapDefinition definition) throws IOException {
         var cancellation = new IoCancellation();
-        verifyDefinition(definition, cancellation);
+        verifyDefinition(definition, false, null, cancellation);
         return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
-            inventory(definition, cancellation));
+            inventory(definition, false, null, cancellation));
     }
 
     LobbyRelease snapshot(String id, MapDefinition definition, PrimaryLobbyHostContract host,
             HostContentSnapshot content) throws IOException {
         Objects.requireNonNull(host);
         Objects.requireNonNull(content);
+
         var cancellation = new IoCancellation();
-        var navigation = verifyDefinition(definition, cancellation);
-        var artifacts = inventory(definition, cancellation);
+        if (publication == null) return snapshot(id, definition, host, content, null, null, cancellation);
+
+        var publicationId = publication.selected(definition);
+        try (var assets = publication.materialize(definition, publicationId, LobbyRelease.FORMAT, cancellation)) {
+            return forAssets(assets).snapshot(id, definition.withCartography(null), host, content, publicationId,
+                assets.cartography, cancellation);
+        }
+    }
+
+    private LobbyRelease snapshot(String id, MapDefinition definition, PrimaryLobbyHostContract host,
+            HostContentSnapshot content, UUID publicationId, CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
+        boolean pinned = publicationId != null && Files.exists(worldRoot.resolve(PackageManifest.PINNED_SOURCE_PATH));
+        int navigationFormat = verifyDefinition(definition, pinned, publicationId, cancellation);
+        var artifacts = inventory(definition, pinned, cartography, cancellation);
         var authoring = templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
-        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime, navigation.compilationSemantics());
-        return new LobbyRelease(id, LobbyRelease.FORMAT, NavigationGraph.STANDARD_PLAYER, definition, artifacts,
-            host.mapCompatibility().withAcousticFormat(acousticFormat(definition)).withNavigationFormat(navigation.formatVersion()),
-            host.adapterContract(), requirements);
+        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime,
+            NavigationMetadata.compilationSemantics(navigationFormat));
+        var target = host.mapCompatibility();
+        var compatibility = new MapCompatibility(target.minecraftVersion(), MapDefinition.CURRENT_SCHEMA, acousticFormat(definition),
+            navigationFormat, target.movementProfile(), target.veiledBuildFingerprint(), target.registryProfileFingerprint(),
+            target.requiredStemIds());
+        var release = new LobbyRelease(id, publicationId == null ? LobbyRelease.BOUND_PATH_SOURCE_FORMAT : LobbyRelease.FORMAT,
+            NavigationGraph.STANDARD_PLAYER, definition, artifacts,
+            compatibility, host.adapterContract(), requirements, publicationId, cartography);
+        PrimaryLobbyCompatibility.require(host, content, release, runtimeStem(release));
+        return release;
     }
 
     public String runtimeStem(LobbyRelease release) throws IOException {
@@ -212,16 +255,73 @@ public final class LobbyReleaseStore {
     }
 
     public void verify(LobbyRelease release, IoCancellation cancellation) throws IOException {
-        var navigation = verifyDefinition(release.definition(), cancellation);
+        verifyAndReadStem(release, cancellation);
+    }
+
+    public String verifyAndReadStem(LobbyRelease release, IoCancellation cancellation) throws IOException {
+        try (var assets = openAssets(release, cancellation)) {
+            return verifyAssets(release, assets, cancellation);
+        }
+    }
+
+    public static final class Assets implements AutoCloseable {
+        private final Path worldRoot;
+        private final Path staging;
+        private final CartographyArchiveRef cartography;
+
+        Assets(Path worldRoot, Path staging, CartographyArchiveRef cartography) {
+            this.worldRoot = worldRoot;
+            this.staging = staging;
+            this.cartography = cartography;
+        }
+
+        public Path worldRoot() { return worldRoot; }
+
+        @Override public void close() throws IOException {
+            if (staging != null) FileTreeOps.deleteTree(staging);
+        }
+    }
+
+    public Assets openAssets(LobbyRelease release, IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        if (release.publicationId() == null) return new Assets(worldRoot, null, null);
+        if (publication == null) throw new LobbyArtifactIntegrityException("No H2 source configured for lobby publication " + release.publicationId());
+        return publication.materialize(release.definition(), release.publicationId(), release.format(), cancellation);
+    }
+
+    void requireCurrentPublication(LobbyRelease release) throws IOException {
+        if (release.publicationId() != null && (publication == null || !publication.isSelected(release))) {
+            throw new LobbyArtifactIntegrityException("The selected lobby publication changed before sealing");
+        }
+    }
+
+    private LobbyReleaseStore forAssets(Assets assets) {
+        var root = assets.worldRoot();
+        if (worldRoot.equals(root)) return this;
+        return new LobbyReleaseStore(directory, root, WorldTemplateStore.readOnly(root.resolve("templates")),
+            AcousticArtifactStore.readOnly(root.resolve("acoustics")), new SpatialArtifactPins(), false);
+    }
+
+    public String verifyAssets(LobbyRelease release, Assets assets, IoCancellation cancellation) throws IOException {
+        if (!Objects.equals(release.cartographyArchive(), assets.cartography)) {
+            throw new LobbyArtifactIntegrityException("Lobby cartography differs from its H2 publication");
+        }
+        return forAssets(assets).verifyRetained(release, cancellation);
+    }
+
+    public String verifyRetained(LobbyRelease release, IoCancellation cancellation) throws IOException {
+        int navigationFormat = verifyDefinition(release.definition(), release.hasPinnedNavigation(), release.publicationId(), cancellation);
         if (release.compatibility() != null && release.compatibility().acousticFormat() != acousticFormat(release.definition()))
             throw new LobbyArtifactIntegrityException("Lobby acoustic format differs from its published contract");
-        if (release.compatibility() != null && release.compatibility().navigationFormat() != navigation.formatVersion())
+        if (release.compatibility() != null && release.compatibility().navigationFormat() != navigationFormat)
             throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
         if (release.contentRequirements() != null
-                && !release.contentRequirements().navigationSemantics().equals(navigation.compilationSemantics()))
+                && !release.contentRequirements().navigationSemantics().equals(NavigationMetadata.compilationSemantics(navigationFormat)))
             throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
-        if (!inventoryByPath(inventory(release.definition(), cancellation)).equals(inventoryByPath(release.artifacts())))
+        if (!inventoryByPath(inventory(release.definition(), release.hasPinnedNavigation(), release.cartographyArchive(), cancellation))
+                .equals(inventoryByPath(release.artifacts())))
             throw new LobbyArtifactIntegrityException("Lobby release artifact inventory or digest mismatch");
+        return runtimeStem(release);
     }
 
     private static Map<String, LobbyRelease.Artifact> inventoryByPath(List<LobbyRelease.Artifact> artifacts) {
@@ -232,7 +332,23 @@ public final class LobbyReleaseStore {
         return AcousticArtifactStore.format(acoustics.path(map.worldTemplateId(), map.artifactRevision()));
     }
 
-    private NavigationMetadata verifyDefinition(MapDefinition map, IoCancellation cancellation) throws IOException {
+    public static PublishedNavigationInput publishedNavigation(Path root, NavigationArtifactStore store, MapDefinition map,
+            boolean pinned, UUID publicationId, String movement, IoCancellation cancellation) throws IOException {
+        int format = NavigationArtifactStore.format(store.path(map.worldTemplateId(), map.artifactRevision()));
+        if (pinned) {
+            try {
+                return PackageNavigation.validate(root, map, format, movement, store, cancellation, publicationId);
+            } catch (IOException invalid) {
+                throw new LobbyArtifactIntegrityException("Invalid pinned lobby navigation for publication " + publicationId, invalid);
+            }
+        }
+        if (format == PagedNavigationFile.STABLE_DESTINATION_FORMAT) {
+            throw new LobbyReleaseCodec.RepublishingRequired("Lobby navigation format " + format + " requires its exact pinned source");
+        }
+        return null;
+    }
+
+    private int verifyDefinition(MapDefinition map, boolean pinned, UUID publicationId, IoCancellation cancellation) throws IOException {
         cancellation.check();
         var report = new MapValidationService().validateDefinition(map);
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA || map.kind() != MapKind.LOBBY
@@ -258,9 +374,12 @@ public final class LobbyReleaseStore {
                 throw new LobbyArtifactIntegrityException("Lobby compiled capabilities are invalid");
         }
         try {
-            var navigation = acoustics.navigationArtifacts().validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
+            var store = acoustics.navigationArtifacts();
+            var expected = publishedNavigation(worldRoot, store, map, pinned, publicationId, NavigationGraph.STANDARD_PLAYER, cancellation);
+            if (expected != null) return expected.receipt().compatibility().formatVersion();
+            var navigation = store.validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
             cancellation.check();
-            return navigation;
+            return navigation.formatVersion();
         } catch (net.methanium.veiled.server.runtime.VeiledOperationException | net.methanium.veiled.map.validation.MapCompilationException invalid) {
             throw new LobbyArtifactIntegrityException("Lobby navigation destinations are invalid", invalid);
         }
@@ -274,7 +393,8 @@ public final class LobbyReleaseStore {
         }
     }
 
-    private List<LobbyRelease.Artifact> inventory(MapDefinition map, IoCancellation cancellation) throws IOException {
+    private List<LobbyRelease.Artifact> inventory(MapDefinition map, boolean pinned,
+            CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
         var files = new ArrayList<Path>();
         for (var store : List.of(templates, templates.matchVariants())) {
             var revision = store.revisionPath(map.worldTemplateId(), map.artifactRevision());
@@ -290,6 +410,11 @@ public final class LobbyReleaseStore {
         }
         files.add(acoustics.path(map.worldTemplateId(), map.artifactRevision()));
         files.add(acoustics.navigationArtifacts().path(map.worldTemplateId(), map.artifactRevision()));
+        if (pinned) {
+            files.add(worldRoot.resolve(PackageManifest.PINNED_SOURCE_PATH));
+            files.add(worldRoot.resolve(PackageManifest.NAVIGATION_RECEIPT_PATH));
+        }
+        if (cartography != null) files.add(cartography.path(worldRoot));
         var inventory = new ArrayList<LobbyRelease.Artifact>();
         for (var file : files) {
             cancellation.check();

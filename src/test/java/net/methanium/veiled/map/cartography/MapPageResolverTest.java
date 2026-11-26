@@ -5,6 +5,7 @@ import net.methanium.veiled.map.cartography.model.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class MapPageResolverTest {
@@ -40,5 +41,29 @@ class MapPageResolverTest {
         b = CartographyEdits.regions(b, List.of(new MapWorldRegion("priority", -10, 0, -10, 10, 10, 10, 3)));
         book = new CartographyDefinition("base", true, book.fallback(), List.of(base, a, b));
         assertEquals("b", MapPageResolver.resolveOnOpen(book, "a", 0, 5, 0));
+    }
+
+    @Test void regionQueriesReuseTheIndexAndStillCheckPolygonFootprints() {
+        var reads = new AtomicInteger();
+        var regions = new CartographyRows<MapWorldRegion>(MapWorldRegion::id) {
+            @Override public int size() {
+                return 1024;
+            }
+
+            @Override public MapWorldRegion get(int index) {
+                reads.incrementAndGet();
+                int x = index * 20;
+                return new MapWorldRegion("region_" + index, "Region " + index, x, 0, 0, x + 10, 10, 10, 2,
+                    List.of(new MapPoint(x, 0), new MapPoint(x + 10, 0), new MapPoint(x, 10)));
+            }
+        };
+        var towers = CartographyEdits.regions(CartographyFixtures.page("tower"), regions);
+        var book = new CartographyDefinition("base", true, CartographyDefinition.PageFallback.BASE_PAGE, List.of(base, towers));
+
+        assertEquals(0, reads.get());
+        assertEquals("tower", MapPageResolver.resolveOnOpen(book, "base", 20_461, 5, 1));
+        assertEquals("base", MapPageResolver.resolveOnOpen(book, "tower", 20_469, 5, 9));
+        assertEquals("tower", MapPageResolver.resolveOnOpen(book, "base", 1, 5, 1));
+        assertEquals(1024, reads.get());
     }
 }

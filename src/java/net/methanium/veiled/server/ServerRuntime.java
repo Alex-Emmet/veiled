@@ -9,19 +9,28 @@ import net.methanium.veiled.server.connection.*;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.methanium.veiled.infrastructure.information.FileInformationCandidateStore;
 import net.minecraft.server.MinecraftServer;
 
 public final class ServerRuntime {
     private static final Map<MinecraftServer, GameManager> MANAGERS =
         java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<MinecraftServer, FileInformationCandidateStore> INFORMATION_CANDIDATES =
+        java.util.Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, Long> tickStarted = new IdentityHashMap<>();
     private static final Map<MinecraftServer, ServerDiagnostics> DIAGNOSTICS = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+
+    public static FileInformationCandidateStore informationCandidates(MinecraftServer server) {
+        return INFORMATION_CANDIDATES.computeIfAbsent(server, ignored -> new FileInformationCandidateStore());
+    }
+
     static ServerDiagnostics diagnostics(MinecraftServer server) { return DIAGNOSTICS.get(server); }
     public static void recordFailure(MinecraftServer server, net.methanium.veiled.debug.performance.PerformanceStage stage,
             Throwable failure, java.util.UUID match) {
@@ -149,6 +158,8 @@ public final class ServerRuntime {
                         manager.publishLanListing();
                     }
                 }
+                var candidates = INFORMATION_CANDIDATES.get(server);
+                if (candidates != null) candidates.tickCleanup();
             } finally {
                 var started = tickStarted.remove(server);
                 if (started != null) {
@@ -177,12 +188,17 @@ public final class ServerRuntime {
 
         ServerPlayConnectionEvents.DISCONNECT.register(
             (handler, server) -> {
-                GameManager manager = MANAGERS.get(server);
+                var player = handler.getPlayer();
+                var connection = ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection();
+                server.execute(() -> {
+                    var manager = MANAGERS.get(server);
+                    if (manager == null) return;
 
-                if (manager != null) {
-                    manager.participantNetwork().disconnect(handler.getPlayer().getUUID(), ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection());
-                    manager.onDisconnectEvent(handler.getPlayer());
-                }
+                    var playerId = player.getUUID();
+                    manager.participantNetwork().disconnect(playerId, connection);
+                    var current = server.getPlayerList().getPlayer(playerId);
+                    if (current == null || current == player) manager.onDisconnectEvent(player);
+                });
             }
         );
 
@@ -200,7 +216,10 @@ public final class ServerRuntime {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
                 net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
                 if (constructionSettled) settleStoppedServer(server, manager);
-                else HostedAdmissions.release(server);
+                else {
+                    closeInformationCandidates(server, manager);
+                    HostedAdmissions.release(server);
+                }
                 tickStarted.remove(server);
                 if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                     net.methanium.veiled.Veiled.LOGGER.info(
@@ -252,7 +271,8 @@ public final class ServerRuntime {
         } catch (RuntimeException failure) {
             settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
         }
-        java.util.concurrent.CompletableFuture.allOf(settled, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
+        var candidates = closeInformationCandidates(server, manager);
+        CompletableFuture.allOf(settled, candidates, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
             if (failure != null) {
                 net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
                 return;
@@ -261,6 +281,18 @@ public final class ServerRuntime {
                 if (MANAGERS.get(server) != manager) return;
                 if (HostedAdmissions.finishRelease(server, context)) MANAGERS.remove(server, manager);
             }
+        });
+    }
+
+    private static CompletableFuture<Void> closeInformationCandidates(MinecraftServer server, GameManager manager) {
+        var candidates = INFORMATION_CANDIDATES.remove(server);
+        if (candidates == null) return CompletableFuture.completedFuture(null);
+
+        // Recap archive serialization can still read sealed pages after the match stops.
+        var readers = manager == null ? CompletableFuture.completedFuture(null) : manager.recaps().drain();
+        return candidates.shutdownAfter(readers).handle((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.error("Could not clean up candidate spills", failure);
+            return null;
         });
     }
 

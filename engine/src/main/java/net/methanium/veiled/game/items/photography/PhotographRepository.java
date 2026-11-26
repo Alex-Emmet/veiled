@@ -7,6 +7,10 @@ public interface PhotographRepository {
     record StoredPhoto(String contentHash, int compressedBytes) {}
 
     StoredPhoto persist(UUID photoId, byte[] submitted, FilmState.Type filmType) throws IOException;
+
+    default StoredPhoto persist(UUID photoId, UUID photographer, byte[] submitted, FilmState.Type filmType) throws IOException {
+        return persist(photoId, submitted, filmType);
+    }
     byte[] read(UUID photoId) throws IOException;
     void deleteAll() throws IOException;
 

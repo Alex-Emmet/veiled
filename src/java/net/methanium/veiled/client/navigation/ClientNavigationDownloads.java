@@ -27,7 +27,7 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestP
 
 final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     private static final int RETRY_TICKS = 400;
-    static final int OPTIONAL_RETRY_COOLDOWN_TICKS = RETRY_TICKS;
+    static final int RETRY_COOLDOWN_TICKS = RETRY_TICKS;
     private static final int MAX_ATTEMPTS = 3;
 
     @FunctionalInterface
@@ -60,14 +60,12 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     private final Function<K, NavigationTransferAddress> address;
     private final Decoder<K, T> decoder;
     private final Consumer<T> release;
-    private final boolean optionalPathAssets;
     private final LinkedHashMap<K, Request<T>> outstanding = new LinkedHashMap<>();
     private final ArrayDeque<Completion<K, T>> completed = new ArrayDeque<>();
     private boolean closed;
 
     ClientNavigationDownloads(NavigationManifestPayload manifest, NavigationAccounting accounting, WorldIoExecutor worker,
-            int capacity, Function<K, NavigationTransferAddress> address, Decoder<K, T> decoder, Consumer<T> release,
-            boolean optionalPathAssets) {
+            int capacity, Function<K, NavigationTransferAddress> address, Decoder<K, T> decoder, Consumer<T> release) {
         this.manifest = manifest;
         this.accounting = accounting;
         this.worker = worker;
@@ -75,7 +73,6 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
         this.address = address;
         this.decoder = decoder;
         this.release = release;
-        this.optionalPathAssets = optionalPathAssets;
     }
 
     synchronized void request(Set<K> keys, int tick, Predicate<K> cached, BiConsumer<K, Throwable> failed) {
@@ -114,10 +111,8 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
             if (request.decode != null || tick < request.deadline) continue;
             request.releaseAssembly();
             if (request.attempts >= MAX_ATTEMPTS) {
-                var message = "Navigation asset transfer exhausted its retries";
-                var failure = optionalPathAssets
-                    ? new NavigationAssetException(NavigationAssetException.Kind.TRANSIENT_TRANSFER, message, null)
-                    : new IOException(message);
+                var failure = new NavigationAssetException(NavigationAssetException.Kind.TRANSIENT_TRANSFER,
+                    "Navigation asset transfer exhausted its retries", null);
                 fail(entry.getKey(), failure, failed);
             } else {
                 send(entry.getKey(), request, tick, failed);

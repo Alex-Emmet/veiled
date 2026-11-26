@@ -23,7 +23,7 @@ public record WorldServices(WorldHost host, LobbyReleaseStore lobbyReleases, Map
         var inventory = context != null ? LobbyReleaseStore.InventoryStartup.IGNORE
             : startup.applicable() ? LobbyReleaseStore.InventoryStartup.SCAN : LobbyReleaseStore.InventoryStartup.DEFER;
         var releases = new LobbyReleaseStore(paths.worldRoot().resolveSibling("lobby-releases"), paths.worldRoot(),
-            stores.templates(), stores.acoustics(), host.artifactPins(), inventory);
+            stores.templates(), stores.acoustics(), host.artifactPins(), inventory, storage.maps(), null);
         var recovery = new MapSaveRecovery(storage.maps(), stores.templates(), stores.acoustics(), stores.saves(), host.artifactPins());
         var mapRecovery = new MapRecoveryCoordinator(server, storage.maps(), stores.templates(), stores.acoustics(),
             storage.deletions(), stores.saves(), host, mapStorage, recovery);

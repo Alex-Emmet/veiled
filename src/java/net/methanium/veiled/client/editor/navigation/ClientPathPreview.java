@@ -66,6 +66,7 @@ final class ClientPathPreview {
         if (next.equals(manifest)) return;
         clear();
         manifest = next;
+        verified = next.repositoryRevision() >= 0;
     }
 
     void verify(Minecraft client, PathNetworkDefinition source) {
@@ -144,11 +145,12 @@ final class ClientPathPreview {
         var load = pending;
         if (load == null || load.preparing || !load.request.equals(response.request())) return;
         load.preparing = true;
+        boolean windowed = manifest.repositoryRevision() >= 0;
 
         var client = Minecraft.getInstance();
         worker.execute(() -> {
             try {
-                var page = new LoadedPage(response.page().pieces(), source.compiledPage(response.page().pieces()));
+                var page = new LoadedPage(response.page().pieces(), source.compiledPage(response.page().pieces(), windowed));
                 client.execute(() -> {
                     if (pending != load) return;
                     try { install(load, page, response.page().more()); }
@@ -193,7 +195,7 @@ final class ClientPathPreview {
         return first.total() == second.total() && first.vertices().getLast().equals(second.vertices().getFirst());
     }
 
-    private static PieceKey key(Piece piece, long index) { return new PieceKey(piece.linkId(), piece.fromId(), index); }
+    private static PieceKey key(Piece piece, long index) { return new PieceKey(piece.linkId(), piece.destination(), piece.fromId(), index); }
 
     void visible(Predicate<AABB> visible, Consumer<Entry> visit) {
         visit(visible, (node, accept) -> node.visible(visible, accept), visit);

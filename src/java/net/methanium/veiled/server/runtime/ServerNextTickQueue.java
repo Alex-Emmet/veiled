@@ -1,116 +1,231 @@
 package net.methanium.veiled.server.runtime;
 
-import net.methanium.veiled.server.*;
-
 import java.util.ArrayDeque;
 import java.util.Objects;
-import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
-
-import net.minecraft.server.MinecraftServer;
-import net.methanium.veiled.debug.performance.*;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceGauge;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.diagnostic.ServerDiagnostics.EditorPreparation;
+import net.minecraft.server.MinecraftServer;
 
 public final class ServerNextTickQueue {
     public enum Kind { EDITOR_PREPARATION, OTHER }
+
+    private static final Kind[] KINDS = Kind.values();
     private static final int MAX_PENDING = 256;
     private static final int MAX_PER_TICK = 16;
-    private record Task(Kind kind, long submitted, Runnable operation, Runnable discard, EditorPreparation editor) {}
-    private final Queue<Task> next = new ArrayDeque<>();
+    private static final int OPERATIONS_PER_SLICE = 32;
+    private static final long NANOS_PER_TICK = 2_000_000L;
+
+    private record Task(Kind kind, long submitted, Predicate<ResolutionWorkBudget> operation, Runnable discard,
+            EditorPreparation editor) {}
+
+    private final java.util.List<ArrayDeque<Task>> queues = java.util.Arrays.stream(KINDS)
+        .map(ignored -> new ArrayDeque<Task>()).toList();
+    private final String owner = UUID.randomUUID().toString();
+    private final LongSupplier clock;
+    private volatile Long oldestSubmitted;
+    private int nextKind;
+    private int pending;
+    private boolean running;
     private boolean closed;
-    private final String owner = java.util.UUID.randomUUID().toString();
-    private volatile long oldestSubmitted;
 
-    public long oldestAgeNanos() { long oldest = oldestSubmitted; return oldest == 0 ? 0 : Math.max(0, System.nanoTime() - oldest); }
-
-    public void schedule(MinecraftServer server, Runnable task) {
-        schedule(server, Kind.OTHER, task);
+    public ServerNextTickQueue() {
+        this(System::nanoTime);
     }
 
-    public void schedule(MinecraftServer server, Kind kind, Runnable task) {
-        schedule(server, kind, task, () -> {});
+    ServerNextTickQueue(LongSupplier clock) {
+        this.clock = Objects.requireNonNull(clock);
     }
 
-    public void schedule(MinecraftServer server, Kind kind, Runnable task, Runnable discard) {
-        schedule(server, kind, task, discard, null);
+    public long oldestAgeNanos() {
+        Long oldest = oldestSubmitted;
+        return oldest == null ? 0 : Math.max(0, clock.getAsLong() - oldest);
     }
 
-    public void scheduleEditorPreparation(MinecraftServer server, EditorPreparation editor, Runnable task, Runnable discard) {
-        schedule(server, Kind.EDITOR_PREPARATION, task, discard, Objects.requireNonNull(editor));
+    public void schedule(MinecraftServer server, Runnable callback) {
+        schedule(server, Kind.OTHER, callback);
     }
 
-    private void schedule(MinecraftServer server, Kind kind, Runnable task, Runnable discard, EditorPreparation editor) {
+    public void schedule(MinecraftServer server, Kind kind, Runnable callback) {
+        schedule(server, kind, callback, () -> {});
+    }
+
+    public void schedule(MinecraftServer server, Kind kind, Runnable callback, Runnable discard) {
+        scheduleCallback(server, kind, callback, discard, null);
+    }
+
+    public void scheduleEditorPreparation(MinecraftServer server, EditorPreparation editor, Runnable callback,
+            Runnable discard) {
+        scheduleCallback(server, Kind.EDITOR_PREPARATION, callback, discard, Objects.requireNonNull(editor));
+    }
+
+    private void scheduleCallback(MinecraftServer server, Kind kind, Runnable callback, Runnable discard,
+            EditorPreparation editor) {
+        Objects.requireNonNull(callback);
+        schedule(server, kind, budget -> {
+            if (!budget.trySpend()) return false;
+            callback.run();
+            return true;
+        }, discard, editor);
+    }
+
+    private void schedule(MinecraftServer server, Kind kind, Predicate<ResolutionWorkBudget> operation,
+            Runnable discard, EditorPreparation editor) {
         requireServerThread(server);
-        if (closed || next.size() >= MAX_PENDING) {
+        admit(kind, operation, discard, editor);
+    }
+
+    void admitWork(Kind kind, ExactWork<Void> work) {
+        admit(kind, work::advance, work::cancel, null);
+    }
+
+    private void admit(Kind kind, Predicate<ResolutionWorkBudget> operation, Runnable discard,
+            EditorPreparation editor) {
+        var task = new Task(Objects.requireNonNull(kind), clock.getAsLong(), operation, Objects.requireNonNull(discard), editor);
+        if (closed || pending >= MAX_PENDING) {
+            discard(task);
             throw new RejectedExecutionException("Veiled next-tick queue is unavailable");
         }
-        next.add(new Task(Objects.requireNonNull(kind), System.nanoTime(), Objects.requireNonNull(task),
-            Objects.requireNonNull(discard), editor));
+        queues.get(kind.ordinal()).addLast(task);
+        pending++;
         count(PerformanceCounter.SERVER_NEXT_TICK_SUBMITTED);
         update();
     }
 
     public void runScheduled(MinecraftServer server) {
         requireServerThread(server);
-        int budget = Math.min(next.size(), MAX_PER_TICK);
-        for (int index = 0; index < budget && !next.isEmpty(); index++) {
-            Task task = next.remove();
-            long started = System.nanoTime();
-            try { PerformanceRegistry.shared.recordQueueWait(task.kind() == Kind.EDITOR_PREPARATION
-                ? PerformanceStage.SERVER_EDITOR_PREPARATION_WAIT : PerformanceStage.SERVER_NEXT_TICK_WAIT, started - task.submitted()); }
-            catch (RuntimeException | LinkageError ignored) { }
-            try {
-                task.operation().run();
-                count(PerformanceCounter.SERVER_NEXT_TICK_COMPLETED);
-            } catch (Throwable failure) {
-                count(PerformanceCounter.SERVER_NEXT_TICK_FAILED);
-                if (task.editor() != null) ServerRuntime.recordEditorPreparationFailure(server, failure, task.editor());
-                else ServerRuntime.recordFailure(server, task.kind() == Kind.EDITOR_PREPARATION
-                    ? PerformanceStage.SERVER_EDITOR_PREPARATION_EXECUTION : PerformanceStage.SERVER_NEXT_TICK_EXECUTION, failure, null);
-                net.methanium.veiled.Veiled.LOGGER.error("Failure in next-tick task", failure);
-            } finally {
-                try { PerformanceRegistry.shared.record(task.kind() == Kind.EDITOR_PREPARATION
-                    ? PerformanceStage.SERVER_EDITOR_PREPARATION_EXECUTION : PerformanceStage.SERVER_NEXT_TICK_EXECUTION, System.nanoTime() - started); }
-                catch (RuntimeException | LinkageError ignored) { }
+        dispatch(server);
+    }
+
+    void dispatch(MinecraftServer server) {
+        if (running || pending == 0) return;
+        running = true;
+        long tickStarted = clock.getAsLong();
+        int[] eligible = queues.stream().mapToInt(ArrayDeque::size).toArray();
+        try {
+            for (int dispatched = 0; !closed && dispatched < MAX_PER_TICK
+                    && clock.getAsLong() - tickStarted < NANOS_PER_TICK; dispatched++) {
+                int kind = nextEligibleKind(eligible);
+                if (kind < 0) break;
+
+                eligible[kind]--;
+                nextKind = (kind + 1) % KINDS.length;
+                var queue = queues.get(kind);
+                var task = queue.removeFirst();
+                long started = clock.getAsLong();
+                boolean yielded = runSlice(server, task, tickStarted, started);
+                if (yielded && !closed) {
+                    queue.addLast(new Task(task.kind(), clock.getAsLong(), task.operation(), task.discard(), task.editor()));
+                } else {
+                    pending--;
+                    if (yielded) discard(task);
+                }
             }
+        } finally {
+            running = false;
+            update();
         }
-        update();
+    }
+
+    private int nextEligibleKind(int[] eligible) {
+        for (int offset = 0; offset < KINDS.length; offset++) {
+            int kind = (nextKind + offset) % KINDS.length;
+            if (eligible[kind] > 0) return kind;
+        }
+        return -1;
+    }
+
+    private boolean runSlice(MinecraftServer server, Task task, long tickStarted, long started) {
+        boolean editor = task.kind() == Kind.EDITOR_PREPARATION;
+        var execution = editor ? PerformanceStage.SERVER_EDITOR_PREPARATION_EXECUTION : PerformanceStage.SERVER_NEXT_TICK_EXECUTION;
+        try {
+            PerformanceRegistry.shared.recordQueueWait(editor ? PerformanceStage.SERVER_EDITOR_PREPARATION_WAIT
+                : PerformanceStage.SERVER_NEXT_TICK_WAIT, started - task.submitted());
+        } catch (RuntimeException | LinkageError ignored) { }
+
+        try {
+            var budget = new ResolutionWorkBudget(OPERATIONS_PER_SLICE,
+                () -> !closed && clock.getAsLong() - tickStarted < NANOS_PER_TICK);
+            if (!task.operation().test(budget)) return true;
+            count(PerformanceCounter.SERVER_NEXT_TICK_COMPLETED);
+        } catch (Throwable failure) {
+            discard(task);
+            count(PerformanceCounter.SERVER_NEXT_TICK_FAILED);
+            if (task.editor() != null) ServerRuntime.recordEditorPreparationFailure(server, failure, task.editor());
+            else ServerRuntime.recordFailure(server, execution, failure, null);
+            net.methanium.veiled.Veiled.LOGGER.error("Failure in next-tick task", failure);
+        } finally {
+            long finished = clock.getAsLong();
+            if (started - tickStarted < NANOS_PER_TICK && finished - tickStarted > NANOS_PER_TICK) {
+                count(PerformanceCounter.SERVER_NEXT_TICK_OVERRUN);
+            }
+            try { PerformanceRegistry.shared.record(execution, finished - started); }
+            catch (RuntimeException | LinkageError ignored) { }
+        }
+        return false;
     }
 
     public int size() {
-        return next.size();
+        return pending;
     }
 
     public int clear(MinecraftServer server) {
         requireServerThread(server);
+        return close();
+    }
+
+    int close() {
         closed = true;
-        int size = next.size();
-        Task task;
-        while ((task = next.poll()) != null) {
-            try {
-                task.discard().run();
-            } catch (RuntimeException | LinkageError failure) {
-                net.methanium.veiled.Veiled.LOGGER.error("Failure discarding next-tick task", failure);
+        int cleared = 0;
+        for (var queue : queues) {
+            Task task;
+            while ((task = queue.pollFirst()) != null) {
+                pending--;
+                cleared++;
+                discard(task);
             }
         }
-        try { PerformanceRegistry.shared.add(PerformanceCounter.SERVER_NEXT_TICK_CLEARED, size); }
+        try { PerformanceRegistry.shared.add(PerformanceCounter.SERVER_NEXT_TICK_CLEARED, cleared); }
         catch (RuntimeException | LinkageError ignored) { }
         update();
-        return size;
+        return cleared;
+    }
+
+    private static void discard(Task task) {
+        try {
+            task.discard().run();
+        } catch (RuntimeException | LinkageError failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Failure discarding next-tick task", failure);
+        }
     }
 
     private void update() {
-        oldestSubmitted = next.isEmpty() ? 0 : next.peek().submitted();
-        try { PerformanceRegistry.shared.gauge(PerformanceGauge.SERVER_NEXT_TICK_PENDING, owner, next.size()); }
+        long now = clock.getAsLong();
+        Long oldest = null;
+        for (var queue : queues) {
+            var head = queue.peekFirst();
+            if (head != null && (oldest == null || now - head.submitted() > now - oldest)) oldest = head.submitted();
+        }
+        oldestSubmitted = oldest;
+        try { PerformanceRegistry.shared.gauge(PerformanceGauge.SERVER_NEXT_TICK_PENDING, owner, pending); }
         catch (RuntimeException | LinkageError ignored) { }
     }
+
     private static void count(PerformanceCounter counter) {
-        try { PerformanceRegistry.shared.add(counter, 1); } catch (RuntimeException | LinkageError ignored) { }
+        try { PerformanceRegistry.shared.add(counter, 1); }
+        catch (RuntimeException | LinkageError ignored) { }
     }
 
     private static void requireServerThread(MinecraftServer server) {
-        if (!server.isSameThread()) {
-            throw new IllegalStateException("Operation must run on Minecraft server thread");
-        }
+        if (!server.isSameThread()) throw new IllegalStateException("Operation must run on Minecraft server thread");
     }
 }

@@ -79,24 +79,37 @@ public sealed interface MapEditorAction {
     record SetPageWorldRegions(String pageId, List<MapWorldRegion> regions) implements MapEditorAction {
         public SetPageWorldRegions { regions = List.copyOf(regions); }
     }
+    record PutMapWorldRegion(String pageId, MapWorldRegion region) implements MapEditorAction {}
+    record RemoveMapWorldRegion(String pageId, String regionId) implements MapEditorAction {}
     record CopyMapDrawing(String pageId, String sourcePageId) implements MapEditorAction {}
     record CaptureMapCorner(String pageId, String regionId, boolean first, int priority, String name) implements MapEditorAction {
         public CaptureMapCorner(String pageId, String regionId, boolean first, int priority) { this(pageId, regionId, first, priority, regionId); }
     }
-    record CreatePathPoint(UUID pointId, double x, double y, double z) implements MapEditorAction {}
-    record ConnectPathPoints(UUID linkId, UUID fromId, UUID toId, PathLink.Direction direction) implements MapEditorAction {}
-    record DeletePathPoint(UUID pointId) implements MapEditorAction {}
-    record DeletePathLink(UUID linkId) implements MapEditorAction {}
-    record MovePathPoint(UUID pointId, double x, double y, double z) implements MapEditorAction {}
+    sealed interface PathEdit extends MapEditorAction {}
+    record CreatePathPoint(UUID pointId, double x, double y, double z) implements PathEdit {}
+    record ConnectPathPoints(UUID linkId, UUID fromId, UUID toId, PathLink.Direction direction) implements PathEdit {}
+    record DeletePathPoint(UUID pointId) implements PathEdit {}
+    record DeletePathLink(UUID linkId) implements PathEdit {}
+    record MovePathPoint(UUID pointId, double x, double y, double z) implements PathEdit {}
     record SplitPathLink(UUID linkId, UUID pointId, UUID firstLinkId, UUID secondLinkId,
-                         double x, double y, double z) implements MapEditorAction {}
-    record EditPathBinding(DestinationKey destination, Mode mode, UUID pointId) implements MapEditorAction {
+                         double x, double y, double z) implements PathEdit {}
+    record EditPathBinding(UUID objectId, DestinationKey unresolved, Mode mode, UUID pointId) implements PathEdit {
         public enum Mode { REPLACE, ADD, REMOVE, AUTOMATIC }
 
+        public EditPathBinding(UUID objectId, Mode mode, UUID pointId) {
+            this(objectId, null, mode, pointId);
+        }
+
         public EditPathBinding {
-            java.util.Objects.requireNonNull(destination);
+            if ((objectId == null) == (unresolved == null)) throw new IllegalArgumentException("Invalid destination identity");
             java.util.Objects.requireNonNull(mode);
+            if (unresolved != null && mode != Mode.AUTOMATIC) throw new IllegalArgumentException("Unknown destination object");
             if ((mode == Mode.AUTOMATIC) != (pointId == null)) throw new IllegalArgumentException("Invalid binding edit");
+        }
+
+        public String fingerprint(long expectedRevision) {
+            String identity = objectId == null ? unresolved.digest() : objectId.toString();
+            return expectedRevision + "/" + identity + "/" + mode.name() + "/" + pointId;
         }
     }
     record Place(EditorTarget target) implements MapEditorAction {}

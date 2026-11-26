@@ -41,6 +41,13 @@ import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
 import net.methanium.veiled.game.content.role.definition.RoleRegistry;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep;
+import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionLimits;
+import net.methanium.veiled.game.mechanics.resolution.RuleResolutionCoordinator;
+import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.session.random.GameRandom;
+import net.methanium.veiled.game.session.random.RandomDomain;
 
 class ShabalothTest {
     @BeforeEach
@@ -114,6 +121,66 @@ class ShabalothTest {
         assertFalse(shabaloth.alive());
         assertFalse(oldVictim.alive());
     }
+
+    @Test
+    void slicedRevivalUsesDeathOrderAndCancellationKeepsTheDrawsAvailable() {
+        for (boolean cancel : List.of(false, true)) {
+            var session = revivalSession();
+            var owner = session.players().getFirst();
+            var first = session.players().get(3);
+            var second = session.players().get(1);
+            var superseded = session.players().get(4);
+            var current = session.players().get(5);
+            var revival = session.newAbilityInstance(owner, AbilityRegistry.get("shabaloth_revival"));
+            owner.abilities().add(revival);
+            var source = new DeathSource(owner.id(), "shabaloth_kill", AttackKind.DEMON_NIGHT_KILL,
+                Team.BAD, RoleArchetype.INSTIGATOR);
+            for (int index = 0; index < 40; index++) {
+                session.ledger().death(new DeathRecord(session.players().get(2).id(), DeathCause.NIGHT_KILL,
+                    0, MatchPhase.NIGHT_RESOLUTION, List.of(source)));
+            }
+            for (var victim : List.of(first, second, superseded, current)) {
+                victim.markDead();
+                session.ledger().death(new DeathRecord(victim.id(), DeathCause.NIGHT_KILL,
+                    victim == current ? 1 : 0, MatchPhase.NIGHT_RESOLUTION, List.of(source)));
+            }
+            session.ledger().death(new DeathRecord(superseded.id(), DeathCause.ABILITY,
+                0, MatchPhase.NIGHT_RESOLUTION, List.of()));
+            SessionTestAccess.advanceRound(session);
+
+            var expectedRandom = new GameRandom(RandomDomain.SETUP_INFORMATION.seed(session.seed()));
+            var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(100, 1_000, 100, 1, 1_000));
+            coordinator.enqueueAutomaticEvaluation(List.of(new GameEvent.NightStep(session.round(), ResolutionStep.POST_LETHAL)),
+                ability -> ability == revival);
+            for (int tick = 0; tick < 20; tick++) coordinator.pumpForTick(tick);
+            assertTrue(coordinator.evaluating());
+            assertRevivalUncommitted(revival, first, second);
+
+            if (cancel) {
+                coordinator.cancelPendingResolutions();
+                coordinator.pumpForTick(20);
+                assertRevivalUncommitted(revival, first, second);
+            } else {
+                assertTrue(expectedRandom.chance(0.5));
+                var expected = expectedRandom.choose(List.of(first, second));
+                for (int tick = 20; tick < 1_000 && !coordinator.stable(); tick++) coordinator.pumpForTick(tick);
+                assertTrue(coordinator.stable(), coordinator.failure());
+                assertEquals(expected == first, first.alive());
+                assertEquals(expected == second, second.alive());
+                assertFalse(revival.hasUses());
+            }
+            assertFalse(superseded.alive());
+            assertFalse(current.alive());
+            assertEquals(expectedRandom.nextLong(), session.random().nextLong());
+        }
+    }
+
+    private static void assertRevivalUncommitted(AbilityInstance revival, GamePlayer first, GamePlayer second) {
+        assertFalse(first.alive());
+        assertFalse(second.alive());
+        assertTrue(revival.hasUses());
+    }
+
     private static GameSession revivalSession() {
         GameSession session = TestSessionFactory.create(6);
         session.players().getFirst().setRole(new RoleInstance(RoleRegistry.get("shabaloth")));

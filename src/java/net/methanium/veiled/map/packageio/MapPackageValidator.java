@@ -15,12 +15,11 @@ import net.methanium.veiled.map.publication.MapValidationService;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
@@ -30,6 +29,7 @@ import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.network.codec.cartography.CartographyCodec;
+import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.position.*;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
@@ -37,12 +37,15 @@ public final class MapPackageValidator {
     private MapPackageValidator() {}
 
     public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
-        return validate(root, release, expected, PackageLimits.deployment());
+        return validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation()).definition();
     }
 
-    static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits) throws IOException {
+    record ValidatedSource(MapDefinition definition, PublishedNavigationInput navigation) {}
+
+    static ValidatedSource validateSource(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits,
+            IoCancellation cancellation) throws IOException {
         if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
-        PackageManifest manifest = PackageArchive.validate(root, release, limits);
+        PackageManifest manifest = PackageArchive.validate(root, release, limits, cancellation::requested);
         if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || !PagedAcousticFile.supports(expected.acousticFormat())
                 || !PagedNavigationFile.supports(expected.navigationFormat())
                     && expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
@@ -55,11 +58,12 @@ public final class MapPackageValidator {
             long artifactRevision = StrictJson.integer(json, "artifactRevision");
             if (schema != release.compatibility().mapSchema() || revision != manifest.metadataRevision()
                     || artifactRevision != manifest.artifactRevision()) throw new IOException("Map revision mismatch");
-            var map = MapStore.decodeInstalled(json);
+            var map = MapStore.decodeSource(json, manifest.mapId(), true, metadata.getParent());
             if (map == null || map.kind() != MapKind.MATCH || !map.id().equals(manifest.mapId()) || !map.worldTemplateId().equals(manifest.worldTemplateId())
                     || map.capacity() != release.capacity() || !new MapValidationService().validateDefinition(map).valid()) {
                 throw new IOException("Invalid published map");
             }
+            CartographyArchive.validateDerived(map.cartography(), cancellation::check);
             Path worlds = root.resolve("payload/worlds");
             var templates = WorldTemplateStore.readOnly(worlds.resolve("templates"));
             String template = map.worldTemplateId();
@@ -73,21 +77,39 @@ public final class MapPackageValidator {
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
             if (AcousticArtifactStore.format(acoustics.path(template, artifactRevision)) != release.compatibility().acousticFormat())
                 throw new IOException("Acoustic format differs from the published package contract");
-            try (var topology = acoustics.load(template, artifactRevision, new net.methanium.veiled.infrastructure.world.storage.IoCancellation())) {
+            try (var topology = acoustics.load(template, artifactRevision, cancellation)) {
                 if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
                 new RuntimePositionPlanBuilder().build(map, topology);
             }
-            var navigation = acoustics.navigationArtifacts().validate(template, artifactRevision,
-                NavigationValidationInput.from(map), () -> {});
-            if (navigation.formatVersion() != release.compatibility().navigationFormat())
-                throw new IOException("Navigation format differs from the published package contract");
-            if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
-            if (manifest.preview() != null) {
-                byte[] preview = Files.readAllBytes(PackagePaths.resolve(root, manifest.preview().path()));
-                if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())
-                        || !Arrays.equals(preview, CartographyCodec.encode(map.cartography()))) throw new IOException("Preview does not match map");
+            var navigationStore = acoustics.navigationArtifacts();
+            PublishedNavigationInput pinned = null;
+            if (manifest.hasPinnedNavigation()) {
+                pinned = PackageNavigation.validate(root, map, release.compatibility().navigationFormat(),
+                    expected.movementProfile(), navigationStore, cancellation);
+            } else {
+                var navigation = navigationStore.validate(template, artifactRevision, NavigationValidationInput.from(map), cancellation::check);
+                if (navigation.formatVersion() != release.compatibility().navigationFormat()) {
+                    throw new IOException("Navigation format differs from the published package contract");
+                }
+                if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
             }
-            return map;
+            if ((manifest.preview() == null) != (map.cartography() == null)) throw new IOException("Map cartography preview is missing or unexpected");
+            if (manifest.preview() != null) {
+                var preview = release.preview();
+                if (!manifest.preview().initialPageId().equals(map.cartography().basePageId())
+                        || !manifest.preview().path().equals(preview.path())) {
+                    throw new IOException("Preview does not match map");
+                }
+                if (!manifest.preview().paged()) {
+                    var content = CartographyCodec.inspect(map.cartography(), limits.maximumFileBytes());
+                    if (content.bytes() != preview.bytes() || !content.sha256().equals(preview.sha256())) {
+                        throw new IOException("Preview does not match map");
+                    }
+                }
+            }
+            return new ValidatedSource(map, pinned);
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw cancelled;
         } catch (RuntimeException malformed) { throw new IOException("Invalid map package payload", malformed); }
     }
 }

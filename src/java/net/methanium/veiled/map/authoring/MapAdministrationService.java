@@ -8,6 +8,7 @@ import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.validation.ValidationReport;
 
 import java.util.List;
 import java.util.UUID;
@@ -56,6 +57,12 @@ public final class MapAdministrationService {
     public MapEditorWorkspace workspaceFor(UUID administrator) { return editor.workspaceFor(administrator); }
     public void resendView(UUID administrator, UUID sessionId) { editor.resendView(administrator, sessionId); }
 
+    public void requirePathEdit(ServerPlayer admin, long draftRevision, MapEditorAction.PathEdit action) {
+        editor.requirePathEdit(admin, draftRevision, action);
+    }
+
+    public void pathSourceChanged(String mapId) { editor.pathSourceChanged(mapId); }
+
     public void publishWorkspaceChanged(MapEditorWorkspace workspace) { editor.publishWorkspaceChanged(workspace); }
     public void publishProgress(MapEditorWorkspace workspace) { editor.publishProgress(workspace); }
     public void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt, MapDraftState savedState, long worldRevision) {
@@ -64,6 +71,10 @@ public final class MapAdministrationService {
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
+    public void requireValidPublication(UUID administrator, MapEditorWorkspace workspace, MapDefinition definition,
+            ValidationReport cartographyReport) {
+        editor().requireValidPublication(administrator, workspace, definition, cartographyReport);
+    }
     public MapDefinition prepareDraftSave(ServerPlayer admin) { return editor().prepareDraftSave(admin); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }

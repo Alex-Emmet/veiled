@@ -10,9 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import net.methanium.veiled.map.cartography.CartographyFixtures;
+import net.methanium.veiled.map.cartography.editing.CartographyEdits;
 import org.junit.jupiter.api.Test;
 
 class MapEditorSessionTest {
@@ -129,6 +131,26 @@ class MapEditorSessionTest {
         assertFalse(document.canUndoCartography());
         assertFalse(document.canRedoCartography());
         assertEquals(0, document.historyBytes());
+    }
+
+    @Test
+    void historyLeasesSharePagesAndReleaseThemAfterTheLastReference() {
+        var book = CartographyFixtures.book();
+        var next = CartographyEdits.replacePage(book, CartographyEdits.rename(book.page("base"), "New name"));
+        var history = new HistorySizes.CartographyHistory();
+        var general = history.retain(book);
+        var cartography = history.retain(book);
+        var later = history.retain(next);
+
+        assertTrue(history.bytes() < HistorySizes.cartography(book) + HistorySizes.cartography(next));
+        general.close();
+        assertSame(book, cartography.definition());
+        cartography.close();
+
+        assertEquals(HistorySizes.cartography(next), history.bytes());
+        assertSame(next, later.definition());
+        later.close();
+        assertEquals(0, history.bytes());
     }
 
     @Test void historyEvictionKeepsUndoRedoAndAuthorsTogether() {

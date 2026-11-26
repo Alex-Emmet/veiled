@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import net.methanium.veiled.client.boundary.BoundaryRenderer;
+import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.WorldBorderRenderer;
 import net.minecraft.client.renderer.oit.OitStage;
@@ -15,7 +16,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
-// The boundary needs its own uniform block, so it draws beside the world border in the classic pass and every OIT stage.
+// Submit both guidance materials alongside the world border in classic transparency and every OIT stage.
 @Mixin(LevelRenderer.class)
 abstract class BoundaryRenderPassMixin {
     @Shadow @Final private LevelRenderState levelRenderState;
@@ -26,6 +27,7 @@ abstract class BoundaryRenderPassMixin {
             double depthFar, Operation<Void> original) {
         original.call(border, state, camera, renderDistance, depthFar);
         BoundaryRenderer.prepare(levelRenderState);
+        NavigationSurfaceRenderer.prepare(levelRenderState);
     }
 
     @WrapOperation(method = "executeClassicTransparency", at = @At(value = "INVOKE",
@@ -34,6 +36,7 @@ abstract class BoundaryRenderPassMixin {
             double renderDistance, Operation<Void> original) {
         original.call(border, state, pass, camera, renderDistance);
         BoundaryRenderer.render(pass);
+        NavigationSurfaceRenderer.render(pass);
     }
 
     @WrapOperation(method = "executeOit", at = @At(value = "INVOKE",
@@ -42,5 +45,6 @@ abstract class BoundaryRenderPassMixin {
             OitStage stage, RenderPass pass, Operation<Void> original) {
         original.call(border, state, camera, renderDistance, stage, pass);
         BoundaryRenderer.renderOit(stage, pass);
+        NavigationSurfaceRenderer.renderOit(stage, pass);
     }
 }

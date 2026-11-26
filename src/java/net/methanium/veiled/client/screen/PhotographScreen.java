@@ -3,6 +3,8 @@ package net.methanium.veiled.client.screen;
 import net.methanium.veiled.client.screen.widgets.GuiTextureLease;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import java.util.concurrent.Semaphore;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.photography.PhotoDecoder;
 import net.methanium.veiled.client.photography.PhotoViewportModel;
@@ -16,6 +18,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 
 public final class PhotographScreen extends Screen {
+    private static final Semaphore residentTextures = new Semaphore(4);
     private final net.minecraft.resources.Identifier textureId;
     private final GuiTextureLease textureLease;
     private final int imageWidth;
@@ -29,12 +32,15 @@ public final class PhotographScreen extends Screen {
 
     public PhotographScreen(PhotographViewPayload payload, PhotoDecoder.Pixels pixels) {
         super(Component.translatable("screen.veiled.photograph.title"));
+        RenderSystem.assertOnRenderThread();
         metadata = Component.translatable("screen.veiled.photograph.metadata", payload.dimension(),
             String.format(java.util.Locale.ROOT, "%.1f, %.1f, %.1f", payload.x(), payload.y(), payload.z()),
             String.format(java.util.Locale.ROOT, "%.1f° / %.1f°", payload.yaw(), payload.pitch()), payload.phase());
-        NativeImage image = new NativeImage(pixels.width(), pixels.height(), false);
+        if (!residentTextures.tryAcquire()) throw new IllegalStateException("Photograph viewer textures are busy");
+        NativeImage image = null;
         DynamicTexture texture = null;
         try {
+            image = new NativeImage(pixels.width(), pixels.height(), false);
             for (int y = 0; y < pixels.height(); y++)
                 for (int x = 0; x < pixels.width(); x++) image.setPixel(x, y, pixels.pixel(x, y));
             imageWidth = image.getWidth();
@@ -44,9 +50,17 @@ public final class PhotographScreen extends Screen {
             texture = new DynamicTexture(() -> "veiled photograph", image);
             var manager = minecraft.getTextureManager();
             manager.register(textureId, texture);
-            textureLease = new GuiTextureLease(() -> manager.release(textureId));
+            textureLease = new GuiTextureLease(() -> {
+                try { manager.release(textureId); }
+                finally { residentTextures.release(); }
+            });
         } catch (RuntimeException | Error failure) {
-            if (texture == null) image.close(); else texture.close();
+            try {
+                if (texture != null) texture.close();
+                else if (image != null) image.close();
+            } finally {
+                residentTextures.release();
+            }
             throw failure;
         }
     }

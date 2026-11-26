@@ -20,9 +20,14 @@ public final class NavigationAssetException extends IOException {
     public Kind kind() { return kind; }
 
     public static boolean retryable(Throwable failure) {
+        return kindOf(failure) == Kind.TRANSIENT_TRANSFER;
+    }
+
+    public static Kind kindOf(Throwable failure) {
         for (var cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof NavigationAssetException asset) return asset.kind == Kind.TRANSIENT_TRANSFER;
+            if (cause instanceof NavigationAssetException asset) return asset.kind;
+            if (cause instanceof InvalidNavigationArtifactException) return Kind.INVALID_ARTIFACT;
         }
-        return false;
+        return null;
     }
 }

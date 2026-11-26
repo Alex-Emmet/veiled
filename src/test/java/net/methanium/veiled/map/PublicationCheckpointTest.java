@@ -74,9 +74,9 @@ class PublicationCheckpointTest {
                 var spawn = next.daySpawn();
                 var node = new net.methanium.veiled.infrastructure.navigation.graph.NavigationNode(0,
                     new net.minecraft.world.phys.Vec3(spawn.x(), spawn.y(), spawn.z()));
-                var published = async ? topology.withNavigation(new net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph(2,
+                var published = async ? new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology, new net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph(2,
                     net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph.STANDARD_PLAYER,
-                    java.util.List.of(node), java.util.List.of(java.util.List.of()), java.util.List.of())) : topology;
+                    java.util.List.of(node), java.util.List.of(java.util.List.of()), java.util.List.of())) : new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology);
                 if (async) assertThrows(RuntimeException.class,
                     () -> MapRevisionCommitter.requireComplete(committer.commitPublishedAsync(null, next, published, testMetadata(next, () -> maps.save(next))).join()));
                 else assertThrows(RuntimeException.class,

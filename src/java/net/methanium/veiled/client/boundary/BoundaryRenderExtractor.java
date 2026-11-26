@@ -4,18 +4,18 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionContext;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.config.model.BoundaryPresentationSettings;
-import net.methanium.veiled.config.persistence.ConfigStore;
+import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Util;
 
 // Snapshots the accepted boundary, player body, presentation settings, camera and capture purpose for one view.
 final class BoundaryRenderExtractor {
     private static final BoundaryMeshCache meshes = new BoundaryMeshCache();
-    private static final BoundaryPresentationSettings presentation = ConfigStore.loadBoundaryPresentationSettings();
+    private static final BoundaryPresentationSettings presentation = GuidanceAppearance.SETTINGS;
 
     private BoundaryRenderExtractor() {}
 
-    static double textureScale() { return presentation.textureScale(); }
+    static void clearMesh() { meshes.clear(); }
 
     static BoundaryRenderFrame extract(LevelExtractionContext context, CapturePurpose purpose) {
         var player = Minecraft.getInstance().player;

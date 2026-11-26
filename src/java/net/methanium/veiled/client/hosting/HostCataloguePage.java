@@ -11,6 +11,7 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.hosting.HostCompatibility;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyPreviewPages;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
@@ -43,7 +44,8 @@ public final class HostCataloguePage implements RoomPage {
     private List<MapRelease> releases = List.of();
     private Map<String, MapCatalogueFetchController.Installation> installed = Map.of();
     private int page;
-    private boolean clearOverrides, busy, compactActions;
+    private long cataloguePageRevision;
+    private boolean clearOverrides, busy, compactActions, showLastCataloguePage;
     private long generation;
     private String status = "hosting.veiled.loading_maps";
     private net.methanium.veiled.hosting.transport.OwnedResources contentWork;
@@ -86,16 +88,17 @@ public final class HostCataloguePage implements RoomPage {
                 + model.label(release) + " / " + release.capacity() + " / ")
                 .append(Component.translatable("hosting.veiled.installation." + installation(release).name().toLowerCase(java.util.Locale.ROOT)));
             var button = add(Button.builder(label, b -> {
-                fetch.select(release.releaseId(), release.selection(), model.family(release) != null);
-                rebuild();
+                selectRow(release);
             }).bounds(x, top + (i - first) * 24, w, 20).build());
             button.setTooltip(Tooltip.create(Component.literal(release.description()).append("\n")
                 .append(Component.translatable("hosting.veiled.release_revisions", release.selection().metadataRevision(), release.selection().artifactRevision()))
                 .append("\n").append(Component.translatable("hosting.veiled.download_size", release.archiveBytes() / 1024))));
         }
         int y = top + rows * 24;
-        add(Button.builder(Component.literal("<"), b -> { page--; rebuild(); }).bounds(x, y, 30, 20).build()).active = page > 0;
-        add(Button.builder(Component.literal(">"), b -> { page++; rebuild(); }).bounds(x + w - 30, y, 30, 20).build()).active = first + rows < releases.size();
+        add(Button.builder(Component.literal("<"), b -> movePage(false, rows)).bounds(x, y, 30, 20).build())
+            .active = page > 0 || fetch.hasPreviousPage();
+        add(Button.builder(Component.literal(">"), b -> movePage(true, rows)).bounds(x + w - 30, y, 30, 20).build())
+            .active = first + rows < releases.size() || fetch.hasNextPage();
         int half = Math.max(1, (w - 76) / 2);
         preview = add(Button.builder(Component.translatable("hosting.veiled.preview"), b -> preview()).bounds(x + 34, y, half, 20).build());
         panorama = add(Button.builder(Component.translatable("panorama.veiled.preview"), b -> {
@@ -128,12 +131,14 @@ public final class HostCataloguePage implements RoomPage {
         int fifth = Math.max(1, (w - 16) / 5);
         if (!compactActions) {
             int rows = releases.size(); page = Math.min(page, Math.max(0, rows - 1));
-            add(Button.builder(Component.literal("<"), b -> { page--; rebuild(); }).bounds(x, top, 24, 20).build()).active = page > 0;
+            add(Button.builder(Component.literal("<"), b -> movePage(false, 1)).bounds(x, top, 24, 20).build())
+                .active = page > 0 || fetch.hasPreviousPage();
             var release = releases.isEmpty() ? null : releases.get(page);
             add(Button.builder(Component.literal(release == null ? "" : release.displayName()), b -> {
-                if (release != null) { fetch.select(release.releaseId(), release.selection(), model.family(release) != null); rebuild(); }
+                if (release != null) selectRow(release);
             }).bounds(x + 28, top, Math.max(1, w - 56), 20).build()).active = release != null;
-            add(Button.builder(Component.literal(">"), b -> { page++; rebuild(); }).bounds(x + w - 24, top, 24, 20).build()).active = page + 1 < rows;
+            add(Button.builder(Component.literal(">"), b -> movePage(true, 1)).bounds(x + w - 24, top, 24, 20).build())
+                .active = page + 1 < rows || fetch.hasNextPage();
             select = add(Button.builder(Component.translatable("hosting.veiled.select_installed"), b -> select()).bounds(x, top + 24, Math.max(1, w - 52), 20).build());
             add(Button.builder(Component.literal("..."), b -> { compactActions = true; rebuild(); }).bounds(x + w - 48, top + 24, 48, 20).build());
         } else {
@@ -156,7 +161,22 @@ public final class HostCataloguePage implements RoomPage {
         }
     }
 
+    private void movePage(boolean forward, int rows) {
+        if (forward ? (long) (page + 1) * rows < releases.size() : page > 0) {
+            page += forward ? 1 : -1;
+        } else {
+            showLastCataloguePage = !forward;
+            fetch.turnPage(forward);
+        }
+        rebuild();
+    }
+
     private void catalogueChanged() {
+        if (cataloguePageRevision != fetch.pageRevision()) {
+            cataloguePageRevision = fetch.pageRevision();
+            page = showLastCataloguePage ? Integer.MAX_VALUE : 0;
+        }
+        showLastCataloguePage = false;
         if (launchChoice == null && fetch.selectedId() == null) {
             var submitted = ClientHostedMapSelection.get().intent();
             var currentHost = PrivateHosting.host();
@@ -164,15 +184,12 @@ public final class HostCataloguePage implements RoomPage {
             String id = submitted != null ? submitted.releaseId() : committed == null ? null : committed.releaseId();
             var selection = submitted != null ? submitted.selection() : committed == null ? null : committed.selection();
             if (submitted != null) clearOverrides = submitted.clearOverrides();
-            boolean remote = false;
-            if (selection != null) for (var family : fetch.families()) for (var version : family.releases())
-                if (version.release().releaseId().equals(id) && version.release().selection().equals(selection)) {
-                    model.choose(family, version.release()); remote = true;
-                }
-            if (id != null) fetch.select(id, selection, remote);
+            if (id != null) fetch.select(id, selection, false);
         }
         releases = model.rows(); installed = fetch.installed();
-        status = releases.isEmpty() && !fetch.warning().contains("retrying") ? "hosting.veiled.no_maps" : fetch.warning();
+        String warning = fetch.warning();
+        status = releases.isEmpty() && !fetch.hasNextPage() && warning.equals("hosting.veiled.choose_map")
+            ? "hosting.veiled.no_maps" : warning;
         rebuild();
     }
 
@@ -180,6 +197,12 @@ public final class HostCataloguePage implements RoomPage {
         if (fetch.selectedId() == null) return releases.isEmpty() ? null : releases.getFirst();
         return releases.stream().filter(r -> r.releaseId().equals(fetch.selectedId()) && r.selection().equals(fetch.selectedSelection()))
             .filter(r -> !fetch.selectedFromCatalogue() || model.family(r) != null).findFirst().orElse(null);
+    }
+
+    private void selectRow(MapRelease release) {
+        fetch.select(release.releaseId(), release.selection(), model.family(release) != null);
+        releases = model.rows();
+        rebuild();
     }
     private MapCatalogueFetchController.Installation installation(MapRelease release) {
         return release == null ? MapCatalogueFetchController.Installation.REMOTE : installed.getOrDefault(release.selection().archiveSha256(), MapCatalogueFetchController.Installation.REMOTE);
@@ -236,8 +259,11 @@ public final class HostCataloguePage implements RoomPage {
         var release = selected(); if (release == null) return;
         var family = model.family(release); if (family == null) return;
         var screen = host.screen();
-        Minecraft.getInstance().gui.setScreen(RoomNavigation.child(screen, new MapVersionsScreen(screen, family, chosen -> {
-            model.choose(family, chosen); fetch.select(chosen.releaseId(), chosen.selection(), true); releases = model.rows();
+        Minecraft.getInstance().gui.setScreen(RoomNavigation.child(screen, new MapVersionsScreen(screen, family, version -> {
+            var chosen = version.release();
+            model.choose(family, version);
+            fetch.select(chosen.releaseId(), chosen.selection(), true);
+            releases = model.rows();
         })));
     }
     private void repair() {
@@ -283,24 +309,47 @@ public final class HostCataloguePage implements RoomPage {
         var resources = new net.methanium.veiled.hosting.transport.OwnedResources(); contentWork = resources;
         long request = ++generation; busy = true; update();
         var screen = host.screen();
+        boolean paged = CartographyPreviewPages.ROOT_PATH.equals(release.preview().path());
         PrivateHosting.content().supply(() -> {
             if (installation(release) == MapCatalogueFetchController.Installation.INSTALLED_VALID) {
+                if (paged) {
+                    var lease = resources.own(PrivateHosting.packages().acquire(release.selection(),
+                        HostCompatibility.current(release.compatibility().requiredStemIds())));
+                    return lease.definition().cartography();
+                }
                 try (var lease = PrivateHosting.packages().acquire(release.selection(), HostCompatibility.current(release.compatibility().requiredStemIds()))) {
                     var path = lease.root().resolve(release.preview().path());
-                    if (java.nio.file.Files.size(path) > net.methanium.veiled.map.cartography.validation.CartographyLimits.DOCUMENT_BYTES) throw new java.io.IOException("Preview size limit");
-                    return net.methanium.veiled.network.codec.cartography.CartographyCodec.decode(java.nio.file.Files.readAllBytes(path));
+                    if (release.preview().bytes() > net.methanium.veiled.map.cartography.validation.CartographyLimits.DOCUMENT_BYTES)
+                        throw new java.io.IOException("Preview size limit");
+                    try (var input = java.nio.file.Files.newInputStream(path)) {
+                        return net.methanium.veiled.network.codec.cartography.CartographyCodec.readVerified(input,
+                            new net.methanium.veiled.network.codec.cartography.CartographyCodec.Content(
+                                release.preview().bytes(), release.preview().sha256()));
+                    }
                 }
             }
             if (PrivateHosting.configuration().catalogueBaseUri() == null) throw new java.io.IOException("Catalogue unavailable");
-            try (var catalogue = new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(PrivateHosting.configuration().catalogueBaseUri())) {
-                resources.own(catalogue); return catalogue.preview(release);
-            }
+            var catalogue = resources.own(new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(
+                PrivateHosting.configuration().catalogueBaseUri()));
+            return paged ? resources.own(catalogue.openPagedPreview(release)).document() : catalogue.preview(release);
         }).whenComplete((document, failure) -> Minecraft.getInstance().execute(() -> {
-            if (request != generation || host == null || host.screen() != screen || Minecraft.getInstance().gui.screen() != screen) return;
+            if (request != generation || host == null || host.screen() != screen || Minecraft.getInstance().gui.screen() != screen) {
+                resources.close();
+                return;
+            }
+            contentWork = null;
             busy = false;
-            if (failure != null) { status = "hosting.veiled.preview_failed"; update(); }
-            else Minecraft.getInstance().gui.setScreen(RoomNavigation.child(screen,
-                net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen.catalogue(document, release.preview().sha256(), screen)));
+            if (failure != null) {
+                resources.close();
+                status = "hosting.veiled.preview_failed";
+                update();
+                return;
+            }
+            var viewer = net.methanium.veiled.client.screen.cartography.viewer.CartographyPanel.catalogue(document,
+                release.preview().sha256(), screen, paged, resources::close);
+            var client = Minecraft.getInstance();
+            client.gui.setScreen(RoomNavigation.child(screen, viewer));
+            if (client.gui.screen() != viewer) resources.close();
         }));
     }
     @Override public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {

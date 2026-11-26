@@ -101,7 +101,7 @@ public final class PhotographyService {
         return exposures.commitStoredExposure(actor, exposureId, tick);
     }
 
-    public Set<UUID> takeDiscardedPhotos() { return exposures.takeDiscardedPhotos(); }
+    public UUID pollDiscardedPhoto() { return exposures.pollDiscardedPhoto(); }
 
     public void cancelExposure(UUID playerId, UUID exposureId) { exposures.cancelExposure(playerId, exposureId); }
 

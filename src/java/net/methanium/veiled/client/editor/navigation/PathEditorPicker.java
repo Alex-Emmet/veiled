@@ -8,6 +8,7 @@ import net.methanium.veiled.map.navigation.PathPointPlacement;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,6 +26,7 @@ final class PathEditorPicker {
     private static final Comparator<Candidate> ORDER = Comparator
         .comparing((Candidate candidate) -> candidate.entry().segment() != null)
         .thenComparingDouble(Candidate::depth)
+        .thenComparing(candidate -> candidate.entry().segment() != null && !candidate.entry().segment().compiled())
         .thenComparing(candidate -> candidate.entry().id());
     private static final double RANGE = PathPointPlacement.RANGE;
     private static final double POINT_TOLERANCE = 1.4;
@@ -32,11 +34,18 @@ final class PathEditorPicker {
 
     private PathEditorPicker() {}
 
-    static PathEditorHit pick(Level level, PathEditorGeometry geometry, CompiledQuery preview, Ray ray, Predicate<Vec3> standing) {
+    static PathEditorHit pick(Level level, PathEditorGeometry geometry, CompiledQuery preview, Ray ray,
+            Predicate<Vec3> standing, Predicate<AABB> visible) {
         var handle = pickHandle(geometry, preview, ray, location ->
-            clip(level, ray.origin(), location).getType() == HitResult.Type.MISS);
+            clip(level, ray.origin(), location).getType() == HitResult.Type.MISS, visible, ignored -> true);
         if (!(handle instanceof PathEditorHit.Miss)) return handle;
         return pickTerrain(level, ray, standing);
+    }
+
+    static PathEditorHit pickPoint(Level level, PathEditorGeometry geometry, Ray ray, Predicate<AABB> visible) {
+        return pickHandle(geometry, null, ray, location ->
+            clip(level, ray.origin(), location).getType() == HitResult.Type.MISS, visible,
+            entry -> entry.hit() instanceof PathEditorHit.Point);
     }
 
     static PathEditorHit pickTerrain(Level level, Ray ray, Predicate<Vec3> standing) {
@@ -47,8 +56,15 @@ final class PathEditorPicker {
     }
 
     static PathEditorHit pickHandle(PathEditorGeometry geometry, CompiledQuery preview, Ray ray, Predicate<Vec3> visible) {
+        return pickHandle(geometry, preview, ray, visible, ignored -> true, ignored -> true);
+    }
+
+    private static PathEditorHit pickHandle(PathEditorGeometry geometry, CompiledQuery preview, Ray ray,
+            Predicate<Vec3> reachable, Predicate<AABB> visible, Predicate<PathEditorGeometry.Entry> eligible) {
         var hits = new ArrayList<Candidate>();
         Consumer<PathEditorGeometry.Entry> check = entry -> {
+            if (!eligible.test(entry) || !visible.test(entry.bounds())) return;
+
             boolean point = entry.segment() == null;
             var base = point ? entry.from() : closestOnSegment(entry.from(), entry.to(), ray);
             if (base == null) return;
@@ -61,16 +77,13 @@ final class PathEditorPicker {
         };
         var to = ray.at(RANGE);
         double width = POINT_TOLERANCE * ray.tolerance() * RANGE;
-        geometry.query(ray.origin(), to, width, entry -> {
-            if (preview == null || entry.segment() == null) check.accept(entry);
-        });
+        geometry.query(ray.origin(), to, width, check);
         if (preview != null) preview.query(ray.origin(), to, width, check);
         hits.sort(ORDER);
 
         for (var hit : hits) {
-            if (!visible.test(hit.anchor())) continue;
-            var entry = hit.entry();
-            return entry.segment() == null ? new PathEditorHit.Point(entry.id()) : new PathEditorHit.Link(entry.id());
+            if (!reachable.test(hit.anchor())) continue;
+            return hit.entry().hit();
         }
         return new PathEditorHit.Miss();
     }

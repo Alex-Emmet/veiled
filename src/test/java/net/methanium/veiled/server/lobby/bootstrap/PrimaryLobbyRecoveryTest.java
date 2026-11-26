@@ -48,6 +48,24 @@ class PrimaryLobbyRecoveryTest {
         assertThrows(IOException.class, () -> LobbyCopyPlanStore.requireMatches(path, inventory, cancellation));
     }
 
+    @Test
+    void retainedCopyRejectsAnUnlistedEntryWithOtherwiseValidFiles() throws IOException {
+        var fixture = PrimaryLobbyFixture.enrolled(temporary);
+        var document = fixture.releases().readDocument("first");
+        var intent = new BundleRepairIntent(UUID.randomUUID(), UUID.randomUUID(), document.identity(), null,
+            BundleRepairIntent.Phase.COPYING);
+        var target = Files.createDirectory(temporary.resolve("candidate"));
+        var releaseFile = target.resolve(VerifiedLobbyBundle.MANIFEST);
+        Files.write(releaseFile, document.bytes());
+        var cancellation = new IoCancellation();
+        try (var inventory = RetainedLobbyCopyInventory.open(intent, document, cancellation)) {
+            inventory.requirePartial(target, ignored -> releaseFile);
+            Files.writeString(target.resolve("unlisted"), "private");
+            assertThrows(PrimaryLobbyInstaller.IdentityException.class,
+                () -> inventory.requirePartial(target, ignored -> releaseFile));
+        }
+    }
+
     private record GeneratedCopyInventory(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity identity)
             implements LobbyCopyInventory {
         @Override public Rows rows() {

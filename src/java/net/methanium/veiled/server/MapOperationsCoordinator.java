@@ -214,22 +214,35 @@ public final class MapOperationsCoordinator {
     }
 
     public boolean canDeleteMapNow() {
+        return deletionIdle() && ports.storage().maps().editableMaps().stream().anyMatch(map -> canDeleteMap(map.id()));
+    }
+
+    public boolean canDeleteMap(String id) {
+        var maps = ports.storage().maps();
+        var map = maps.getEditable(id);
+        return map != null && (maps.pathSourceHead(id).isPresent()
+            || !id.equals(ports.context().configuration().waitingConfig().mapId())
+                && !maps.templateUsedByOtherMap(map.worldTemplateId(), id));
+    }
+
+    private boolean deletionIdle() {
         return !ports.storage().operations().busy() && ports.context().waiting() && !ports.editing().maps().hasActiveSessions() && !ports.editing().worlds().hasPendingPreparation()
             && !ports.editing().worlds().hasRegisteredRuntimes() && !ports.editing().worlds().hasDeferredCleanup()
             && ports.editing().previews().mapPreviews.isEmpty() && ports.editing().previews().pendingPreviews.isEmpty() && ports.editing().previews().deferredPreviewCleanup.isEmpty()
-            && !ports.context().cleanupPending() && ports.storage().maps().editableMaps().stream().anyMatch(map -> !map.id().equals(ports.context().configuration().waitingConfig().mapId())
-                && !ports.storage().maps().templateUsedByOtherMap(map.worldTemplateId(), map.id()));
+            && !ports.context().cleanupPending();
     }
 
     public java.util.concurrent.CompletableFuture<Void> deleteMap(String id) {
         ports.context().requireEditable();
         ports.context().requireWaiting();
         MapDefinition map = ports.storage().maps().requireEditable(id);
-        if (ports.storage().worlds().artifactPins().references(map.worldTemplateId())) throw new IllegalStateException("Map artifacts are retained by a lobby release");
-        if (id.equals(ports.context().configuration().waitingConfig().mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");
-        if (!canDeleteMapNow()) {
+        if (!deletionIdle()) {
             throw VeiledOperationException.translated("error.veiled.map.close_editors_before_delete");
         }
+        if (ports.storage().maps().pathSourceHead(id).isPresent()) return retireMap(id);
+
+        if (ports.storage().worlds().artifactPins().references(map.worldTemplateId())) throw new IllegalStateException("Map artifacts are retained by a lobby release");
+        if (id.equals(ports.context().configuration().waitingConfig().mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");
         if (ports.storage().maps().templateUsedByOtherMap(map.worldTemplateId(), id)) throw VeiledOperationException.translated("error.veiled.map.template_shared");
         if (!ports.storage().maps().loadProblems().isEmpty()) {
             throw new IllegalStateException("Resolve map-loading problems before deleting artifacts");
@@ -270,6 +283,20 @@ public final class MapOperationsCoordinator {
                 throw new java.util.concurrent.CompletionException(failure);
             });
         }, ports.context().server()).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> reservation.close(), ports.context().server()).copy();
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> retireMap(String id) {
+        var maps = ports.storage().maps();
+        var expected = maps.prepareRetirement(id);
+        var operations = ports.storage().operations();
+        var reservation = operations.reserve();
+        return operations.submit(reservation, () -> {
+            maps.persistRetirement(expected);
+            return expected;
+        }).thenAcceptAsync(receipt -> {
+            maps.installRetirement(receipt);
+            ports.context().configuration().gameSettingsChanged();
+        }, ports.context().server()).whenCompleteAsync((ignored, failure) -> reservation.close(), ports.context().server()).copy();
     }
 
     boolean canMigrateMapWorldNow() {

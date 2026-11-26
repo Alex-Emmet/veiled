@@ -1,5 +1,11 @@
 package net.methanium.veiled.game.knowledge.information.delivery;
 
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateSet;
+import net.methanium.veiled.game.knowledge.information.domain.PreparedInformationDomain;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.session.random.GameRandom;
+
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 
 import net.methanium.veiled.game.knowledge.information.value.*;
@@ -52,44 +58,143 @@ public final class InformationService {
         return beginResolve(request, delivery, sourceAbilityId, provenance, sourceRound, executionId).finish();
     }
 
-    public net.methanium.veiled.game.mechanics.resolution.ExactWork<InformationGeneration> beginResolve(
+    public ExactWork<InformationGeneration> beginResolve(
             ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId, InformationProvenance provenance,
             int sourceRound, net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
         if (sourceAbilityId == null || sourceAbilityId.isBlank()) throw new IllegalArgumentException("Observation requires a source ability");
-        if (!valid(request.validity())) {
-            cancel(executionId, 0, request.observer());
-            return net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(InformationGeneration.INVALIDATED);
-        }
-        var observer = session.player(request.observer());
-        if (!canReceive(observer, request.recipientPolicy())) {
-            return net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(InformationGeneration.RECIPIENT_INELIGIBLE);
-        }
+        var rejected = checkRecipient(request, executionId);
+        if (rejected != null) return ExactWork.completed(rejected);
+
         var source = request.forceUnreliable() && provenance.unreliabilityCauses().isEmpty()
             ? new InformationProvenance(provenance.registrations(), java.util.Set.of(InformationUnreliabilityCause.FORCED))
             : provenance;
-        var plausible = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-            ? request.domain().beginPreparation(session, request, request.preparedDomain())
-                .map(net.methanium.veiled.game.knowledge.information.domain.PreparedInformationDomain::values)
-            : net.methanium.veiled.game.mechanics.resolution.ExactWork.completed(java.util.List.of(request.mechanicalValue()));
-        return plausible.map(values -> generate(request, delivery, sourceAbilityId, source, sourceRound, executionId, values));
+        var commitment = new Commitment(request, delivery, sourceAbilityId, source, sourceRound, executionId);
+        if (request.modificationPolicy() != InformationModificationPolicy.MODIFIABLE) {
+            return ExactWork.once(() -> {
+                var currentRejection = checkRecipient(request, executionId);
+                return currentRejection != null ? currentRejection : generate(commitment,
+                    new InformationCandidateSet(java.util.List.of(request.mechanicalValue())), request.mechanicalValue());
+            });
+        }
+        return request.domain().beginPreparation(session, request, request.preparedDomain())
+            .then(prepared -> beginSelection(commitment, prepared));
     }
 
-    private InformationGeneration generate(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
+    private record Commitment(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
             InformationProvenance provenance, int sourceRound,
-            net.methanium.veiled.game.history.action.ActionExecutionId executionId, java.util.List<InformationValue> plausible) {
+            net.methanium.veiled.game.history.action.ActionExecutionId executionId) {}
+
+    private InformationGeneration checkRecipient(ObservationRequest request,
+            net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
         if (!valid(request.validity())) {
             cancel(executionId, 0, request.observer());
             return InformationGeneration.INVALIDATED;
         }
-        if (!canReceive(session.player(request.observer()), request.recipientPolicy())) return InformationGeneration.RECIPIENT_INELIGIBLE;
+        return canReceive(session.player(request.observer()), request.recipientPolicy()) ? null : InformationGeneration.RECIPIENT_INELIGIBLE;
+    }
+
+    private ExactWork<InformationGeneration> beginSelection(Commitment commitment, PreparedInformationDomain initial) {
+        var request = commitment.request();
+        var executionId = commitment.executionId();
+        return new ExactWork<>() {
+            private PreparedInformationDomain prepared = initial;
+            private GameRandom.IndexReservation reservation;
+            private InformationCandidateSet.Lease lease;
+            private ExactWork<InformationValue> read;
+            private ExactWork<PreparedInformationDomain> recapture;
+            private InformationValue selected;
+            private InformationGeneration result;
+            private boolean cancelled;
+
+            @Override
+            public boolean advance(ResolutionWorkBudget budget) {
+                if (result != null) return true;
+                if (cancelled) throw new IllegalStateException("Cancelled observation selection");
+                return ExactWork.advanceOrCancel(() -> advanceSelection(budget), this::cancel);
+            }
+
+            private boolean advanceSelection(ResolutionWorkBudget budget) {
+                while (true) {
+                    if (read == null) {
+                        if (!budget.trySpend()) return false;
+                        result = checkRecipient(request, executionId);
+                        if (result != null) return true;
+                        if (!request.forceUnreliable()) {
+                            result = generate(commitment, prepared.candidates(), request.mechanicalValue());
+                            return true;
+                        }
+
+                        lease = prepared.candidates().retain();
+                        reservation = session.random().reserveIndex(prepared.candidates().candidateCount());
+                        read = lease.beginReadOrdinal(reservation.index());
+                        if (!prepared.candidates().requiresResumableRead()) return commit(read.finish());
+                    }
+                    if (selected == null) {
+                        if (!read.advance(budget)) return false;
+                        selected = read.completedValue();
+                        recapture = request.domain().beginPreparation(session, request, prepared);
+                    }
+                    result = checkRecipient(request, executionId);
+                    if (result != null) {
+                        cancel();
+                        return true;
+                    }
+                    if (!recapture.advance(budget)) return false;
+                    var current = recapture.completedValue();
+                    if (current == prepared) return commit(selected);
+
+                    release();
+                    prepared = current;
+                }
+            }
+
+            private boolean commit(InformationValue value) {
+                result = checkRecipient(request, executionId);
+                if (result == null) {
+                    reservation.commit();
+                    result = generate(commitment, prepared.candidates(), value);
+                }
+                release();
+                return true;
+            }
+
+            private void release() {
+                if (reservation != null) reservation.close();
+                if (lease != null) lease.close();
+                reservation = null;
+                lease = null;
+                read = null;
+                recapture = null;
+                selected = null;
+            }
+
+            @Override
+            public InformationGeneration completedValue() {
+                if (result == null) throw new IllegalStateException("Observation selection is incomplete");
+                return result;
+            }
+
+            @Override
+            public void cancel() {
+                cancelled = true;
+                if (read != null) read.cancel();
+                if (recapture != null) recapture.cancel();
+                release();
+            }
+        };
+    }
+
+    private InformationGeneration generate(Commitment commitment, InformationCandidateSet plausible, InformationValue delivered) {
+        var request = commitment.request();
         var truth = request.mechanicalValue();
-        InformationValue delivered = request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE
-                && request.forceUnreliable() ? session.random().choose(plausible) : truth;
+        var delivery = commitment.delivery();
+        var executionId = commitment.executionId();
 
         Observation observation = new Observation(
             request.type(), request.observer(), request.subject(), truth, delivered,
-            request.recipientPolicy(), sourceRound, session.phase(), sourceAbilityId, request.forceUnreliable(), provenance, plausible);
-        observation = observation.withValidity(request.validity()).withCorrelation(executionId, 0);
+            request.recipientPolicy(), commitment.sourceRound(), session.phase(), commitment.sourceAbilityId(),
+            request.forceUnreliable(), commitment.provenance(), plausible,
+            executionId, 0, request.validity());
         long generationId = session.ledger().recordFact(session.factContext(),
             new net.methanium.veiled.game.history.information.ObservationGeneratedRecord(executionId, observation)).id();
         observation = observation.withCorrelation(executionId, generationId);
@@ -149,7 +254,7 @@ public final class InformationService {
         String source = observation.sourceAbilityId();
         if (source == null || source.isBlank()) throw new IllegalStateException("Delivered observation has no source ability");
         return new KnowledgeEntry(observation.type(), observation.subject(), observation.deliveredValue(), source,
-            observation.sourceRound(), observation.sourcePhase(), observation.plausibleValues());
+            observation.sourceRound(), observation.sourcePhase(), observation.candidates());
     }
 
     private boolean valid(InformationValidity validity) {

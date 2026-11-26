@@ -266,9 +266,18 @@ public final class MapEditorScreen extends Screen {
 
     private int buildPathBindingButton(Choice selected, int x, int y) {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.path_binding.title"),
-            ignored -> minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, MapEditorPathBindingScreen.key(selected))))
+            ignored -> {
+                var target = selected.target().kind() == EditorTargetKind.SEAT ? EditorTarget.meetingArea() : selected.target();
+                var destination = net.methanium.veiled.client.editor.navigation.PathEditorDestinations.from(ClientMapEditorState.view())
+                    .stream().filter(entry -> target.equals(entry.target())).findFirst().orElse(null);
+                openPathInspector(destination == null ? null : destination.value().id(), null);
+            })
             .bounds(x, y, 300, 20).build());
         return y + 26;
+    }
+
+    public void openPathInspector(java.util.UUID destination, java.util.UUID point) {
+        net.minecraft.client.Minecraft.getInstance().gui.setScreen(new MapEditorPathBindingScreen(this, destination, point, null));
     }
 
     private void selectTab(MapEditorTab next) {
@@ -285,7 +294,7 @@ public final class MapEditorScreen extends Screen {
         if (ClientMapEditorState.validation().state(view)
                 != net.methanium.veiled.client.editor.validation.EditorValidationWorklist.State.REPORTED) return;
         if (issue.pathSubject() instanceof net.methanium.veiled.map.validation.PathIssueSubject.Binding binding) {
-            minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, binding.destination()));
+            minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, binding.objectId(), null, binding.objectId() == null ? binding.destination() : null));
             return;
         }
         String prefix = "gameDefaults.";

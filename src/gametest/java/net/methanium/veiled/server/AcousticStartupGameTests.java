@@ -86,7 +86,7 @@ public final class AcousticStartupGameTests {
                     manager.worldHost.compileEditorAcoustics(editor, map,
                         net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(editor.runtimeId(), 0, 0))
                         .thenAccept(topology -> {
-                    manager.acousticArtifacts.save(map.worldTemplateId(), map.revision(), topology);
+                    manager.acousticArtifacts.save(map.worldTemplateId(), map.revision(), topology.topology());
                     manager.worldHost.publishEditorWorld(editor, map);
                     manager.worldHost.release(editor);
                     var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create());
@@ -95,9 +95,14 @@ public final class AcousticStartupGameTests {
                     });
                     pending.ready().whenComplete((ignored, preparationFailure) -> helper.runAfterDelay(1, () -> {
                         try {
-                             helper.assertTrue(preparationFailure != null, "Solid house anchor must reject preparation");
-                             helper.assertTrue(pending.progress().stage() == net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.VALIDATING_ACOUSTICS,
-                                 "Failure must retain the validating stage");
+                            pending.drainProgress(manager.server.getTickCount());
+                            var cause = preparationFailure instanceof java.util.concurrent.CompletionException wrapped
+                                ? wrapped.getCause() : preparationFailure;
+                            helper.assertTrue(cause instanceof net.methanium.veiled.map.validation.MapCompilationException invalid
+                                    && invalid.issues().stream().anyMatch(issue -> issue.code().equals("map.acoustic.house_room_invalid")),
+                                "Solid house anchor must fail acoustic validation: " + cause);
+                            helper.assertTrue(pending.progress().stage() == net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.VALIDATING_ACOUSTICS,
+                                "Expected acoustic validation failure, got " + pending.progress().stage());
                             helper.assertTrue(pending.session() == null && manager.session() == null, "Failed preparation must not start a session");
                             helper.assertTrue(pending.runtime() != null, "Cleanup must retain the cloned runtime");
                             var cleanup = manager.shutdown.cleanupFailedStart(pending.matchId(), pending.session(), pending.runtime(),

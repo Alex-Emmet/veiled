@@ -1,42 +1,20 @@
 package net.methanium.veiled.game.session;
 
-import net.methanium.veiled.game.mechanics.death.model.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.game.mechanics.death.model.DeathCause;
-import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.game.session.state.SessionTestAccess;
-import net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport;
-import net.methanium.veiled.game.fixtures.TestSessionFactory;
-
-import net.methanium.veiled.game.history.FactContext;
-import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
-import net.methanium.veiled.game.history.action.ActionExecutionId;
-import net.methanium.veiled.game.history.action.ActionResolutionRecord;
-import net.methanium.veiled.game.history.action.ActionResolutionStatus;
-import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
-import net.methanium.veiled.game.history.meeting.BallotCheckpointRecord;
-import net.methanium.veiled.game.history.meeting.BallotCloseRecord;
-import net.methanium.veiled.game.history.meeting.NominationRecord;
-import net.methanium.veiled.game.history.meeting.VoteLockedRecord;
-
-import net.methanium.veiled.game.mechanics.meeting.voting.state.BaseVoteCause;
-import net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState;
-import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteChangeCause;
-import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
-import java.util.UUID;
-import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
-import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
-import net.methanium.veiled.game.history.*;
-import net.methanium.veiled.game.mechanics.meeting.*;
+import net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport;
+import net.methanium.veiled.game.history.meeting.BallotCloseRecord;
+import net.methanium.veiled.game.history.meeting.VoteLockedRecord;
+import net.methanium.veiled.game.mechanics.death.model.DeathCause;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.BaseVoteCause;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteChangeCause;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.SessionTestAccess;
 import net.methanium.veiled.network.recap.RecapCodec;
 import net.methanium.veiled.presentation.recap.MatchRecapProjector;
+import net.methanium.veiled.presentation.recap.RecapHistoryFixture;
 import org.junit.jupiter.api.Test;
 
 class MatchRecapProjectionTest {
@@ -86,26 +64,19 @@ class MatchRecapProjectionTest {
     }
 
     @Test void groupedHistoryAndInterruptedBallotSurviveCodec() {
-        var session = TestSessionFactory.createConfiguredRoles("chef", "imp", "soldier", "washerwoman", "librarian");
-        var actor = session.players().get(0).id();
-        var target = session.players().get(1).id();
-        var night = new FactContext(0, MatchPhase.NIGHT_RESOLUTION, 1);
-        var meeting = new FactContext(1, MatchPhase.MEETING, 2);
-        var execution = ActionExecutionId.create();
-        var ability = UUID.randomUUID();
-        session.ledger().abilityDecision(night, new AbilityDecisionRecord(actor, ability, "chef_info",
-            AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerTarget(target), AbilityTrigger.ACTIVE_NIGHT, execution));
-        var effect = session.ledger().recordFact(night, new NightStatusApplicationRecord(0, 1, actor, ability, "chef_info", target, "poisoned"));
-        session.ledger().actionResolution(night, new ActionResolutionRecord(execution, actor, ability, "chef_info", 0,
-            MatchPhase.NIGHT_SELECTION, ActionResolutionStatus.APPLIED, List.of(effect.id())));
-        session.ledger().nomination(meeting, new NominationRecord(1, 2, actor, target, 42));
-        session.ledger().recordFact(meeting, new BallotCheckpointRecord(42, List.of(actor, target), List.of(
-            new BallotCheckpointRecord.Row(actor, VoteIntent.YES, EffectiveVoteState.NO, BaseVoteCause.DEVOURED, List.of())), 0, 5, 3, false));
-        session.ledger().recordFact(meeting, new VoteLockedRecord(42, actor, VoteIntent.YES, true, false, false,
-            BaseVoteCause.DEVOURED, 1, null, null, List.of(), new VoteChangeCause("devoured", target, "imp", "chef_info")));
-        session.ledger().recordFact(meeting, new BallotCloseRecord(42, BallotCloseRecord.Status.INTERRUPTED_BY_MATCH_END, null));
+        var history = new RecapHistoryFixture();
+        var ledger = history.session.ledger();
+        ledger.abilityDecision(history.night, history.selection());
+        var effect = ledger.recordFact(history.night, history.poison(history.target));
+        ledger.actionResolution(history.night, history.resolution(effect.id()));
+        ledger.nomination(history.meeting, history.nomination);
+        ledger.recordFact(history.meeting, history.checkpoint);
+        long ballot = history.nomination.nominationId();
+        ledger.recordFact(history.meeting, new VoteLockedRecord(ballot, history.actor, VoteIntent.YES, true, false, false,
+            BaseVoteCause.DEVOURED, 1, null, null, List.of(), new VoteChangeCause("devoured", history.target, "imp", "chef_info")));
+        ledger.recordFact(history.meeting, new BallotCloseRecord(ballot, BallotCloseRecord.Status.INTERRUPTED_BY_MATCH_END, null));
 
-        var recap = new MatchRecapProjector().project(session);
+        var recap = new MatchRecapProjector().project(history.session);
         var decoded = RecapCodec.decode(RecapCodec.encode(recap));
         var action = decoded.rows().stream().filter(row -> row.sentence().key().equals("result.veiled.history.choice")).findFirst().orElseThrow();
         assertEquals(2, action.details().size());

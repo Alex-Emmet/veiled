@@ -11,6 +11,8 @@ import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.server.spatial.ServerBoundaryCollision;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
 import net.methanium.veiled.server.spatial.LobbyDestinationDelivery;
+import net.methanium.veiled.server.spatial.LiveMapPagesDelivery;
+import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.methanium.veiled.spatial.SpatialContextView;
 import net.methanium.veiled.infrastructure.world.*;
@@ -21,7 +23,7 @@ public final class PublicLobbyRuntime {
     private final LobbyRelease release;
     private final Map<UUID, ServerPlayer> occupants = new HashMap<>();
     private final net.methanium.veiled.server.spatial.SpatialNavigationDelivery navigation;
-    private final net.methanium.veiled.server.spatial.LiveCartographyDelivery cartography;
+    private final LiveMapPagesDelivery cartography;
     private final LobbyDestinationDelivery destinations;
     private final SpatialContextView context;
     private final PlayerMovementPlan movement;
@@ -37,7 +39,9 @@ public final class PublicLobbyRuntime {
             ? new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0)
             : PlayerMovementPlan.UNRESTRICTED;
         navigation = new net.methanium.veiled.server.spatial.SpatialNavigationDelivery(server, contexts, context, prepared.navigation());
-        cartography = new net.methanium.veiled.server.spatial.LiveCartographyDelivery(server, contexts, context, map.cartography());
+        var archive = prepared.cartography();
+        cartography = new LiveMapPagesDelivery(server, contexts, context,
+            archive == null ? map.cartography() : archive.document(), archive == null ? null : archive.retain());
         destinations = new LobbyDestinationDelivery(contexts, context, kind == SpatialContextKind.PUBLIC_LOBBY ? map.spatial().locations() : List.of());
     }
     public SpatialBoundaryService.Projection boundary(ServerPlayer player) {
@@ -67,14 +71,21 @@ public final class PublicLobbyRuntime {
         cartography.forget(player);
         destinations.forget(player);
     }
-    public void requestCartography(ServerPlayer player, UUID id, long sequence, String hash) { cartography.request(player, id, sequence, hash); }
+    public void requestCartography(ServerPlayer player, LiveMapPagesProtocol.Request request) {
+        if (contains(player)) cartography.request(player, request);
+    }
+    public void cancelCartography(ServerPlayer player, LiveMapPagesProtocol.Cancel cancel) {
+        if (contains(player)) cartography.cancel(player, cancel);
+    }
     public void requestNavigation(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress page) { navigation.request(player, id, sequence, hash, page); }
     public void selectLocation(ServerPlayer player, String id) {
         if (!contains(player)) throw new IllegalArgumentException("Not a lobby occupant");
         var location = release.definition().spatial().locations().stream().filter(value -> value.id().equals(id)).findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Unknown lobby location: " + id));
         net.methanium.veiled.server.ServerRuntime.get(prepared.world().level().getServer()).spatialContexts()
-            .guidance(player, location.id(), location.target().target());
+            .guidance(player, location.id(), location.target().target(), false,
+                net.methanium.veiled.map.persistence.LegacySourceReader.destinationId(
+                    release.definition().id(), "location/" + location.id(), location.target()));
     }
     public void tick() {
         var level = prepared.world().level();

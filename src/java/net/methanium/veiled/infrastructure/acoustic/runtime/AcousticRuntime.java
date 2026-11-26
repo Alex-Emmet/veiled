@@ -11,6 +11,8 @@ import net.methanium.veiled.infrastructure.acoustic.search.AcousticPathTrace;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticPathfinder;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticTraversal;
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticTraversal;
+import net.methanium.veiled.server.spatial.VoiceContributionSink;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticPairProjection.Branch;
 
 import java.util.Collection;
 import java.util.Map;
@@ -47,6 +49,9 @@ public final class AcousticRuntime {
     private final Map<UUID, AcousticLocation> observerLocations = new HashMap<>();
     private final Map<UUID, AcousticLocation> nextObserverLocations = new HashMap<>();
     private boolean routingDirty = true;
+    private long topologyRevision;
+    private final AcousticPairPublisher pairPublisher;
+    private VoiceContributionSink.Permission sampledPermission;
     private final net.methanium.veiled.spatial.SpatialContextId contextId;
     private final net.methanium.veiled.server.spatial.VoiceContributionSink routingSink;
     private final boolean ownsRoutingSink;
@@ -81,14 +86,36 @@ public final class AcousticRuntime {
     public void terminal(double progress, net.methanium.veiled.config.model.MatchEndAudioSettings settings) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Terminal voice requires server thread");
         if (released || routingRetired) return;
-        if (terminalPlan == null) terminalPlan = new TerminalAcousticPlan(lastAudibleMode,
-            settings.clearCost(), settings.outerCost(), settings.farLowPassAlpha());
+        if (terminalPlan == null) {
+            terminalPlan = new TerminalAcousticPlan(lastAudibleMode, settings.clearCost(), settings.outerCost(), settings.farLowPassAlpha());
+            routingSink.beginTerminal();
+            invalidateProjection();
+        }
+        if (terminalProgress < 1 && progress >= 1) pairPublisher.discardCapture();
         terminalProgress = Math.max(terminalProgress, Math.clamp(progress, 0, 1));
     }
 
-    private void publishVoice() {
+    private void publishEmpty(AcousticVoiceSnapshot empty) {
+        voiceSnapshot = empty;
+        routingSink.replace(empty, sampledMembershipEpochs);
+    }
+
+    private void adoptProjection(AcousticPairPublisher.Dependencies dependencies) {
+        var projection = pairPublisher.adopt(dependencies);
+        if (projection == null) return;
+
+        voiceSnapshot = projection.acoustics();
         if (terminalPlan == null && !voiceSnapshot.audible().isEmpty()) lastAudibleMode = mode;
-        routingSink.replace(voiceSnapshot, sampledMembershipEpochs);
+        routingSink.replace(voiceSnapshot, sampledMembershipEpochs, dependencies.permission(), projection.sample());
+    }
+
+    private void invalidateProjection() {
+        routingDirty = true;
+        pairPublisher.invalidate();
+    }
+
+    private AcousticPairPublisher.Dependencies projectionDependencies() {
+        return new AcousticPairPublisher.Dependencies(contextId, topologyRevision, portals.revision(), sampledPermission);
     }
 
     public AcousticRuntime(ServerLevel level, AcousticTopology topology) {
@@ -135,6 +162,7 @@ public final class AcousticRuntime {
         this.topology = topology;
         if (level != null) requireChunkThread(level);
         pageWorker = worker;
+        pairPublisher = new AcousticPairPublisher(worker);
         fieldCache = new AcousticFieldCache(topology.paged() ? AcousticSearchMode.ASYNCHRONOUS_INDEXED : searchMode, worker);
         var bounds = topology.bounds();
         chunkMembership = new AcousticChunkMembership<>(bounds.minX() >> 4, bounds.minZ() >> 4,
@@ -189,12 +217,12 @@ public final class AcousticRuntime {
     private void invalidateChunkRouting(long chunk) {
         if (released || routingRetired) return;
         portals.markChunkDirty(chunk);
+        topologyRevision++;
         fieldCache.invalidate(true, true);
-        routingDirty = true;
+        invalidateProjection();
         traversalRevision = -1;
         markAudioIncomplete();
-        voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of(), Set.of());
-        publishVoice();
+        publishEmpty(new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of()));
     }
 
     public boolean prepareLobbyPortals() {
@@ -252,7 +280,7 @@ public final class AcousticRuntime {
 
     public CompletableFuture<Void> workersFinished() {
         return CompletableFuture.allOf(fieldCache.workersFinished(), pageRead.handle((ignored, failure) -> null),
-            portals.workersFinished());
+            portals.workersFinished(), pairPublisher.workersFinished());
     }
 
     public void retireRouting() {
@@ -262,6 +290,7 @@ public final class AcousticRuntime {
         else routingSink.replace(AcousticVoiceSnapshot.empty(), sampledMembershipEpochs);
         routingRetired = true;
         voiceSnapshot = AcousticVoiceSnapshot.empty();
+        pairPublisher.invalidate();
         fieldCache.release();
         var lease = artifactLease;
         artifactLease = null;
@@ -288,8 +317,18 @@ public final class AcousticRuntime {
     public void tick(net.methanium.veiled.server.spatial.VoiceAudience audience, AcousticMode nextMode) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic tick requires the server thread");
         if (released || routingRetired) return;
-        routingDirty |= !sampledMembershipEpochs.equals(audience.membershipEpochs());
+        var permission = routingSink.permission();
+        boolean initialSample = sampledPermission == null;
+        boolean permissionChanged = !permission.equals(sampledPermission) || !sampledMembershipEpochs.equals(audience.membershipEpochs());
+        sampledPermission = permission;
         sampledMembershipEpochs = audience.membershipEpochs();
+        if (permissionChanged) {
+            invalidateProjection();
+            var pending = pendingSnapshot(audience.participants());
+            if (initialSample) publishEmpty(pending);
+            else voiceSnapshot = pending;
+            recordReadiness(true);
+        }
         var players = audience.participants();
         var observers = audience.observers();
         var administrators = audience.administrators();
@@ -312,33 +351,34 @@ public final class AcousticRuntime {
         var players = new java.util.ArrayList<>(audience.participants());
         players.addAll(audience.observers());
         players.addAll(audience.administrators());
-        if (!refreshTraversal() || !preparePlayerPages(players)) {
-            publishPendingPortalSampling(audience.participants());
-            return;
+        if (!prepareProjection(players, audience.participants())) return;
+
+        var dependencies = projectionDependencies();
+        adoptProjection(dependencies);
+        if (!pairPublisher.capturing() && !pairPublisher.busy()) {
+            long sampledAt = pairPublisher.captureTime();
+            pairPublisher.capture(terminalPlan.capture(audience, topology, portals, loadedChunks, indexedTraversal, fieldCache,
+                terminalProgress), dependencies, sampledAt);
         }
-        voiceSnapshot = terminalPlan.update(audience, topology, portals, loadedChunks, indexedTraversal, fieldCache, terminalProgress);
         try (var ignored = PerformanceTimer.start(PerformanceStage.ACOUSTIC_TERMINAL_MIX_PUBLICATION)) {
-            publishVoice();
+            advanceProjection(dependencies);
         }
-        fieldCache.reportRetention();
-        recordReadiness(!voiceSnapshot.pendingProfiles().isEmpty());
     }
 
     private void update(Collection<ServerPlayer> players, Collection<ServerPlayer> receivers, AcousticMode nextMode) {
-        if (!refreshTraversal() || !preparePlayerPages(receivers)) {
-            publishPendingPortalSampling(players);
-            return;
-        }
         if (mode != nextMode) {
-            routingDirty = true;
+            topologyRevision++;
+            invalidateProjection();
             mode = nextMode;
             refreshResolvers();
             fieldCache.invalidate(true, false);
-            Set<UUID> participants = new HashSet<>();
-            players.forEach(player -> participants.add(player.getUUID()));
-            voiceSnapshot = new AcousticVoiceSnapshot(participants, Map.of());
-            publishVoice();
+            publishPendingPortalSampling(players);
         }
+        if (!prepareProjection(receivers, players)) return;
+
+        var dependencies = projectionDependencies();
+        adoptProjection(dependencies);
+        long sampledAt = pairPublisher.captureTime();
         nextLocations.clear();
         nextObserverLocations.clear();
         Set<UUID> participants = new HashSet<>();
@@ -358,35 +398,72 @@ public final class AcousticRuntime {
         }
         locator.retainPlayers(nextLocations.keySet());
         observerLocator.retainPlayers(nextObserverLocations.keySet());
-        if (!routingDirty && nextObserverLocations.equals(observerLocations) && nextLocations.equals(locations) && participants.equals(voiceSnapshot.participants())
-                && audioPendingSince == 0) {
-            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
-                net.methanium.veiled.debug.performance.PerformanceCounter.ACOUSTIC_ROUTING_REUSES, 1);
+        routingDirty |= !nextObserverLocations.equals(observerLocations) || !nextLocations.equals(locations);
+        if (!routingDirty && !pairPublisher.capturing() && !pairPublisher.busy() && !pairPublisher.refreshDue(dependencies)) {
+            PerformanceRegistry.shared.add(PerformanceCounter.ACOUSTIC_ROUTING_REUSES, 1);
             return;
         }
         locations.clear();
         locations.putAll(nextLocations);
         observerLocations.clear();
         observerLocations.putAll(nextObserverLocations);
-        Set<AcousticFieldKey> current = new HashSet<>();
+        if (!pairPublisher.capturing() && !pairPublisher.busy()) {
+            pairPublisher.capture(capturePairs(participants), dependencies, sampledAt);
+            routingDirty = false;
+        }
+        advanceProjection(dependencies);
+    }
+
+    private AcousticPairPublisher.Capture capturePairs(Set<UUID> participants) {
+        var participantKeys = new HashMap<UUID, AcousticFieldKey>();
         locations.forEach((id, location) -> {
-            if (participants.contains(id) || adminObservers.contains(id)) current.add(fieldKey(location, AcousticListeningProfile.PARTICIPANT));
+            if (participants.contains(id) || adminObservers.contains(id))
+                participantKeys.put(id, fieldKey(location, AcousticListeningProfile.PARTICIPANT));
         });
-        if (!ordinaryObservers.isEmpty() || !adminObservers.isEmpty())
-            observerLocations.forEach((id, location) -> current.add(fieldKey(location, AcousticListeningProfile.OBSERVER)));
+        var observing = new HashSet<>(ordinaryObservers);
+        observing.addAll(adminObservers);
+        var observerKeys = new HashMap<UUID, AcousticFieldKey>();
+        if (!observing.isEmpty()) observerLocations.forEach((id, location) ->
+            observerKeys.put(id, fieldKey(location, AcousticListeningProfile.OBSERVER)));
+
         var participantCells = AcousticFieldCache.listenerCells(locations, participants::contains);
-        var observerCells = AcousticFieldCache.listenerCells(observerLocations,
-            id -> ordinaryObservers.contains(id) || adminObservers.contains(id));
+        var observerCells = AcousticFieldCache.listenerCells(observerLocations, observing::contains);
+        var current = new HashSet<>(participantKeys.values());
+        current.addAll(observerKeys.values());
         var requests = current.stream().map(key -> fieldCache.request(key, indexedTraversal,
             key.profile() == AcousticListeningProfile.PARTICIPANT ? participantCells : observerCells)).toList();
-        var activeFields = fieldCache.plan(requests, portals.revision());
-        voiceSnapshot = AcousticPairPublisher.build(participants, ordinaryObservers, adminObservers,
-            Map.of(AcousticListeningProfile.PARTICIPANT, locations, AcousticListeningProfile.OBSERVER, observerLocations),
-            activeFields, this::fieldKey, mode, topology);
+        var all = new HashSet<>(participants);
+        all.addAll(observing);
+        boolean sameRoom = mode == AcousticMode.NIGHT;
+        var branches = java.util.List.of(
+            new Branch(AcousticListeningProfile.PARTICIPANT, AcousticListeningProfile.PARTICIPANT.maxCost(), sameRoom,
+                AcousticPairProjection.captureEndpoints(topology, locations, sameRoom), participants, participantKeys),
+            new Branch(AcousticListeningProfile.OBSERVER, AcousticListeningProfile.OBSERVER.maxCost(), false,
+                AcousticPairProjection.captureEndpoints(topology, observerLocations, false), observing, observerKeys));
+        return new AcousticPairPublisher.Capture(
+            new AcousticPairProjection(participants, all, branches, java.util.List.of(), Map.of(), null), requests);
+    }
+
+    private void advanceProjection(AcousticPairPublisher.Dependencies dependencies) {
+        pairPublisher.advance(dependencies, fieldCache);
+        adoptProjection(dependencies);
         fieldCache.reportRetention();
-        publishVoice();
-        routingDirty = false;
-        recordReadiness(activeFields.size() < current.size());
+        recordReadiness(!pairPublisher.hasFreshProjection(dependencies) || !voiceSnapshot.pendingProfiles().isEmpty());
+    }
+
+    private boolean prepareProjection(Collection<ServerPlayer> receivers, Collection<ServerPlayer> participants) {
+        if (!refreshTraversal()) {
+            invalidateProjection();
+            publishPendingPortalSampling(participants);
+            return false;
+        }
+        if (preparePlayerPages(receivers)) return true;
+
+        var dependencies = projectionDependencies();
+        adoptProjection(dependencies);
+        advanceProjection(dependencies);
+        if (!pairPublisher.hasFreshProjection(dependencies)) publishPendingPortalSampling(participants);
+        return false;
     }
 
     private boolean preparePlayerPages(Collection<ServerPlayer> players) {
@@ -435,6 +512,11 @@ public final class AcousticRuntime {
     }
 
     private void publishPendingPortalSampling(Collection<ServerPlayer> players) {
+        publishEmpty(pendingSnapshot(players));
+        recordReadiness(true);
+    }
+
+    private static AcousticVoiceSnapshot pendingSnapshot(Collection<ServerPlayer> players) {
         Set<UUID> participants = new HashSet<>();
         Set<AcousticSourceProfile> pending = new HashSet<>();
         for (var player : players) {
@@ -443,9 +525,7 @@ public final class AcousticRuntime {
             pending.add(new AcousticSourceProfile(id, AcousticListeningProfile.PARTICIPANT));
             pending.add(new AcousticSourceProfile(id, AcousticListeningProfile.OBSERVER));
         }
-        voiceSnapshot = new AcousticVoiceSnapshot(participants, Map.of(), pending);
-        publishVoice();
-        recordReadiness(true);
+        return new AcousticVoiceSnapshot(participants, Map.of(), pending);
     }
 
     private boolean refreshTraversal() {
@@ -454,10 +534,9 @@ public final class AcousticRuntime {
         if (!portals.ready()) return false;
         if (traversalRevision == portals.revision()) return true;
 
-        routingDirty = true;
+        invalidateProjection();
         fieldCache.invalidate(true, false);
-        voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of());
-        publishVoice();
+        publishEmpty(new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of()));
         if (terminalPlan == null) indexedTraversal = new IndexedAcousticTraversal(topology, portals, loadedChunks);
         else try (var ignored = PerformanceTimer.start(PerformanceStage.ACOUSTIC_TERMINAL_TRAVERSAL)) {
             indexedTraversal = new IndexedAcousticTraversal(topology, portals, loadedChunks);
@@ -491,12 +570,12 @@ public final class AcousticRuntime {
     public void blockChanging(BlockPos position) {
         if (released || routingRetired) return;
         if (!portals.markDirty(position)) return;
+        topologyRevision++;
         fieldCache.invalidate(false, false);
-        routingDirty = true;
+        invalidateProjection();
         markAudioIncomplete();
         // Invalidate before the world mutation, so the voice thread cannot authorize a stale route.
-        voiceSnapshot = new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of(), java.util.Set.of());
-        publishVoice();
+        publishEmpty(new AcousticVoiceSnapshot(voiceSnapshot.participants(), Map.of()));
     }
     public AcousticMode mode() { return mode; }
     private void markAudioIncomplete() {

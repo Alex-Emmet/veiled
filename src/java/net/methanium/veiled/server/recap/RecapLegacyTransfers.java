@@ -13,6 +13,7 @@ import net.methanium.veiled.network.recap.RecapUnavailablePayload;
 import net.methanium.veiled.network.recap.RecapUnavailableReason;
 import net.methanium.veiled.network.recap.RequestRecapPayload;
 import net.methanium.veiled.presentation.recap.model.RecapKey;
+import net.methanium.veiled.server.runtime.AssetSendScheduler.FragmentSender;
 import net.minecraft.server.level.ServerPlayer;
 
 final class RecapLegacyTransfers {
@@ -48,9 +49,10 @@ final class RecapLegacyTransfers {
     }
 
     boolean start(ServerPlayer player, MatchRecapArchive.Entry entry, RequestRecapPayload request) {
-        var legacy = entry.legacy();
+        var legacy = entry.legacy(player.getUUID());
         if (legacy == null) throw new IllegalArgumentException("No legacy recap encoding");
         var transfer = new Transfer(player, entry, request.requestId(), legacy);
+        if (!context.connected(transfer.recipient) || !context.authorized(transfer.recipient)) return false;
         var previous = active.get(transfer.key);
         if (previous != null) cancel(previous);
         if (active.size() >= MAX_TRANSFERS) return false;
@@ -86,17 +88,17 @@ final class RecapLegacyTransfers {
                 fail(transfer, RecapUnavailableReason.FAILED);
                 continue;
             }
-            transfer.queued = context.assets().offer(transfer, transfer.recipient.player(), () -> bytes.length + 256, () -> deliver(transfer, bytes));
+            transfer.queued = context.assets().offer(transfer, transfer.recipient.player(), () -> bytes.length + 256, sender -> deliver(transfer, bytes, sender));
         }
     }
 
-    private boolean deliver(Transfer transfer, byte[] bytes) {
+    private boolean deliver(Transfer transfer, byte[] bytes, FragmentSender sender) {
         if (active.get(transfer.key) != transfer || !context.connected(transfer.recipient)
                 || !context.authorized(transfer.recipient)) {
             active.remove(transfer.key, transfer);
             return false;
         }
-        context.packets().send(transfer.recipient.player(), new RecapFragmentPayload(transfer.recipient.entry().key(), transfer.recipient.entry().revision(),
+        sender.send(new RecapFragmentPayload(transfer.recipient.entry().key(), transfer.recipient.entry().revision(),
             transfer.request, transfer.hash, transfer.index++, bytes));
         transfer.queued = false;
         transfer.reading = null;

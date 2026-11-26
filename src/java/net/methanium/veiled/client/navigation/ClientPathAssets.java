@@ -69,9 +69,9 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         this.header = header;
         this.accounting = accounting;
         present = PagedNavigationFile.hasPaths(header);
-        pagedRoads = PagedNavigationFile.version(header) == PagedNavigationFile.SHARDED_ROUTED_FORMAT;
+        pagedRoads = PagedNavigationFile.shardedPaths(PagedNavigationFile.version(header));
         downloads = new ClientNavigationDownloads<>(manifest, accounting, worker, MAX_OUTSTANDING,
-            NavigationTransferAddress::authored, this::decode, Decoded::close, true);
+            NavigationTransferAddress::authored, this::decode, Decoded::close);
     }
 
     @Override public boolean hasCatalogue() { return present; }
@@ -133,7 +133,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         if (!NavigationAssetException.retryable(failure)) {
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
         }
-        finish(key, new Cached(null, failure, tick + ClientNavigationDownloads.OPTIONAL_RETRY_COOLDOWN_TICKS));
+        finish(key, new Cached(null, failure, tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS));
     }
 
     private Decoded decode(PathAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
@@ -142,6 +142,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
             long units = switch (data) {
                 case RoadIndex.Geometry(var pieces) -> geometryUnits(pieces);
                 case RoadIndex.Spatial(var points, var more) -> 1L + points.size() * 3;
+                case RoadIndex.Interior(var entries, var more) -> 1L + entries.size() * 4;
                 case RoadIndex.Outgoing(var routes, var more) -> 1L + routes.size() * 3;
                 case RoadIndex.Dependencies(var positions, var more) -> 1L + positions.size();
                 case RoadIndex.Approach _, RoadIndex.Point _ -> 3L;

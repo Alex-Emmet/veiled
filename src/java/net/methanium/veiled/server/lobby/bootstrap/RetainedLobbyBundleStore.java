@@ -1,14 +1,10 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
 import java.io.IOException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Objects;
@@ -40,12 +36,19 @@ final class RetainedLobbyBundleStore {
     private final Path bundles;
     private final Path operations;
     private final Path source;
+    private final LobbyReleaseStore releases;
     private final SpatialArtifactPins pins;
     private final PrimaryLobbyInstaller.Checkpoint checkpoint;
 
     RetainedLobbyBundleStore(Path root, Path source, SpatialArtifactPins pins, PrimaryLobbyInstaller.Checkpoint checkpoint) {
+        this(root, source, pins, checkpoint, null);
+    }
+
+    RetainedLobbyBundleStore(Path root, Path source, SpatialArtifactPins pins, PrimaryLobbyInstaller.Checkpoint checkpoint,
+            LobbyReleaseStore releases) {
         this.root = root;
         this.source = source;
+        this.releases = releases;
         this.pins = pins;
         this.checkpoint = checkpoint;
         bundles = root.resolve("bundles");
@@ -125,7 +128,7 @@ final class RetainedLobbyBundleStore {
         }
     }
 
-    Acquired obtain(UUID owner, LobbyReleaseCodec.Document document, IoCancellation cancellation) throws IOException {
+    Acquired obtain(UUID owner, LobbyReleaseCodec.Document document, Path origin, IoCancellation cancellation) throws IOException {
         var identity = document.identity();
         var target = path(identity);
         try {
@@ -140,22 +143,23 @@ final class RetainedLobbyBundleStore {
             Path operation = operations.resolve(id.toString());
             var intent = new BundleRepairIntent(owner, id, identity, PrimaryLobbyFiles.treeDigest(target, cancellation),
                 BundleRepairIntent.Phase.COPYING);
-            var plan = plan(intent, document);
-            PrimaryLobbyFiles.mkdir(bundles);
-            plan.requireSpace(bundles);
+            VerifiedLobbyBundle bundle;
+            try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation)) {
+                PrimaryLobbyFiles.mkdir(bundles);
+                plan.requireSpace(bundles);
 
-            PrimaryLobbyFiles.mkdir(operation);
-            write(operation, intent);
-            checkpoint.reached("bundle-copy-intent");
-            Path planPath = operation.resolve("copy-plan.json");
-            LobbyCopyPlanStore.write(planPath, plan, cancellation);
-            byte[] manifest = document.bytes();
-            Path sourceManifest = operation.resolve("source-release.json");
-            Files.write(sourceManifest, manifest, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            DurableFiles.forceFile(sourceManifest);
-            DurableFiles.forceDirectory(operation);
+                PrimaryLobbyFiles.mkdir(operation);
+                write(operation, intent);
+                checkpoint.reached("bundle-copy-intent");
+                Path planPath = operation.resolve("copy-plan.json");
+                LobbyCopyPlanStore.write(planPath, plan, cancellation);
+                Path sourceManifest = operation.resolve("source-release.json");
+                Files.write(sourceManifest, document.bytes(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                DurableFiles.forceFile(sourceManifest);
+                DurableFiles.forceDirectory(operation);
 
-            var bundle = finishCopy(operation, intent, plan, cancellation);
+                bundle = finishCopy(operation, intent, plan, origin, cancellation);
+            }
             synchronized (LEASES) {
                 return new Acquired(bundle, addReader(key, identity, pins));
             }
@@ -208,15 +212,25 @@ final class RetainedLobbyBundleStore {
         var manifest = LobbyReleaseStore.readManifestFile(sourceManifest, cancellation);
         var document = LobbyReleaseCodec.decode(intent.identity().releaseId(), manifest);
         if (!document.identity().equals(intent.identity())) throw conflict(operation);
-        finishCopy(operation, intent, plan(intent, document), cancellation);
+        try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation)) {
+            if (document.release().publicationId() == null) {
+                finishCopy(operation, intent, plan, source, cancellation);
+            } else {
+                if (releases == null) throw new IOException("H2 source is required to resume lobby bundle copy " + intent.operationId());
+                try (var assets = releases.openAssets(document.release(), cancellation)) {
+                    finishCopy(operation, intent, plan, assets.worldRoot(), cancellation);
+                }
+            }
+        }
     }
 
-    private VerifiedLobbyBundle finishCopy(Path operation, BundleRepairIntent intent, LobbyCopyPlan plan,
-            IoCancellation cancellation) throws IOException {
+    private VerifiedLobbyBundle finishCopy(Path operation, BundleRepairIntent intent, RetainedLobbyCopyInventory plan,
+            Path origin, IoCancellation cancellation) throws IOException {
         Path candidate = operation.resolve("candidate");
         Path sourceManifest = operation.resolve("source-release.json");
         LobbyCopyPlanStore.copyRetained(operation.resolve("copy-plan.json"), plan, candidate,
-            name -> sourcePath(sourceManifest, name), cancellation, checkpoint);
+            name -> name.equals(VerifiedLobbyBundle.MANIFEST) ? sourceManifest : origin.resolve(name.substring("worlds/".length())),
+            cancellation, checkpoint);
         VerifiedLobbyBundle.open(candidate, intent.saveOwnerId(), intent.identity(), pins, cancellation)
             .verifyForInstallation(cancellation);
         var verified = intent.phase(BundleRepairIntent.Phase.VERIFIED);
@@ -269,27 +283,6 @@ final class RetainedLobbyBundleStore {
         return bundle;
     }
 
-    private LobbyCopyPlan plan(BundleRepairIntent intent, LobbyReleaseCodec.Document document) {
-        var directories = new HashSet<String>();
-        var files = new ArrayList<LobbyCopyPlan.File>();
-        files.add(new LobbyCopyPlan.File(VerifiedLobbyBundle.MANIFEST, document.bytes().length,
-            intent.identity().releaseManifestSha256()));
-        for (var artifact : document.release().artifacts()) {
-            String path = "worlds/" + artifact.path();
-            files.add(new LobbyCopyPlan.File(path, artifact.length(), artifact.sha256()));
-            while (path.contains("/")) {
-                path = path.substring(0, path.lastIndexOf('/'));
-                directories.add(path);
-            }
-        }
-        return new LobbyCopyPlan(intent.saveOwnerId(), intent.operationId(), intent.identity(),
-            directories.stream().sorted().toList(), files);
-    }
-
-    private Path sourcePath(Path sourceManifest, String name) {
-        return name.equals(VerifiedLobbyBundle.MANIFEST) ? sourceManifest : source.resolve(name.substring("worlds/".length()));
-    }
-
     private Path path(LobbyReleaseIdentity identity) {
         return bundles.resolve(identity.releaseManifestSha256());
     }
@@ -300,25 +293,5 @@ final class RetainedLobbyBundleStore {
 
     private static IOException conflict(Path operation) {
         return new PrimaryLobbyInstaller.IdentityException("Retained lobby bundle recovery is required: " + operation);
-    }
-
-    static void deleteVerifiedTree(Path root, IoCancellation cancellation) throws IOException {
-        Files.walkFileTree(root, new SimpleFileVisitor<>() {
-            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
-                return remove(path);
-            }
-
-            @Override public FileVisitResult postVisitDirectory(Path path, IOException failure) throws IOException {
-                if (failure != null) throw failure;
-                return remove(path);
-            }
-
-            private FileVisitResult remove(Path path) throws IOException {
-                cancellation.check();
-                Files.delete(path);
-                DurableFiles.forceDirectory(path.getParent());
-                return FileVisitResult.CONTINUE;
-            }
-        });
     }
 }

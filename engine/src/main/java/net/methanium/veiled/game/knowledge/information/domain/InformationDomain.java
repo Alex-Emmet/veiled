@@ -29,4 +29,28 @@ public interface InformationDomain {
             PreparedInformationDomain previous) {
         return ExactWork.once(() -> prepare(session, request, previous));
     }
+
+    @FunctionalInterface
+    interface Resumable extends InformationDomain {
+        ExactWork<List<InformationValue>> beginCandidates(GameSession session, ObservationRequest request);
+
+        @Override
+        default List<InformationValue> candidates(GameSession session, ObservationRequest request) {
+            return beginCandidates(session, request).finish();
+        }
+
+        @Override
+        default PreparedInformationDomain prepare(GameSession session, ObservationRequest request,
+                PreparedInformationDomain previous) {
+            return beginPreparation(session, request, previous).finish();
+        }
+
+        @Override
+        default ExactWork<PreparedInformationDomain> beginPreparation(GameSession session, ObservationRequest request,
+                PreparedInformationDomain previous) {
+            var match = session.matchId().value();
+            return beginCandidates(session, request)
+                .then(values -> PreparedInformationDomain.beginValidation(match, request, values));
+        }
+    }
 }

@@ -1,13 +1,18 @@
 package net.methanium.veiled.client.editor.navigation;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.navigation.PathEditorGeometry.DestinationStatus;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
 import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
+import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.methanium.veiled.network.view.cartography.PathSourceRef;
 import net.minecraft.client.Minecraft;
@@ -43,6 +48,9 @@ public final class ClientPathSource {
     private static Identity expected;
     private static Installed installed;
     private static Transfer transfer;
+    private static ClientPathWindow window;
+    private static UUID inspectedDestination;
+    private static UUID inspectedPoint;
     private static boolean failed;
 
     private ClientPathSource() {}
@@ -63,20 +71,75 @@ public final class ClientPathSource {
         var next = identity(view);
         if (Objects.equals(expected, next)) return;
         UUID priorSession = expected == null ? null : expected.session();
+        var previousWindow = window;
         expected = next;
         transfer = null;
+        window = null;
         failed = false;
         worker.getQueue().clear();
-        if (next == null || !next.session().equals(priorSession)) installed = null;
+        if (next == null || !next.session().equals(priorSession)) {
+            installed = null;
+            inspectedDestination = null;
+            inspectedPoint = null;
+        }
         if (next == null) return;
-        if (next.source().empty()) publish(next, PathNetworkDefinition.EMPTY, EMPTY_GEOMETRY);
+        if (next.source().windowed()) {
+            installed = null;
+            window = new ClientPathWindow(next.session(), next.source().repositoryRevision(), previousWindow);
+        } else if (next.source().empty()) publish(next, PathNetworkDefinition.EMPTY, EMPTY_GEOMETRY);
         else {
             var base = installed != null && installed.identity().source().revision() < next.source().revision() ? installed : null;
             transfer = new Transfer(base, false);
         }
     }
 
-    static void tick() {
+    public static void inspectDestination(UUID destination) {
+        inspectedDestination = destination;
+    }
+
+    public static void inspectPoint(UUID point) {
+        inspectedPoint = point;
+    }
+
+    static void changePointPage(boolean restart) {
+        if (window != null) window.changePointPage(restart);
+    }
+
+    static boolean changingPointPage() {
+        return window != null && window.changingPointPage() && !window.failed();
+    }
+
+    public static boolean hasAnotherApproachPage(UUID id) {
+        return window != null && window.hasAnotherApproachPage(id);
+    }
+
+    public static void advanceApproachPage(UUID id) {
+        if (window != null) window.advanceApproachPage(id);
+    }
+
+    public static boolean hasDestination(UUID destination) {
+        return window == null || window.hasDestination(destination);
+    }
+
+    static DestinationStatus destinationStatus(UUID id) {
+        return window == null ? DestinationStatus.AUTOMATIC : window.destinationStatus(id);
+    }
+
+    static void tick(Minecraft client, UUID selectedPoint, UUID selectedDestination, List<Destination> destinations) {
+        if (window != null) {
+            var view = ClientMapEditorState.view();
+            if (client.player == null || client.level == null || view == null
+                    || !client.level.dimension().identifier().toString().equals(view.levelId())) return;
+            window.tick(client.player.position(), selectedPoint != null ? selectedPoint : inspectedPoint,
+                inspectedDestination != null ? inspectedDestination : selectedDestination, destinations);
+            var result = window.takeProjection();
+            if (result != null) publish(expected, result, new PathEditorGeometry(result));
+            if (window.failed()) {
+                installed = null;
+                failed = true;
+            }
+            return;
+        }
         if (transfer == null || transfer.decoding || !ClientPlayNetworking.canSend(PathSourceProtocol.Request.TYPE)) return;
         long now = System.nanoTime();
         if (now < transfer.nextRequest) return;
@@ -88,6 +151,10 @@ public final class ClientPathSource {
         transfer.nextRequest = now + RETRY_NANOS;
         ClientPlayNetworking.send(new PathSourceProtocol.Request(expected.session(), transfer.id,
             expected.source().revision(), transfer.baseRevision(), transfer.sequence));
+    }
+
+    public static void accept(PathSourceWindowProtocol.Page page) {
+        if (window != null) window.accept(page);
     }
 
     public static void accept(PathSourceProtocol.Page page) {

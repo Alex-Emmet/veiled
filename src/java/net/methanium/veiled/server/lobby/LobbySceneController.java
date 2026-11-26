@@ -147,13 +147,8 @@ final class LobbySceneController {
 
     private void tickPreparation() {
         var preparation = attempt.preparation;
-        var timeouts = worlds.preparationTimeouts();
-        long limit = switch (preparation.stage()) {
-            case VERIFYING_ARTIFACTS -> timeouts.acousticMillis();
-            case LOADING_CHUNKS -> timeouts.chunkLoadMillis();
-            case ATTACHING_SCENE -> timeouts.sessionMillis();
-        };
-        if (preparation.timedOut(limit)) {
+        if (preparation.stage() == LobbyPreparationStage.LOADING_CHUNKS
+                && preparation.timedOut(worlds.preparationTimeouts().chunkLoadMillis())) {
             failed(new LobbyPreparationTimeoutException(preparation.stage()));
             return;
         }

@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
+import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
 import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
 import net.methanium.veiled.server.runtime.*;
 
@@ -65,10 +66,16 @@ public final class MapEditorNetworking {
     private MapEditorNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(PathEditProtocol.Request.TYPE, PathEditProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PathEditProtocol.Ack.TYPE, PathEditProtocol.Ack.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.TYPE,
             net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.TYPE,
             net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Request.TYPE,
+            net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page.TYPE,
+            net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.TYPE, net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(PathPreviewProtocol.Request.TYPE, PathPreviewProtocol.Request.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PathPreviewProtocol.Page.TYPE, PathPreviewProtocol.Page.CODEC);
@@ -87,10 +94,14 @@ public final class MapEditorNetworking {
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(PathEditProtocol.Request.TYPE, (payload, context) ->
+            context.server().execute(() -> PathEditReceiver.receive(context.server(), context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(PathPreviewProtocol.Request.TYPE, (payload, context) ->
             context.server().execute(() -> MapEditorViewPublisher.requestPathPreview(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.TYPE, (payload, context) ->
             context.server().execute(() -> MapEditorViewPublisher.requestPathSource(context.player(), payload)));
+        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Request.TYPE, (payload, context) ->
+            context.server().execute(() -> MapEditorViewPublisher.requestPathWindow(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorIssuePageRequest.TYPE, (payload, context) ->
             context.server().execute(() -> MapEditorViewPublisher.requestPage(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.cartography.MapEditorActionPayload.TYPE,
@@ -103,14 +114,23 @@ public final class MapEditorNetworking {
                     return;
                 }
                 long actionRevision = -1;
+                String fingerprint = payload.action() instanceof net.methanium.veiled.map.authoring.MapEditorAction.EditPathBinding binding
+                    ? binding.fingerprint(payload.revision()) : null;
                 try {
                     GameManager manager = ServerRuntime.get(context.server());
                     var status = manager.mapAdmin().status(player.getUUID());
                     if (status == null || !status.sessionId().equals(payload.sessionId())) {
                         throw new GameRuleException("MAP_EDITOR_SESSION_INACTIVE");
                     }
-                    var previousOperation = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).get(payload.operationId());
+                    var history = CartographyNetworking.operations(player.getUUID(), payload.sessionId());
+                    var previousOperation = history.get(payload.operationId());
                     if (previousOperation != null) {
+                        if (!history.matches(payload.operationId(), fingerprint)) {
+                            ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
+                                payload.sessionId(), payload.operationId(), payload.revision(), status.draftRevision(), false));
+                            sendFailure(player, "map_editor_action", "MAP_EDITOR_OPERATION_ID_CONFLICT");
+                            return;
+                        }
                         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
                         manager.mapAdmin().resendView(player.getUUID(), payload.sessionId());
@@ -163,7 +183,7 @@ public final class MapEditorNetworking {
                      }
                     var accepted = manager.mapAdmin().status(player.getUUID());
                     if (accepted != null) {
-                        CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), true, accepted.draftRevision());
+                        history.complete(payload.operationId(), true, accepted.draftRevision(), fingerprint);
                         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), accepted.draftRevision(), true));
                     }
@@ -172,7 +192,7 @@ public final class MapEditorNetworking {
                     if (status != null && status.sessionId().equals(payload.sessionId())) {
                         // A delivery failure after mutation must not turn a committed edit into a rejection.
                         boolean committed = actionRevision >= 0 && status.draftRevision() > actionRevision;
-                        var outcome = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), committed, status.draftRevision());
+                        var outcome = CartographyNetworking.operations(player.getUUID(), payload.sessionId()).complete(payload.operationId(), committed, status.draftRevision(), fingerprint);
                         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), outcome.revision(), outcome.accepted()));
                     }

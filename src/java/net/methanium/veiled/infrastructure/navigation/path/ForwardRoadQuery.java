@@ -1,7 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -12,9 +11,10 @@ import java.util.UUID;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 
-final class ForwardRoadQuery {
+final class ForwardRoadQuery implements AutoCloseable {
     enum Step { FOUND, UNREACHABLE, MISSING, INCOMPLETE, LIMIT_REACHED }
-    record Candidate(LocalConnectorSearch.Attachment entry, List<PathPassage> itinerary) {}
+    record Candidate(LocalConnectorSearch.Attachment entry, JourneyPassages itinerary, double cost, long terminal) {}
+    record InteriorEntry(UUID exit, PathPassage suffix) {}
 
     private record Label(AttachmentScore score, LocalConnectorSearch.Attachment entry, UUID previous, PathPassage connection) {}
     private record Visit(UUID point, Label label) {}
@@ -24,13 +24,14 @@ final class ForwardRoadQuery {
     private final PathGraphAccess assets;
     private final DestinationKey destination;
     private final RoadDependencies dependencies;
-    private final List<LocalConnectorSearch.Attachment> entries;
+    private List<LocalConnectorSearch.Attachment> entries;
+    private List<InteriorEntry> interiors;
     private final Set<PathPassage.Id> rejected;
-    private final int labelLimit, queueLimit, passageLimit;
-    private final Map<UUID, Label> labels = new HashMap<>();
-    private final PriorityQueue<Visit> queue = new PriorityQueue<>(
+    private final int labelLimit, queueLimit;
+    private Map<UUID, Label> labels = new HashMap<>();
+    private PriorityQueue<Visit> queue = new PriorityQueue<>(
         Comparator.comparing((Visit visit) -> visit.label().score()).thenComparing(Visit::point));
-    private final List<PathPassage> reversed = new ArrayList<>();
+    private JourneyPassages passages = new JourneyPassages();
     private Visit expanding;
     private RoadAssetKey awaiting;
     private boolean approachChecked;
@@ -39,35 +40,51 @@ final class ForwardRoadQuery {
     private UUID reconstruct;
     private Candidate candidate;
     private int seedOffset, edgeOffset;
+    private int interiorOffset;
 
     ForwardRoadQuery(PathCatalogue catalogue, DestinationKey destination, List<LocalConnectorSearch.Attachment> entries,
-            Set<PathPassage.Id> rejected, int labelLimit, int queueLimit, int passageLimit) {
-        this(catalogue, null, destination, entries, rejected, Set.of(), labelLimit, queueLimit, passageLimit);
+            Set<PathPassage.Id> rejected, int labelLimit, int queueLimit) {
+        this(catalogue, null, destination, entries, rejected, Set.of(), labelLimit, queueLimit);
     }
 
     ForwardRoadQuery(PathCatalogue catalogue, PathGraphAccess assets, DestinationKey destination,
             List<LocalConnectorSearch.Attachment> entries, Set<PathPassage.Id> rejected, Set<BlockPos> blocked,
-            int labelLimit, int queueLimit, int passageLimit) {
+            int labelLimit, int queueLimit) {
+        this(catalogue, assets, destination, entries, List.of(), rejected, blocked, labelLimit, queueLimit);
+    }
+
+    ForwardRoadQuery(PathCatalogue catalogue, PathGraphAccess assets, DestinationKey destination,
+            List<LocalConnectorSearch.Attachment> entries, List<InteriorEntry> interiors, Set<PathPassage.Id> rejected,
+            Set<BlockPos> blocked, int labelLimit, int queueLimit) {
         this.catalogue = catalogue;
         this.assets = assets;
         dependencies = catalogue == null ? new RoadDependencies(assets, blocked) : null;
         this.destination = destination;
         this.entries = entries;
+        this.interiors = interiors;
         this.rejected = rejected;
         this.labelLimit = labelLimit;
         this.queueLimit = queueLimit;
-        this.passageLimit = passageLimit;
     }
 
     Step advance(PathWork work) throws IOException {
+        if (candidate != null) return Step.FOUND;
         awaiting = null;
-        while (seedOffset < entries.size() && work.take()) {
-            var entry = entries.get(seedOffset++);
-            UUID point = entry.point().id();
-            if (!offer(point, new Label(new AttachmentScore(entry.cost(), entry.cost(), point), entry, null, null)))
-                return Step.LIMIT_REACHED;
+        if (reconstruct == null) {
+            while (seedOffset < entries.size() && work.take()) {
+                var entry = entries.get(seedOffset++);
+                UUID point = entry.point().id();
+                if (!offer(point, new Label(new AttachmentScore(entry.cost(), entry.cost(), point), entry, null, null)))
+                    return Step.LIMIT_REACHED;
+            }
+            if (seedOffset < entries.size()) return Step.INCOMPLETE;
+            while (interiorOffset < interiors.size() && work.take()) {
+                var entry = interiors.get(interiorOffset++);
+                var score = new AttachmentScore(entry.suffix().cost(), 0, entry.exit());
+                if (!offer(entry.exit(), new Label(score, null, null, entry.suffix()))) return Step.LIMIT_REACHED;
+            }
+            if (interiorOffset < interiors.size()) return Step.INCOMPLETE;
         }
-        if (seedOffset < entries.size()) return Step.INCOMPLETE;
 
         while (reconstruct == null && work.available()) {
             if (expanding == null) {
@@ -76,7 +93,10 @@ final class ForwardRoadQuery {
                 if (next == null || goal != null && next.label().score().compareTo(goal.score()) > 0) {
                     if (goal == null) return Step.UNREACHABLE;
                     reconstruct = goal.point();
-                    reversed.add(goal.terminal());
+                    passages.append(goal.terminal());
+                    queue = null;
+                    entries = null;
+                    interiors = null;
                     break;
                 }
                 if (labels.get(next.point()) != next.label()) continue;
@@ -110,11 +130,13 @@ final class ForwardRoadQuery {
         while (reconstruct != null && work.take()) {
             var label = labels.get(reconstruct);
             if (label.previous() == null) {
-                candidate = new Candidate(label.entry(), reversed.reversed());
+                if (label.connection() != null) passages.append(label.connection());
+                candidate = new Candidate(label.entry(), passages, goal.score().totalCost(), goal.terminal().index());
+                labels = null;
+                goal = null;
                 return Step.FOUND;
             }
-            if (reversed.size() == passageLimit) return Step.LIMIT_REACHED;
-            reversed.add(label.connection());
+            passages.append(label.connection());
             reconstruct = label.previous();
         }
         return Step.INCOMPLETE;
@@ -250,5 +272,18 @@ final class ForwardRoadQuery {
 
     Candidate candidate() { return candidate; }
 
-    long retainedUnits() { return 2L * labels.size() + queue.size() + reversed.size(); }
+    Candidate takeCandidate() {
+        var result = candidate;
+        candidate = null;
+        passages = null;
+        return result;
+    }
+
+    long retainedUnits() {
+        return 1L + (labels == null ? 0 : 2L * labels.size()) + (queue == null ? 0 : queue.size());
+    }
+
+    @Override public void close() throws IOException {
+        if (passages != null) passages.close();
+    }
 }

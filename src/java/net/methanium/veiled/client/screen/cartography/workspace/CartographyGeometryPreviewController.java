@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.cartography.workspace;
 import net.methanium.veiled.client.screen.cartography.support.CartographyEditorJobs;
+import net.methanium.veiled.client.editor.cartography.ExactCartographyRaster;
 
 import net.methanium.veiled.client.screen.*;
 
@@ -11,10 +12,11 @@ import net.methanium.veiled.client.editor.*;
 
 import net.methanium.veiled.server.runtime.*;
 
-import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import net.methanium.veiled.client.editor.CartographyEditClient;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
@@ -38,8 +40,10 @@ final class CartographyGeometryPreviewController {
     private final Runnable rebuild;
     private final Minecraft minecraft = Minecraft.getInstance();
     private boolean resizeAnalysis;
+    private long analysisGeneration;
     private boolean disposed;
     private PendingPageWindow pendingPageWindow;
+    private ExactCartographyRaster analysisRaster;
 
     CartographyGeometryPreviewController(CartographyEditorJobs jobs, Screen screen, Supplier<MapPage> source,
             Consumer<String> setError, Runnable rebuild) {
@@ -67,6 +71,8 @@ final class CartographyGeometryPreviewController {
     boolean resizeAnalysis() { return resizeAnalysis; }
 
     void cancel() {
+        analysisGeneration++;
+        closeRaster();
         jobs.cancel(TASK_RESIZE);
         jobs.cancel(TASK_PAGE_WINDOW);
         resizeAnalysis = false;
@@ -95,17 +101,16 @@ final class CartographyGeometryPreviewController {
         if (resizeAnalysis) return;
         var page = source.get();
         var action = new MapEditorAction.EditPageWindow(page.id(), window, discardOutside);
-        var book = ClientMapEditorState.cartography();
         EditorWorkContext context = captureContext(page.id());
-        resizeAnalysis = true;
-        jobs.submit(TASK_PAGE_WINDOW, () -> {
-            var changed = CartographyEdits.editWindow(book, action);
+        analyze(TASK_PAGE_WINDOW, context, (original, pixels) -> {
+            var changed = CartographyEdits.editWindow(original, action);
             var next = changed.page(page.id());
-            long removedPixels = Math.max(0, paintedCells(page.drawing().pixels()) - paintedCells(next.drawing().pixels()));
-            int removedLabels = page.drawing().elements().size() - next.drawing().elements().size();
-            int removedHotspots = page.hotspots().size() - next.hotspots().size();
+            var paint = pixels.countWindow(window);
+            var before = original.page(page.id());
+            int removedLabels = before.drawing().elements().size() - next.drawing().elements().size();
+            int removedHotspots = before.hotspots().size() - next.hotspots().size();
             return Component.translatable("screen.veiled.cartography.page_area_summary", page.width(), page.height(), next.width(), next.height(),
-                removedPixels, removedLabels, removedHotspots);
+                paint.before() - paint.after(), removedLabels, removedHotspots);
         }, (summary, failure) -> {
             if (!finishAnalysis(context)) return;
             if (failure != null) {
@@ -155,13 +160,18 @@ final class CartographyGeometryPreviewController {
         var action = new MapEditorAction.SetPageDimensions(page.id(),
             form.number("screen.veiled.cartography.page_width"),
             form.number("screen.veiled.cartography.page_height"), mode);
-        var book = ClientMapEditorState.cartography();
         EditorWorkContext context = captureContext(page.id());
-        resizeAnalysis = true;
-        jobs.submit(TASK_RESIZE, () -> {
-            var resized = CartographyEdits.resize(book, action).page(page.id());
+        analyze(TASK_RESIZE, context, (original, pixels) -> {
+            var resized = CartographyEdits.resize(original, action).page(page.id());
+            var before = original.page(page.id());
+            double sx = mode == MapEditorAction.SetPageDimensions.Mode.RESAMPLE ? resized.width() / (double) before.width() : 1;
+            double sy = mode == MapEditorAction.SetPageDimensions.Mode.RESAMPLE ? resized.height() / (double) before.height() : 1;
+            var paint = mode == MapEditorAction.SetPageDimensions.Mode.PRESERVE
+                ? pixels.countWindow(new MapPageWindow(0, 0, before.width(), before.height()))
+                : pixels.countResized(resized.width(), resized.height(), sx, sy);
             return Component.translatable("screen.veiled.cartography.resize_summary", page.width(), page.height(), resized.width(), resized.height(),
-                paintedCells(page.drawing().pixels()), paintedCells(resized.drawing().pixels()), page.drawing().elements().size(), resized.drawing().elements().size(), page.hotspots().size(), resized.hotspots().size());
+                paint.before(), mode == MapEditorAction.SetPageDimensions.Mode.PRESERVE ? paint.before() : paint.after(),
+                before.drawing().elements().size(), resized.drawing().elements().size(), before.hotspots().size(), resized.hotspots().size());
         }, (summary, failure) -> {
             if (!finishAnalysis(context)) return;
             if (failure != null) {
@@ -181,8 +191,42 @@ final class CartographyGeometryPreviewController {
             });
         });
     }
-    private static long paintedCells(PixelLayer pixels) {
-        return pixels.tiles().stream().mapToLong(tile -> Arrays.stream(tile.decode()).filter(color -> color != 0).count()).sum();
+    private void analyze(String task, EditorWorkContext context, BiFunction<CartographyDefinition, PixelLayer, Component> read,
+            BiConsumer<Component, Throwable> complete) {
+        resizeAnalysis = true;
+        long generation = ++analysisGeneration;
+        java.util.function.BooleanSupplier current = () -> generation == analysisGeneration && stillCurrent(context);
+        ClientMapEditorState.readExactCartographyGeometry(context.pageId(), current, (geometry, geometryFailure) -> {
+            if (generation != analysisGeneration || failedRead(geometryFailure)) return;
+            ClientMapEditorState.readExactCartographyRaster(context.pageId(), current, (raster, failure) -> {
+                if (generation != analysisGeneration) {
+                    if (raster != null) raster.close();
+                    return;
+                }
+                if (failedRead(failure)) return;
+                analysisRaster = raster;
+                jobs.submit(task, () -> raster.read(pixels -> read.apply(geometry, pixels)), (result, problem) -> {
+                    if (generation != analysisGeneration) return;
+                    closeRaster();
+                    complete.accept(result, problem);
+                });
+            });
+        });
+    }
+
+    private boolean failedRead(Throwable failure) {
+        if (failure == null) return false;
+        resizeAnalysis = false;
+        if (!(failure instanceof java.util.concurrent.CancellationException)) {
+            setError.accept(Component.translatable("screen.veiled.cartography.load_failed").getString());
+        }
+        return true;
+    }
+
+    private void closeRaster() {
+        if (analysisRaster == null) return;
+        analysisRaster.close();
+        analysisRaster = null;
     }
 
     private static String storageMessage(net.methanium.veiled.map.persistence.MapStorageException failure) {

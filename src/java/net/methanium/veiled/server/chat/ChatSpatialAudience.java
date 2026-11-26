@@ -12,7 +12,8 @@ public final class ChatSpatialAudience {
                 || to.status() != SpatialVoiceSnapshot.Status.ACTIVE || from.contextId() == null
                 || !from.contextId().equals(to.contextId())) return false;
         var contribution = snapshot.contributions().get(from.contextId());
-        if (contribution == null || !Long.valueOf(from.epoch()).equals(contribution.epochs().get(from.playerId()))
+        if (contribution == null || !contribution.fresh()
+                || !Long.valueOf(from.epoch()).equals(contribution.epochs().get(from.playerId()))
                 || !Long.valueOf(to.epoch()).equals(contribution.epochs().get(to.playerId()))) return false;
         return contribution.acoustics().canHear(from.playerId(), to.playerId());
     }

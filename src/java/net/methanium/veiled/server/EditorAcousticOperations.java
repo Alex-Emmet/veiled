@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.server.diagnostic.AcousticDiagnostics;
 
 import net.methanium.veiled.server.runtime.*;
@@ -74,7 +75,7 @@ public final class EditorAcousticOperations {
         long worldRevision = editorRuntimes.worldRevision(player.getUUID());
         var definition = status.definition();
         var key = net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(runtime.runtimeId(), draftRevision, worldRevision);
-        return worldHost.compileEditorAcoustics(runtime, definition, key).thenApply(topology -> {
+        return worldHost.compileEditorAcoustics(runtime, definition, key).thenApply(MapCompilationResult::topology).thenApply(topology -> {
             var current = mapAdmin.status(player.getUUID());
             if (current == null || !current.sessionId().equals(status.sessionId())
                     || editorRuntimes.get(player.getUUID()) != runtime || current.draftRevision() != draftRevision

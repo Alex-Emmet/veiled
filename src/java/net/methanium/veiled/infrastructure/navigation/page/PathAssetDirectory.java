@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import static net.methanium.veiled.hosting.catalogue.archive.PackageHashes.merkleBranch;
+import static net.methanium.veiled.hosting.catalogue.archive.PackageHashes.merkleLeaf;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -200,14 +203,14 @@ final class PathAssetDirectory {
             if (i < entries.size()) {
                 byte[] entry = entries.get(i);
                 PagedNavigationFile.writeFully(file, ByteBuffer.wrap(entry));
-                tree[leaves + i] = leaf(entry);
+                tree[leaves + i] = merkleLeaf(entry);
             } else {
                 tree[leaves + i] = EMPTY_HASH;
             }
         }
         for (int i = leaves - 1; i > 0; i--) {
             checkpoint.run();
-            tree[i] = branch(tree[2 * i], tree[2 * i + 1]);
+            tree[i] = merkleBranch(tree[2 * i], tree[2 * i + 1]);
         }
         for (int i = 1; i < tree.length; i++) {
             checkpoint.run();
@@ -291,11 +294,11 @@ final class PathAssetDirectory {
         int levels = Integer.numberOfTrailingZeros(leaves);
         if (descriptor.key() != PathAssetAddress.encode(key) || descriptor.bytes() != in.remaining() - levels * HASH_BYTES)
             throw invalid("Invalid authored navigation asset proof");
-        byte[] hash = leaf(entry);
+        byte[] hash = merkleLeaf(entry);
         var sibling = new byte[HASH_BYTES];
         for (int node = leaves + index; node > 1; node >>>= 1) {
             in.get(sibling);
-            hash = (node & 1) == 0 ? branch(hash, sibling) : branch(sibling, hash);
+            hash = (node & 1) == 0 ? merkleBranch(hash, sibling) : merkleBranch(sibling, hash);
         }
         if (!Arrays.equals(hash, root.hash())) throw invalid("Authored navigation asset proof mismatch");
         var payload = new byte[descriptor.bytes()];
@@ -350,8 +353,8 @@ final class PathAssetDirectory {
             for (int node = 1; node < leaves * 2; node++) {
                 checkpoint.run();
                 byte[] expected;
-                if (node < leaves) expected = branch(nodeHash(tree, node * 2), nodeHash(tree, node * 2 + 1));
-                else if (node - leaves < root.count()) expected = leaf(entry(file, root, node - leaves, checkpoint));
+                if (node < leaves) expected = merkleBranch(nodeHash(tree, node * 2), nodeHash(tree, node * 2 + 1));
+                else if (node - leaves < root.count()) expected = merkleLeaf(entry(file, root, node - leaves, checkpoint));
                 else expected = EMPTY_HASH;
                 if (!Arrays.equals(nodeHash(tree, node), expected)) throw invalid("Invalid authored navigation hash tree");
             }
@@ -392,19 +395,6 @@ final class PathAssetDirectory {
             hash.update(payload, start, Math.min(payload.length - start, 64 * 1024));
         }
         return hash.digest();
-    }
-
-    private static byte[] leaf(byte[] entry) {
-        var digest = PackageHashes.sha256Digest();
-        digest.update((byte) 0);
-        return digest.digest(entry);
-    }
-
-    private static byte[] branch(byte[] left, byte[] right) {
-        var digest = PackageHashes.sha256Digest();
-        digest.update((byte) 1);
-        digest.update(left);
-        return digest.digest(right);
     }
 
     private static InvalidNavigationArtifactException invalid(String message) {

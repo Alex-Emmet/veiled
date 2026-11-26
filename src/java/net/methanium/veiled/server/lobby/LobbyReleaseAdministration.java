@@ -207,9 +207,9 @@ public final class LobbyReleaseAdministration {
             if (!document.identity().releaseManifestSha256().equals(digest)) {
                 throw new java.io.IOException("Release changed before inspection: " + releaseId);
             }
-            releases.verify(document.release());
+            String stem = releases.verifyAndReadStem(document.release(), new IoCancellation());
             try {
-                PrimaryLobbyCompatibility.require(host.contract(), host.content(), document.release(), releases.runtimeStem(document.release()));
+                PrimaryLobbyCompatibility.require(host.contract(), host.content(), document.release(), stem);
                 return new HostInspection(host.contract(), true);
             } catch (PrimaryLobbyCompatibility.Rejected rejected) {
                 net.methanium.veiled.Veiled.LOGGER.info("Lobby release {} is incompatible with the current host: {}", releaseId, rejected.problems());

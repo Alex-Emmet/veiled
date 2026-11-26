@@ -65,6 +65,7 @@ public final class ClientBoundaryState {
 
     private static void install(BoundaryUpdate update, CompiledMovementPlan plan) {
         cursor.commitAccepted(update);
+        BoundaryRenderExtractor.clearMesh();
         installed = new InstalledBoundary(update, plan);
         generation++;
         resyncContext = null;
@@ -89,6 +90,7 @@ public final class ClientBoundaryState {
 
     public static void clear() {
         cursor.clearForContextChange();
+        BoundaryRenderExtractor.clearMesh();
         installed = null;
         resyncContext = null;
         ClientBoundaryTransfer.clear();

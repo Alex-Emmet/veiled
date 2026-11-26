@@ -8,7 +8,6 @@ import net.methanium.veiled.game.mechanics.win.evidence.*;
 import net.methanium.veiled.game.mechanics.win.model.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +19,7 @@ import net.methanium.veiled.game.session.contract.MatchNotice;
 import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.mechanics.win.rules.WinConditionEvaluator;
 
 final class SessionOutcome {
@@ -32,13 +32,13 @@ final class SessionOutcome {
     private final net.methanium.veiled.game.mechanics.win.evidence.ResultContextRecorder resultContext = new net.methanium.veiled.game.mechanics.win.evidence.ResultContextRecorder();
     private final Map<UUID, DeathRecord> pendingDeaths = new HashMap<>();
     private final Map<UUID, DeathEventId> pendingPrivateNotices = new HashMap<>();
-    private final List<PublicDeathAnnouncement> publicDeathAnnouncements = new ArrayList<>();
+    private final SegmentedList.Builder<PublicDeathAnnouncement> publicDeathAnnouncements = new SegmentedList.Builder<>();
     private PendingPublicReveal pendingReveal;
 
     private record PendingPublicReveal(PublicDeathAnnouncement announcement, List<DeathRecord> deaths) {}
 
     List<PublicDeathAnnouncement> publicDeathAnnouncements() {
-        return List.copyOf(publicDeathAnnouncements);
+        return publicDeathAnnouncements.snapshot();
     }
 
     SessionOutcome(GameSession session) {

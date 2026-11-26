@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.screen.cartography.workspace;
 import net.methanium.veiled.client.screen.cartography.support.CartographyEditorJobs;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.ExactCartographyRaster;
 
 import net.methanium.veiled.client.screen.*;
 
@@ -36,6 +38,7 @@ final class MapCanvasToolController {
     private PixelStroke stroke;
     boolean eyedropper;
     private AtomicBoolean fillCancellation;
+    private ExactCartographyRaster fillRaster;
     private static final String TASK_FILL = "fill";
 
     MapCanvasToolController(CartographyPaintSettings paint) { this.paint = paint; }
@@ -43,12 +46,17 @@ final class MapCanvasToolController {
     void selectTool(Tool next) { cancel(); tool = next; }
     boolean filling() { return fillCancellation != null; }
     void cancel(CartographyEditorJobs jobs) {
+        cancelFill(jobs);
+        cancel();
+    }
+
+    void cancelFill(CartographyEditorJobs jobs) {
         if (fillCancellation != null) {
             fillCancellation.set(true);
             fillCancellation = null;
+            closeFillRaster();
             jobs.cancel(TASK_FILL);
         }
-        cancel();
     }
     void cancel() { preview = null; dragStart = null; last = null; stroke = null; gestureButton = -1; movedPolygon = List.of(); polygon.clear(); spans.clear(); }
     boolean releasesGesture(int button) { return gestureButton == button; }
@@ -167,9 +175,14 @@ final class MapCanvasToolController {
                Consumer<Runnable> checked, Consumer<MapPoint> label, Consumer<MapHotspot> selectedLink, Runnable selectedLabel, Runnable selectedDrawing) {
         if (eyedropper) {
             paint.selectButton(button);
-            int sampled = page.drawing().pixels().sample((int) point.x(), (int) point.y());
-            if (sampled != 0) paint.setColor(paint.active(), sampled);
-            eyedropper = false; rebuild.run(); return;
+            var slot = paint.active();
+            ClientMapEditorState.sampleCartography(page.id(), (int) point.x(), (int) point.y(), sampled -> {
+                if (sampled != 0) paint.setColor(slot, sampled);
+                rebuild.run();
+            });
+            eyedropper = false;
+            rebuild.run();
+            return;
         }
         boolean labelTool = tool == Tool.TEXT, linkTool = tool == Tool.HOTSPOT || tool == Tool.POLYGON;
         if (labelTool && !labelsEnabled || linkTool && !linksEnabled
@@ -186,18 +199,40 @@ final class MapCanvasToolController {
     }
 
     void fillAt(MapPage snapshot, MapPoint point, CartographyEditorJobs jobs, Function<MapEditorAction, Boolean> commit, Consumer<String> error) {
+        cancelFill(jobs);
         var cancelled = new AtomicBoolean();
         fillCancellation = cancelled;
         var context = CartographyGeometryPreviewController.captureContext(snapshot.id());
         boolean terrain = tool != Tool.ERASER && paint.source() == CartographyPaintSource.SURFACE;
         int color = tool == Tool.ERASER ? 0 : paint.color();
-        jobs.submit(TASK_FILL, () -> terrain
-            ? PixelPainting.fillSelection(snapshot.drawing().pixels(), snapshot.width(), snapshot.height(), (int) point.x(), (int) point.y(), 32_000_000,
+        ClientMapEditorState.readExactCartographyRaster(snapshot.id(),
+            () -> !cancelled.get() && CartographyGeometryPreviewController.stillCurrent(context), (raster, failure) -> {
+                if (fillCancellation != cancelled) {
+                    if (raster != null) raster.close();
+                    return;
+                }
+                if (failure != null) {
+                    fillCancellation = null;
+                    if (!(failure instanceof java.util.concurrent.CancellationException))
+                        error.accept(Component.translatable("screen.veiled.cartography.load_failed").getString());
+                    return;
+                }
+                fillRaster = raster;
+                fill(snapshot, raster, point, jobs, commit, error, cancelled, context, terrain, color);
+            });
+    }
+
+    private void fill(MapPage snapshot, ExactCartographyRaster raster, MapPoint point, CartographyEditorJobs jobs,
+            Function<MapEditorAction, Boolean> commit, Consumer<String> error, AtomicBoolean cancelled,
+            CartographyGeometryPreviewController.EditorWorkContext context, boolean terrain, int color) {
+        jobs.submit(TASK_FILL, () -> raster.read(pixels -> terrain
+            ? PixelPainting.fillSelection(pixels, snapshot.width(), snapshot.height(), (int) point.x(), (int) point.y(), 32_000_000,
                 () -> cancelled.get() || Thread.currentThread().isInterrupted())
-            : PixelPainting.fill(snapshot.drawing().pixels(), snapshot.width(), snapshot.height(), (int) point.x(), (int) point.y(), color, 32_000_000,
-                () -> cancelled.get() || Thread.currentThread().isInterrupted()), (spans, failure) -> {
+            : PixelPainting.fill(pixels, snapshot.width(), snapshot.height(), (int) point.x(), (int) point.y(), color, 32_000_000,
+                () -> cancelled.get() || Thread.currentThread().isInterrupted())), (spans, failure) -> {
                 if (fillCancellation != cancelled) return;
                 fillCancellation = null;
+                closeFillRaster();
                 if (cancelled.get() || !CartographyGeometryPreviewController.stillCurrent(context)) return;
                 if (failure != null) { error.accept(Component.translatable("screen.veiled.cartography.fill_too_large").getString()); return; }
                 if (!spans.isEmpty()) {
@@ -209,6 +244,12 @@ final class MapCanvasToolController {
                     }
                 }
             });
+    }
+
+    private void closeFillRaster() {
+        if (fillRaster == null) return;
+        fillRaster.close();
+        fillRaster = null;
     }
 
     boolean dragInput(MapPage page, MapCanvasTransform transform, double x, double y, Consumer<String> error) {

@@ -3,7 +3,6 @@ package net.methanium.veiled.presentation.recap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.TestServerProperties;
@@ -30,8 +29,8 @@ public final class MatchEndPreparationClientGameTest implements FabricClientGame
                     var game = ServerRuntime.get(server);
                     var player = server.getPlayerList().getPlayer(viewer);
                     var spawn = new PositionRegion(player.getX(), player.getY(), player.getZ(), 0, 0, 1);
-                    var blocker = outputWorker(game.recaps()).submit(() -> release.get(15, TimeUnit.SECONDS));
-                    if (!blocker.admitted()) throw new AssertionError("Could not gate the result worker");
+                    var blocker = compactWorker(game.recaps()).submit(release::join);
+                    if (!blocker.admitted()) throw new AssertionError("Could not gate compact result preparation");
                     match[0] = new ObserverTestMatch(game, player.level(), spawn, List.of(viewer, UUID.randomUUID()));
                     var session = match[0].session();
                     session.views().resynchronize(viewer);
@@ -56,6 +55,11 @@ public final class MatchEndPreparationClientGameTest implements FabricClientGame
                     var view = ClientGameState.view();
                     return view != null && view.phase() == MatchPhase.GAME_END && view.ticksRemaining() >= 0;
                 });
+                world.runOnServer(server -> {
+                    var end = match[0].session().matchEnd();
+                    if (end.plan() == null || !end.plan().complete() || end.schedule() == null)
+                        throw new AssertionError("Playback did not use the completed result");
+                });
                 context.waitTicks(12);
                 context.takeScreenshot("match-result-playing");
             } finally {
@@ -69,16 +73,16 @@ public final class MatchEndPreparationClientGameTest implements FabricClientGame
         }
     }
 
-    private static WorldIoExecutor outputWorker(ServerRecapDelivery delivery) {
+    private static WorldIoExecutor compactWorker(ServerRecapDelivery delivery) {
         try {
             var archive = ServerRecapDelivery.class.getDeclaredField("archive");
             archive.setAccessible(true);
             var owner = archive.get(delivery);
-            var worker = owner.getClass().getDeclaredField("worker");
+            var worker = owner.getClass().getDeclaredField("compactWorker");
             worker.setAccessible(true);
             return (WorldIoExecutor) worker.get(owner);
         } catch (ReflectiveOperationException failure) {
-            throw new AssertionError("Could not find the recap output worker", failure);
+            throw new AssertionError("Could not find the compact result worker", failure);
         }
     }
 }

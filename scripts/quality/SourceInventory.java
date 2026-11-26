@@ -71,7 +71,7 @@ public final class SourceInventory {
     private static boolean excluded(Path root, Path candidate) {
         String path = relative(root, candidate);
         if (EXCLUDED_ROOTS.contains(path)) return true;
-        for (String module : List.of("shared-hosting", "relay-server", "telemetry", "services", "engine", "buildSrc")) {
+        for (String module : List.of("shared-hosting", "relay-server", "telemetry", "services", "engine", "buildSrc", "gradle/h2")) {
             if (path.equals(module + "/build") || path.equals(module + "/.gradle")) return true;
         }
         return false;

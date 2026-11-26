@@ -66,7 +66,15 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
         PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE,
         CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
-        MOVE_PATH_POINT, SPLIT_PATH_LINK
+        MOVE_PATH_POINT, SPLIT_PATH_LINK, PUT_MAP_WORLD_REGION, REMOVE_MAP_WORLD_REGION;
+
+        boolean pathEdit() {
+            return switch (this) {
+                case CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
+                    MOVE_PATH_POINT, SPLIT_PATH_LINK -> true;
+                default -> false;
+            };
+        }
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -125,6 +133,16 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.ReplaceMapHotspot value -> { buffer.writeEnum(Kind.REPLACE_MAP_HOTSPOT); buffer.writeUtf(value.pageId(), ID_LENGTH); MapHotspotCodec.write(buffer, value.hotspot()); }
             case MapEditorAction.RemoveMapHotspot value -> { buffer.writeEnum(Kind.REMOVE_MAP_HOTSPOT); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.hotspotId(), ID_LENGTH); }
             case MapEditorAction.SetPageWorldRegions value -> { buffer.writeEnum(Kind.SET_PAGE_WORLD_REGIONS); buffer.writeUtf(value.pageId(), ID_LENGTH); MapWorldRegionCodec.write(buffer, value.regions()); }
+            case MapEditorAction.PutMapWorldRegion value -> {
+                buffer.writeEnum(Kind.PUT_MAP_WORLD_REGION);
+                buffer.writeUtf(value.pageId(), ID_LENGTH);
+                MapWorldRegionCodec.writeRegion(buffer, value.region());
+            }
+            case MapEditorAction.RemoveMapWorldRegion value -> {
+                buffer.writeEnum(Kind.REMOVE_MAP_WORLD_REGION);
+                buffer.writeUtf(value.pageId(), ID_LENGTH);
+                buffer.writeUtf(value.regionId(), ID_LENGTH);
+            }
             case MapEditorAction.CopyMapDrawing value -> { buffer.writeEnum(Kind.COPY_MAP_DRAWING); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.sourcePageId(), ID_LENGTH); }
             case MapEditorAction.CaptureMapCorner value -> { buffer.writeEnum(Kind.CAPTURE_MAP_CORNER); buffer.writeUtf(value.pageId(), ID_LENGTH); buffer.writeUtf(value.regionId(), ID_LENGTH); buffer.writeBoolean(value.first()); buffer.writeInt(value.priority()); buffer.writeUtf(value.name(), NAME_LENGTH); }
             case MapEditorAction.CreatePathPoint value -> {
@@ -149,7 +167,9 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             }
             case MapEditorAction.EditPathBinding value -> {
                 buffer.writeEnum(Kind.EDIT_PATH_BINDING);
-                PathNetworkViewCodec.writeDestination(buffer, value.destination());
+                buffer.writeBoolean(value.objectId() != null);
+                if (value.objectId() != null) buffer.writeUUID(value.objectId());
+                else PathNetworkViewCodec.writeDestination(buffer, value.unresolved());
                 buffer.writeEnum(value.mode());
                 if (value.pointId() != null) buffer.writeUUID(value.pointId());
             }
@@ -215,12 +235,22 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
     }
 
     private static MapEditorActionPayload read(RegistryFriendlyByteBuf buffer) {
+        return read(buffer, false);
+    }
+
+    static MapEditorActionPayload readPathEdit(RegistryFriendlyByteBuf buffer) {
+        return read(buffer, true);
+    }
+
+    private static MapEditorActionPayload read(RegistryFriendlyByteBuf buffer, boolean pathOnly) {
         if (buffer.readableBytes() > ACTION_BYTES)
             throw new IllegalArgumentException("Editor action exceeds size limit");
         UUID sessionId = buffer.readUUID();
         long revision = buffer.readVarLong();
         UUID operationId = buffer.readUUID();
-        MapEditorAction action = switch (buffer.readEnum(Kind.class)) {
+        var kind = buffer.readEnum(Kind.class);
+        if (pathOnly && !kind.pathEdit()) throw new IllegalArgumentException("Expected a path edit");
+        MapEditorAction action = switch (kind) {
             case PUT_LOCATION -> new MapEditorAction.PutLocation(SpatialMetadataCodec.location(buffer));
             case REMOVE_LOCATION -> new MapEditorAction.RemoveLocation(buffer.readUtf(80));
             case PUT_TRIGGER_VOLUME -> new MapEditorAction.PutTriggerVolume(SpatialMetadataCodec.volume(buffer));
@@ -256,6 +286,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case REPLACE_MAP_HOTSPOT -> new MapEditorAction.ReplaceMapHotspot(buffer.readUtf(ID_LENGTH), MapHotspotCodec.read(buffer));
             case REMOVE_MAP_HOTSPOT -> new MapEditorAction.RemoveMapHotspot(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
             case SET_PAGE_WORLD_REGIONS -> new MapEditorAction.SetPageWorldRegions(buffer.readUtf(ID_LENGTH), MapWorldRegionCodec.read(buffer));
+            case PUT_MAP_WORLD_REGION -> new MapEditorAction.PutMapWorldRegion(buffer.readUtf(ID_LENGTH), MapWorldRegionCodec.readRegion(buffer));
+            case REMOVE_MAP_WORLD_REGION -> new MapEditorAction.RemoveMapWorldRegion(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
             case COPY_MAP_DRAWING -> new MapEditorAction.CopyMapDrawing(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
             case CAPTURE_MAP_CORNER -> new MapEditorAction.CaptureMapCorner(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH), buffer.readBoolean(), buffer.readInt(), buffer.readUtf(NAME_LENGTH));
             case PLACE -> new MapEditorAction.Place(EditorTargetCodec.read(buffer));
@@ -293,10 +325,11 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case DELETE_PATH_POINT -> new MapEditorAction.DeletePathPoint(buffer.readUUID());
             case DELETE_PATH_LINK -> new MapEditorAction.DeletePathLink(buffer.readUUID());
             case EDIT_PATH_BINDING -> {
-                var destination = PathNetworkViewCodec.readDestination(buffer);
+                var object = buffer.readBoolean() ? buffer.readUUID() : null;
+                var unresolved = object == null ? PathNetworkViewCodec.readDestination(buffer) : null;
                 var mode = buffer.readEnum(MapEditorAction.EditPathBinding.Mode.class);
                 var point = mode == MapEditorAction.EditPathBinding.Mode.AUTOMATIC ? null : buffer.readUUID();
-                yield new MapEditorAction.EditPathBinding(destination, mode, point);
+                yield new MapEditorAction.EditPathBinding(object, unresolved, mode, point);
             }
             case MOVE_PATH_POINT -> {
                 var point = buffer.readUUID();

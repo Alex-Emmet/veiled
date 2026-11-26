@@ -3,6 +3,7 @@ package net.methanium.veiled.game.knowledge.information.domain;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.knowledge.information.publicmodel.PublicWorldQuery;
 import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
@@ -12,15 +13,15 @@ import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 // A null mechanical value is the explicit synchronous candidates(session, null) convenience.
 public record NobleInputs(PublicWorldQuery.Inputs world, List<UUID> eligible,
-        InformationValue mechanicalValue) implements DomainInputs {
+        InformationValue mechanicalValue) implements DomainInputs.Streaming {
     public NobleInputs {
         Objects.requireNonNull(world);
         eligible = InformationDomains.requirePlayers(eligible, 3);
     }
 
     @Override
-    public ExactWork<List<InformationValue>> beginEnumeration() {
-        return DomainSearch.filter(
+    public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+        return DomainSearch.visit(
             new PlayerCombinations(eligible, 3),
             triple -> DomainSearch.any(triple.iterator(), evil -> {
                 var query = new PublicWorldQuery(world);
@@ -30,6 +31,6 @@ public record NobleInputs(PublicWorldQuery.Inputs world, List<UUID> eligible,
                 }
                 return query.beginWork();
             }),
-            players -> InformationDomains.presentPlayers(players, mechanicalValue));
+            players -> InformationDomains.presentPlayers(players, mechanicalValue), visitor);
     }
 }

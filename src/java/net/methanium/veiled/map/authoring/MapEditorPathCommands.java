@@ -2,11 +2,13 @@ package net.methanium.veiled.map.authoring;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.navigation.PathPointPlacement;
-import net.methanium.veiled.map.spatial.SpatialDestinations;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -51,6 +53,18 @@ final class MapEditorPathCommands {
         });
     }
 
+    void validatePlacement(ServerPlayer editor, MapDraft draft, MapEditorAction.PathEdit action) {
+        switch (action) {
+            case MapEditorAction.CreatePathPoint(var id, var x, var y, var z) ->
+                requirePlacement(editor, draft, new PathPoint(id, x, y, z));
+            case MapEditorAction.MovePathPoint(var id, var x, var y, var z) ->
+                requirePlacement(editor, draft, new PathPoint(id, x, y, z));
+            case MapEditorAction.SplitPathLink(var link, var id, var first, var second, var x, var y, var z) ->
+                requirePlacement(editor, draft, new PathPoint(id, x, y, z));
+            default -> { }
+        }
+    }
+
     private static void requirePlacement(ServerPlayer editor, MapDraft draft, PathPoint point) {
         var feet = new Vec3(point.x(), point.y(), point.z());
         double range = PathPointPlacement.RANGE + 6;
@@ -84,19 +98,20 @@ final class MapEditorPathCommands {
         owner.editorWorlds.requireCurrent(editor);
         owner.mutate(editor, draft -> {
             var paths = draft.paths();
-            var destination = action.destination();
+            var destinations = LegacySourceReader.destinations(draft.build(0));
+            var target = destinations.stream().filter(value -> value.id().equals(action.objectId())).findFirst().orElse(null);
             var existing = paths.destinationBindings().stream()
-                .filter(binding -> binding.destination().equals(destination)).findFirst().orElse(null);
+                .filter(binding -> action.objectId() == null
+                    ? binding.objectId() == null && binding.destination().equals(action.unresolved())
+                    : action.objectId().equals(binding.objectId()))
+                .findFirst().orElse(null);
             if (action.mode() == MapEditorAction.EditPathBinding.Mode.AUTOMATIC) {
-                if (existing != null) draft.setPaths(paths.setBinding(destination, List.of()));
+                if (existing != null) draft.setPaths(paths.editBinding(existing, null));
                 return;
             }
+            if (target == null) throw VeiledOperationException.translated("error.veiled.map.path_binding_destination");
 
-            boolean validTarget = SpatialDestinations.required(draft.build(0)).stream()
-                .map(DestinationKey::of).anyMatch(destination::equals);
-            if (!validTarget) throw VeiledOperationException.translated("error.veiled.map.path_binding_destination");
-
-            var approvals = new ArrayList<>(existing == null ? List.<java.util.UUID>of() : existing.pointIds());
+            var approvals = new ArrayList<>(existing == null ? List.<UUID>of() : existing.pointIds());
             switch (action.mode()) {
                 case REPLACE -> {
                     paths.requirePoint(action.pointId());
@@ -105,16 +120,16 @@ final class MapEditorPathCommands {
                 }
                 case ADD -> {
                     paths.requirePoint(action.pointId());
-                    if (!approvals.contains(action.pointId())) approvals.add(action.pointId());
+                    if (approvals.contains(action.pointId())) return;
+                    approvals.add(action.pointId());
                 }
                 case REMOVE -> {
                     if (!approvals.remove(action.pointId())) return;
-                    if (approvals.isEmpty())
-                        throw VeiledOperationException.translated("error.veiled.map.path_binding_last_point");
                 }
                 case AUTOMATIC -> throw new IllegalStateException("Automatic binding handled above");
             }
-            draft.setPaths(paths.setBinding(destination, approvals));
+            var replacement = new PathDestinationBinding(DestinationKey.of(target.target()), approvals, target.id());
+            draft.setPaths(paths.editBinding(existing, replacement));
         });
     }
 

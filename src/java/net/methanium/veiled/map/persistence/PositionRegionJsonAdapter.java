@@ -24,6 +24,7 @@ public final class PositionRegionJsonAdapter implements JsonSerializer<PositionR
         json.addProperty("pitch", region.pitch());
         json.addProperty("radius", region.radius());
         json.addProperty("verticalTolerance", region.target().verticalTolerance());
+        if (region.objectId() != null) json.addProperty("objectId", region.objectId().toString());
         return json;
     }
 
@@ -32,6 +33,7 @@ public final class PositionRegionJsonAdapter implements JsonSerializer<PositionR
         JsonObject json = value.getAsJsonObject();
         PositionAnchor anchor = context.deserialize(value, PositionAnchor.class);
         return new PositionRegion(new PositionTarget(anchor, json.get("radius").getAsDouble(),
-            json.has("verticalTolerance") ? json.get("verticalTolerance").getAsDouble() : 2.0));
+            json.has("verticalTolerance") ? json.get("verticalTolerance").getAsDouble() : 2.0),
+            json.has("objectId") ? java.util.UUID.fromString(json.get("objectId").getAsString()) : null);
     }
 }

@@ -1,10 +1,9 @@
 package net.methanium.veiled.relay;
 
-import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
-import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
-import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.hosting.catalogue.release.MapFamilyKey;
 
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.Unpooled;
@@ -128,6 +127,9 @@ public final class CatalogueServer implements ManagedService {
             try {
                 content.execute(() -> {
                     try { serve(ctx, uri, etag); }
+                    catch (CatalogueIndexEncoding.Limit limit) {
+                        reply(ctx, HttpResponseStatus.NOT_ACCEPTABLE, "catalogue_response_limit".getBytes(StandardCharsets.UTF_8), "text/plain");
+                    }
                     catch (IllegalArgumentException failure) { if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.BAD_REQUEST,"invalid_request".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close(); }
                     catch (Exception failure) {
                         if (!(failure instanceof java.nio.channels.ClosedChannelException || failure instanceof java.net.SocketException
@@ -191,21 +193,24 @@ public final class CatalogueServer implements ManagedService {
     }
 
     private void serve(ChannelHandlerContext ctx, String uri, String suppliedEtag) throws Exception {
+        if (!ctx.channel().isActive()) return;
         var query = new QueryStringDecoder(uri);
         String path = query.path();
+        if (path.equals("/v6/map-versions") || path.startsWith("/v6/map-versions/") || path.startsWith("/v6/map-releases/")
+                || path.equals("/v6/map-families") || path.equals("/v6/map-family-versions")) {
+            serveVersionIndex(ctx, query, suppliedEtag);
+            return;
+        }
         boolean aware = path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/") || path.equals("/v3/maps");
         boolean paged = path.equals("/v4/map-families") || path.startsWith("/v4/map-release-family/")
             || path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/");
         if (paged || aware || path.equals("/v3/map-families") || path.equals("/v1/maps") || path.equals("/v2/maps")) {
             Active current = active;
-            if (current == null) {
-                reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
-                return;
-            }
+            if (replyIfIndexUnavailable(ctx, current)) return;
             var latest = current.snapshot();
             boolean selectedRelease = path.startsWith("/v4/map-release-family/");
             boolean filtered = query.parameters().containsKey("compatibility");
-            if (!aware && latest.historical() != latest && !selectedRelease && !filtered) {
+            if (!aware && latest.hasModern() && !selectedRelease && !filtered) {
                 reply(ctx, HttpResponseStatus.NOT_ACCEPTABLE,
                     "Catalogue contains releases that require package format v3".getBytes(StandardCharsets.UTF_8), "text/plain");
                 return;
@@ -216,19 +221,13 @@ public final class CatalogueServer implements ManagedService {
                 return;
             }
             boolean families = path.equals("/v3/map-families");
-            String compatibility = null;
+            MapCompatibility compatibility = null;
             if (uri.indexOf('?') >= 0) {
                 if (families || !query.parameters().keySet().equals(java.util.Set.of("compatibility"))
                         || query.parameters().get("compatibility").size() != 1) {
                     throw new IllegalArgumentException("Invalid catalogue query");
                 }
-                compatibility = query.parameters().get("compatibility").getFirst();
-                try {
-                    StrictJson.decode(StrictJson.parse(compatibility.getBytes(StandardCharsets.UTF_8)),
-                        net.methanium.veiled.hosting.catalogue.release.MapCompatibility.class);
-                } catch (java.io.IOException invalid) {
-                    throw new IllegalArgumentException("Invalid compatibility query", invalid);
-                }
+                compatibility = queryObject(query, "compatibility", MapCompatibility.class);
             }
 
             var index = families ? snapshot.families() : snapshot.releases(path.equals("/v1/maps"), compatibility);
@@ -236,10 +235,33 @@ public final class CatalogueServer implements ManagedService {
             return;
         }
         String[] parts = query.path().split("/", -1);
+        if (parts.length == 4 && parts[1].equals("v1") && parts[2].equals("map-preview-pages")) {
+            var page = query.parameters().get("page");
+            if (query.parameters().size() != 1 || page == null || page.size() != 1 || !page.getFirst().matches("0|[1-9][0-9]{0,7}")) {
+                reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+                return;
+            }
+            String identity = routeKey(ctx, parts[3], PackagePaths::requireHash);
+            if (identity == null) return;
+            byte[] bytes = store.previewPage(identity, Integer.parseInt(page.getFirst()));
+            if (bytes == null) reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+            else reply(ctx, HttpResponseStatus.OK, bytes, "application/octet-stream");
+            return;
+        }
         if (parts.length != 4 || !java.util.Set.of("v1", "v2", "v3").contains(parts[1]) || !query.parameters().isEmpty()
                 || parts[1].equals("v3") && !parts[2].equals("map-releases")
                 || parts[1].equals("v1") && parts[2].equals("map-media")) {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+            return;
+        }
+        if (parts[2].equals("map-releases")) {
+            Active current = active;
+            if (replyIfIndexUnavailable(ctx, current)) return;
+            String releaseId = routeKey(ctx, parts[3], PackagePaths::requireId);
+            if (releaseId == null) return;
+            var descriptor = current.snapshot().release(releaseId, parts[1].charAt(1) - '0');
+            if (descriptor == null) reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+            else replyIndex(ctx, descriptor, suppliedEtag, null, null, true);
             return;
         }
         Path file;
@@ -249,14 +271,7 @@ public final class CatalogueServer implements ManagedService {
             reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             return;
         }
-        if (parts[2].equals("map-releases")) {
-            int supported = parts[1].charAt(1) - '0';
-            if (VersionedCatalogueJson.decodeRelease(StrictJson.read(file, CatalogueIndexLimits.RELEASE_BYTES)).wireVersion() > supported) {
-                reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain"); return;
-            }
-        }
-        String digest = parts[2].equals("map-releases") ? PackageHashes.sha256(file) : parts[3];
-        String etag = "\"" + digest + "\"";
+        String etag = "\"" + parts[3] + "\"";
         if (etag.equals(suppliedEtag)) {
             reply(ctx, HttpResponseStatus.NOT_MODIFIED, new byte[0], "application/octet-stream");
             return;
@@ -264,7 +279,7 @@ public final class CatalogueServer implements ManagedService {
         var headers = new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         headers.headers().set(HttpHeaderNames.CONTENT_LENGTH, Files.size(file));
-        headers.headers().set(HttpHeaderNames.CONTENT_TYPE, parts[2].equals("map-releases") ? "application/json" : "application/octet-stream");
+        headers.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/octet-stream");
         headers.headers().set(HttpHeaderNames.ETAG, etag);
         headers.headers().set(HttpHeaderNames.CACHE_CONTROL, "public, max-age=31536000, immutable");
         headers.headers().set(HttpHeaderNames.CONNECTION, "close");
@@ -289,6 +304,84 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, LastHttpContent.EMPTY_LAST_CONTENT, 200, written);
     }
 
+    private void serveVersionIndex(ChannelHandlerContext ctx, QueryStringDecoder query, String suppliedEtag) throws java.io.IOException {
+        Active current = active;
+        if (replyIfIndexUnavailable(ctx, current)) return;
+
+        String path = query.path();
+        var parameters = query.parameters();
+        var snapshot = current.snapshot();
+        if (path.equals("/v6/map-families") || path.equals("/v6/map-family-versions")) {
+            boolean families = path.equals("/v6/map-families");
+            String filter = families ? "compatibility" : "family";
+            if (!parameters.containsKey(filter) || !java.util.Set.of(filter, "cursor").containsAll(parameters.keySet())
+                    || parameters.values().stream().anyMatch(values -> values.size() != 1)) {
+                throw new IllegalArgumentException("Invalid catalogue query");
+            }
+            String cursor = parameters.containsKey("cursor") ? parameters.get("cursor").getFirst() : null;
+            var page = families ? snapshot.familyPage(cursor, queryObject(query, filter, MapCompatibility.class))
+                : snapshot.familyVersions(queryObject(query, filter, MapFamilyKey.class), cursor);
+            replyPage(ctx, current, page, suppliedEtag);
+            return;
+        }
+        if (path.equals("/v6/map-versions")) {
+            if (!java.util.Set.of("cursor", "family", "compatibility", "search").containsAll(parameters.keySet())
+                    || parameters.values().stream().anyMatch(values -> values.size() != 1)) {
+                throw new IllegalArgumentException("Invalid catalogue version query");
+            }
+            String cursor = parameters.containsKey("cursor") ? parameters.get("cursor").getFirst() : null;
+            var filter = new CatalogueSnapshot.VersionQuery(queryObject(query, "family", MapFamilyKey.class),
+                queryObject(query, "compatibility", MapCompatibility.class));
+            String search = parameters.getOrDefault("search", java.util.List.of("")).getFirst();
+            if (search.length() > 128 || search.codePoints().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("Invalid catalogue search");
+            }
+            var page = snapshot.versionPage(filter, search.toLowerCase(java.util.Locale.ROOT), cursor);
+            replyPage(ctx, current, page, suppliedEtag);
+            return;
+        }
+
+        if (!parameters.isEmpty()) throw new IllegalArgumentException("Unexpected direct catalogue lookup query");
+        boolean release = path.startsWith("/v6/map-releases/");
+        String id = PackagePaths.requireId(path.substring(path.lastIndexOf('/') + 1));
+        if (!path.equals((release ? "/v6/map-releases/" : "/v6/map-versions/") + id)) {
+            throw new IllegalArgumentException("Invalid catalogue lookup path");
+        }
+        var index = release ? snapshot.release(id, 3) : snapshot.version(id);
+        if (index == null) reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+        else replyIndex(ctx, index, suppliedEtag);
+    }
+
+    private static String routeKey(ChannelHandlerContext ctx, String value, java.util.function.UnaryOperator<String> validate) {
+        try {
+            return validate.apply(value);
+        } catch (IllegalArgumentException invalid) {
+            reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
+            return null;
+        }
+    }
+
+    private static boolean replyIfIndexUnavailable(ChannelHandlerContext ctx, Active current) {
+        if (current != null) return false;
+        reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
+        return true;
+    }
+
+    private void replyPage(ChannelHandlerContext ctx, Active current, CatalogueSnapshot.Page page, String etag) throws java.io.IOException {
+        if (page == null || active != current) reply(ctx, HttpResponseStatus.CONFLICT, new byte[0], "text/plain");
+        else replyIndex(ctx, page.index(), etag, page.nextCursor(), page.previousCursor(), false);
+    }
+
+    private static <T> T queryObject(QueryStringDecoder query, String name, Class<T> type) {
+        var values = query.parameters().get(name);
+        if (values == null) return null;
+        try {
+            return StrictJson.decode(StrictJson.parse(values.getFirst().getBytes(StandardCharsets.UTF_8)), type);
+        } catch (java.io.IOException invalid) {
+            throw new IllegalArgumentException("Invalid catalogue " + name + " query", invalid);
+        }
+    }
+
     private void serveFamilyPage(ChannelHandlerContext ctx, CatalogueSnapshot snapshot, QueryStringDecoder query,
             String suppliedEtag) throws java.io.IOException {
         var parameters = query.parameters();
@@ -301,7 +394,7 @@ public final class CatalogueServer implements ManagedService {
                 reply(ctx, HttpResponseStatus.CONFLICT, new byte[0], "text/plain");
                 return;
             }
-            replyIndex(ctx, page.index(), suppliedEtag, page.nextCursor());
+            replyIndex(ctx, page.index(), suppliedEtag, page.nextCursor(), null, false);
             return;
         }
         if (!parameters.isEmpty()) throw new IllegalArgumentException("Unexpected release family query");
@@ -311,11 +404,13 @@ public final class CatalogueServer implements ManagedService {
         else replyIndex(ctx, family, suppliedEtag);
     }
 
-    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag) {
-        replyIndex(ctx, index, suppliedEtag, null);
+    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag) throws java.io.IOException {
+        replyIndex(ctx, index, suppliedEtag, null, null, false);
     }
 
-    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag, String nextCursor) {
+    private static void replyIndex(ChannelHandlerContext ctx, CatalogueSnapshot.Index index, String suppliedEtag,
+            String nextCursor, String previousCursor, boolean immutable) throws java.io.IOException {
+        if (!ctx.channel().isActive()) return;
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         boolean unchanged = index.etag().equals(suppliedEtag);
         var status = unchanged ? HttpResponseStatus.NOT_MODIFIED : HttpResponseStatus.OK;
@@ -324,8 +419,15 @@ public final class CatalogueServer implements ManagedService {
         int length = response.content().readableBytes();
         response.headers().set(HttpHeaderNames.CONTENT_LENGTH, length).set(HttpHeaderNames.CONTENT_TYPE, "application/json")
             .set(HttpHeaderNames.ETAG, index.etag()).set(HttpHeaderNames.CONNECTION, "close");
+        if (immutable) response.headers().set(HttpHeaderNames.CACHE_CONTROL, "public, max-age=31536000, immutable");
+        if (previousCursor != null) response.headers().set("Veiled-Previous-Cursor", previousCursor);
         if (nextCursor != null) response.headers().set("Veiled-Next-Cursor", nextCursor);
-        sendFinal(ctx, response, status.code(), length);
+        try {
+            sendFinal(ctx, response, status.code(), length).await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException("Catalogue response interrupted");
+        }
     }
 
     private static void reply(ChannelHandlerContext ctx, HttpResponseStatus status, byte[] bytes, String type) {
@@ -336,8 +438,8 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, response, status.code(), bytes.length);
     }
 
-    private static void sendFinal(ChannelHandlerContext ctx, Object payload, int status, long bytes) {
-        ctx.writeAndFlush(payload).addListener(completed -> record(ctx, status,
+    private static ChannelFuture sendFinal(ChannelHandlerContext ctx, Object payload, int status, long bytes) {
+        return ctx.writeAndFlush(payload).addListener(completed -> record(ctx, status,
             completed.isSuccess() || payload == LastHttpContent.EMPTY_LAST_CONTENT ? bytes : 0, completed.isSuccess()))
             .addListener(ChannelFutureListener.CLOSE);
     }

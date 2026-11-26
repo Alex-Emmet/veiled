@@ -13,11 +13,13 @@ import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 
 final class RoadPageCodec {
     static final int MAX_BYTES = 64 << 10;
+    private static final int AUTHORED_TARGET_VERSION = 1;
     private record Extent(int size, boolean more) {}
 
     private RoadPageCodec() {}
@@ -38,7 +40,15 @@ final class RoadPageCodec {
                     out.writeInt(routes.size());
                     for (var route : routes) writeDescriptor(out, route);
                 }
-                case RoadIndex.Destination ignored -> out.writeByte(0);
+                case RoadIndex.Interior(var entries, var more) -> {
+                    out.writeBoolean(more);
+                    out.writeInt(entries.size());
+                    for (var entry : entries) writeEntry(out, entry);
+                }
+                case RoadIndex.Destination(var target) -> {
+                    if (target == null) out.writeByte(0);
+                    else writeAuthoredTarget(out, target);
+                }
                 case RoadIndex.Approach(var route) -> writeDescriptor(out, route);
                 case RoadIndex.Dependencies(var positions, var more) -> {
                     out.writeBoolean(more);
@@ -52,6 +62,11 @@ final class RoadPageCodec {
     }
 
     static RoadIndex.Page decode(RoadAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
+        return decode(key, bytes, false, checkpoint);
+    }
+
+    static RoadIndex.Page decode(RoadAssetKey key, byte[] bytes, boolean stableDestinations, Runnable checkpoint)
+            throws IOException {
         if (bytes == null) return new RoadIndex.Absent();
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw invalid("Invalid road index payload length");
         if (key instanceof RoadAssetKey.Geometry)
@@ -66,12 +81,19 @@ final class RoadPageCodec {
                 }
                 case RoadAssetKey.Spatial spatial -> readSpatial(in, spatial, checkpoint);
                 case RoadAssetKey.Outgoing outgoing -> readOutgoing(in, outgoing, checkpoint);
-                case RoadAssetKey.Destination ignored -> {
+                case RoadAssetKey.Interior interior -> readInterior(in, interior, checkpoint);
+                case RoadAssetKey.Destination(var destination) -> {
+                    if (stableDestinations) {
+                        var target = readAuthoredTarget(in);
+                        if (!destination.equals(DestinationKey.authored(target)))
+                            throw invalid("Destination marker belongs to another road index key");
+                        yield new RoadIndex.Destination(target);
+                    }
                     if (in.readUnsignedByte() != 0) throw invalid("Invalid destination marker");
                     yield new RoadIndex.Destination();
                 }
                 case RoadAssetKey.Approach(var point, var destination) -> {
-                    var route = readDescriptor(in);
+                    var route = readDescriptor(in, stableDestinations);
                     if (!point.equals(route.fromId()) || !destination.equals(route.destination()))
                         throw invalid("Approach belongs to another road index key");
                     yield new RoadIndex.Approach(route);
@@ -84,6 +106,33 @@ final class RoadPageCodec {
         } catch (IllegalArgumentException malformed) {
             throw new InvalidNavigationArtifactException("Invalid road page", malformed);
         }
+    }
+
+    private static RoadIndex.Interior readInterior(DataInputStream in, RoadAssetKey.Interior key, Runnable checkpoint)
+            throws IOException {
+        var extent = pageExtent(in, RoadIndex.RECORDS_PER_PAGE);
+        var entries = new ArrayList<RoadIndex.Entry>(extent.size());
+        for (int i = 0; i < extent.size(); i++) {
+            checkpoint.run();
+            var entry = readEntry(in);
+            if (!entry.witness().page().equals(key.coordinate())) throw invalid("Road entry outside spatial bucket");
+            entries.add(entry);
+        }
+        return new RoadIndex.Interior(entries, extent.more());
+    }
+
+    static void writeEntry(DataOutputStream out, RoadIndex.Entry entry) throws IOException {
+        ShardedNavigationPageCodec.writeRef(out, entry.witness());
+        writePosition(out, entry.position());
+        writeId(out, entry.fromId());
+        out.writeLong(entry.outgoingPage());
+        out.writeInt(entry.outgoingOffset());
+        out.writeLong(entry.firstPiece());
+    }
+
+    static RoadIndex.Entry readEntry(DataInputStream in) throws IOException {
+        return new RoadIndex.Entry(ShardedNavigationPageCodec.readRef(in), readPosition(in), readId(in),
+            in.readLong(), in.readInt(), in.readLong());
     }
 
     private static RoadIndex.Spatial readSpatial(DataInputStream in, RoadAssetKey.Spatial spatial, Runnable checkpoint)
@@ -132,13 +181,13 @@ final class RoadPageCodec {
         return new Extent(size, more);
     }
 
-    private static void writePoint(DataOutputStream out, CompiledPathNetwork.Point point) throws IOException {
+    static void writePoint(DataOutputStream out, CompiledPathNetwork.Point point) throws IOException {
         writeId(out, point.id());
         writePosition(out, point.position());
         ShardedNavigationPageCodec.writeRef(out, point.binding());
     }
 
-    private static CompiledPathNetwork.Point readPoint(DataInputStream in) throws IOException {
+    static CompiledPathNetwork.Point readPoint(DataInputStream in) throws IOException {
         var id = readId(in);
         var position = readPosition(in);
         var ref = ShardedNavigationPageCodec.readRef(in);
@@ -151,8 +200,11 @@ final class RoadPageCodec {
         writeId(out, route.fromId());
         boolean terminal = route.destination() != null;
         out.writeBoolean(terminal);
-        if (terminal) writeTarget(out, route.target());
-        else {
+        if (terminal) {
+            var target = route.target();
+            if (target.objectId() == null) writeTarget(out, target);
+            else writeAuthoredTarget(out, target);
+        } else {
             writeId(out, route.linkId());
             writeId(out, route.toId());
         }
@@ -166,15 +218,36 @@ final class RoadPageCodec {
     }
 
     static RoadIndex.Descriptor readDescriptor(DataInputStream in) throws IOException {
+        return readDescriptor(in, false);
+    }
+
+    private static RoadIndex.Descriptor readDescriptor(DataInputStream in, boolean stableDestinations) throws IOException {
         long id = in.readLong();
         var fromId = readId(in);
         boolean terminal = in.readBoolean();
-        var target = terminal ? readTarget(in) : null;
+        PositionRegion target = null;
+        DestinationKey destination = null;
+        if (terminal) {
+            target = stableDestinations ? readAuthoredTarget(in) : readTarget(in);
+            destination = stableDestinations ? DestinationKey.authored(target) : DestinationKey.of(target);
+        }
         var link = terminal ? null : readId(in);
         var toId = terminal ? null : readId(in);
-        return new RoadIndex.Descriptor(id, link, fromId, toId, target == null ? null : DestinationKey.of(target), target,
+        return new RoadIndex.Descriptor(id, link, fromId, toId, destination, target,
             readPosition(in), readPosition(in), in.readDouble(), in.readLong(), in.readLong(), in.readLong(),
             HexFormat.of().formatHex(in.readNBytes(32)));
+    }
+
+    private static void writeAuthoredTarget(DataOutputStream out, PositionRegion target) throws IOException {
+        out.writeByte(AUTHORED_TARGET_VERSION);
+        writeId(out, target.objectId());
+        writeTarget(out, target);
+    }
+
+    private static PositionRegion readAuthoredTarget(DataInputStream in) throws IOException {
+        if (in.readUnsignedByte() != AUTHORED_TARGET_VERSION) throw invalid("Unsupported authored road target version");
+        var id = readId(in);
+        return new PositionRegion(readTarget(in).target(), id);
     }
 
     private static InvalidNavigationArtifactException invalid(String reason) { return new InvalidNavigationArtifactException(reason); }

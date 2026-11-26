@@ -6,16 +6,28 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 
 final class PhysicalRouteSearchState implements AutoCloseable {
     record Label(double cost, NavigationNodeRef adjacent, long ordinal) {}
     record Pending(NavigationNodeRef ref, double cost, double priority) {}
+    record Poll(Pending current, boolean exhausted) {}
+    record Relaxation(Pending pending, Label label) {}
+
+    @FunctionalInterface
+    interface ArcRelaxation {
+        Relaxation forArc(NavigationPage.Arc arc, double cost, long ordinal);
+    }
+
+    static final int BATCH = 64;
 
     private static final int REF_BYTES = 2 * Long.BYTES + Integer.BYTES;
     private static final int LABEL_BYTES = 1 + Double.BYTES + REF_BYTES + Long.BYTES;
@@ -79,6 +91,15 @@ final class PhysicalRouteSearchState implements AutoCloseable {
         write(labels, labelOffset(ref));
     }
 
+    private void relax(Relaxation next) throws IOException {
+        var pending = next.pending();
+        var previous = label(pending.ref());
+        if (previous != null && previous.cost() <= pending.cost()) return;
+
+        set(pending.ref(), next.label());
+        offer(pending);
+    }
+
     private long labelOffset(NavigationNodeRef ref) throws IOException {
         // The encoded page contains more bytes than nodes, so the sparse label ranges do not overlap.
         return Math.multiplyExact(Math.addExact(pages.offset(ref), ref.localId()), LABEL_BYTES);
@@ -96,7 +117,52 @@ final class PhysicalRouteSearchState implements AutoCloseable {
         store(index, entry);
     }
 
-    Pending poll() throws IOException {
+    Pending pollCurrent(double maximumCost, Runnable checkpoint) throws IOException {
+        Poll poll;
+        do {
+            poll = pollCurrent(maximumCost, Integer.MAX_VALUE, checkpoint);
+        } while (poll.current() == null && !poll.exhausted());
+        return poll.current();
+    }
+
+    private Poll pollCurrent(double maximumCost, int allowance, Runnable checkpoint) throws IOException {
+        while (allowance-- > 0) {
+            var current = poll();
+            if (current == null || current.cost() > maximumCost) return new Poll(null, true);
+            checkpoint.run();
+            if (current.cost() == label(current.ref()).cost()) return new Poll(current, false);
+        }
+        return new Poll(null, false);
+    }
+
+    void next(NavigationCompileSteps<?> work, Runnable checkpoint, NavigationCompileSteps.Result<Pending> settled,
+            NavigationCompileSteps.Step exhausted) {
+        work.io(() -> {
+            var poll = pollCurrent(Double.POSITIVE_INFINITY, BATCH, checkpoint);
+            if (poll.exhausted()) exhausted.run();
+            else if (poll.current() == null) next(work, checkpoint, settled, exhausted);
+            else settled.accept(poll.current());
+        });
+    }
+
+    void relaxPage(NavigationCompileSteps<?> work, Pending current, long first, List<NavigationPage.Arc> arcs,
+            Runnable checkpoint, ArcRelaxation candidate, NavigationCompileSteps.Step done) {
+        work.cpu(() -> {
+            var changes = new ArrayList<Relaxation>(arcs.size());
+            long ordinal = first;
+            for (var arc : arcs) {
+                checkpoint.run();
+                var next = candidate.forArc(arc, current.cost() + arc.cost(), ordinal++);
+                if (next != null) changes.add(next);
+            }
+            work.io(() -> {
+                for (var next : changes) relax(next);
+                done.run();
+            });
+        });
+    }
+
+    private Pending poll() throws IOException {
         if (size == 0) return null;
         var result = entry(0);
         var last = entry(--size);

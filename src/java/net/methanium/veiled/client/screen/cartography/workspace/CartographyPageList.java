@@ -32,6 +32,13 @@ public final class CartographyPageList {
     public void build(UiRect bounds, Font font, CartographyDefinition book, String selected,
             CartographyValidationCache.Result validation,
             Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create) {
+        build(bounds, font, book, selected, validation, add, choose, rebuild, create, page -> page.hotspots().size());
+    }
+
+    public void build(UiRect bounds, Font font, CartographyDefinition book, String selected,
+            CartographyValidationCache.Result validation,
+            Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create,
+            ToIntFunction<MapPage> outgoingCount) {
         visible.clear();
         boolean compact = bounds.height() < (create == null ? 64 : 88);
         previewRows = thumbnails && bounds.height() >= (create == null ? 86 : 110);
@@ -59,8 +66,8 @@ public final class CartographyPageList {
                     new MapDrawing(page.drawing().pixels(), List.of()), List.of(), List.of());
                 thumbnailTransform = MapCanvasTransform.fit(page.width(), page.height(), preview.left(), preview.top(), preview.width(), preview.height());
             }
-            visible.add(new Row(page, row, book.pages().indexOf(page), thumbnail, thumbnailTransform));
-            int outgoing = page.hotspots().size();
+            visible.add(new Row(page, row, book.indexedPages().pageOrdinal(page.id()), thumbnail, thumbnailTransform));
+            int outgoing = outgoingCount.applyAsInt(page);
             boolean invalid = validation.invalidPages().contains(page.id());
             String validationBadge = switch (validation.status()) {
                 case MISSING -> " –";

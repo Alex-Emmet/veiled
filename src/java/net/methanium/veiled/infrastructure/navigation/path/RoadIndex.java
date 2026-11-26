@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
@@ -33,14 +34,26 @@ public final class RoadIndex {
             if (destination == null) {
                 if (linkId == null || toId == null || target != null || fromId.equals(toId) || pieces == 0)
                     throw new IllegalArgumentException("Invalid directed road descriptor");
-            } else if (linkId != null || toId != null || target == null || !destination.equals(DestinationKey.of(target))
+            } else if (linkId != null || toId != null || target == null || !destination.equals(
+                        target.objectId() == null ? DestinationKey.of(target) : DestinationKey.authored(target))
                     || !target.target().contains(to.x, to.y, to.z) || pieces == 0 && !from.equals(to)) {
                 throw new IllegalArgumentException("Invalid road approach descriptor");
             }
         }
     }
 
-    public sealed interface Page permits Absent, Point, Spatial, Outgoing, Destination, Approach, Dependencies, Geometry {}
+    public record Entry(NavigationNodeRef witness, Vec3 position, UUID fromId, long outgoingPage, int outgoingOffset,
+            long firstPiece) {
+        public Entry {
+            Objects.requireNonNull(witness);
+            Objects.requireNonNull(fromId);
+            if (!CompiledPathPiece.validPosition(position) || !witness.page().equals(NavigationPageId.containing(position))
+                    || outgoingPage < 0 || outgoingOffset < 0 || outgoingOffset >= RECORDS_PER_PAGE || firstPiece <= 0)
+                throw new IllegalArgumentException("Invalid witnessed road entry");
+        }
+    }
+
+    public sealed interface Page permits Absent, Point, Spatial, Outgoing, Destination, Approach, Dependencies, Geometry, Interior {}
     public record Absent(NavigationPageId spatialSuccessor) implements Page {
         public Absent() { this(null); }
     }
@@ -51,12 +64,17 @@ public final class RoadIndex {
     public record Outgoing(List<Descriptor> routes, boolean more) implements Page {
         public Outgoing { routes = List.copyOf(routes); }
     }
-    public record Destination() implements Page {}
+    public record Destination(PositionRegion target) implements Page {
+        public Destination() { this(null); }
+    }
     public record Approach(Descriptor route) implements Page {}
     public record Dependencies(List<BlockPos> positions, boolean more) implements Page {
         public Dependencies { positions = List.copyOf(positions); }
     }
     public record Geometry(List<CompiledPathPiece> pieces) implements Page {
         public Geometry { pieces = List.copyOf(pieces); }
+    }
+    public record Interior(List<Entry> entries, boolean more) implements Page {
+        public Interior { entries = List.copyOf(entries); }
     }
 }

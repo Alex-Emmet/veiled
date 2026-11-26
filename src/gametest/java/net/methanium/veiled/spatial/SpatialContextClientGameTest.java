@@ -23,7 +23,6 @@ import net.methanium.veiled.infrastructure.navigation.graph.*;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.codec.cartography.*;
 import net.methanium.veiled.network.codec.common.*;
 import net.methanium.veiled.network.codec.gameplay.*;
@@ -66,7 +65,8 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             var lobby = SpatialContextId.create();
             var oldUpdate = new SpatialContextUpdate[1];
             var graphData = new NavigationTransferData[1];
-            var oldCartography = new LiveCartographyManifestPayload[1];
+            var cartography = new LiveMapPagesDelivery[1];
+            var oldCartography = new LiveMapPagesProtocol.Root[1];
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 var manager = ServerRuntime.get(server);
@@ -105,23 +105,19 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 var page = new MapPage("lobby", "Lobby", 64, 64, new MapProjection(0, 0, 32, 32, 1, 1),
                     MapDrawing.empty(), List.of(), List.of());
                 var book = new CartographyDefinition("lobby", false, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page));
-                var bookBytes = CartographyCodec.encode(book);
-                var bookHash = CartographyCodec.hash(bookBytes);
-                oldCartography[0] = new LiveCartographyManifestPayload(lobby.value(), oldUpdate[0].contextSequence(),
-                    view.dimension(), view.mapId(), view.metadataRevision(), bookHash, bookBytes.length, 1);
-                var cartography = new LiveCartographyDelivery(server, manager.spatialContexts(), view, book);
+                var scope = new LiveMapPagesProtocol.Scope(lobby.value(), oldUpdate[0].contextSequence(),
+                    view.metadataRevision(), UUID.randomUUID());
+                oldCartography[0] = new LiveMapPagesProtocol.Root(scope, LiveMapPagesCodec.root(book));
+                cartography[0] = new LiveMapPagesDelivery(server, manager.spatialContexts(), view, book);
                 var access = new NavigationAccessSnapshot(0, true, Set.of());
                 try {
                     player.connection = null;
                     delivery.tick(List.of(player), ignored -> access);
-                    cartography.tick(List.of(player));
+                    cartography[0].tick(List.of(player));
                 } finally {
                     player.connection = transport;
                 }
                 delivery.tick(List.of(player), ignored -> access);
-                cartography.tick(List.of(player));
-                cartography.request(player, lobby.value(), oldUpdate[0].contextSequence(), bookHash);
-                cartography.tick(List.of(player));
             });
             test.waitFor(client -> navigationField(net.methanium.veiled.client.navigation.NavigationGraphReceiver.class, "transfer") != null
                 || navigationField(ClientNavigationService.class, "graph") != null);
@@ -132,9 +128,18 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
                 ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(),
                     data.hash(), 0, graphBytes[0]));
             });
-            test.waitFor(client -> ClientSpatialState.target() != null && !route().waypoints().isEmpty()
-                && ClientLiveCartographyState.state() == ClientCartographyState.CartographyState.READY);
+            test.waitFor(client -> ClientSpatialState.target() != null
+                && ClientSpatialState.target().targetId().equals("approach"));
+            test.waitFor(client -> !route().waypoints().isEmpty());
+            for (int i = 0; i < 200 && !test.computeOnClient(client -> liveMapReady()); i++) {
+                world.runOnServer(server -> cartography[0].tick(List.of(server.getPlayerList().getPlayer(playerId))));
+                test.waitTick();
+            }
             test.runOnClient(client -> {
+                if (!liveMapReady()) throw new AssertionError("Lobby cartography did not become ready: " + ClientLiveCartographyState.state());
+                var target = ClientSpatialState.target();
+                if (target == null || !target.targetId().equals("approach") || route().waypoints().isEmpty())
+                    throw new AssertionError("Lobby target or route disappeared while cartography loaded");
                 if (ClientGameState.inGame()) throw new AssertionError("Lobby spatial delivery created match presentation");
                 if (net.methanium.veiled.client.navigation.NavigationGraphReceiver.usage().temporaryUnits() == 0)
                     throw new AssertionError("The route planner is missing its retained allocation");
@@ -154,13 +159,16 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayer(playerId);
                 var contexts = ServerRuntime.get(server).spatialContexts();
+                cartography[0].forget(player);
                 contexts.clear(player);
                 contexts.attach(player, new SpatialContextView(replacement, SpatialContextKind.PUBLIC_LOBBY,
                     player.level().dimension().identifier().toString(), "replacement", 1, 1));
                 contexts.guidance(player, "new-objective", new PositionRegion(player.getX() + 3, player.getY(), player.getZ(), 0, 0, 1).target());
+                contexts.publish(server);
                 ServerPlayNetworking.send(player, new SpatialContextPayload(oldUpdate[0]));
                 var data = graphData[0];
                 ServerPlayNetworking.send(player, new NavigationGraphFragmentPayload(lobby.value(), oldUpdate[0].contextSequence(), data.hash(), 0, graphBytes[0]));
+                ServerPlayNetworking.send(player, oldCartography[0]);
                 ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.SessionEndedPayload(UUID.randomUUID()));
             });
             test.waitFor(client -> ClientSpatialState.context() != null && ClientSpatialState.context().id().equals(replacement)
@@ -235,6 +243,12 @@ public final class SpatialContextClientGameTest implements FabricClientGameTest 
             graphWorker.close();
             if (graphLease[0] != null) graphLease[0].close();
         }
+    }
+
+    private static boolean liveMapReady() {
+        var book = ClientLiveCartographyState.book();
+        return ClientLiveCartographyState.state() == ClientCartographyState.CartographyState.READY
+            && book != null && book.page("lobby") != null;
     }
 
     private static NavigationRoute route() {

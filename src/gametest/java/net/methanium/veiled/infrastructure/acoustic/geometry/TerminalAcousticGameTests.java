@@ -33,22 +33,25 @@ public final class TerminalAcousticGameTests {
         var participants = List.of(speaker, listener);
         var settings = MatchEndAudioSettings.defaults();
 
+        Runnable tickParticipants = () -> runtime.tick(participants, AcousticMode.NIGHT);
+        Runnable tickWithObserver = () -> runtime.tick(participants, List.of(observer), List.of(), AcousticMode.NIGHT);
         try {
-            runtime.tick(participants, AcousticMode.NIGHT);
-            while (!worker.isEmpty()) worker.removeFirst().run();
-            runtime.tick(participants, AcousticMode.NIGHT);
+            tickParticipants.run();
+            advance(worker, tickParticipants);
+            advance(worker, tickParticipants);
             helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()),
                 "Night source routes must be ready before the transition");
 
             runtime.terminal(0, settings);
-            runtime.tick(participants, AcousticMode.NIGHT);
+            tickParticipants.run();
             helper.assertTrue(!worker.isEmpty(), "The target fields should prefetch at zero progress");
+            advance(worker, tickParticipants);
             helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()),
                 "An unfinished target field must leave the ready source audible at zero progress");
-            while (!worker.isEmpty()) worker.removeFirst().run();
 
             runtime.terminal(.5, settings);
-            runtime.tick(participants, List.of(observer), List.of(), AcousticMode.NIGHT);
+            tickWithObserver.run();
+            advance(worker, tickWithObserver);
             helper.assertTrue(runtime.voiceSnapshot().pending(speaker.getUUID(), AcousticListeningProfile.OBSERVER),
                 "New observer work must be pending for the observer profile");
             helper.assertFalse(runtime.voiceSnapshot().pending(speaker.getUUID(), AcousticListeningProfile.PARTICIPANT),
@@ -57,12 +60,9 @@ public final class TerminalAcousticGameTests {
                 "The participant route must stay audible while observer fields are pending");
             helper.assertTrue(registry.snapshot().proximity(speaker, observer) == SpatialVoiceSnapshot.Decision.DENY,
                 "The observer must wait for both required branches while the mix is in progress");
-            int previousJobs = worker.size();
-
             runtime.terminal(1, settings);
-            runtime.tick(participants, List.of(observer), List.of(), AcousticMode.NIGHT);
-            for (int i = 0; i < previousJobs; i++) worker.removeFirst().run();
-            runtime.tick(participants, List.of(observer), List.of(), AcousticMode.NIGHT);
+            advance(worker, tickWithObserver);
+            advance(worker, tickWithObserver);
             helper.assertTrue(registry.snapshot().proximity(speaker, observer) == SpatialVoiceSnapshot.Decision.ALLOW,
                 "Completed target fields must restore observer routing after source retirement");
             helper.assertTrue(runtime.voiceSnapshot().mixes().get(speaker.getUUID()).get(observer.getUUID()).sourceGain() == 0,
@@ -72,5 +72,10 @@ public final class TerminalAcousticGameTests {
             AcousticRuntimeGameTests.disconnectPlayers(registry, speaker, listener, observer);
         }
         helper.succeed();
+    }
+
+    private static void advance(ArrayDeque<Runnable> worker, Runnable tick) {
+        while (!worker.isEmpty()) worker.removeFirst().run();
+        tick.run();
     }
 }

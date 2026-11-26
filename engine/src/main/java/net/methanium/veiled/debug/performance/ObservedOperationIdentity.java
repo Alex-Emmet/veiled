@@ -13,7 +13,11 @@ public record ObservedOperationIdentity(UUID operationId, UUID traceId, String s
     }
 
     public static ObservedOperationIdentity root() {
-        return new ObservedOperationIdentity(UUID.randomUUID(), UUID.randomUUID(), span(), null);
+        return root(UUID.randomUUID());
+    }
+
+    public static ObservedOperationIdentity root(UUID operation) {
+        return new ObservedOperationIdentity(operation, UUID.randomUUID(), span(), null);
     }
 
     public ObservedOperationIdentity child() {

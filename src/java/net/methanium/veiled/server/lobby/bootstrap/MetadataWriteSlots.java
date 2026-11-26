@@ -13,7 +13,8 @@ final class MetadataWriteSlots {
     private static final String PROTOCOL = "primary-lobby-metadata-slots-1";
     private static final Set<String> ROOT_TARGETS = Set.of("owner.json", "installed.json", "last-ready.json",
         "last-stable.json", "deployment-index.json", "metadata-migration.json", "offline-restore.json");
-    private static final Set<String> TRANSACTION_TARGETS = Set.of("transaction.json", "cleanup.json", "staging-plan.json");
+    private static final Set<String> TRANSACTION_TARGETS = Set.of("transaction.json", "cleanup.json", "staging-plan.json",
+        LobbyQuarantineInventory.FILE);
     private static final Set<String> BUNDLE_TARGETS = Set.of("intent.json", "copy-plan.json", LobbyCopyProgress.FILE);
 
     private MetadataWriteSlots() {}
@@ -106,7 +107,8 @@ final class MetadataWriteSlots {
         return switch (group.getFileName().toString()) {
             case "transactions" -> TRANSACTION_TARGETS.contains(name) ? group.getParent() : null;
             case "bundle-operations" -> BUNDLE_TARGETS.contains(name) ? group.getParent() : null;
-            case "bundle-collection", "offline-recovery", "offline-metadata-recovery" -> name.equals("intent.json") ? group.getParent() : null;
+            case "bundle-collection" -> name.equals("intent.json") || name.equals(LobbyQuarantineInventory.FILE) ? group.getParent() : null;
+            case "offline-recovery", "offline-metadata-recovery" -> name.equals("intent.json") ? group.getParent() : null;
             default -> null;
         };
     }

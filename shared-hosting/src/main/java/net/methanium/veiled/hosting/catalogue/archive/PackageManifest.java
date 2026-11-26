@@ -19,6 +19,9 @@ public record PackageManifest(String format, String mapId, long metadataRevision
     public static final String FORMAT_V3 = "veiled-map-package-v3";
     public static final String INVENTORY_PATH = "package.inventory";
     public static final String READINESS = "veiled-precompiled-match-v1";
+    public static final String PINNED_READINESS = "veiled-precompiled-match-pinned-v1";
+    public static final String PINNED_SOURCE_PATH = "payload/navigation/source.jsonl";
+    public static final String NAVIGATION_RECEIPT_PATH = "payload/navigation/receipt.json";
 
     public PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision, String worldTemplateId,
             String definitionPath, String readinessProfile, MapCompatibility compatibility, List<PackageFile> files, PackagePreview preview) {
@@ -45,31 +48,48 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         PackagePaths.requireId(worldTemplateId);
         Objects.requireNonNull(compatibility);
         boolean streamed = FORMAT_V3.equals(format);
+        int navigation = compatibility.navigationFormat();
+        boolean supportedReadiness = READINESS.equals(readinessProfile) && navigation != 9
+            || streamed && PINNED_READINESS.equals(readinessProfile) && (navigation == 8 || navigation == 9);
         if ((!streamed && !FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
                 || streamed != (inventory != null)
-                || !READINESS.equals(readinessProfile) || metadataRevision <= 0
+                || !supportedReadiness
+                || preview != null && preview.paged() && (!streamed || compatibility.mapSchema() != CartographyArchiveRef.MAP_SCHEMA)
+                || metadataRevision <= 0
                 || artifactRevision <= 0 || artifactRevision > metadataRevision
                 || !("payload/maps/" + mapId + "/map.json").equals(definitionPath)) {
             throw new IllegalArgumentException("Invalid package identity");
         }
         files = List.copyOf(files);
         if (streamed != files.isEmpty()) throw new IllegalArgumentException("Invalid inventory representation");
-        if (!streamed) validateLegacy(files, definitionPath, revisionPath(worldTemplateId, artifactRevision), preview, panorama);
+        if (!streamed) validateLegacy(files, definitionPath, revisionPath(worldTemplateId, artifactRevision),
+            preview, panorama, compatibility.mapSchema());
+    }
+
+    public boolean hasPinnedNavigation() {
+        return PINNED_READINESS.equals(readinessProfile);
     }
 
     private static void validateLegacy(List<PackageFile> files, String definitionPath, String revision,
-            PackagePreview preview, PanoramaDescriptor panorama) {
+            PackagePreview preview, PanoramaDescriptor panorama, int mapSchema) {
         var names = new HashSet<String>();
         var folded = new HashSet<String>();
         long expanded = 0;
+        int archives = 0;
         for (PackageFile file : files) {
             String path = file.path();
-            if (!names.add(path) || !folded.add(path.toLowerCase(Locale.ROOT)) || !allowed(path, definitionPath, revision, preview, panorama)) {
+            boolean archive = CartographyArchiveRef.archivePath(path, definitionPath);
+            if (archive) archives++;
+            boolean permitted = archive ? mapSchema == CartographyArchiveRef.MAP_SCHEMA
+                : allowed(path, definitionPath, revision, preview, panorama);
+            if (!names.add(path) || !folded.add(path.toLowerCase(Locale.ROOT)) || !permitted) {
                 throw new IllegalArgumentException("Invalid package membership");
             }
             if (file.bytes() > Long.MAX_VALUE - expanded) throw new IllegalArgumentException("Package inventory size overflow");
             expanded += file.bytes();
         }
+        if (archives != (mapSchema == CartographyArchiveRef.MAP_SCHEMA ? 1 : 0))
+            throw new IllegalArgumentException("Invalid cartography artifact inventory");
         for (String required : requiredPaths(definitionPath, revision)) {
             if (!names.contains(required)) throw new IllegalArgumentException("Missing required artifact");
         }
@@ -100,7 +120,9 @@ public record PackageManifest(String format, String mapId, long metadataRevision
                 .anyMatch(face -> path.equals(panorama.root() + "faces/" + face.toLowerCase(Locale.ROOT) + ".png")))) return true;
         if (path.equals(definition) || path.equals("payload/worlds/acoustics/" + revision + ".bin")
                 || path.equals("payload/worlds/navigation/" + revision + ".bin")
-                || preview != null && path.equals(preview.path()) || path.equals("preview/thumbnail.png")) return true;
+                || preview != null && (path.equals(preview.path())
+                    || preview.paged() && path.equals(CartographyPreviewPages.TREE_PATH))
+                || path.equals("preview/thumbnail.png")) return true;
         for (String kind : List.of("templates", "match-templates")) {
             String prefix = "payload/worlds/" + kind + "/" + revision + "/";
             if (!path.startsWith(prefix)) continue;

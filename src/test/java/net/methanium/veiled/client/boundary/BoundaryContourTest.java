@@ -2,6 +2,8 @@ package net.methanium.veiled.client.boundary;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -10,6 +12,7 @@ import net.methanium.veiled.map.model.geometry.PolygonArea;
 import net.methanium.veiled.map.model.geometry.RectangleArea;
 import net.methanium.veiled.position.boundary.BoundaryBox;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.BoundaryReason;
 import net.methanium.veiled.position.boundary.BoundaryVector;
 import net.methanium.veiled.position.boundary.BoundaryVolume;
@@ -122,6 +125,58 @@ class BoundaryContourTest {
     void uvHelpersStayAnchoredToWorldCoordinates() {
         assertEquals(2.5f, BoundaryContour.horizontalUv(5, 20, 10));
         assertEquals(-1.5f, BoundaryContour.verticalUv(61, 64, 2));
+    }
+
+    @Test
+    void indexedWindowsMatchExactClippingOfDisjointCoincidentConcaveAndCurvedSources() {
+        var notch = new PolygonArea(List.of(new MapPoint(0, 0), new MapPoint(9, 0), new MapPoint(9, 9), new MapPoint(6, 9),
+            new MapPoint(6, 3), new MapPoint(3, 3), new MapPoint(3, 9), new MapPoint(0, 9)));
+        var square = volume("a", new RectangleArea(0, 0, 9, 5));
+        var fixtures = List.of(
+            List.of(square, volume("b", notch), volume("c", new CircularPlayArea(4, 2, 4))),
+            List.of(square, volume("b", square.geometry())),
+            List.of(square, volume("b", new RectangleArea(20, 20, 30, 30))),
+            List.of(volume("a", new CircularPlayArea(29_999_900, 29_999_900, 10)),
+                volume("b", new CircularPlayArea(29_999_904, 29_999_904, 10))));
+        var indexedCompiler = new BoundaryCompiler(BoundaryGeometryContract.V2);
+        for (var volumes : fixtures) {
+            var plan = indexedCompiler.compile(volumes);
+            var index = BoundaryRenderIndex.build(plan);
+            var contour = BoundaryContour.of(plan, 1.5);
+            assertEquals(contour.minY(), index.minY());
+            assertEquals(contour.maxY(), index.maxY());
+            for (double offset : new double[] {0, 29_999_895}) {
+                for (int x = -2; x <= 15; x += 2) for (int z = -2; z <= 15; z += 3) {
+                    var window = new BoundaryRenderIndex.Window(offset + x, offset + z, offset + x + 3, offset + z + 2);
+                    var expected = contour.walls().stream().filter(wall ->
+                        Math.max(wall.ax(), wall.bx()) >= window.minX() && Math.min(wall.ax(), wall.bx()) <= window.maxX()
+                        && Math.max(wall.az(), wall.bz()) >= window.minZ() && Math.min(wall.az(), wall.bz()) <= window.maxZ()).toList();
+                    var actual = index.read(window, 1.5);
+                    assertEquals(expected.size(), actual.size());
+                    assertEquals(new HashSet<>(expected), new HashSet<>(actual));
+                }
+            }
+        }
+    }
+
+    @Test
+    void aDenseWindowDoesNotDiscardEdgesFromTheSourceIndex() {
+        int teeth = 1050;
+        double right = 2 * teeth + 2;
+        var points = new ArrayList<>(List.of(new MapPoint(0, 0), new MapPoint(right, 0), new MapPoint(right, 10)));
+        for (int tooth = teeth; tooth > 0; tooth--) {
+            double x = 2 * tooth;
+            points.add(new MapPoint(x, 10));
+            points.add(new MapPoint(x, 7));
+            points.add(new MapPoint(x - 1, 7));
+            points.add(new MapPoint(x - 1, 10));
+        }
+        points.add(new MapPoint(0, 10));
+        var plan = new BoundaryCompiler(BoundaryGeometryContract.V2)
+            .compile(List.of(volume("comb", new PolygonArea(points))));
+        var index = BoundaryRenderIndex.build(plan);
+        assertEquals(4096, index.read(new BoundaryRenderIndex.Window(0, 0, right, 10), 2).size());
+        assertEquals(3, index.read(new BoundaryRenderIndex.Window(right - 3.5, 6.5, right - 1.5, 9.5), 2).size());
     }
 
     private CompiledMovementPlan plan(BoundaryVolume... volumes) {

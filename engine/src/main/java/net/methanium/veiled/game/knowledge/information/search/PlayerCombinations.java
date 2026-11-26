@@ -5,6 +5,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 public final class PlayerCombinations implements Iterator<List<UUID>> {
     private final List<UUID> players;
@@ -12,7 +13,7 @@ public final class PlayerCombinations implements Iterator<List<UUID>> {
     private boolean available;
 
     public PlayerCombinations(List<UUID> players, int size) {
-        this.players = List.copyOf(players);
+        this.players = SegmentedList.freeze(players);
         if (size < 0 || size > players.size())
             throw new IllegalArgumentException("Invalid combination size");
         indexes = new int[size];

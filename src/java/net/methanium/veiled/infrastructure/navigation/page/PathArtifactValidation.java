@@ -72,8 +72,12 @@ final class PathArtifactValidation {
         if (!expected.isEmpty()) throw invalid("Missing authored connection directions");
 
         var targets = input.destinations().stream().map(DestinationKey::of).collect(Collectors.toSet());
-        var explicit = input.paths().destinationBindings().stream().collect(Collectors.toMap(
-            binding -> binding.destination(), binding -> new HashSet<>(binding.pointIds())));
+        var explicit = new java.util.HashMap<DestinationKey, HashSet<java.util.UUID>>();
+        try {
+            input.approvedApproaches().forEach((key, points) -> explicit.put(key, new HashSet<>(points)));
+        } catch (IllegalArgumentException rejected) {
+            throw invalid(rejected.getMessage());
+        }
         if (!routed && !explicit.isEmpty() || !targets.containsAll(explicit.keySet()))
             throw invalid("Unexpected authored destination bindings");
         var seen = new HashSet<Approach>();

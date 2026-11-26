@@ -12,6 +12,7 @@ java {
 dependencies {
     implementation project(':shared-hosting')
     implementation project(':telemetry')
+    runtimeOnly project(':h2')
     implementation platform('io.netty:netty-bom:4.1.140.Final')
     implementation 'io.netty:netty-transport'
     implementation 'io.netty:netty-handler'

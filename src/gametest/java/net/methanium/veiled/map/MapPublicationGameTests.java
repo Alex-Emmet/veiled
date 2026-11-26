@@ -7,6 +7,9 @@ import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.authoring.MapEditorService;
 import net.methanium.veiled.map.authoring.MapEditorWorkspace;
+import net.methanium.veiled.map.authoring.diagnostic.ValidationPass;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
@@ -67,9 +70,17 @@ public final class MapPublicationGameTests {
     @GameTest
     public void cartographyAndSettingsReusePublishedGeometry(GameTestHelper helper) { save(helper, "metadata"); }
 
+    @GameTest
+    public void invalidCartographyWorkerReportBlocksPublication(GameTestHelper helper) { save(helper, "cartography_invalid"); }
+
+    @GameTest
+    public void staleCartographyWorkerReportCannotAuthorizePublication(GameTestHelper helper) { save(helper, "cartography_stale"); }
+
     private static void save(GameTestHelper helper, String scenario) {
         var player = helper.makeMockServerPlayerInLevel();
+        var server = helper.getLevel().getServer();
         boolean malformed = scenario.equals("malformed");
+        boolean cartographyProbe = scenario.startsWith("cartography_");
         var collaborator = malformed ? helper.makeMockServerPlayerInLevel() : null;
         String id = "publication_" + UUID.randomUUID().toString().replace("-", "");
         var root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
@@ -78,12 +89,21 @@ public final class MapPublicationGameTests {
         var repository = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService());
         var runtimes = new EditorRuntimeRegistry();
         var admin = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
-        var compiled = new java.util.concurrent.atomic.AtomicReference<>(new CompletableFuture<AcousticTopology>());
+        var compiled = new java.util.concurrent.atomic.AtomicReference<>(new CompletableFuture<net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult>());
         var compilations = new java.util.concurrent.atomic.AtomicInteger();
         var copies = new java.util.concurrent.atomic.AtomicInteger();
+        var releaseValidation = new CompletableFuture<Void>();
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
                 case "submitArtifact" -> {
+                    if (cartographyProbe && arguments[0] == PerformanceStage.MAP_EDITOR_VALIDATE) {
+                        var validation = (java.util.concurrent.Callable<?>) arguments[1];
+                        yield releaseValidation.thenApplyAsync(ignored -> {
+                            if (server.isSameThread()) throw new AssertionError("Cartography validation ran on the server thread");
+                            try { return validation.call(); }
+                            catch (Exception failure) { throw new java.util.concurrent.CompletionException(failure); }
+                        });
+                    }
                     try { yield CompletableFuture.completedFuture(((java.util.concurrent.Callable<?>) arguments[1]).call()); }
                     catch (Exception failure) { yield CompletableFuture.failedFuture(failure); }
                 }
@@ -144,15 +164,50 @@ public final class MapPublicationGameTests {
                 .setValue(net.minecraft.world.level.block.DoorBlock.HINGE,
                     net.minecraft.world.level.block.state.properties.DoorHingeSide.RIGHT), 18);
         }
+        var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
+        var controller = new MapEditorWorldController(server, new ServerNextTickQueue(), admin,
+            repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions")),
+                storage, server, (reservation, mapId) -> CompletableFuture.completedFuture(false),
+                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), runtimes);
+        Runnable finish = () -> {
+            storage.close();
+            admin.cancel(player);
+            runtimes.remove(player.getUUID());
+            runtimes.released(runtime);
+            player.discard();
+            helper.succeed();
+        };
+        if (cartographyProbe) {
+            var stale = scenario.equals("cartography_stale");
+            var document = admin.workspaceFor(player.getUUID()).document();
+            var status = admin.status(player.getUUID());
+            admin.applyAction(player, status.sessionId(), status.draftRevision(), new MapEditorAction.CreateMap());
+            if (!stale) removeCartographyBase(document);
+            var saved = controller.checkpoint(player, admin.prepareSave(player));
+            helper.assertTrue(controller.hasPendingSave(player.getUUID()) && !saved.isDone(), "Save did not await worker validation");
+            helper.assertFalse(admin.status(player.getUUID()).evidence().completed().containsKey(ValidationPass.CARTOGRAPHY),
+                "Unvalidated cartography already has a completion stamp");
+            if (stale) removeCartographyBase(document);
+            releaseValidation.complete(null);
+            saved.whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
+                var cause = net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure);
+                var expected = stale ? "error.veiled.map.definition_changed_save_again" : "error.veiled.map.publish_blocked";
+                helper.assertTrue(cause instanceof VeiledOperationException operation
+                    && operation.translationKey().orElseThrow().equals(expected), "Unexpected cartography save result: " + cause);
+                helper.assertTrue(compilations.get() == 0 && repository.get(id) == null, "Cartography validation allowed publication");
+                var validated = admin.status(player.getUUID());
+                helper.assertTrue(validated.evidence().completed().containsKey(ValidationPass.CARTOGRAPHY) != stale,
+                    "Cartography completion was assigned to the wrong revision");
+                helper.assertTrue(validated.validation().issues().stream().anyMatch(issue -> issue.code().equals("cartography.base")) != stale,
+                    "Cartography semantic diagnostics did not match the current revision");
+                finish.run();
+            }));
+            return;
+        }
         var compiler = new AcousticCompilationCoordinator(new AcousticCompilationBudget(1000, 1_000_000_000), Runnable::run,
             NavigationPublicationMode.REQUIRED, artifacts.navigationArtifacts(), artifacts);
         var compilation = compiler.submit(AcousticCompilationKey.publication(id, definition.revision(), 0), helper.getLevel(), definition);
         while (!compilation.isDone()) compiler.tick();
-        var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
-        var controller = new MapEditorWorldController(helper.getLevel().getServer(), new ServerNextTickQueue(), admin,
-            repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions")),
-                storage, helper.getLevel().getServer(), (reservation, mapId) -> CompletableFuture.completedFuture(false),
-                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), runtimes);
         var saved = controller.checkpoint(player, definition);
         helper.assertTrue(controller.hasPendingSave(player.getUUID()), "Save must remain pending during compilation");
         try {
@@ -175,14 +230,6 @@ public final class MapPublicationGameTests {
             if (failure == null) compiled.get().complete(topology);
             else compiled.get().completeExceptionally(failure);
         });
-        Runnable finish = () -> {
-            storage.close();
-            admin.cancel(player);
-            runtimes.remove(player.getUUID());
-            runtimes.released(runtime);
-            player.discard();
-            helper.succeed();
-        };
         saved.whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
             boolean valid = scenario.equals("valid") || scenario.equals("definition") || scenario.equals("disconnect") || scenario.equals("metadata");
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
@@ -206,7 +253,6 @@ public final class MapPublicationGameTests {
                 var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(definition.gameDefaults());
                 defaults.morningTicks += 20;
                 admin.setGameDefaults(player, defaults.build());
-                var server = helper.getLevel().getServer();
                 var metadata = controller.checkpoint(player, admin.prepareSave(player));
                 server.managedBlock(metadata::isDone);
                 metadata.join();
@@ -228,6 +274,7 @@ public final class MapPublicationGameTests {
                 compiled.set(new CompletableFuture<>());
                 runtimes.markWorldChanged(player.getUUID());
                 var changedWorld = controller.checkpoint(player, admin.prepareSave(player));
+                server.managedBlock(() -> compilations.get() == 2 || changedWorld.isDone());
                 helper.assertTrue(compilations.get() == 2 && !changedWorld.isDone(), "Block changes must still compile geometry");
                 compiled.get().completeExceptionally(new IllegalStateException("Stop after verifying full-save selection"));
                 server.managedBlock(changedWorld::isDone);
@@ -267,5 +314,12 @@ public final class MapPublicationGameTests {
             finish.run();
         }));
         helper.getLevel().getServer().managedBlock(saved::isDone);
+    }
+
+    private static void removeCartographyBase(net.methanium.veiled.map.authoring.MapEditorDocument document) {
+        document.mutate(draft -> {
+            var book = draft.cartography();
+            draft.setCartography(new CartographyDefinition("missing", book.automaticPageSelection(), book.fallback(), book.pages(), book.palette()));
+        });
     }
 }

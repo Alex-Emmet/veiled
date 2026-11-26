@@ -66,12 +66,6 @@ public final class ShardedArcSpool implements AutoCloseable {
     }
 
     @Override public void close() throws IOException {
-        try {
-            file.close();
-        } catch (IOException failure) {
-            ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(path), failure);
-            throw failure;
-        }
-        Files.deleteIfExists(path);
+        ResourceCleanup.closeAndDelete(file, path);
     }
 }

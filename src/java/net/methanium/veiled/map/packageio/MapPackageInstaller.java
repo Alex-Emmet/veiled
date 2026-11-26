@@ -18,6 +18,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 /** Blocking installation work. Call from a bounded content worker, never a Minecraft thread. */
 public final class MapPackageInstaller implements AutoCloseable {
@@ -104,12 +105,15 @@ public final class MapPackageInstaller implements AutoCloseable {
             try (var input = response.body(); var output = scratch.open(archive, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                     var guard = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
                         Thread.ofPlatform().daemon().name("Veiled-Download-Cancellation").factory())) {
-                var lastProgress = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
+                record ReadWindow(long started) {}
+                var waitingForRead = new java.util.concurrent.atomic.AtomicReference<ReadWindow>();
                 var timedOut = new java.util.concurrent.atomic.AtomicBoolean();
                 guard.scheduleAtFixedRate(() -> {
-                    boolean expired = System.nanoTime() - lastProgress.get() >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(DOWNLOAD_STALL.toMillis());
+                    var window = waitingForRead.get();
+                    boolean expired = window != null && System.nanoTime() - window.started() >= DOWNLOAD_STALL.toNanos()
+                        && waitingForRead.compareAndSet(window, null);
+                    if (expired) timedOut.set(true);
                     if (expired || cancelled.getAsBoolean()) {
-                        timedOut.set(expired);
                         try { input.close(); }
                         catch (IOException closing) { /* The reader reports the download failure. */ }
                     }
@@ -120,29 +124,35 @@ public final class MapPackageInstaller implements AutoCloseable {
                     if (declared != release.archiveBytes()) throw new IOException("Download size mismatch");
                     byte[] buffer = new byte[64 * 1024];
                     long received = 0;
-                    int read;
-                    while ((read = input.read(buffer)) != -1) {
+                    while (true) {
                         if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Download cancelled");
+                        var window = new ReadWindow(System.nanoTime());
+                        waitingForRead.set(window);
+                        int read = input.read(buffer);
+                        if (!waitingForRead.compareAndSet(window, null)) throw new IOException("Map download stalled");
+                        if (read == -1) break;
                         if (read > release.archiveBytes() - received) throw new IOException("Download exceeds release size");
                         output.write(buffer, 0, read);
                         received += read;
-                        if (read > 0) lastProgress.set(System.nanoTime());
                         progress.accept(received);
                     }
                     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Download cancelled");
-                    if (timedOut.get()) throw new IOException("Map download stalled");
                     if (received != release.archiveBytes()) throw new IOException("Truncated map download");
                 } catch (IOException failure) {
                     if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Download cancelled");
+                    if (timedOut.get()) throw new IOException("Map download stalled", failure);
                     throw failure;
-                } finally { guard.shutdownNow(); }
+                } finally {
+                    waitingForRead.set(null);
+                    guard.shutdownNow();
+                }
             }
             if (PackageArchive.expandedBytes(archive, limits, cancelled) != expansion)
                 throw new IOException("Indexed expansion size differs from authenticated archive plan");
             PackageArchive.extract(archive, staging, release, limits, cancelled, phase, scratch);
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Installation cancelled");
             phase.accept(PackageWorkPhase.VALIDATING_CONTENT);
-            MapPackageValidator.validate(staging, release, expected, limits);
+            MapPackageValidator.validateSource(staging, release, expected, limits, new IoCancellation(cancelled));
             registry.rememberProvenance(family,release);
             prepared=true;
             return new PreparedPackage(work,release,ownership);

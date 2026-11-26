@@ -67,22 +67,29 @@ public final class BookReferenceProjector {
             Collection<String> setupGuaranteedRoleIds, Collection<PublicRoleRuleView> publicRoleRules,
             RosterAnalysisService analysis) {
         return project(revision, content, configuration, setupGuaranteedRoleIds, publicRoleRules,
-            PublicRoleDomain.capture(content, configuration), analysis.analyze(configuration, configuration.publicCounts().total()));
+            PublicRoleDomain.capture(content, configuration),
+            analysis.analyze(configuration, configuration.publicCounts().total()).guaranteedRoles());
     }
 
     public static BookReferenceView project(long revision, PreparedPublicRoster prepared,
             Collection<String> setupGuaranteedRoleIds, Collection<PublicRoleRuleView> publicRoleRules) {
         return project(revision, prepared.content(), prepared.configuration(), setupGuaranteedRoleIds, publicRoleRules,
-            prepared.domain(), prepared.analysis());
+            prepared.domain(), prepared.analysis().guaranteedRoles());
+    }
+
+    public static BookReferenceView pending(long revision, ContentCatalog content, RosterConfiguration configuration,
+            Collection<PublicRoleRuleView> publicRoleRules) {
+        return project(revision, content, configuration, List.of(), publicRoleRules,
+            PublicRoleDomain.capture(content, configuration), List.of());
     }
 
     private static BookReferenceView project(long revision, ContentCatalog content, RosterConfiguration configuration,
             Collection<String> setupGuaranteedRoleIds, Collection<PublicRoleRuleView> publicRoleRules,
-            PublicRoleDomain domain, RosterAnalysisService.Analysis analysis) {
+            PublicRoleDomain domain, Collection<String> guaranteedRoleIds) {
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.ROSTER_VIEW_PROJECT)) {
             var counts = configuration.publicCounts();
-            var guaranteed = new TreeSet<>(analysis.guaranteedRoles());
+            var guaranteed = new TreeSet<>(guaranteedRoleIds);
             for (String id : setupGuaranteedRoleIds) {
                 if (!configuration.possibleRoleIds().contains(id))
                     throw new IllegalArgumentException("Setup-guaranteed role is not possible: " + id);

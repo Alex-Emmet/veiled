@@ -1,6 +1,7 @@
 package net.methanium.veiled.relay;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyPreviewPages;
 import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
@@ -19,7 +20,11 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.*;
+
+import static net.methanium.veiled.relay.CatalogueDatabase.query;
 
 public final class CatalogueStore {
     private final Path root;
@@ -27,21 +32,22 @@ public final class CatalogueStore {
 
     public CatalogueStore(Path root) { this.root = root.toAbsolutePath().normalize(); }
 
-    public List<MapFamily> families() throws IOException {
+    private List<MapFamily> legacyFamilies() throws IOException {
         Path index = root.resolve("families.json");
         return Files.exists(index) ? MapFamilyJson.decode(StrictJson.read(index, CatalogueIndexLimits.INDEX_BYTES)) : List.of();
     }
 
-    public List<MapRelease> releases() throws IOException {
+    private List<MapRelease> legacyReleases() throws IOException {
         Path directory = root.resolve("releases");
         if (!Files.isDirectory(directory)) return List.of();
         var result = new ArrayList<MapRelease>();
-        try (var paths = Files.list(directory)) {
-            for (Path path : paths.filter(file -> file.getFileName().toString().matches("[a-z0-9_-]+\\.json")).sorted().toList()) {
+        try (var paths = Files.newDirectoryStream(directory, "*.json")) {
+            for (Path path : paths) {
+                if (!path.getFileName().toString().matches("[a-z0-9_-]+\\.json")) continue;
+                if (result.size() == CatalogueIndexLimits.RELEASE_COUNT) throw new IOException("Catalogue count limit");
                 var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(path, CatalogueIndexLimits.RELEASE_BYTES));
                 if (!path.getFileName().toString().equals(release.releaseId() + ".json")) throw new IOException("Release identity mismatch");
                 result.add(release);
-                if (result.size() > CatalogueIndexLimits.RELEASE_COUNT) throw new IOException("Catalogue count limit");
             }
         }
         return List.copyOf(result);
@@ -52,9 +58,26 @@ public final class CatalogueStore {
             case "map-releases" -> root.resolve("releases").resolve(PackagePaths.requireId(identity) + ".json");
             case "map-packages" -> root.resolve("packages").resolve(PackagePaths.requireHash(identity));
             case "map-previews" -> root.resolve("previews").resolve(PackagePaths.requireHash(identity));
+            case "map-preview-archives" -> root.resolve("preview-archives").resolve(PackagePaths.requireHash(identity));
             case "map-media" -> root.resolve("media").resolve(PackagePaths.requireHash(identity));
             default -> throw new IllegalArgumentException("Unknown catalogue object");
         };
+    }
+
+    byte[] previewPage(String identity, int block) throws IOException {
+        Path tree = previewTree(identity);
+        Path descriptor = object("map-previews", identity);
+        if (!Files.isRegularFile(tree, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(descriptor, LinkOption.NOFOLLOW_LINKS)) return null;
+        byte[] bytes = CatalogueGeneration.readBounded(descriptor, CartographyPreviewPages.ROOT_BYTES);
+        if (!PackageHashes.sha256(bytes).equals(identity)) throw new IOException("Catalogue preview root digest differs");
+        var preview = CartographyPreviewPages.decode(bytes);
+        if (block < 0 || (long) block * CartographyPreviewPages.BLOCK_BYTES >= preview.archive().bytes()) return null;
+        return CartographyPreviewPages.response(object("map-preview-archives", preview.archive().sha256()), tree, preview, block);
+    }
+
+    private Path previewTree(String identity) {
+        return root.resolve("preview-page-indexes").resolve(PackagePaths.requireHash(identity));
     }
 
     /** Offline operator operation. Publisher access is the service account's filesystem permission. */
@@ -62,8 +85,7 @@ public final class CatalogueStore {
         importRelease(directory, "operator", null, null);
     }
     public void importRelease(Path directory, String publisherId, String versionLabel, Boolean preferred) throws IOException {
-        Files.createDirectories(root);
-        try (var channel = FileChannel.open(root.resolve(".publisher.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try (var channel = openPublisherLock();
                 var lock = channel.lock()) {
             importLocked(directory, publisherId, versionLabel, preferred);
         } catch (IllegalArgumentException invalid) {
@@ -88,6 +110,13 @@ public final class CatalogueStore {
 
     private void importWithScratch(Path source, MapRelease release, String publisherId, String versionLabel, Boolean preferred,
             long expandedBytes, PackageScratch reservation, PackageScratch scratch) throws IOException {
+        String active = activationId();
+        Path previous = active == null ? null : database(active);
+        if (active == null ? hasLegacyIndex() : !Files.isRegularFile(databaseFile(previous))) {
+            throw new IOException("Legacy catalogue requires catalogue migrate before import");
+        }
+        if (previous != null) snapshot(active);
+
         Path staging = Files.createTempDirectory(root, ".import-");
         try {
             Path archive = staging.resolve(source.getFileName());
@@ -105,71 +134,193 @@ public final class CatalogueStore {
             }
             if (release.preview() != null) {
                 if (manifest.preview() == null) throw new IOException("Missing preview metadata");
-                putImmutable(payload.resolve(release.preview().path()), object("map-previews", release.preview().sha256()), scratch);
+                Path previewFile = payload.resolve(release.preview().path());
+                String previewId = release.preview().sha256();
+                if (manifest.preview().paged()) {
+                    var preview = CartographyPreviewPages.read(previewFile);
+                    Path definition = payload.resolve(manifest.definitionPath());
+                    putImmutable(preview.archive().path(definition.getParent()),
+                        object("map-preview-archives", preview.archive().sha256()), scratch);
+                    putImmutable(payload.resolve(CartographyPreviewPages.TREE_PATH), previewTree(previewId), scratch);
+                }
+                putImmutable(previewFile, object("map-previews", previewId), scratch);
             }
             putImmutable(archive, object("map-packages", release.selection().archiveSha256()), scratch);
-            String active = activationId();
-            List<MapFamily> publishedFamilies;
-            List<MapRelease> publishedReleases;
+            UUID catalogueId = catalogueId(staging, scratch);
+            var key = new MapFamilyKey(catalogueId, publisherId, release.selection().mapId());
+            Path candidate = staging.resolve("catalogue");
+            if (previous != null) {
+                scratch.copy(databaseFile(previous), databaseFile(candidate), CatalogueStore::checkInterrupted,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            }
+            byte[] descriptorBytes;
+            try (var db = CatalogueDatabase.open(candidate, false, previous != null)) {
+                if (previous == null) CatalogueDatabase.create(db);
+                db.setAutoCommit(false);
+                descriptorBytes = publishRelease(db, key, release, versionLabel, preferred, expandedBytes);
+                db.commit();
+            } catch (SQLException failure) {
+                throw new IOException("Could not index catalogue release", failure);
+            }
+
             if (active == null) {
-                publishedFamilies = families();
-                publishedReleases = releases();
-            } else {
-                var generation = generation(active);
-                publishedFamilies = generation.families(root);
-                publishedReleases = generation.releases(root);
+                Path baseline = staging.resolve("empty");
+                try (var db = CatalogueDatabase.open(baseline, false, false)) {
+                    CatalogueDatabase.create(db);
+                } catch (SQLException failure) {
+                    throw new IOException("Could not initialize catalogue generation", failure);
+                }
+                activateDatabase(staging, baseline, scratch);
             }
-
-            var families = new ArrayList<>(publishedFamilies);
-            Path identity=root.resolve("catalogue-id");
-            UUID catalogueId;
-            if(Files.exists(identity))catalogueId=UUID.fromString(Files.readString(identity).strip());
-            else {
-                catalogueId = UUID.randomUUID();
-                Path id = staging.resolve("catalogue-id");
-                scratch.write(id, catalogueId.toString().getBytes(StandardCharsets.US_ASCII));
-                putImmutable(id, identity, scratch);
-            }
-            var key=new MapFamilyKey(catalogueId,publisherId,release.selection().mapId());
-            var previous=families.stream().filter(f -> f.key().equals(key)).findFirst().orElse(null);
-            var versions=new ArrayList<IndexedMapRelease>(previous==null?List.of():previous.releases());
-            var existing=versions.stream().filter(v -> v.release().releaseId().equals(release.releaseId())).findFirst().orElse(null);
-            if(existing!=null && !existing.release().equals(release))throw new IOException("Indexed release identity conflict");
-            if(existing==null) {
-                long sequence=versions.stream().mapToLong(IndexedMapRelease::publicationSequence).max().orElse(0)+1;
-                versions.add(new IndexedMapRelease(release,versionLabel==null?"Release "+sequence:versionLabel,sequence,Boolean.TRUE.equals(preferred),expandedBytes));
-            } else if(versionLabel!=null || preferred!=null) {
-                versions.remove(existing);
-                versions.add(new IndexedMapRelease(release,versionLabel==null?existing.versionLabel():versionLabel,existing.publicationSequence(),
-                    preferred==null?existing.preferred():preferred,existing.expandedBytes()));
-            }
-            if(Boolean.TRUE.equals(preferred))versions.replaceAll(v -> !v.release().releaseId().equals(release.releaseId())
-                && v.release().compatibility().equals(release.compatibility()) && v.preferred()
-                    ? new IndexedMapRelease(v.release(),v.versionLabel(),v.publicationSequence(),false,v.expandedBytes()):v);
-            if(previous!=null)families.remove(previous);
-            families.add(new MapFamily(key,release.displayName(),versions));
-            var candidate = new TreeMap<String, MapRelease>();
-            for (var existingRelease : publishedReleases) candidate.put(existingRelease.releaseId(), existingRelease);
-            var existingDescriptor = candidate.putIfAbsent(release.releaseId(), release);
-            if (existingDescriptor != null && !existingDescriptor.equals(release)) {
-                throw new IOException("Immutable catalogue object conflict");
-            }
-
-            CatalogueGeneration.validateDescriptors(root, publishedReleases);
-            var releases = List.copyOf(candidate.values());
-            var snapshot = new CatalogueSnapshot(families, releases);
             Path descriptor = staging.resolve("release.json");
-            scratch.write(descriptor, CatalogueIndexEncoding.release(release));
-            if (active == null) {
-                var baseline = new CatalogueSnapshot(publishedFamilies, publishedReleases);
-                activate(staging, writeGeneration(staging, baseline, scratch), scratch);
-            }
-
+            scratch.write(descriptor, descriptorBytes);
             putImmutable(descriptor, object("map-releases", release.releaseId()), scratch);
-            String activation = writeGeneration(staging, snapshot, scratch);
-            publish(staging.resolve("families.json"), root.resolve("families.json"));
-            activate(staging, activation, scratch);
-        } finally { deleteTree(staging); }
+            activateDatabase(staging, candidate, scratch);
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    private static byte[] publishRelease(Connection db, MapFamilyKey key, MapRelease release, String label,
+            Boolean preferred, long expandedBytes) throws SQLException, IOException {
+        Long family = null;
+        try (var select = query(db, "SELECT family_id FROM families WHERE family_key = ?", StrictJson.GSON.toJson(key));
+                var row = select.executeQuery()) {
+            if (row.next()) family = row.getLong(1);
+        }
+        if (family == null) family = CatalogueDatabase.addFamily(db, key, release.displayName());
+
+        IndexedMapRelease old = null;
+        byte[] descriptor = null;
+        try (var select = query(db, "SELECT * FROM releases WHERE release_id = ?", release.releaseId());
+                var row = select.executeQuery()) {
+            if (row.next()) {
+                descriptor = row.getBytes("descriptor");
+                if (!release.equals(CatalogueDatabase.descriptor(descriptor)))
+                    throw new IOException("Immutable catalogue release identity conflict");
+                long owner = row.getLong("family_id");
+                if (!row.wasNull()) {
+                    if (owner != family) throw new IOException("Catalogue release already belongs to another family");
+                    old = CatalogueDatabase.indexed(row);
+                }
+            }
+        }
+
+        if (descriptor == null) {
+            descriptor = CatalogueIndexEncoding.release(release);
+            CatalogueDatabase.addRelease(db, release, descriptor);
+        }
+        long sequence;
+        if (old == null) {
+            try (var select = query(db, "SELECT sequence_no FROM releases WHERE family_id = ? ORDER BY family_id DESC, sequence_no DESC LIMIT 1", family);
+                    var row = select.executeQuery()) {
+                sequence = row.next() ? Math.incrementExact(row.getLong(1)) : 1;
+            }
+        } else {
+            sequence = old.publicationSequence();
+            expandedBytes = old.expandedBytes();
+        }
+        if (Boolean.TRUE.equals(preferred)) {
+            try (var update = query(db, """
+                    UPDATE releases SET preferred = FALSE
+                    WHERE family_id = ? AND compatibility = ? AND preferred = TRUE AND release_id <> ?
+                    """, family, CatalogueDatabase.compatibilityKey(release.compatibility()), release.releaseId())) {
+                update.executeUpdate();
+            }
+        }
+        var indexed = new IndexedMapRelease(release, label != null ? label : old == null ? "Release " + sequence : old.versionLabel(),
+            sequence, preferred != null ? preferred : old != null && old.preferred(), expandedBytes);
+        CatalogueDatabase.indexRelease(db, family, indexed);
+        try (var update = query(db, "UPDATE families SET display_name = ? WHERE family_id = ?", release.displayName(), family)) {
+            update.executeUpdate();
+        }
+        return descriptor;
+    }
+
+    public void migrateLegacy() throws IOException {
+        try (var channel = openPublisherLock();
+                var lock = channel.lock()) {
+            String active = activationId();
+            if (active != null && Files.isRegularFile(databaseFile(database(active)))) {
+                snapshot(active);
+                return;
+            }
+            var legacy = active == null ? null : CatalogueGeneration.read(
+                root.resolve("generations").resolve(active + ".manifest"), active);
+            var families = legacy == null ? legacyFamilies() : legacy.families(root);
+            var releases = legacy == null ? legacyReleases() : legacy.releases(root);
+            Path staging = Files.createTempDirectory(root, ".migrate-");
+            try (var scratch = PackageScratch.track(root)) {
+                Path identity = root.resolve("catalogue-id");
+                if (!Files.exists(identity) && !families.isEmpty()) {
+                    UUID id = families.getFirst().key().catalogueId();
+                    if (families.stream().anyMatch(family -> !family.key().catalogueId().equals(id))) {
+                        throw new IOException("Missing catalogue-id for multiple legacy catalogue identities");
+                    }
+                    writeCatalogueId(staging, scratch, identity, id);
+                }
+                Path candidate = staging.resolve("catalogue");
+                try (var db = CatalogueDatabase.open(candidate, false, false)) {
+                    CatalogueDatabase.create(db);
+                    db.setAutoCommit(false);
+                    for (var release : releases) {
+                        var descriptor = CatalogueGeneration.readBounded(object("map-releases", release.releaseId()), CatalogueIndexLimits.RELEASE_BYTES);
+                        if (!release.equals(CatalogueDatabase.descriptor(descriptor)))
+                            throw new IOException("Catalogue descriptor differs from generation");
+                        CatalogueDatabase.addRelease(db, release, descriptor);
+                    }
+                    for (var family : families) {
+                        long id = CatalogueDatabase.addFamily(db, family.key(), family.displayName());
+                        for (var indexed : family.releases()) {
+                            try (var select = query(db, "SELECT descriptor, family_id FROM releases WHERE release_id = ?", indexed.release().releaseId());
+                                    var row = select.executeQuery()) {
+                                if (!row.next() || row.getObject("family_id") != null
+                                        || !indexed.release().equals(CatalogueDatabase.descriptor(row.getBytes("descriptor")))) {
+                                    throw new IOException("Inconsistent legacy family release");
+                                }
+                            }
+                            CatalogueDatabase.indexRelease(db, id, indexed);
+                        }
+                    }
+                    db.commit();
+                }
+                activateDatabase(staging, candidate, scratch);
+            } finally {
+                deleteTree(staging);
+            }
+        } catch (SQLException | IllegalArgumentException failure) {
+            throw new IOException("Could not migrate catalogue", failure);
+        }
+    }
+
+    private FileChannel openPublisherLock() throws IOException {
+        Files.createDirectories(root);
+        return FileChannel.open(root.resolve(".publisher.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+
+    private UUID catalogueId(Path staging, PackageScratch scratch) throws IOException {
+        Path identity = root.resolve("catalogue-id");
+        if (Files.exists(identity)) {
+            return UUID.fromString(new String(CatalogueGeneration.readBounded(identity, 37), StandardCharsets.US_ASCII).strip());
+        }
+        UUID id = UUID.randomUUID();
+        writeCatalogueId(staging, scratch, identity, id);
+        return id;
+    }
+
+    private static void writeCatalogueId(Path staging, PackageScratch scratch, Path identity, UUID id) throws IOException {
+        Path staged = staging.resolve("catalogue-id");
+        scratch.write(staged, id.toString().getBytes(StandardCharsets.US_ASCII));
+        putImmutable(staged, identity, scratch);
+    }
+
+    private boolean hasLegacyIndex() throws IOException {
+        if (Files.exists(root.resolve("families.json"))) return true;
+        Path releases = root.resolve("releases");
+        if (!Files.isDirectory(releases)) return false;
+        try (var paths = Files.list(releases)) {
+            return paths.anyMatch(path -> path.getFileName().toString().endsWith(".json"));
+        }
     }
 
     String activationId() throws IOException {
@@ -178,52 +329,46 @@ public final class CatalogueStore {
         return PackagePaths.requireHash(new String(CatalogueGeneration.readBounded(pointer, 65), StandardCharsets.US_ASCII).strip());
     }
 
-    CatalogueSnapshot snapshot(String activation) throws IOException {
-        return activation == null ? new CatalogueSnapshot(families(), releases()) : generation(activation).load(root);
+    CatalogueSnapshot snapshot(String identity) throws IOException {
+        if (identity == null) {
+            if (hasLegacyIndex()) throw new IOException("Legacy catalogue requires catalogue migrate");
+            return new CatalogueSnapshot(null, null);
+        }
+        Path database = database(identity);
+        Path file = databaseFile(database);
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing indexed catalogue generation " + identity);
+        if (!PackageHashes.sha256(file).equals(identity)) throw new IOException("Catalogue database digest mismatch");
+        return new CatalogueSnapshot(database, identity);
     }
 
-    private CatalogueGeneration generation(String identity) throws IOException {
-        return CatalogueGeneration.read(generationManifest(identity), identity);
+    private Path database(String identity) {
+        return root.resolve("generations").resolve(PackagePaths.requireHash(identity));
     }
 
-    private Path generationManifest(String identity) {
-        return root.resolve("generations").resolve(identity + ".manifest");
+    private static Path databaseFile(Path database) {
+        return database.resolveSibling(database.getFileName() + ".mv.db");
     }
 
-    private String writeGeneration(Path staging, CatalogueSnapshot snapshot, PackageScratch scratch) throws IOException {
-        var generation = new CatalogueGeneration(
-            writeGenerationIndex(staging, "families.json", snapshot.familyBytes(), scratch),
-            writeGenerationIndex(staging, "releases.json", snapshot.releaseBytes(), scratch));
-        Path manifest = staging.resolve("generation.manifest");
-        byte[] bytes = generation.encode().getBytes(StandardCharsets.US_ASCII);
-        writeStaged(manifest, bytes, scratch);
-        String identity = PackageHashes.sha256(bytes);
-        putImmutable(manifest, generationManifest(identity), scratch);
-        return identity;
-    }
-
-    private void activate(Path staging, String identity, PackageScratch scratch) throws IOException {
+    private void activateDatabase(Path staging, Path database, PackageScratch scratch) throws IOException {
+        Path file = databaseFile(database);
+        String identity = PackageHashes.sha256(file);
+        new CatalogueSnapshot(database, identity);
+        Path target = databaseFile(database(identity));
+        Files.createDirectories(target.getParent());
+        if (Files.exists(target)) {
+            if (!PackageHashes.sha256(target).equals(identity)) throw new IOException("Catalogue database digest mismatch");
+        } else {
+            publish(file, target);
+        }
         Path pointer = staging.resolve("active-generation");
         scratch.write(pointer, (identity + "\n").getBytes(StandardCharsets.US_ASCII));
         publish(pointer, root.resolve("active-generation"));
-    }
-
-    private String writeGenerationIndex(Path staging, String name, byte[] bytes, PackageScratch scratch) throws IOException {
-        String digest = PackageHashes.sha256(bytes);
-        Path path = staging.resolve(name);
-        writeStaged(path, bytes, scratch);
-        putImmutable(path, root.resolve("generations").resolve(digest + ".index"), scratch);
-        return digest;
     }
 
     private static void publish(Path source, Path target) throws IOException {
         try (var file = FileChannel.open(source, StandardOpenOption.WRITE)) { file.force(true); }
         Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         try (var file = FileChannel.open(target.getParent(), StandardOpenOption.READ)) { file.force(true); }
-    }
-
-    private static void writeStaged(Path path, byte[] bytes, PackageScratch scratch) throws IOException {
-        scratch.write(path, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
     }
 
     private static void checkInterrupted() throws IOException {

@@ -1,56 +1,125 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchIndex;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
-import net.methanium.veiled.map.navigation.PathDefinitionDigest;
-import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.validation.ValidationIssue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
+import org.h2.mvstore.MVMap;
 
 final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoCloseable {
     private final RoadAssetDirectory.Writer directory;
+    private final RoadEntryPages entries;
     private final Path scratch;
     private final Runnable checkpoint;
-    private final Map<UUID, List<RoadIndex.Descriptor>> outgoing = new HashMap<>();
+    private static final int SPATIAL_BYTES = 60;
+    private static final int OUTGOING_BYTES = 169;
+    private final SortedRoadRecords spatial;
+    private final SortedRoadRecords outgoing;
+    private final NavigationScratchIndex routeCounts;
+    private final MVMap<String, byte[]> counts;
     private long passage;
+    private final boolean stableDestinations;
     private DestinationKey lastDestination;
 
-    RoadArtifactWriter(FileChannel file, Path scratch, Runnable checkpoint) throws IOException {
+    static List<ValidationIssue> seal(Path artifact, String physicalIdentity, long revision, String pathDigest,
+            String compilationFingerprint, int format, PagedNavigationFile.PathProducer producer, Runnable checkpoint) throws IOException {
+        if (revision < 0 || !PagedNavigationFile.shardedPaths(format)) throw new IllegalArgumentException("Invalid navigation revision or format");
+        try (var file = FileChannel.open(artifact, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            ShardedNavigationFile.verifyStaged(file, physicalIdentity, checkpoint);
+            file.position(file.size());
+            var context = ByteBuffer.allocate(PagedNavigationFile.SHARDED_CONTEXT_BYTES).putLong(revision)
+                .put(HexFormat.of().parseHex(compilationFingerprint));
+            PagedNavigationFile.writeFully(file, context.flip());
+            List<ValidationIssue> issues;
+            try (var writer = new RoadArtifactWriter(file, artifact.toAbsolutePath().getParent(), format, checkpoint)) {
+                issues = producer.compile(writer);
+                writer.finish(pathDigest);
+            }
+            checkpoint.run();
+            file.position(0);
+            var version = ByteBuffer.allocate(Integer.BYTES * 2).putInt(PagedNavigationFile.MAGIC).putInt(format);
+            PagedNavigationFile.writeFully(file, version.flip());
+            file.force(true);
+            return issues;
+        }
+    }
+
+    RoadArtifactWriter(FileChannel file, Path scratch, int format, Runnable checkpoint) throws IOException {
+        stableDestinations = format == PagedNavigationFile.STABLE_DESTINATION_FORMAT;
         directory = new RoadAssetDirectory.Writer(file, scratch, checkpoint);
+        var cleanup = new ArrayList<AutoCloseable>();
+        cleanup.add(directory);
+        try {
+            entries = new RoadEntryPages(scratch, checkpoint);
+            cleanup.add(entries);
+            spatial = new SortedRoadRecords(scratch, SPATIAL_BYTES, RoadArtifactWriter::compareSpatial, checkpoint);
+            cleanup.add(spatial);
+            outgoing = new SortedRoadRecords(scratch, OUTGOING_BYTES, RoadArtifactWriter::compareOutgoing, checkpoint);
+            cleanup.add(outgoing);
+            routeCounts = new NavigationScratchIndex(scratch);
+            cleanup.add(routeCounts);
+            counts = routeCounts.map("counts");
+        } catch (IOException | RuntimeException | Error failure) {
+            for (var resource : cleanup.reversed()) {
+                ResourceCleanup.closeAfterFailure(resource, failure);
+            }
+            throw failure;
+        }
         this.scratch = scratch;
         this.checkpoint = checkpoint;
     }
 
     @Override public void points(List<CompiledPathNetwork.Point> points) throws IOException {
-        var spatial = new HashMap<NavigationPageId, List<CompiledPathNetwork.Point>>();
         for (var point : points) {
-            add(new RoadAssetKey.Point(point.id()), new RoadIndex.Point(point));
-            spatial.computeIfAbsent(point.binding().page(), ignored -> new ArrayList<>()).add(point);
+            checkpoint.run();
+            var bytes = new ByteArrayOutputStream(SPATIAL_BYTES);
+            RoadPageCodec.writePoint(new DataOutputStream(bytes), point);
+            var record = bytes.toByteArray();
+            directory.add(new RoadAssetKey.Point(point.id()), record);
+            spatial.add(record);
         }
-        for (var entry : spatial.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
-            var pointsInBucket = entry.getValue();
-            for (int start = 0; start < pointsInBucket.size(); start += RoadIndex.RECORDS_PER_PAGE) {
-                int end = Math.min(start + RoadIndex.RECORDS_PER_PAGE, pointsInBucket.size());
-                add(new RoadAssetKey.Spatial(entry.getKey(), start / RoadIndex.RECORDS_PER_PAGE),
-                    new RoadIndex.Spatial(pointsInBucket.subList(start, end), end < pointsInBucket.size()));
-            }
-        }
+    }
+
+    private static int compareSpatial(byte[] first, byte[] second) {
+        var a = ByteBuffer.wrap(first);
+        var b = ByteBuffer.wrap(second);
+        int order = Long.compare(a.getLong(40), b.getLong(40));
+        return order == 0 ? compareId(a, b, 0) : order;
+    }
+
+    private static int compareOutgoing(byte[] first, byte[] second) {
+        var a = ByteBuffer.wrap(first);
+        var b = ByteBuffer.wrap(second);
+        int order = compareId(a, b, Long.BYTES);
+        return order == 0 ? Long.compare(a.getLong(0), b.getLong(0)) : order;
+    }
+
+    private static int compareId(ByteBuffer a, ByteBuffer b, int offset) {
+        int order = Long.compare(a.getLong(offset), b.getLong(offset));
+        return order == 0 ? Long.compare(a.getLong(offset + Long.BYTES), b.getLong(offset + Long.BYTES)) : order;
     }
 
     @Override public void connection(CompiledPathNetwork.Connection route) throws IOException {
@@ -63,28 +132,43 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
 
     @Override public void routedConnection(UUID link, CompiledPathNetwork.Point from, CompiledPathNetwork.Point to,
             PathNetworkCompiler.RouteSteps steps) throws IOException {
-        var descriptor = writePassage(link, from, to.id(), null, null, steps);
+        var key = NavigationScratchIndex.key(from.id());
+        var previous = counts.get(key);
+        long index = previous == null ? 0 : ByteBuffer.wrap(previous).getLong();
+        var descriptor = writePassage(link, from, to.id(), null, null, index, steps);
         if (!to.position().equals(descriptor.to())) throw new IOException("Wrong road connection endpoint");
-        outgoing.computeIfAbsent(from.id(), ignored -> new ArrayList<>()).add(descriptor);
+        var bytes = new ByteArrayOutputStream(OUTGOING_BYTES);
+        RoadPageCodec.writeDescriptor(new DataOutputStream(bytes), descriptor);
+        outgoing.add(bytes.toByteArray());
+        counts.put(key, ByteBuffer.allocate(Long.BYTES).putLong(Math.incrementExact(index)).array());
+        if (passage % 256 == 0) routeCounts.flush();
     }
 
     @Override public void routedTerminal(CompiledPathNetwork.Point point, DestinationKey destination, PositionRegion target,
             PathNetworkCompiler.RouteSteps steps) throws IOException {
-        var descriptor = writePassage(null, point, null, destination, target, steps);
+        if (stableDestinations && target.objectId() == null) throw new IOException("Road destination has no object identity");
+        var storedTarget = stableDestinations ? target : new PositionRegion(target.target());
+        var descriptor = writePassage(null, point, null, destination, storedTarget, -1, steps);
         if (!destination.equals(lastDestination)) {
-            add(new RoadAssetKey.Destination(destination), new RoadIndex.Destination());
+            add(new RoadAssetKey.Destination(destination), new RoadIndex.Destination(stableDestinations ? storedTarget : null));
             lastDestination = destination;
         }
         add(new RoadAssetKey.Approach(point.id(), destination), new RoadIndex.Approach(descriptor));
     }
 
     private RoadIndex.Descriptor writePassage(UUID link, CompiledPathNetwork.Point from, UUID to, DestinationKey destination,
-            PositionRegion target, PathNetworkCompiler.RouteSteps steps) throws IOException {
+            PositionRegion target, long outgoingIndex, PathNetworkCompiler.RouteSteps steps) throws IOException {
         long id = passage;
         passage = Math.incrementExact(passage);
         try (var portals = new SortedRoadRecords(scratch, Long.BYTES, RoadArtifactValidation::comparePortalRecords, checkpoint)) {
             var route = new Route(id, from.position(), portals);
-            steps.writeTo(route::accept);
+            steps.writeTo((witness, piece) -> {
+                if (outgoingIndex >= 0 && route.count > 0) {
+                    entries.add(new RoadIndex.Entry(witness.from(), piece.from(), from.id(),
+                        outgoingIndex / RoadIndex.RECORDS_PER_PAGE, (int) (outgoingIndex % RoadIndex.RECORDS_PER_PAGE), route.count));
+                }
+                route.accept(witness, piece);
+            });
             route.flush();
             var dependencies = new Dependencies(id);
             portals.visitUnique(dependencies::accept);
@@ -156,21 +240,65 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
         }
     }
 
-    void finish(PathNetworkDefinition paths) throws IOException {
-        for (var entry : outgoing.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
-            var routes = entry.getValue();
-            for (int start = 0; start < routes.size(); start += RoadIndex.RECORDS_PER_PAGE) {
-                int end = Math.min(start + RoadIndex.RECORDS_PER_PAGE, routes.size());
-                add(new RoadAssetKey.Outgoing(entry.getKey(), start / RoadIndex.RECORDS_PER_PAGE),
-                    new RoadIndex.Outgoing(routes.subList(start, end), end < routes.size()));
+    void finish(String pathDigest) throws IOException {
+        var spatialPages = new PartitionPages<NavigationPageId, CompiledPathNetwork.Point>() {
+            @Override void write(NavigationPageId owner, long ordinal, List<CompiledPathNetwork.Point> points,
+                    boolean more) throws IOException {
+                add(new RoadAssetKey.Spatial(owner, ordinal), new RoadIndex.Spatial(points, more));
             }
+        };
+        spatial.visit(bytes -> {
+            var point = RoadPageCodec.readPoint(new DataInputStream(new ByteArrayInputStream(bytes)));
+            spatialPages.accept(point.binding().page(), point);
+        });
+        spatialPages.flush(false);
+
+        var outgoingPages = new PartitionPages<UUID, RoadIndex.Descriptor>() {
+            @Override void write(UUID owner, long ordinal, List<RoadIndex.Descriptor> routes, boolean more)
+                    throws IOException {
+                add(new RoadAssetKey.Outgoing(owner, ordinal), new RoadIndex.Outgoing(routes, more));
+            }
+        };
+        outgoing.visit(bytes -> {
+            var route = RoadPageCodec.readDescriptor(new DataInputStream(new ByteArrayInputStream(bytes)));
+            outgoingPages.accept(route.fromId(), route);
+        });
+        outgoingPages.flush(false);
+        entries.visit(this::add);
+        directory.finish(pathDigest);
+    }
+
+    private abstract static class PartitionPages<K, V> {
+        private final List<V> pending = new ArrayList<>(RoadIndex.RECORDS_PER_PAGE);
+        private K owner;
+        private long ordinal;
+
+        void accept(K key, V value) throws IOException {
+            if (!key.equals(owner)) {
+                flush(false);
+                owner = key;
+                ordinal = 0;
+            } else if (pending.size() == RoadIndex.RECORDS_PER_PAGE) {
+                flush(true);
+            }
+            pending.add(value);
         }
-        directory.finish(PathDefinitionDigest.of(paths));
+
+        void flush(boolean more) throws IOException {
+            if (pending.isEmpty()) return;
+            write(owner, ordinal, pending, more);
+            ordinal = Math.incrementExact(ordinal);
+            pending.clear();
+        }
+
+        abstract void write(K owner, long ordinal, List<V> values, boolean more) throws IOException;
     }
 
     private void add(RoadAssetKey key, RoadIndex.Page page) throws IOException {
         directory.add(key, RoadPageCodec.encode(page));
     }
 
-    @Override public void close() throws IOException { directory.close(); }
+    @Override public void close() throws IOException {
+        try (directory; entries; spatial; outgoing; routeCounts) {}
+    }
 }

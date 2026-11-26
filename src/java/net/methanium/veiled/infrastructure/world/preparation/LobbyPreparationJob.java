@@ -75,7 +75,9 @@ final class LobbyPreparationJob {
         }
 
         if (!acoustic.prepareLobbyPortals()) return;
-        var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial());
+        var archive = retained.cartography();
+        var cartography = archive == null ? null : new PreparedSpatialRuntime.Cartography(archive.document(), retained.retain());
+        var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial(), cartography);
         runtimes.put(runtime.runtimeId(),
             new RuntimePreparationCoordinator.SpatialRuntime(acoustic, chunks.transferToRuntime()));
         acoustic = null;
@@ -105,6 +107,7 @@ final class LobbyPreparationJob {
     }
 
     private void pollChunks() {
+        handle.progressed(chunks.completedRequiredChunks());
         var required = chunks.requiredReady();
         if (!required.isDone()) return;
         required.join();

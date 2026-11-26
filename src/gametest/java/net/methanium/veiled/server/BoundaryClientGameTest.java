@@ -213,13 +213,11 @@ public final class BoundaryClientGameTest implements FabricClientGameTest {
     }
 
     // The fixture has no participant match view, so the request enters the shutter queue directly.
-    @SuppressWarnings("unchecked")
     private static void queueShutter(CameraCapturePayload request) {
         try {
-            var field = ClientPhotographCapture.class.getDeclaredField("WAITING_FOR_FRAME");
-            field.setAccessible(true);
-            var waiting = (java.util.Map<UUID, CameraCapturePayload>) field.get(null);
-            synchronized (waiting) { waiting.put(request.requestId(), request); }
+            var queue = ClientPhotographCapture.class.getDeclaredMethod("queueShutter", CameraCapturePayload.class);
+            queue.setAccessible(true);
+            queue.invoke(null, request);
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);
         }

@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HexFormat;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKeyCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 
@@ -156,11 +157,27 @@ final class RoadAssetDirectory {
             void accept(RoadAssetKey key, byte[] payload) throws IOException;
         }
 
+        void visitRoutes(Path scratch, boolean stableDestinations, PagedNavigationFile.RouteVisitor visitor) throws IOException {
+            visit(scratch, key -> key instanceof RoadAssetKey.Outgoing || key instanceof RoadAssetKey.Approach, (key, bytes) -> {
+                switch (RoadPageCodec.decode(key, bytes, stableDestinations, checkpoint)) {
+                    case RoadIndex.Outgoing outgoing -> {
+                        for (var route : outgoing.routes()) visitor.accept(route);
+                    }
+                    case RoadIndex.Approach approach -> visitor.accept(approach.route());
+                    default -> throw new InvalidNavigationArtifactException("Invalid compiled route preview");
+                }
+            });
+        }
+
         void visit(Path scratch, Visitor visitor) throws IOException {
+            visit(scratch, ignored -> true, visitor);
+        }
+
+        void visit(Path scratch, java.util.function.Predicate<RoadAssetKey> include, Visitor visitor) throws IOException {
             if (root.directory() == null) return;
             try (var extents = new SortedRoadRecords(scratch, Long.BYTES + Integer.BYTES,
                     Arrays::compareUnsigned, checkpoint)) {
-                var extent = visit(root.directory(), 0, extents, visitor);
+                var extent = visit(root.directory(), 0, extents, include, visitor);
                 if (extent.count() != root.count()) throw invalid("Wrong road index asset count");
                 var position = ByteBuffer.allocate(Long.BYTES).putLong(start);
                 extents.visit(record -> {
@@ -173,7 +190,8 @@ final class RoadAssetDirectory {
             }
         }
 
-        private Extent visit(ShardedNavigationDirectory.Ref ref, int depth, SortedRoadRecords extents, Visitor visitor)
+        private Extent visit(ShardedNavigationDirectory.Ref ref, int depth, SortedRoadRecords extents,
+                java.util.function.Predicate<RoadAssetKey> include, Visitor visitor)
                 throws IOException {
             if (depth >= MAX_DEPTH) throw invalid("Road index directory exceeds maximum depth");
             var data = directoryRecord(ref, records);
@@ -182,14 +200,15 @@ final class RoadAssetDirectory {
                 var leaf = leaf(key, data, start, ref.offset());
                 var payload = leaf.payload();
                 extents.add(ByteBuffer.allocate(Long.BYTES + Integer.BYTES).putLong(payload.offset()).putInt(payload.length()).array());
-                visitor.accept(decodeKey(key), records.read(payload));
+                var decoded = decodeKey(key);
+                if (include.test(decoded)) visitor.accept(decoded, records.read(payload));
                 return new Extent(key, key, ref.offset(), 1);
             }
 
             var left = reference(data, start, ref.offset());
             var right = reference(data, start, ref.offset());
-            var lower = visit(left, depth + 1, extents, visitor);
-            var upper = visit(right, depth + 1, extents, visitor);
+            var lower = visit(left, depth + 1, extents, include, visitor);
+            var upper = visit(right, depth + 1, extents, include, visitor);
             if (compareKeys(key, lower.maximum()) != 0 || compareKeys(key, upper.minimum()) >= 0
                     || left.length() != upper.start() - left.offset() || right.length() != ref.offset() - right.offset())
                 throw invalid("Invalid road directory order or extent");

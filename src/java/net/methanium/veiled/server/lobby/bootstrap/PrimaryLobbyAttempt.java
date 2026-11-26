@@ -26,7 +26,7 @@ final class PrimaryLobbyAttempt {
     final SpatialArtifactPins pins = new SpatialArtifactPins();
     final AtomicReference<State> state = new AtomicReference<>(State.PREPARING);
     private final IoCancellation cancellation = new IoCancellation();
-    private final Duration phaseTimeout;
+    private final java.util.Optional<Duration> totalContentDeadline;
     private final Duration settlementTimeout;
     volatile PrimaryLobbyInstaller installer;
     volatile String phase = "construction";
@@ -34,11 +34,15 @@ final class PrimaryLobbyAttempt {
     private WorldIoExecutor.CancellableSubmission<?> active;
 
     PrimaryLobbyAttempt(Duration settlementTimeout) {
-        this(null, settlementTimeout);
+        this(java.util.Optional.empty(), settlementTimeout);
     }
 
     PrimaryLobbyAttempt(Duration phaseTimeout, Duration settlementTimeout) {
-        this.phaseTimeout = phaseTimeout;
+        this(java.util.Optional.of(phaseTimeout), settlementTimeout);
+    }
+
+    private PrimaryLobbyAttempt(java.util.Optional<Duration> totalContentDeadline, Duration settlementTimeout) {
+        this.totalContentDeadline = totalContentDeadline;
         this.settlementTimeout = settlementTimeout;
     }
 
@@ -51,9 +55,9 @@ final class PrimaryLobbyAttempt {
             return result;
         }, cancellation::request);
         active = submission;
-        return phaseTimeout == null
-            ? submission.completion().get()
-            : submission.completion().get(phaseTimeout.toNanos(), TimeUnit.NANOSECONDS);
+        return totalContentDeadline.isPresent()
+            ? submission.completion().get(totalContentDeadline.orElseThrow().toNanos(), TimeUnit.NANOSECONDS)
+            : submission.completion().get();
     }
 
     CompletableFuture<Void> settleFailure() {

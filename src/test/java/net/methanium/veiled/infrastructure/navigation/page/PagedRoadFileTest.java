@@ -65,6 +65,18 @@ final class PagedRoadFileTest {
             assertFalse(last.more());
             assertEquals(List.of(portal(EDGES - 1)), last.positions());
 
+            var firstInteriors = assertInstanceOf(RoadIndex.Interior.class,
+                receive(sealed, new RoadAssetKey.Interior(COORDINATE, 0)));
+            var lastInteriors = assertInstanceOf(RoadIndex.Interior.class,
+                receive(sealed, new RoadAssetKey.Interior(COORDINATE, 1)));
+            assertTrue(firstInteriors.more());
+            assertFalse(lastInteriors.more());
+            assertEquals(RoadIndex.RECORDS_PER_PAGE, firstInteriors.entries().size());
+            assertEquals(new RoadIndex.Entry(ref(1), position(1), from.id(), 0, 0, 1),
+                firstInteriors.entries().getFirst());
+            assertEquals(new RoadIndex.Entry(ref(EDGES - 1), position(EDGES - 1), from.id(), 0, 0, EDGES - 1),
+                lastInteriors.entries().getLast());
+
             byte[] damaged = sealed.transferPath(finalKey, CHECKPOINT);
             damaged[damaged.length - 1] ^= 1;
             assertThrows(InvalidNavigationArtifactException.class,

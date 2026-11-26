@@ -7,11 +7,12 @@ import net.methanium.veiled.client.editor.*;
 import net.methanium.veiled.client.*;
 
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
-import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.payload.cartography.*;
 import net.methanium.veiled.network.payload.documents.*;
 import net.methanium.veiled.network.codec.cartography.*;
@@ -42,12 +43,20 @@ import net.methanium.veiled.network.payload.inventory.*;
 import net.methanium.veiled.network.payload.match.*;
 import net.methanium.veiled.network.payload.photography.*;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public final class ClientCartographyNetworking {
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Cartography", 2);
     private ClientCartographyNetworking() {}
     public static void register() {
+        registerPages(LiveMapPagesProtocol.Root.TYPE, ClientCartographyState::receive,
+            ClientCartographyCatalogueState::receive, ClientLiveCartographyState::receive);
+        registerPages(LiveMapPagesProtocol.Reply.TYPE, ClientCartographyState::receive,
+            ClientCartographyCatalogueState::receive, ClientLiveCartographyState::receive);
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(UpcomingCartographyUnavailablePayload.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientCartographyState.upcomingUnavailable(payload.sequence())));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientLiveCartographyState.receive(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.spatial.LiveCartographyFragmentPayload.TYPE,
@@ -60,12 +69,10 @@ public final class ClientCartographyNetworking {
             (payload, context) -> context.client().execute(() -> ClientCartographyState.fragment(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyUnavailablePayload.TYPE,
             (payload, context) -> context.client().execute(() -> ClientCartographyState.unavailable(payload.matchId())));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorSnapshotPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographySnapshot(payload)));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorFragmentPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyFragment(payload)));
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorDeltaPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> ClientMapEditorState.cartographyDelta(payload)));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(EditorCartographyPages.Reply.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.receiveCartographyPage(payload)));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(EditorCartographyQueries.Reply.TYPE,
+            (payload, context) -> context.client().execute(() -> ClientMapEditorState.receiveCartographyQuery(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(CartographyEditorAckPayload.TYPE,
             (payload, context) -> context.client().execute(() -> {
                 CartographyEditClient.acknowledge(payload);
@@ -77,9 +84,23 @@ public final class ClientCartographyNetworking {
         });
     }
 
+    private static <T extends CustomPacketPayload> void registerPages(CustomPacketPayload.Type<T> type,
+            Predicate<T> upcoming, Predicate<T> catalogue, Consumer<T> spatial) {
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(type, (payload, context) -> {
+            if (!upcoming.test(payload) && !catalogue.test(payload)) spatial.accept(payload);
+        });
+    }
+
     public static void decodeCompleted(net.methanium.veiled.network.codec.cartography.CartographyFragmentAssembler transfer,
             BiConsumer<CartographyDefinition, Throwable> complete) {
-        worker.supply(() -> CartographyCodec.decode(transfer.finish()))
-            .whenComplete((book, failure) -> Minecraft.getInstance().execute(() -> complete.accept(book, failure)));
+        var submission = worker.submit(transfer::decode);
+        submission.workerFinished().thenRun(transfer::close);
+        submission.completion().whenComplete((book, failure) ->
+            Minecraft.getInstance().execute(() -> complete.accept(book, failure)));
+    }
+
+    public static <T> void decodePage(java.util.concurrent.Callable<T> decode, BiConsumer<T, Throwable> complete) {
+        worker.submit(decode).completion().whenComplete((value, failure) ->
+            Minecraft.getInstance().execute(() -> complete.accept(value, failure)));
     }
 }

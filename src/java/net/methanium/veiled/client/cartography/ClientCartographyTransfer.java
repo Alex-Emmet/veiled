@@ -17,12 +17,14 @@ final class ClientCartographyTransfer {
     CartographyState state() { return state; }
 
     void start(Runnable request) {
+        clear();
         state = CartographyState.LOADING;
         retries = 0;
         request.run();
     }
 
     void requested(String hash, int length, int fragments) {
+        discardTransfer();
         transfer = new CartographyFragmentAssembler(hash, length, fragments);
         retryAt = System.nanoTime() + 20_000_000_000L;
         retries++;
@@ -31,13 +33,15 @@ final class ClientCartographyTransfer {
     void tick(Runnable request) {
         if (state != CartographyState.LOADING || decoding != null || System.nanoTime() < retryAt) return;
         if (retries < 3) request.run();
-        else { state = CartographyState.FAILED; transfer = null; }
+        else { state = CartographyState.FAILED; discardTransfer(); }
     }
 
     void fragment(int index, byte[] bytes, BooleanSupplier current) {
         if (state != CartographyState.LOADING || transfer == null) return;
         try {
-            if (!transfer.accept(index, bytes)) return;
+            boolean complete = transfer.accept(index, bytes);
+            retryAt = System.nanoTime() + 20_000_000_000L;
+            if (!complete) return;
             var completed = transfer;
             transfer = null;
             decoding = completed;
@@ -48,13 +52,18 @@ final class ClientCartographyTransfer {
                 book = decoded;
                 state = CartographyState.READY;
             });
-        } catch (RuntimeException failure) { transfer = null; retryAt = 0; }
+        } catch (RuntimeException failure) { discardTransfer(); retryAt = 0; }
     }
 
     void clear() {
         book = null;
-        transfer = null;
+        discardTransfer();
         decoding = null;
         state = CartographyState.UNAVAILABLE;
+    }
+
+    private void discardTransfer() {
+        if (transfer != null) transfer.close();
+        transfer = null;
     }
 }

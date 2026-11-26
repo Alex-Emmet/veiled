@@ -66,7 +66,7 @@ final class LobbyReleaseCommitterTest {
         var grid = new AcousticGrid(-2, 2, 0, 3, -2, 2);
         var rooms = NightRoomIndexBuilder.buildAll(grid);
         var topology = new AcousticTopology(grid, rooms, List.of(), List.of())
-            .withNavigation(graph).requiringMatchTemplate();
+            .requiringNavigation().requiringMatchTemplate();
         acoustics.navigationArtifacts().save("lobby", 1, graph);
         acoustics.save("lobby", 1, topology);
 
@@ -166,7 +166,7 @@ final class LobbyReleaseCommitterTest {
     @Test void productionSealingPersistsOnlyLobbyMetadataAndUsedContent() throws IOException {
         assertInstanceOf(DurableWriteResult.Committed.class, store.seals().publish(UUID.randomUUID(), candidate));
         var persisted = store.readDocument("first");
-        assertEquals(LobbyRelease.FORMAT, persisted.release().format());
+        assertEquals(LobbyRelease.BOUND_PATH_SOURCE_FORMAT, persisted.release().format());
         assertEquals(host.mapCompatibility(), persisted.release().compatibility());
         assertEquals(host.adapterContract(), persisted.release().primaryAdapterPolicy());
         var recorded = persisted.release().contentRequirements().registryEntries().stream().map(entry -> entry.id()).toList();

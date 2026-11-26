@@ -100,6 +100,7 @@ public final class CartographyRenderPerformanceGameTest implements FabricClientG
         BenchmarkScreen(MapPage page) { super(Component.literal("Cartography render benchmark")); this.page = page; }
 
         @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+            MapCanvasRenderer.beginFrame();
             long frameStarted = System.nanoTime();
             int mode = frames < 90 ? 0 : 1;
             boolean sample = frames >= 30 && (mode == 0 || frames >= 120);

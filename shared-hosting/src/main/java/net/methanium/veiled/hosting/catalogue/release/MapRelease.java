@@ -1,6 +1,8 @@
 package net.methanium.veiled.hosting.catalogue.release;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageFile;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePreview;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyPreviewPages;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.panorama.PanoramaDescriptor;
 
@@ -24,7 +26,11 @@ public record MapRelease(String releaseId, String displayName, String descriptio
                 || description.codePoints().anyMatch(c -> Character.isISOControl(c) && c != '\n')) {
             throw new IllegalArgumentException("Invalid release descriptor");
         }
-        if (preview != null && (!preview.path().equals("preview/cartography.bin")
-                || preview.bytes() > 32L * 1024 * 1024)) throw new IllegalArgumentException("Invalid release preview");
+        if (preview != null && (preview.bytes() == 0
+                || !PackagePreview.LEGACY_PATH.equals(preview.path())
+                    && (wireVersion != 3 || !CartographyPreviewPages.ROOT_PATH.equals(preview.path())
+                        || preview.bytes() > CartographyPreviewPages.ROOT_BYTES))) {
+            throw new IllegalArgumentException("Invalid release preview");
+        }
     }
 }

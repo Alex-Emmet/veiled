@@ -277,6 +277,10 @@ public final class ResolutionAccumulator {
         return List.copyOf(observations);
     }
 
+    List<ObservationRequest> observationsForDelivery() {
+        return java.util.Collections.unmodifiableList(observations);
+    }
+
     public void prepareObservationDomains(GameSession session) {
         beginObservationDomains(session).finish();
     }
@@ -284,18 +288,29 @@ public final class ResolutionAccumulator {
     net.methanium.veiled.game.mechanics.resolution.ExactWork<Void> beginObservationDomains(GameSession session) {
         return new net.methanium.veiled.game.mechanics.resolution.ExactWork<>() {
             private int index;
+            private boolean prepared;
             private net.methanium.veiled.game.mechanics.resolution.ExactWork<
                 net.methanium.veiled.game.knowledge.information.domain.PreparedInformationDomain> pending;
 
             public boolean advance(net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget) {
                 while (index < observations.size()) {
                     var request = observations.get(index);
-                    if (request.modificationPolicy() == InformationModificationPolicy.MODIFIABLE) {
-                        if (pending == null) pending = request.domain().beginPreparation(session, request, request.preparedDomain());
-                        if (!pending.advance(budget)) return false;
-                        observations.set(index, request.withPreparedDomain(pending.completedValue()));
-                        pending = null;
+                    if (pending == null) {
+                        if (!budget.trySpend()) return false;
+                        if (request.modificationPolicy() != InformationModificationPolicy.MODIFIABLE) {
+                            index++;
+                            continue;
+                        }
+                        pending = request.domain().beginPreparation(session, request, request.preparedDomain());
                     }
+                    if (!prepared) {
+                        if (!pending.advance(budget)) return false;
+                        prepared = true;
+                    }
+                    if (!budget.trySpend()) return false;
+                    observations.set(index, request.withPreparedDomain(pending.completedValue()));
+                    pending = null;
+                    prepared = false;
                     index++;
                 }
                 return true;

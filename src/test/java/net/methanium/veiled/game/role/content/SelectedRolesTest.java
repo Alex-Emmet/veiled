@@ -315,6 +315,7 @@ class SelectedRolesTest {
         var copy = session.players().getFirst().knowledge().entries().getFirst();
         assertEquals(original.value(), copy.value());
         assertEquals(original.plausibleValues(), copy.plausibleValues());
+        org.junit.jupiter.api.Assertions.assertSame(original.candidates(), copy.candidates());
         assertEquals(original.subject(), copy.subject());
         assertTrue(session.players().get(1).knowledge().entries().isEmpty());
         session.information().resolve(request, DeliveryTiming.IMMEDIATE, "registrar_info");

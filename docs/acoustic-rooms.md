@@ -50,7 +50,7 @@ After deploying this change, recompile each existing map:
 4. Correct any `door_collision_axis` errors in the Validation tab and publish again.
 5. Start a test match and verify the doors in the disposable runtime world.
 
-Publication rebuilds the acoustic topology and navigation artifacts alongside the new template revision. Correct doors in the editor template, since changes to disposable match worlds do not update it. Acoustic artifact format 11 treats portable lanterns as air. Republish maps and lobby releases compiled with an earlier format before using them.
+Publication rebuilds the acoustic topology and navigation artifacts alongside the new template revision. Correct doors in the editor template, since changes to disposable match worlds do not update it. Current publication writes paged acoustic format 12. Dense format 11 remains readable. Both treat portable lanterns as air. Republish maps and lobby releases compiled with earlier formats before using them.
 
 Validation checks collision-axis compatibility and the exact closed-panel face, not the geometry of the whole doorway. Adjacent gaps still require acoustic leak validation and movement checks. Runtime validation compares the assembly and physical panel face with publication metadata. The cloning backend must copy template block states without transformation.
 

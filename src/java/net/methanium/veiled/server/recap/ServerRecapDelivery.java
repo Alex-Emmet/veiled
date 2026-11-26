@@ -26,9 +26,6 @@ public final class ServerRecapDelivery implements AutoCloseable {
     private final MatchRecapArchive archive;
     private final RecapLegacyTransfers transfers;
     private final RecapPageTransfers pages;
-    private record PendingCapture(FinalMatchProjection projection, Set<UUID> audience,
-            java.util.concurrent.CompletableFuture<FinalMatchProjection.Result> result) {}
-    private final Map<RecapKey, PendingCapture> pendingCaptures = new LinkedHashMap<>();
     private final Map<TransferKey, RecapDeliveryPurpose> purposes = new HashMap<>();
     private final Map<UUID, Long> requestedAt = new HashMap<>();
 
@@ -57,8 +54,8 @@ public final class ServerRecapDelivery implements AutoCloseable {
         pages = new RecapPageTransfers(transferContext);
     }
 
-    public java.util.concurrent.CompletableFuture<FinalMatchProjection.Result> prepare(FinalMatchProjection projection) {
-        return archive.project(projection);
+    public java.util.concurrent.CompletableFuture<FinalMatchProjection.Compact> prepareCompact(FinalMatchProjection projection) {
+        return archive.prepareCompact(projection);
     }
 
     public void capture(GameSession session, boolean shuttingDown) {
@@ -72,35 +69,12 @@ public final class ServerRecapDelivery implements AutoCloseable {
         if (projection == null || !projection.identity().room().equals(roomEpoch.get())) return;
         var identity = projection.identity();
         var key = new RecapKey(identity.room(), identity.match());
-        if (pendingCaptures.containsKey(key) || archive.contains(key)) return;
+        if (archive.contains(key)) return;
         Set<UUID> audience = new HashSet<>();
         session.players().forEach(player -> audience.add(player.id()));
         audience.addAll(observers.recapAudience(session.matchId()));
-        pendingCaptures.put(key, new PendingCapture(projection, Set.copyOf(audience), presentation.projectionResult()));
+        archive.capture(key, projection, audience);
         observers.forgetRecapAudience(session.matchId());
-    }
-
-    private void finishCaptures() {
-        var iterator = pendingCaptures.entrySet().iterator();
-        while (iterator.hasNext()) {
-            var capture = iterator.next();
-            var pending = capture.getValue();
-            if (!pending.result().isDone()) continue;
-            try {
-                var result = pending.result().join();
-                iterator.remove();
-                if (!pending.projection().identity().equals(result.identity())) continue;
-                archive.capture(capture.getKey(), result.recap(), pending.audience(),
-                    result.identity(), result.recapFailure() != null);
-            } catch (java.util.concurrent.CompletionException failure) {
-                if (failure.getCause() instanceof java.util.concurrent.RejectedExecutionException) {
-                    capture.setValue(new PendingCapture(pending.projection(), pending.audience(), prepare(pending.projection())));
-                    continue;
-                }
-                iterator.remove();
-                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare archived match {}", capture.getKey(), failure.getCause());
-            }
-        }
     }
 
     public void tick() {
@@ -108,7 +82,6 @@ public final class ServerRecapDelivery implements AutoCloseable {
         if (active == null || active.phase() != MatchPhase.GAME_END) { liveDeliveries.clear(); liveRequestedAt.clear(); }
         if (active != null && active.phase() == MatchPhase.GAME_END && active.matchEnd().plan() != null
                 && !terminating.getAsBoolean()) publishLiveResult(active);
-        finishCaptures();
         for (var entry : archive.advance()) {
             var purpose = entry.key().roomEpoch().equals(roomEpoch.get())
                 ? RecapDeliveryPurpose.LIVE_MATCH_END : RecapDeliveryPurpose.ARCHIVE_RESPONSE;
@@ -193,9 +166,15 @@ public final class ServerRecapDelivery implements AutoCloseable {
     }
 
     public void request(ServerPlayer player, RequestRecapPayload request) {
+        if (server.getPlayerList().getPlayer(player.getUUID()) != player) return;
         var entry = archive.find(request.key(), player.getUUID());
-        if (entry == null || entry.revision() != request.revision()) {
-            unavailable(player, request, RecapUnavailableReason.EXPIRED); return;
+        if (entry == null || entry.revision() < request.revision()) {
+            unavailable(player, request, RecapUnavailableReason.EXPIRED);
+            return;
+        }
+        if (entry.revision() > request.revision()) {
+            header(player, entry, RecapDeliveryPurpose.ARCHIVE_RESPONSE);
+            return;
         }
         long now = server.getTickCount();
         var previous = requestedAt.get(player.getUUID());
@@ -209,7 +188,7 @@ public final class ServerRecapDelivery implements AutoCloseable {
                 return;
             }
         }
-        if (entry.legacy() == null) {
+        if (entry.legacy(player.getUUID()) == null) {
             if (ServerPlayNetworking.canSend(player, RecapArchiveManifestPayload.TYPE)) pages.start(player, entry, request);
             else unavailable(player, request, RecapUnavailableReason.UNSUPPORTED);
             return;
@@ -222,12 +201,13 @@ public final class ServerRecapDelivery implements AutoCloseable {
     }
 
     private void header(ServerPlayer player, MatchRecapArchive.Entry entry, RecapDeliveryPurpose purpose) {
-        if (!ServerPlayNetworking.canSend(player, RecapAvailablePayload.TYPE)) return;
+        if (server.getPlayerList().getPlayer(player.getUUID()) != player || archive.find(entry.key(), player.getUUID()) != entry
+                || !ServerPlayNetworking.canSend(player, RecapAvailablePayload.TYPE)) return;
         purposes.put(new TransferKey(player.getUUID(), entry.key()), purpose);
         packets.send(player, new RecapAvailablePayload(entry.key(), RecapProtocol.SCHEMA_VERSION,
             entry.revision(), entry.sequence(), purpose, entry.result(player.getUUID()), entry.winner(),
             entry.aborted(), entry.state() == MatchRecapArchive.State.READY
-                && (entry.legacy() != null || ServerPlayNetworking.canSend(player, RecapArchiveManifestPayload.TYPE))));
+                && (entry.legacy(player.getUUID()) != null || ServerPlayNetworking.canSend(player, RecapArchiveManifestPayload.TYPE))));
     }
 
     private void unavailable(ServerPlayer player, RequestRecapPayload request, RecapUnavailableReason reason) {
@@ -236,14 +216,9 @@ public final class ServerRecapDelivery implements AutoCloseable {
     public java.util.concurrent.CompletableFuture<Void> drain() {
         transfers.close();
         pages.close();
-        var captures = pendingCaptures.entrySet().stream().map(entry -> {
-            var pending = entry.getValue();
-            return new MatchRecapArchive.DetachedCapture(entry.getKey(), pending.audience(), pending.projection(), pending.result());
-        }).toList();
-        pendingCaptures.clear();
         purposes.clear();
         requestedAt.clear();
-        return archive.drain(captures);
+        return archive.drain();
     }
 
     @Override public void close() { drain(); }

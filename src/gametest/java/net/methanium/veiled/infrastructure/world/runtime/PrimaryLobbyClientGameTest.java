@@ -510,7 +510,7 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
         var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
             List.of(new NavigationNode(0, new Vec3(SPAWN.x(), SPAWN.y(), SPAWN.z()))), List.of(List.of()), List.of());
         var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of())
-            .withNavigation(graph).requiringMatchTemplate();
+            .requiringNavigation().requiringMatchTemplate();
         var acoustics = new AcousticArtifactStore(worldRoot.resolve("acoustics"));
         acoustics.navigationArtifacts().save(RELEASE, 1, graph);
         acoustics.save(RELEASE, 1, topology);

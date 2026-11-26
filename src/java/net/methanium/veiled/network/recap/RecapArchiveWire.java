@@ -7,6 +7,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 
 public final class RecapArchiveWire {
     static final int PAGE_BYTES = 24 * 1024;
+    private static final int IDENTITY_CHARS = 512;
     private static final int CURSOR_CHARS = 54;
 
     public record Attempt(RecapKey key, long revision, UUID request, UUID token) {
@@ -30,21 +31,25 @@ public final class RecapArchiveWire {
         }
     }
 
-    public record Address(Attempt attempt, RecapArchiveSection section, String cursor) {
+    public record Address(Attempt attempt, RecapArchiveSection section, String identity, String cursor) {
         public Address {
             Objects.requireNonNull(attempt);
             Objects.requireNonNull(section);
+            if (identity == null || identity.length() > IDENTITY_CHARS || !identity.isEmpty() && !section.direct()) {
+                throw new IllegalArgumentException("Invalid recap query identity");
+            }
             validateCursor(cursor);
         }
 
         void write(RegistryFriendlyByteBuf buf) {
             attempt.write(buf);
             buf.writeVarInt(section.tag());
+            buf.writeUtf(identity, IDENTITY_CHARS);
             writeCursor(buf, cursor);
         }
 
         static Address read(RegistryFriendlyByteBuf buf) {
-            return new Address(Attempt.read(buf), readSection(buf), readCursor(buf));
+            return new Address(Attempt.read(buf), readSection(buf), buf.readUtf(IDENTITY_CHARS), readCursor(buf));
         }
     }
 

@@ -1,6 +1,7 @@
 package net.methanium.veiled.map.packageio;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
@@ -15,6 +16,8 @@ import java.util.Map;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
 
 /** Receipts are outside immutable package roots. Every lease revalidates its pinned source. */
 public final class InstalledPackageRegistry {
@@ -28,18 +31,27 @@ public final class InstalledPackageRegistry {
     }
 
     public Lease acquire(InstalledMapSelection selection, MapCompatibility expected) throws IOException {
-        reconcileRepair(selection.archiveSha256());
-        Path receipt = receipts.resolve(selection.archiveSha256() + ".json");
-        var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(receipt, 128 * 1024));
-        if (!release.selection().equals(selection)) throw new IOException("Installed receipt identity mismatch");
+        var release = installed(selection);
+        if (release == null) throw new IOException("Installed receipt unavailable");
         Path root = packages.resolve(selection.archiveSha256());
         AutoCloseable pin=PackageSourceLocks.acquire(lockPath(selection.archiveSha256()));
         try {
-            var definition = MapPackageValidator.validate(root, release, expected);
+            var source = MapPackageValidator.validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation());
             synchronized(this) { leases.merge(selection.archiveSha256(), 1, Integer::sum); }
-            return new Lease(release, definition, root, new RetainedPin(pin));
+            return new Lease(release, source, root, new RetainedPin(pin));
         } catch (IOException | RuntimeException failure) {
             try { pin.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure;
+        }
+    }
+
+    public MapRelease installed(InstalledMapSelection selection) throws IOException {
+        reconcileRepair(selection.archiveSha256());
+        Path receipt = receipts.resolve(selection.archiveSha256() + ".json");
+        try {
+            var release = VersionedCatalogueJson.decodeRelease(StrictJson.read(receipt, 128 * 1024));
+            return release.selection().equals(selection) ? release : null;
+        } catch (NoSuchFileException missing) {
+            return null;
         }
     }
 
@@ -251,23 +263,24 @@ public final class InstalledPackageRegistry {
 
     public final class Lease implements AutoCloseable {
         private final MapRelease release;
-        private final net.methanium.veiled.map.model.MapDefinition definition;
+        private final MapPackageValidator.ValidatedSource source;
         private final Path root;
         private final RetainedPin pin;
         private boolean closed;
-        private Lease(MapRelease release, net.methanium.veiled.map.model.MapDefinition definition, Path root, RetainedPin pin) {
-            this.release = release; this.definition = definition; this.root = root; this.pin = pin;
+        private Lease(MapRelease release, MapPackageValidator.ValidatedSource source, Path root, RetainedPin pin) {
+            this.release = release; this.source = source; this.root = root; this.pin = pin;
         }
         public InstalledMapSelection selection() { return release.selection(); }
         public MapRelease release() { return release; }
-        public net.methanium.veiled.map.model.MapDefinition definition() { return definition; }
+        public net.methanium.veiled.map.model.MapDefinition definition() { return source.definition(); }
+        public PublishedNavigationInput navigation() { return source.navigation(); }
         /** Retain an already validated immutable source without filesystem work. */
         public Lease retain() {
             synchronized (InstalledPackageRegistry.this) {
                 if (closed) throw new IllegalStateException("Source lease is closed");
                 pin.users++;
                 leases.merge(selection().archiveSha256(), 1, Integer::sum);
-                return new Lease(release, definition, root, pin);
+                return new Lease(release, source, root, pin);
             }
         }
         public Path root() {

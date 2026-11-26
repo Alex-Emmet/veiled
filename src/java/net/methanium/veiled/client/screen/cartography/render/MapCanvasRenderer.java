@@ -11,6 +11,7 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 
 import java.util.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -23,23 +24,55 @@ import org.joml.Matrix3x2fc;
 
 public final class MapCanvasRenderer {
     private MapCanvasRenderer() {}
+    private static final int LABEL_CANDIDATES = 512;
     private static final MapTileRenderer raster = new MapTileRenderer();
+    private static final MapOverlayCache<MapElement> labels = new MapOverlayCache<>(MapOverlayIndex.Entry::label);
+    private static final MapOverlayCache<MapHotspot> hotspots = new MapOverlayCache<>(MapOverlayIndex.Entry::hotspot);
+    private static final MapOverlayCache<MapHotspot> hotspotHits = new MapOverlayCache<>(MapOverlayIndex.Entry::hotspot);
+    private static final MapOverlayCache<MapWorldRegion> regions = new MapOverlayCache<>(MapOverlayIndex.Entry::region);
+    private static final Comparator<MapHotspot> HOTSPOT_PRIORITY = Comparator.comparingInt(MapHotspot::priority).reversed()
+        .thenComparing(MapHotspot::id);
+    private static final MapLabelMeasurements measurements = new MapLabelMeasurements();
     private static TexturePreparationBudget textureBudget = new TexturePreparationBudget(12);
-    public static void beginFrame() { textureBudget = new TexturePreparationBudget(12); }
+
+    private static PixelLayer previewSource, previewPixels;
+    private static List<PixelSpan> previewGesture = List.of();
+    private static long previewUsed;
+
+    public static void beginFrame() {
+        textureBudget = new TexturePreparationBudget(12);
+        measurements.beginFrame();
+    }
+
     public static void trimTextures() {
         raster.trim();
         if (System.nanoTime() - previewUsed > 2_000_000_000L) { previewSource = previewPixels = null; previewGesture = List.of(); }
     }
+
     public static void clearTextures() {
-        raster.clear(); previewSource = previewPixels = null; previewGesture = List.of(); sortedLabels.clear();
+        raster.clear();
+        labels.clear();
+        hotspots.clear();
+        hotspotHits.clear();
+        regions.clear();
+        previewSource = previewPixels = null;
+        previewGesture = List.of();
     }
+
     public static void releaseDocument(CartographyDefinition document) {
-        for (var page : document.pages()) { raster.release(page.drawing().pixels()); sortedLabels.remove(page.drawing()); }
+        for (var page : document.pages()) {
+            raster.release(page.drawing().pixels());
+            releaseOverlays(page);
+        }
     }
-    private static PixelLayer previewSource, previewPixels;
-    private static List<PixelSpan> previewGesture = List.of();
-    private static long previewUsed;
-    private static final Map<MapDrawing, List<MapElement>> sortedLabels = new IdentityHashMap<>();
+
+    public static void releaseOverlays(MapPage page) {
+        labels.release(page.drawing().elements());
+        hotspots.release(page.hotspots());
+        hotspotHits.release(page.hotspots());
+        regions.release(page.worldRegions());
+    }
+
     static float edge(double value) { return (float) value; }
     record RasterState(List<PixelSpan> spans, MapCanvasTransform transform, MapPoint top, MapPoint bottom,
             Matrix3x2fc pose, ScreenRectangle scissorArea, ScreenRectangle bounds) implements GuiElementRenderState {
@@ -87,6 +120,11 @@ public final class MapCanvasRenderer {
 
     public static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options,
             UiRect viewport, List<UiRect> paintMask) {
+        render(graphics, page, transform, options, viewport, paintMask, null);
+    }
+
+    public static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options,
+            UiRect viewport, List<UiRect> paintMask, java.util.function.Function<RasterPageAddress, PixelTile> remoteRaster) {
         MapPoint min = transform.toScreen(new MapPoint(0, 0)), max = transform.toScreen(new MapPoint(page.width(), page.height()));
         if (min.x() >= viewport.right() || min.y() >= viewport.bottom() || max.x() <= viewport.left() || max.y() <= viewport.top()) return;
         graphics.enableScissor(Math.max(viewport.left(), (int) Math.floor(min.x())), Math.max(viewport.top(), (int) Math.floor(min.y())),
@@ -103,38 +141,30 @@ public final class MapCanvasRenderer {
                 pixels = previewPixels;
             }
             graphics.nextStratum();
-            raster.render(graphics, pixels, transform, top, bottom, textureBudget, paintMask);
+            var rasterTop = new MapPoint(Math.max(0, top.x()), Math.max(0, top.y()));
+            var rasterBottom = new MapPoint(Math.min(page.width(), bottom.x()), Math.min(page.height(), bottom.y()));
+            raster.render(graphics, pixels, transform, rasterTop, rasterBottom, textureBudget, viewport, paintMask, remoteRaster);
             graphics.nextStratum();
             var scissor = graphics.scissorStack.peek();
             if (scissor != null && options.showGrid() && options.gridOpacity() > 0 && transform.scale() >= 4)
                 graphics.guiRenderState.addGuiElement(new GridState(page, transform, top, bottom, options.gridOpacity() << 24 | 0x493426,
                     new Matrix3x2f(graphics.pose()), scissor, scissor));
             graphics.nextStratum();
-            boolean previewPresent = false;
-            var occupied = options.declutterLabels() && transform.scale() < 1 ? new LabelOcclusionGrid() : null;
-            var labels = sortedLabels(page.drawing());
-            for (var element : labels) {
-                var rendered = options.preview() != null && options.preview().id().equals(element.id()) ? options.preview() : element;
-                previewPresent |= rendered == options.preview();
-                label(graphics, transform, rendered, top, bottom, occupied);
-                if (element.id().equals(options.selectedId())) outline(graphics, transform, CartographyValidator.points(rendered), 0xFF367FA0, false);
-            }
-            if (options.preview() != null && !previewPresent) label(graphics, transform, options.preview(), top, bottom, null);
+            renderLabels(graphics, page, transform, options, top, bottom);
             graphics.nextStratum();
-            for (var hotspot : page.hotspots()) if (options.showHotspots() || hotspot.id().equals(options.selectedId()))
-                outline(graphics, transform, hotspot.polygon(), hotspot.id().equals(options.selectedId()) ? 0xFFE46820 : 0xAA367FA0, true);
+            renderHotspots(graphics, page, transform, options, top, bottom);
             if (options.showHotspots()) {
                 outline(graphics, transform, options.polygon(), 0xFFE46820, false);
             }
             var player = options.player();
             var playerMarker = options.marker();
-            if (playerMarker != null || player != null) {
+            var marker = playerMarker == null && player != null
+                ? playerMarker(page, player.getX(), player.getY(), player.getZ(), player.getYRot()) : playerMarker;
+            if (marker != null) {
                 graphics.nextStratum();
                 // Markers keep a fixed screen size, even when the page is smaller than the arrow.
                 graphics.disableScissor();
                 graphics.enableScissor(viewport.left(), viewport.top(), viewport.right(), viewport.bottom());
-                var marker = playerMarker == null
-                    ? MapPlayerMarker.of(page, player.getX(), player.getY(), player.getZ(), player.getYRot()) : playerMarker;
                 var position = markerPosition(page, transform, marker);
                 int color = switch (marker.presence()) { case OUTSIDE -> 0xFFB35424; case INSIDE -> 0xFF2F6983; case UNCONFIGURED -> 0xFF777777; };
                 double angle = marker.heading(), dx = Math.cos(angle), dy = Math.sin(angle);
@@ -194,14 +224,112 @@ public final class MapCanvasRenderer {
         return x * x + y * y <= 0.5;
     }
 
-    private static synchronized List<MapElement> sortedLabels(MapDrawing drawing) {
-        var labels = sortedLabels.get(drawing);
-        if (labels != null) return labels;
-        labels = drawing.elements().stream().sorted(Comparator.comparingInt(
-            (MapElement element) -> ((MapElement.Label) element).style().priority()).reversed()).toList();
-        sortedLabels.put(drawing, labels);
-        while (sortedLabels.size() > 64) sortedLabels.remove(sortedLabels.keySet().iterator().next());
-        return labels;
+    private static void renderLabels(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform,
+            MapRenderOptions options, MapPoint top, MapPoint bottom) {
+        var preview = (MapElement.Label) options.preview();
+        var source = page.drawing().elements();
+        if (source.isEmpty() && preview == null) return;
+
+        var client = Minecraft.getInstance();
+        var font = client.font;
+        long epoch = measurements.use(client);
+        var occupied = options.declutterLabels() && transform.scale() < 1 ? new LabelOcclusionGrid() : null;
+        var work = new LabelDrawBudget();
+        var index = labels.select(source);
+        if (index == null) {
+            if (preview != null) label(graphics, transform, preview, top, bottom, null, measurements.width(preview.text()), font, work);
+            return;
+        }
+
+        double factor = MapLabelLayout.canvasScale(transform.scale());
+        var candidates = index.visible(top, bottom, transform.scale(), factor, font.lineHeight * factor, epoch, LABEL_CANDIDATES);
+        int selected = index.ordinal(options.selectedId()), replacement = preview == null ? -1 : index.ordinal(preview.id());
+        labels.request(candidates, selected);
+        boolean replaced = false;
+        for (int ordinal : candidates) {
+            if (!replaced && replacement >= 0 && index.compare(replacement, ordinal) <= 0) {
+                label(graphics, transform, preview, top, bottom, occupied, measurements.width(preview.text()), font, work);
+                replaced = true;
+            }
+            if (ordinal == replacement) continue;
+
+            var row = (MapElement.Label) labels.row(ordinal);
+            // A pending higher-priority label can still occupy space used by lower-priority labels.
+            if (row == null) break;
+            Integer width = measurements.width(row.text());
+            if (width == null) break;
+            index.measured(ordinal, width, epoch);
+            label(graphics, transform, row, top, bottom, occupied, width, font, work);
+        }
+        if (preview != null && !replaced)
+            label(graphics, transform, preview, top, bottom, replacement < 0 ? null : occupied, measurements.width(preview.text()), font, work);
+
+        var selection = selected < 0 ? null : replacement == selected ? preview : labels.row(selected);
+        if (selection != null) outline(graphics, transform, CartographyValidator.points(selection), 0xFF367FA0, false);
+    }
+
+    private static void renderHotspots(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform,
+            MapRenderOptions options, MapPoint top, MapPoint bottom) {
+        if (!options.showHotspots() && options.selectedId() == null) return;
+        var index = hotspots.select(page.hotspots());
+        if (index == null) return;
+        double handle = 3 / transform.scale();
+        var candidates = options.showHotspots() ? index.visible(new MapPoint(top.x() - handle, top.y() - handle),
+            new MapPoint(bottom.x() + handle, bottom.y() + handle), transform.scale(), 0, 0, 0, CartographyLimits.HOTSPOTS) : List.<Integer>of();
+        int selected = index.ordinal(options.selectedId());
+        hotspots.request(candidates, selected);
+        for (int ordinal : candidates) {
+            var hotspot = hotspots.row(ordinal);
+            if (hotspot != null) outline(graphics, transform, hotspot.polygon(), ordinal == selected ? 0xFFE46820 : 0xAA367FA0, true);
+        }
+        if (selected >= 0 && !candidates.contains(selected)) {
+            var hotspot = hotspots.row(selected);
+            if (hotspot != null) outline(graphics, transform, hotspot.polygon(), 0xFFE46820, true);
+        }
+    }
+
+    private static final class LabelDrawBudget {
+        int labels = 256;
+        int characters = 16 * 1024;
+    }
+
+    public static MapHotspot hitHotspot(MapPage page, MapPoint point, boolean immediate) {
+        var source = page.hotspots();
+        if (source.isEmpty()) return null;
+
+        var index = hotspotHits.select(source);
+        if (index == null) return immediate ? MapPolygons.hit(source, point) : null;
+
+        var candidates = index.visible(point, point, 0, 0, 0, 0, CartographyLimits.HOTSPOTS);
+        hotspotHits.request(candidates, -1);
+        MapHotspot best = null;
+        for (int ordinal : candidates) {
+            var hotspot = hotspotHits.row(ordinal);
+            if (hotspot == null) {
+                if (!immediate) return null;
+                hotspot = source.get(ordinal);
+            }
+            if (MapPolygons.contains(hotspot.polygon(), point)
+                    && (best == null || HOTSPOT_PRIORITY.compare(hotspot, best) < 0)) best = hotspot;
+        }
+        return best;
+    }
+
+    public static MapPlayerMarker playerMarker(MapPage page, double x, double y, double z, double yaw) {
+        if (page.worldRegions().isEmpty()) return MapPlayerMarker.of(page, x, z, yaw, MapPlayerMarker.Presence.UNCONFIGURED);
+
+        var index = regions.select(page.worldRegions());
+        if (index == null) return null;
+
+        var point = new MapPoint(x, z);
+        var candidates = index.visible(point, point, y, 0, 0, 0, CartographyLimits.WORLD_REGIONS);
+        regions.request(candidates, -1);
+        for (int ordinal : candidates) {
+            var region = regions.row(ordinal);
+            if (region == null) return null;
+            if (region.contains(x, y, z)) return MapPlayerMarker.of(page, x, z, yaw, MapPlayerMarker.Presence.INSIDE);
+        }
+        return MapPlayerMarker.of(page, x, z, yaw, MapPlayerMarker.Presence.OUTSIDE);
     }
 
     public static MapPoint markerPosition(MapPage page, MapCanvasTransform transform, MapPlayerMarker marker) {
@@ -212,16 +340,15 @@ public final class MapCanvasRenderer {
             Math.clamp(position.y(), min.y() + insetY, max.y() - insetY));
     }
 
-    private static void label(GuiGraphicsExtractor graphics, MapCanvasTransform transform, MapElement element,
-            MapPoint top, MapPoint bottom, LabelOcclusionGrid occupied) {
-        if (!(element instanceof MapElement.Label label)) return;
+    private static void label(GuiGraphicsExtractor graphics, MapCanvasTransform transform, MapElement.Label label,
+            MapPoint top, MapPoint bottom, LabelOcclusionGrid occupied, Integer width, Font font, LabelDrawBudget work) {
+        int length = label.text().length();
+        if (width == null || work.labels == 0 || work.characters < length) return;
         if (transform.scale() < label.style().minimumZoom() || transform.scale() > label.style().maximumZoom()) return;
-        var font = Minecraft.getInstance().font;
         double factor = MapLabelLayout.canvasScale(transform.scale());
         if (label.position().x() > bottom.x() || label.position().y() > bottom.y()
-                || label.position().y() + font.lineHeight * factor < top.y()) return;
-        int width = font.width(label.text());
-        if (label.position().x() + width * factor < top.x()) return;
+                || label.position().y() + font.lineHeight * factor < top.y() || label.position().x() + width * factor < top.x()) return;
+
         var point = transform.toScreen(label.position());
         double scale = MapLabelLayout.screenScale(transform.scale());
         if (occupied != null) {
@@ -229,6 +356,8 @@ public final class MapCanvasRenderer {
                 (int) Math.ceil(point.x() + width * scale) + 2, (int) Math.ceil(point.y() + font.lineHeight * scale) + 2);
             if (!occupied.admit(bounds)) return;
         }
+        work.labels--;
+        work.characters -= length;
         graphics.pose().pushMatrix(); graphics.pose().translate((float) point.x(), (float) point.y());
         graphics.pose().scale((float) scale, (float) scale);
         graphics.text(font, label.text(), 0, 0, label.color(), false); graphics.pose().popMatrix();

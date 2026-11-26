@@ -1,6 +1,8 @@
 package net.methanium.veiled.client.screen.recap;
 
 import net.methanium.veiled.client.presentation.*;
+import net.methanium.veiled.client.recap.ClientMatchRecapStore;
+import net.methanium.veiled.client.recap.ClientRecapPageSession.ReferenceState;
 import net.methanium.veiled.client.screen.book.reference.RoleBookTermStyle;
 
 
@@ -18,7 +20,13 @@ public final class RecapTextRenderer {
     private final Map<String, RecapLink> links = new HashMap<>();
     private final Map<RecapLink, String> tokens = new HashMap<>();
     private final Set<String> diagnostics = new HashSet<>();
-    public RecapTextRenderer(MatchRecap recap) { references = new RecapReferenceContext(recap); }
+    public RecapTextRenderer(MatchRecap recap) {
+        this(recap, null);
+    }
+
+    RecapTextRenderer(MatchRecap recap, ClientMatchRecapStore.Entry entry) {
+        references = new RecapReferenceContext(recap, entry);
+    }
     public RecapReferenceContext references() { return references; }
     public RecapLink resolve(String token) { return links.get(token); }
     public Component message(RecapMessage message) {
@@ -69,7 +77,7 @@ public final class RecapTextRenderer {
                 case ROLE -> result.append(reference(new RecapLink.Role(token.id()), token.visible()));
                 case TERM -> result.append(reference(new RecapLink.Term(token.id()), token.visible()));
                 case CHANCE -> {
-                    String chance = references.capturedSettings().get("chance." + token.id());
+                    String chance = references.setting("chance." + token.id());
                     result.append(Component.literal(token.visible() + " ").append(chance == null
                         ? Component.translatable("result.veiled.reference.unavailable") : Component.literal(chance)));
                 }
@@ -78,7 +86,8 @@ public final class RecapTextRenderer {
         return result;
     }
     public Component reference(RecapLink link, String label) {
-        if (!references.permits(link)) {
+        var state = references.state(link);
+        if (state == ReferenceState.ABSENT) {
             diagnostic(link.toString(), net.methanium.veiled.client.recap.RecapDiagnostics.Event.REFERENCE_MISSING,
                 link instanceof RecapLink.Role ? net.methanium.veiled.client.recap.RecapDiagnostics.Reason.ROLE : net.methanium.veiled.client.recap.RecapDiagnostics.Reason.TERM);
             return label == null ? Component.translatable("result.veiled.value.unknown_role") : Component.literal(label);
@@ -86,10 +95,11 @@ public final class RecapTextRenderer {
         String key;
         ChatFormatting color;
         if (link instanceof RecapLink.Role roleLink) {
-            var role = references.role(roleLink.roleId()).orElseThrow();
-            key = role.nameKey(); color = VeiledRoleText.archetypeColor(role.displayArchetype());
+            var role = references.role(roleLink.roleId());
+            key = role.map(RecapRole::nameKey).orElse("result.veiled.value.unknown_role");
+            color = role.map(value -> VeiledRoleText.archetypeColor(value.displayArchetype())).orElse(ChatFormatting.GRAY);
         } else {
-            var term = term(link); key = term.nameTranslationKey();
+            var term = term(link); key = references.termName(link);
             color = link instanceof RecapLink.Team team ? VeiledRoleText.teamColor(team.value().name())
                 : link instanceof RecapLink.Archetype archetype ? VeiledRoleText.archetypeColor(archetype.value().name()) : RoleBookTermStyle.color(term);
         }
@@ -119,7 +129,15 @@ public final class RecapTextRenderer {
         };
     }
     public List<Component> detail(RecapLink link) {
-        if (!references.permits(link)) return List.of(Component.translatable("result.veiled.reference.unavailable"));
+        var state = references.state(link);
+        if (state != ReferenceState.PRESENT) {
+            String key = switch (state) {
+                case FAILED -> "result.veiled.reference.failed";
+                case ABSENT -> "result.veiled.reference.unavailable";
+                default -> "result.veiled.reference.loading";
+            };
+            return List.of(Component.translatable(key));
+        }
         if (link instanceof RecapLink.Role roleLink) {
             var role = references.role(roleLink.roleId()).orElseThrow();
             var result = new ArrayList<Component>();
@@ -130,7 +148,7 @@ public final class RecapTextRenderer {
             if (!role.afterDeathKey().isEmpty()) result.add(translated(role.afterDeathKey()));
             return List.copyOf(result);
         }
-        return List.of(reference(link, null), translated(term(link).descriptionTranslationKey()));
+        return List.of(reference(link, null), translated(references.termDescription(link)));
     }
     private void diagnostic(String localIdentity, net.methanium.veiled.client.recap.RecapDiagnostics.Event event,
             net.methanium.veiled.client.recap.RecapDiagnostics.Reason reason) {

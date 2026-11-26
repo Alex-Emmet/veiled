@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.voice;
 
 import java.util.Collection;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
 import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Decision;
 
 // Scoped voice authorization over one captured routing directory; performs no world reads.
@@ -22,7 +23,9 @@ public final class ScopedVoicePolicy {
             var contribution = frame.contributions().get(member.contextId());
             if (contribution == null || !contribution.current(member)) return VoiceTelemetry.Decision.MICROPHONE_NON_TRANSMITTING;
             // Capture stays open while acoustics rebuild; recipient delivery denies until the solve completes.
-            return contribution.acoustics().pendingSources().contains(member.playerId())
+            var acoustics = contribution.acoustics();
+            return !contribution.availableForVoice() || acoustics.pending(member.playerId(), AcousticListeningProfile.PARTICIPANT)
+                    || acoustics.pending(member.playerId(), AcousticListeningProfile.OBSERVER)
                 ? VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS : VoiceTelemetry.Decision.MICROPHONE_ALLOWED;
         }
         return VoiceTelemetry.Decision.MICROPHONE_MISSING_ENDPOINT_DENY;

@@ -6,7 +6,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
-import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
@@ -24,7 +23,8 @@ final class PathSourceAssembly {
     private final java.security.MessageDigest digest = PackageHashes.sha256Digest();
     private final HashMap<UUID, PathPoint> points = new HashMap<>();
     private final HashMap<UUID, PathLink> links = new HashMap<>();
-    private final HashMap<DestinationKey, HashSet<UUID>> bindings = new HashMap<>();
+    private final HashMap<String, PathSourceRows.Policy> policies = new HashMap<>();
+    private final HashMap<String, HashSet<UUID>> bindings = new HashMap<>();
     private final boolean delta;
     private PathSourceRows.Row lastRow;
     private int stagedBytes;
@@ -40,7 +40,8 @@ final class PathSourceAssembly {
         for (var point : base.points()) points.put(point.id(), point);
         for (var link : base.links()) links.put(link.id(), link);
         for (var binding : base.destinationBindings()) {
-            bindings.put(binding.destination(), new HashSet<>(binding.pointIds()));
+            policies.put(binding.identity(), new PathSourceRows.Policy(binding.destination(), binding.objectId()));
+            if (!binding.pointIds().isEmpty()) bindings.put(binding.identity(), new HashSet<>(binding.pointIds()));
             approvals += binding.pointIds().size();
         }
         validateBudget();
@@ -64,14 +65,16 @@ final class PathSourceAssembly {
         if (!page.completionDigest().equals(HexFormat.of().formatHex(digest.digest())))
             throw new IllegalArgumentException("Path source digest mismatch");
 
+        if (!policies.keySet().containsAll(bindings.keySet())) throw new IllegalArgumentException("Approval without destination policy");
         var result = new PathNetworkDefinition(List.copyOf(points.values()), List.copyOf(links.values()),
-            bindings.entrySet().stream().map(entry -> new PathDestinationBinding(entry.getKey(), List.copyOf(entry.getValue()))).toList());
+            policies.values().stream().map(policy -> new PathDestinationBinding(policy.destination(),
+                List.copyOf(bindings.getOrDefault(policy.identity(), new HashSet<>())), policy.objectId())).toList());
         if (!target.matches(result)) throw new IllegalArgumentException("Incomplete path source");
         return result;
     }
 
     private void validateBudget() {
-        long residentBytes = 41L * points.size() + 50L * links.size() + 49L * approvals;
+        long residentBytes = 41L * points.size() + 50L * links.size() + 50L * (approvals + policies.size());
         if (residentBytes > MAX_STAGED_BYTES) throw new BudgetExceeded();
     }
 
@@ -87,14 +90,18 @@ final class PathSourceAssembly {
                 if (!change.remove()) links.put(link.id(), link);
                 else if (!links.remove(link.id(), link)) throw new IllegalArgumentException("Missing source link");
             }
+            case PathSourceRows.Policy policy -> {
+                if (!change.remove()) policies.put(policy.identity(), policy);
+                else if (!policies.remove(policy.identity(), policy)) throw new IllegalArgumentException("Missing destination policy");
+            }
             case PathSourceRows.Approval approval -> {
                 if (change.remove()) {
-                    var current = bindings.get(approval.destination());
+                    var current = bindings.get(approval.identity());
                     if (current == null || !current.remove(approval.point())) throw new IllegalArgumentException("Missing exit approval");
-                    if (current.isEmpty()) bindings.remove(approval.destination());
+                    if (current.isEmpty()) bindings.remove(approval.identity());
                     approvals--;
                 } else {
-                    var current = bindings.computeIfAbsent(approval.destination(), unused -> new HashSet<>());
+                    var current = bindings.computeIfAbsent(approval.identity(), unused -> new HashSet<>());
                     if (!current.add(approval.point())) throw new IllegalArgumentException("Duplicate exit approval");
                     approvals++;
                 }

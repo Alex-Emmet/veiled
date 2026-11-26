@@ -13,8 +13,10 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.network.recap.RecapArchiveRecords;
 
 final class RecapArchiveSectionFile {
     static final int PAGE_BYTES = 24 * 1024;
@@ -37,14 +39,16 @@ final class RecapArchiveSectionFile {
     record Page(long row, long part, boolean lastPart, byte[] bytes, String hash) {}
 
     @FunctionalInterface
-    interface RecordWriter { void write(DataOutputStream out) throws IOException; }
+    interface Index {
+        void row(String identity, List<Long> evidence, long row, long firstPage, long endPage) throws IOException;
+    }
 
     @FunctionalInterface
     interface Records { void write(Writer writer) throws IOException; }
 
     private RecapArchiveSectionFile() {}
 
-    static Descriptor write(Path directory, String section, Records records) throws IOException {
+    static Descriptor write(Path directory, String section, Records records, Index lookup) throws IOException {
         Path data = dataPath(directory, section);
         Path index = indexPath(directory, section);
         Descriptor descriptor;
@@ -52,7 +56,7 @@ final class RecapArchiveSectionFile {
         try (var dataOut = new BufferedOutputStream(Files.newOutputStream(data));
                 var indexOut = new DataOutputStream(new DigestOutputStream(
                     new BufferedOutputStream(Files.newOutputStream(index)), digest))) {
-            var writer = new Writer(dataOut, indexOut);
+            var writer = new Writer(dataOut, indexOut, lookup);
             records.write(writer);
             descriptor = new Descriptor(writer.rows, writer.pages, writer.bytes, HexFormat.of().formatHex(digest.digest()));
         }
@@ -92,6 +96,10 @@ final class RecapArchiveSectionFile {
         }
     }
 
+    static String dataHash(Path directory, String section) throws IOException {
+        return hash(dataPath(directory, section));
+    }
+
     static String hash(Path file) throws IOException {
         return PackageHashes.sha256(file);
     }
@@ -113,24 +121,39 @@ final class RecapArchiveSectionFile {
         return directory.resolve(section + ".index");
     }
 
-    static final class Writer extends OutputStream {
+    static final class Writer extends OutputStream implements RecapArchiveRecords.RecordSink {
         private final OutputStream data;
         private final DataOutputStream index;
+        private final Index lookup;
         private final MessageDigest digest = PackageHashes.sha256Digest();
         private final DataOutputStream recordOut = new DataOutputStream(this);
         private final byte[] buffer = new byte[PAGE_BYTES];
         private long rows, pages, bytes, part;
         private int size;
 
-        Writer(OutputStream data, DataOutputStream index) {
+        Writer(OutputStream data, DataOutputStream index, Index lookup) {
             this.data = data;
             this.index = index;
+            this.lookup = lookup;
         }
 
-        void record(RecordWriter writer) throws IOException {
-            writer.write(recordOut);
+        @Override
+        public void write(RecapArchiveRecords.RecordWriter record) throws IOException {
+            write(null, record);
+        }
+
+        @Override
+        public void write(String identity, RecapArchiveRecords.RecordWriter record) throws IOException {
+            write(identity, List.of(), record);
+        }
+
+        @Override
+        public void write(String identity, List<Long> evidence, RecapArchiveRecords.RecordWriter record) throws IOException {
+            long firstPage = pages;
+            record.write(recordOut);
             if (size == 0) throw new IOException("Empty recap section record");
             page(true);
+            lookup.row(identity, evidence, rows, firstPage, pages);
             rows = Math.incrementExact(rows);
             part = 0;
         }

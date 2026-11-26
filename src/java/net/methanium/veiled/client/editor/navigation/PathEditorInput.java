@@ -21,7 +21,7 @@ public final class PathEditorInput {
             if (active || ATTACK.suppress(false)) ATTACK.adopt(physicalDown(client.options.keyAttack));
             if (active || USE.suppress(false)) USE.adopt(physicalDown(client.options.keyUse));
         }
-        if (wasFocused && !focused && PathEditorTool.enabled()) PathEditorTool.screenOpened();
+        if (wasFocused && !focused && PathEditorTool.enabled()) PathEditorTool.focusLost();
         wasActive = active;
         wasFocused = focused;
     }

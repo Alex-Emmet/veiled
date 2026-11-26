@@ -19,9 +19,17 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 final class CatalogueIndexEncoding {
     private CatalogueIndexEncoding() {}
 
+    static final class Limit extends IOException {
+        Limit(String message) { super(message); }
+    }
+
     static byte[] families(List<MapFamily> families) throws IOException {
+        return families(families, CatalogueIndexLimits.INDEX_BYTES);
+    }
+
+    static byte[] families(List<MapFamily> families, int maximumBytes) throws IOException {
         if (families.size() > CatalogueIndexLimits.FAMILY_COUNT) throw new IOException("Family count limit");
-        byte[] encoded = encode(CatalogueIndexLimits.INDEX_BYTES, writer -> {
+        byte[] encoded = encode(maximumBytes, writer -> {
             writer.beginObject().name("schema").value(3).name("families").beginArray();
             for (var family : families) write(writer, MapFamilyJson.encodeFamily(family));
             writer.endArray().endObject();
@@ -54,16 +62,16 @@ final class CatalogueIndexEncoding {
         return encoded;
     }
 
-    private static void write(JsonWriter writer, JsonElement value) throws IOException {
+    static void write(JsonWriter writer, JsonElement value) throws IOException {
         StrictJson.GSON.getAdapter(JsonElement.class).write(writer, value);
     }
 
     @FunctionalInterface
-    private interface JsonBody {
+    interface JsonBody {
         void write(JsonWriter writer) throws IOException;
     }
 
-    private static byte[] encode(int limit, JsonBody body) throws IOException {
+    static byte[] encode(int limit, JsonBody body) throws IOException {
         var bytes = new ByteArrayOutputStream();
         var bounded = new OutputStream() {
             @Override public void write(int value) throws IOException {
@@ -77,7 +85,7 @@ final class CatalogueIndexEncoding {
             }
 
             private void check(int length) throws IOException {
-                if (length > limit - bytes.size()) throw new IOException("Catalogue JSON byte limit");
+                if (length > limit - bytes.size()) throw new Limit("Catalogue JSON byte limit");
             }
         };
         try (var writer = new JsonWriter(new OutputStreamWriter(bounded, StandardCharsets.UTF_8))) {

@@ -16,6 +16,10 @@ import net.methanium.veiled.server.runtime.*;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.config.model.GameConfigOverridesEditor;
+import net.methanium.veiled.config.model.WaitingRosterConfig;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.config.model.GameConfigOverrides;
 import net.methanium.veiled.config.model.GameConfigs;
@@ -23,8 +27,6 @@ import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.MapDefinition;
-import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.network.view.setup.room.MatchSetupIssueView;
 import net.minecraft.gametest.framework.GameTestHelper;
 
@@ -38,11 +40,7 @@ public final class MatchSetupGameTests {
         var saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager);
         var participants = java.util.stream.IntStream.range(0, 8).mapToObj(i -> UUID.randomUUID()).toList();
         String id = "preset_snapshot_" + UUID.randomUUID().toString().replace("-", "");
-        var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
-        var slots = participants.stream().map(player -> new net.methanium.veiled.map.model.position.PlayerSlot(origin, origin)).toList();
-        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3),
-            new VerticalPlayBounds(70, 90), origin, slots, List.of(origin), GameConfigs.standard(), 1, origin);
-        manager.maps().save(map);
+        var map = SetupPersistenceTestFixture.publishMap(manager, id, id, participants.size(), GameConfigs.standard());
         try {
             for (var player : existingParticipants) manager.waitingRoster.setState(player.playerId(), player.name(), JoinState.EXPLICIT_NO);
             for (var player : participants) manager.waitingRoster.setState(player, "PresetProbe", JoinState.EXPLICIT_YES);
@@ -186,62 +184,78 @@ public final class MatchSetupGameTests {
         }
         helper.succeed();
     }
-    @GameTest public void compatibilityCacheTracksEffectiveRulesMapsAndRolePools(GameTestHelper helper) throws Exception {
+    @GameTest(environment = "veiled-gametest:isolated_setup_synergy", maxTicks = 50000)
+    public void compatibilityCacheTracksEffectiveRulesMapsAndRolePools(GameTestHelper helper) throws Exception {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         var saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager);
-        var previous = saved.config();
         String id = "synergy_" + UUID.randomUUID().toString().replace("-", "");
-        var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
         var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(GameConfigs.standard());
         String interval = net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL.id();
         defaults.setRoleRule(interval, "0");
-        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-            new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90), origin,
-            List.of(new net.methanium.veiled.map.model.position.PlayerSlot(origin, origin)), List.of(origin), defaults.build(), 1, origin);
+        var map = SetupPersistenceTestFixture.publishMap(manager, id, id, 1, defaults.build());
         defaults.setRoleRule(interval, "2");
-        var other = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id + "_other", id, id + "_other",
-            map.playArea(), map.verticalBounds(), origin, map.playerSlots(), map.executionPositions(), defaults.build(), 1, origin);
-        manager.maps().save(map);
-        manager.maps().save(other);
+        var other = SetupPersistenceTestFixture.publishMap(manager, id + "_other", id, 1, defaults.build());
         var pool = java.util.Set.of("exorcist", "sage", "monk", "soldier", "chef", "washerwoman", "empath", "plaguebearer");
-        var configuration = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(
+        var configuration = new RosterConfiguration(
             new net.methanium.veiled.game.content.role.roster.model.RosterCounts(3, 0, 0, 1), pool);
-        try {
-            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, previous.roster(), GameConfigOverrides.none()));
-            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
+        var roster = new WaitingRosterConfig(configuration, null);
+        var existing = manager.connections().waitingPlayerStatuses();
+        var participants = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        var untimed = new WaitingConfig(id, roster, GameConfigOverrides.none());
+        var timingOverride = GameConfigOverridesEditor.set(GameConfigOverrides.none(), GameSettingKey.FREE_DAY_TICKS, "7m");
+        var timed = untimed.withGameOverrides(timingOverride);
+        var ruleOverride = net.methanium.veiled.config.settings.GameSettingCatalog.require(interval).setOverride(timingOverride, "2");
+        var test = CompletableFuture.completedFuture((Void) null).thenCompose(ignored -> {
+            for (var player : existing) manager.waitingRoster.setState(player.playerId(), player.name(), JoinState.EXPLICIT_NO);
+            for (var player : participants) manager.waitingRoster.setState(player, "SynergyProbe", JoinState.EXPLICIT_YES);
+            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(null, roster, GameConfigOverrides.none()));
+            return manager.configuration.waitingPublicRoster().completion();
+        }).thenComposeAsync(unselected -> {
+            helper.assertFalse(hasExorcistWarning(unselected.synergy()),
                 "Without a map, rule-dependent analysis must remain unresolved");
-            manager.configuration().selectMap(id, true);
-            awaitStorage(manager);
-            var warnings = manager.configuration.roleSynergyIssues(configuration, 4);
-            helper.assertTrue(hasExorcistWarning(warnings), "Initial-only infection cannot be suppressed after the first night");
-            helper.assertTrue(warnings == manager.configuration.roleSynergyIssues(configuration, 4), "Repeated analysis must reuse cached findings");
-            var beforeTimingEdit = manager.configuration().rosterSetupView();
+            return commitAndPrepare(manager, untimed);
+        }, manager.server).thenComposeAsync(initial -> {
+            helper.assertTrue(hasExorcistWarning(initial.synergy()),
+                "Initial-only infection cannot be suppressed after the first night");
+            helper.assertTrue(initial == manager.configuration.waitingPublicRoster().ready(),
+                "Repeated analysis must reuse cached findings");
+            var beforeTimingEdit = manager.configuration.rosterSetupView();
             var beforeTimingSearch = manager.rosterPlanner.diagnostics();
-            manager.configuration().setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
-            awaitStorage(manager);
-            helper.assertTrue(beforeTimingEdit == manager.configuration().rosterSetupView(), "Timer edits must reuse the roster setup view");
-            helper.assertTrue(beforeTimingSearch.equals(manager.rosterPlanner.diagnostics()), "Timer edits must not query roster feasibility");
-            long revision = manager.configuration().rosterSetupView().revision();
-            manager.configuration().setGameOverride(interval, "2");
-            awaitStorage(manager);
-            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)),
-                "Changing an effective role rule must recompute warnings");
-            helper.assertTrue(manager.configuration().rosterSetupView().revision() > revision, "Rule changes must refresh the roster setup view");
-            manager.configuration().selectMap(id, true);
-            awaitStorage(manager);
-            helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Clearing overrides must restore the warning");
-            manager.configuration().selectMap(other.id(), true);
-            awaitStorage(manager);
-            helper.assertFalse(hasExorcistWarning(manager.configuration.roleSynergyIssues(configuration, 4)), "Map defaults must participate in the cache key");
+            return commitAndPrepare(manager, timed).thenApplyAsync(timingEdit -> {
+                helper.assertTrue(initial == timingEdit, "Timer edits must reuse the prepared roster");
+                helper.assertTrue(beforeTimingEdit == manager.configuration.rosterSetupView(), "Timer edits must reuse the roster setup view");
+                helper.assertTrue(beforeTimingSearch.equals(manager.rosterPlanner.diagnostics()), "Timer edits must not query roster feasibility");
+                return beforeTimingEdit.revision();
+            }, manager.server);
+        }, manager.server).thenComposeAsync(revision ->
+            commitAndPrepare(manager, timed.withGameOverrides(ruleOverride)).thenAcceptAsync(ruleEdit -> {
+                helper.assertFalse(hasExorcistWarning(ruleEdit.synergy()), "Changing an effective role rule must recompute warnings");
+                helper.assertTrue(manager.configuration.rosterSetupView().revision() > revision, "Rule changes must refresh the roster setup view");
+            }, manager.server), manager.server
+        ).thenComposeAsync(ignored -> commitAndPrepare(manager, untimed), manager.server).thenComposeAsync(cleared -> {
+            helper.assertTrue(hasExorcistWarning(cleared.synergy()), "Clearing overrides must restore the warning");
+            return commitAndPrepare(manager, new WaitingConfig(other.id(), roster, GameConfigOverrides.none()));
+        }, manager.server).thenComposeAsync(otherMap -> {
+            helper.assertFalse(hasExorcistWarning(otherMap.synergy()), "Map defaults must participate in the cache key");
             var changedPool = new java.util.HashSet<>(pool);
             changedPool.remove("plaguebearer");
             changedPool.add("general");
-            var changed = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(configuration.publicCounts(), changedPool);
-            helper.assertTrue(hasExorcistWarning(manager.configuration.roleSynergyIssues(changed, 4)), "Role-pool changes must not reuse previous findings");
-        } finally {
-            saved.restoreAndDeleteMaps(manager, map.id(), other.id());
-        }
-        helper.succeed();
+            var changed = new RosterConfiguration(configuration.publicCounts(), changedPool);
+            return commitAndPrepare(manager, new WaitingConfig(other.id(), new WaitingRosterConfig(changed, null),
+                GameConfigOverrides.none()));
+        }, manager.server).thenAcceptAsync(poolEdit -> helper.assertTrue(hasExorcistWarning(poolEdit.synergy()),
+            "Role-pool changes must not reuse previous findings"), manager.server);
+        SetupApplicationGameTests.finish(helper, manager, test, saved, () -> {
+            for (var player : participants) manager.waitingRoster.setState(player, "SynergyProbe", JoinState.UNDECIDED);
+            for (var player : existing) manager.waitingRoster.setState(player.playerId(), player.name(), player.state());
+            manager.maps().delete(map.id());
+            manager.maps().delete(other.id());
+        });
+    }
+
+    private static CompletableFuture<PublicRosterPreparation.Ready> commitAndPrepare(GameManager manager, WaitingConfig candidate) {
+        return manager.configuration.commitWaitingConfig(candidate)
+            .thenComposeAsync(ignored -> manager.configuration.waitingPublicRoster().completion(), manager.server);
     }
 
     private static boolean hasExorcistWarning(List<net.methanium.veiled.game.content.role.synergy.RoleSynergyIssue> issues) {
@@ -252,19 +266,13 @@ public final class MatchSetupGameTests {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         var previous = manager.configuration().waitingConfig();
         String id = "setup_" + UUID.randomUUID().toString().replace("-", "");
-        var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
-        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, "Setup test", id,
-            new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90), origin,
-            List.of(new net.methanium.veiled.map.model.position.PlayerSlot(origin, origin)), List.of(origin), GameConfigs.standard(), 1, origin);
         var path = SetupPersistenceTestFixture.waitingPath();
         var saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager);
-        manager.maps().save(map);
+        SetupPersistenceTestFixture.publishMap(manager, id, "Setup test", 1, GameConfigs.standard());
         var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(GameConfigs.standard());
         defaults.voterTurnMinTicks = 10;
         defaults.voterTurnMaxTicks = 20;
-        var other = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id + "_other", "Other setup test", id + "_other",
-            map.playArea(), map.verticalBounds(), origin, map.playerSlots(), map.executionPositions(), defaults.build(), 1, origin);
-        manager.maps().save(other);
+        var other = SetupPersistenceTestFixture.publishMap(manager, id + "_other", "Other setup test", 1, defaults.build());
         try {
             manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(id, previous.roster(), GameConfigOverrides.none()));
             manager.configuration().setGameOverride(GameSettingKey.FREE_DAY_TICKS, "7m");
@@ -281,7 +289,8 @@ public final class MatchSetupGameTests {
                 .filter(issue -> !List.of("runtime", "roster", "players", "config", "mapId").contains(issue.path()))
                 .map(SetupProjectionBuilder::projectIssue).toList();
             helper.assertTrue(selected.issues().equals(expected), "Picker map issues must exactly match map-specific startup issues");
-            helper.assertTrue(!selected.compatible(), "Unavailable map with missing acoustics must be incompatible");
+            helper.assertTrue(!selected.compatible() && selected.issues().stream().anyMatch(issue -> issue.code().equals("map.world.unavailable")),
+                "A publication without its match artifacts must be incompatible");
             helper.assertTrue(setup.timingOverrideCount() == 1 && setup.overrideCount() == 1, "Projection must classify overrides");
             manager.configuration().setGameOverride("generalDayNumber", "3");
             awaitStorage(manager);

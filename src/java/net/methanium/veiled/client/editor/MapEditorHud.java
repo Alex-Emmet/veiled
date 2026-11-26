@@ -26,6 +26,9 @@ public final class MapEditorHud {
             }
             lines.add(Component.translatable("hud.veiled.map_editor.revision", view.mapId(), view.draftRevision(),
                 Component.translatable(view.dirty() ? "hud.veiled.map_editor.unsaved" : "hud.veiled.map_editor.saved")));
+            if (view.pathSource().windowed()) {
+                lines.add(Component.translatable("hud.veiled.map_editor.saved_source_revision", view.pathSource().repositoryRevision()));
+            }
             var progress = EditorSavePresentation.text(ClientMapEditorState.saveProgress());
             if (progress != null) lines.add(progress);
             lines.add(Component.translatable("hud.veiled.map_editor.object_counts", view.slots().size(), view.executionPositions().size()));

@@ -99,14 +99,24 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                 verifyAccepted(context, handle, target);
                 context.takeScreenshot("moonchild-choice-accepted");
 
-                world.runOnServer(server -> {
+                var boundaryChoice = world.computeOnServer(server -> {
                     var session = match[0].session();
                     var choice = session.choices().pending().getFirst();
+                    if (choice.state() != DeferredChoiceService.State.READY || choice.fallbackSelected() || !session.player(target).alive())
+                        throw new AssertionError("The accepted choice was not held until its boundary");
                     session.choices().closeBoundary();
-                    session.resolution().pump();
-                    if (choice.state() != DeferredChoiceService.State.RESOLVED || session.player(target).alive())
+                    return choice;
+                });
+                world.waitFor(server -> {
+                    var session = requireHealthyResolution(match[0]);
+                    if (!session.resolution().stable()) return false;
+                    if (boundaryChoice.state() != DeferredChoiceService.State.RESOLVED || session.player(target).alive())
                         throw new AssertionError("The accepted target did not resolve at its boundary");
-                    session.views().publishAll();
+                    var deaths = session.ledger().deaths().stream().filter(death -> death.victim().equals(target)).toList();
+                    if (deaths.size() != 1 || deaths.getFirst().sources().stream()
+                            .noneMatch(source -> owner.equals(source.actor()) && "moonchild_choice".equals(source.abilityId())))
+                        throw new AssertionError("The accepted choice did not cause exactly one target death");
+                    return true;
                 });
                 context.waitFor(client -> ClientGameState.view().prompts().isEmpty());
             } finally {
@@ -148,6 +158,13 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                 assign(session, chef, "chef");
                 assign(session, slayer, "slayer");
                 AcousticSessionFixture.phase(session, MatchPhase.NIGHT_SELECTION);
+            });
+            world.waitFor(server -> {
+                var session = requireHealthyResolution(match[0]);
+                return session.phase() == MatchPhase.NIGHT_SELECTION && session.resolution().stable();
+            });
+            world.runOnServer(server -> {
+                var session = match[0].session();
                 var kill = session.player(shabaloth).abilities().stream()
                     .filter(ability -> ability.definition().id().equals("shabaloth_kill")).findFirst().orElseThrow();
                 session.selectAbility(shabaloth, kill.instanceId(), new AbilityTarget.PlayerListTarget(List.of(moonchild, ravenkeeper)));
@@ -205,8 +222,7 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                 session.answerPrompt(ravenkeeper, ordinary.promptId(), new AbilityTarget.PlayerTarget(bystander));
             });
             world.waitFor(server -> {
-                var session = match[0].session();
-                if (session.resolution().failure() != null) throw new AssertionError(session.resolution().failure());
+                var session = requireHealthyResolution(match[0]);
                 return session.choices().pending().stream().anyMatch(choice ->
                     choice.owner().equals(klutz) && session.choices().canAnswer(klutz, choice.id(), session.currentTick()));
             });
@@ -232,6 +248,13 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                 match[0].close();
             });
         }
+    }
+
+    private static GameSession requireHealthyResolution(ObserverTestMatch match) {
+        var session = match.session();
+        var failure = session.resolution().failure();
+        if (failure != null) throw new AssertionError(failure);
+        return session;
     }
 
     private static void assign(GameSession session, UUID id, String roleId) {

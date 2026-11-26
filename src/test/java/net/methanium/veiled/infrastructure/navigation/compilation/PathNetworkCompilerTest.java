@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
 
+import static net.methanium.veiled.infrastructure.navigation.compilation.PathCompilerFixtures.point;
+import static net.methanium.veiled.infrastructure.navigation.compilation.PathCompilerFixtures.region;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -46,15 +49,12 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
-import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Cell;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
-import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.PathIssueSubject;
@@ -157,7 +157,7 @@ class PathNetworkCompilerTest {
             var route = new ArrayList<Piece>();
             for (long sequence = 0;; sequence++) {
                 var page = preview.read(cell, sequence);
-                route.addAll(page.pieces());
+                route.addAll(page.pieces().stream().filter(piece -> piece.destination() == null).toList());
                 if (!page.more()) break;
             }
             assertTrue(route.stream().allMatch(piece -> piece.linkId().equals(link.id()) && piece.fromId().equals(first.id())));
@@ -270,6 +270,45 @@ class PathNetworkCompilerTest {
         }
     }
 
+    @Test void anApprovedApproachEndsAtAStandingPoseAwayFromAnObstructedCenter() throws Exception {
+        var marker = point(1, 6.5, 5, 8.5);
+        var target = region(8.5, 5, 8.5, 1.8, .1);
+        var key = DestinationKey.of(target);
+        var paths = new PathNetworkDefinition(List.of(marker), List.of()).setBinding(key, List.of(marker.id()));
+        var palette = floor();
+        palette.set(8, 5, 8, Blocks.STONE.defaultBlockState());
+        palette.set(8, 6, 8, Blocks.STONE.defaultBlockState());
+        var captured = geometry(paths, target, palette);
+
+        var store = new NavigationArtifactStore(root);
+        try (var staged = store.prepare(captured, () -> {}); var preview = staged.readPathPreview(() -> {})) {
+            var cell = Cell.containing(new Vec3(marker.x(), marker.y(), marker.z()));
+            var terminal = preview.read(cell, 0).pieces().stream()
+                .filter(piece -> key.equals(piece.destination()) && marker.id().equals(piece.fromId()))
+                .filter(piece -> piece.index() == piece.total() - 1).findFirst().orElseThrow();
+            var endpoint = terminal.vertices().getLast();
+            assertTrue(target.target().contains(endpoint.x, endpoint.y, endpoint.z));
+            assertTrue(Math.abs(endpoint.x - target.x()) > .5);
+            assertEquals(5.0, endpoint.y);
+        }
+    }
+
+    @Test void explicitApproachAcrossADisconnectedFloorReportsItsDestination() throws Exception {
+        var marker = point(1, 4.5, 5, 8.5);
+        var connected = point(2, 4.5, 5, 7.5);
+        var link = new PathLink(new UUID(0, 3), marker.id(), connected.id(), PathLink.Direction.BOTH);
+        var target = region(11.5, 5, 8.5, .1, .1);
+        var key = DestinationKey.of(target);
+        var paths = new PathNetworkDefinition(List.of(marker, connected), List.of(link)).setBinding(key, List.of(marker.id()));
+        var palette = floor();
+        for (int x = 6; x < 10; x++) {
+            for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.AIR.defaultBlockState());
+        }
+        var issue = failureFrom(geometry(paths, target, palette));
+        assertEquals("map.paths.binding_unreachable_point", issue.code());
+        assertEquals(new PathIssueSubject.Binding(key), issue.pathSubject());
+    }
+
     @Test void removingTheLastBoundMarkerLeavesAnInvalidExplicitBinding() throws Exception {
         var marker = point(1, 8.5, 5, 8.5);
         var target = region(marker.x(), marker.y(), marker.z(), .1, .1);
@@ -278,6 +317,16 @@ class PathNetworkCompilerTest {
             .setBinding(destination, List.of(marker.id())).withoutPoint(marker.id());
         var issue = failureFrom(geometry(paths, target, floor()));
         assertEquals("map.paths.binding_missing_points", issue.code());
+        assertEquals(new PathIssueSubject.Binding(destination), issue.pathSubject());
+    }
+
+    @Test void anEmptyExplicitPolicyBlocksPublicationEvenWithoutPathPoints() throws Exception {
+        var target = region(8.5, 5, 8.5, .1, .1);
+        var destination = DestinationKey.of(target);
+        var paths = PathNetworkDefinition.EMPTY.setBinding(destination, List.of());
+
+        var issue = failureFrom(geometry(paths, target, floor()));
+        assertEquals("map.paths.binding_empty", issue.code());
         assertEquals(new PathIssueSubject.Binding(destination), issue.pathSubject());
     }
 
@@ -330,7 +379,7 @@ class PathNetworkCompilerTest {
             store.save(map.worldTemplateId(), map.artifactRevision(), staged);
         }
         var metadata = store.validate(map.worldTemplateId(), map.artifactRevision(), NavigationValidationInput.from(map), () -> {});
-        assertEquals(PagedNavigationFile.FORMAT_VERSION, metadata.formatVersion());
+        assertEquals(PagedNavigationFile.SHARDED_ROUTED_FORMAT, metadata.formatVersion());
         assertThrows(InvalidNavigationArtifactException.class,
             () -> store.validate(map.worldTemplateId(), map.artifactRevision(), List.of(), () -> {}));
     }
@@ -396,14 +445,6 @@ class PathNetworkCompilerTest {
         assertTrue(source.outgoing().stream().anyMatch(arc -> arc.target().equals(to)));
         var target = physical.page(to.page(), () -> {}).nodes().get(to.localId());
         assertTrue(target.incoming().contains(from));
-    }
-
-    private static PathPoint point(long id, double x, double y, double z) {
-        return new PathPoint(new UUID(0, id), x, y, z);
-    }
-
-    private static PositionRegion region(double x, double y, double z, double radius, double vertical) {
-        return new PositionRegion(new PositionTarget(new PositionAnchor(x, y, z, 0, 0), radius, vertical));
     }
 
     private static PalettedContainer<BlockState> floor() {

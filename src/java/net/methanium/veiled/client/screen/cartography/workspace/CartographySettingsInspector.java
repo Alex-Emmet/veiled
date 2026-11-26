@@ -8,7 +8,8 @@ import java.util.HashSet;
 import java.util.Set;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
-import net.methanium.veiled.map.cartography.model.MapElement;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries;
 import net.minecraft.network.chat.Component;
 
 final class CartographySettingsInspector {
@@ -21,6 +22,8 @@ final class CartographySettingsInspector {
     private boolean lockLinks;
     private boolean showReferences;
     private boolean showGroups;
+    private int categoryOffset;
+    private long categoriesGeneration;
     private final Set<String> hiddenLabelCategories = new HashSet<>();
 
     CartographySettingsInspector(SettingsInspectorContext ui) { this.ui = ui; }
@@ -52,14 +55,8 @@ final class CartographySettingsInspector {
             ui.action("screen.veiled.cartography.links_" + (lockLinks ? "locked" : "editable"), () -> {
                 lockLinks = !lockLinks; ui.clearSelection(); ui.rebuild();
             });
-            book.pages().stream().flatMap(page -> page.drawing().elements().stream())
-                .map(element -> ((MapElement.Label) element).style().category())
-                .filter(category -> !category.isBlank()).distinct().sorted().forEach(category ->
-                    ui.actionLiteral(Component.translatable("screen.veiled.cartography.category_"
-                        + (hiddenLabelCategories.contains(category) ? "hidden" : "visible"), category).getString(), () -> {
-                            if (!hiddenLabelCategories.add(category)) hiddenLabelCategories.remove(category);
-                            ui.clearSelection(); ui.rebuild();
-                        }));
+            buildCategories();
+
         }
         ui.action("screen.veiled.cartography.link_graph", ui::openLinkGraph);
         for (var issue : ui.issues()) if (issue.category().equals("cartography")) {
@@ -76,6 +73,39 @@ final class CartographySettingsInspector {
         ui.action("screen.veiled.cartography.set_base", () -> ui.submit(new MapEditorAction.SetBasePage(ui.page().id())));
         ui.action("screen.veiled.cartography.disable",
             () -> ui.confirmAction("screen.veiled.cartography.disable", new MapEditorAction.DisableMap()));
+    }
+
+    boolean categoriesChanged() {
+        long current = ClientMapEditorState.cartographyCategoryGeneration();
+        if (categoriesGeneration == current) return false;
+        categoriesGeneration = current;
+        return showGroups;
+    }
+
+    private void buildCategories() {
+        var categories = ClientMapEditorState.cartographyCategories(ui.page().id(), categoryOffset);
+        if (categories == null) {
+            ui.caption(Component.translatable(ClientMapEditorState.cartographyCategoriesFailed()
+                ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading").getString());
+            return;
+        }
+        if (categories.offset() > 0) ui.action("gui.veiled.previous", () -> {
+            categoryOffset = Math.max(0, categories.offset() - EditorCartographyQueries.CATEGORY_ROWS);
+            ui.rebuild();
+        });
+        for (String category : categories.values()) {
+            ui.actionLiteral(Component.translatable("screen.veiled.cartography.category_"
+                    + (hiddenLabelCategories.contains(category) ? "hidden" : "visible"), category).getString(), () -> {
+                if (!hiddenLabelCategories.add(category)) hiddenLabelCategories.remove(category);
+                ui.clearSelection();
+                ui.rebuild();
+            });
+        }
+        int next = categories.offset() + categories.values().size();
+        if (next < categories.total()) ui.action("gui.veiled.next", () -> {
+            categoryOffset = next;
+            ui.rebuild();
+        });
     }
 
     boolean showPaint() { return showPaint; }

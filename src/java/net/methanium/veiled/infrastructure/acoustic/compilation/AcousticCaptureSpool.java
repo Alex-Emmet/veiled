@@ -1,6 +1,8 @@
 package net.methanium.veiled.infrastructure.acoustic.compilation;
 
+import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.minecraft.world.level.block.Block;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -19,6 +21,11 @@ final class AcousticCaptureSpool {
     static final int CELLS = 4096;
     static final int RECORD_BYTES = Long.BYTES + CELLS * Integer.BYTES;
 
+    static final long BATCH_BYTES = RECORD_BYTES + BATCH_SECTIONS * (CELLS * (long) Long.BYTES + 4096L);
+    private long queuedNanos, encodingNanos, blockingWriteNanos, bytesWritten;
+    private long encodingStarted = -1, encodingFinished;
+    private String encodingWorker = "";
+
     record Section(long key, AcousticSectionSnapshot snapshot) {}
 
     private final Executor worker;
@@ -26,6 +33,7 @@ final class AcousticCaptureSpool {
     private final CompletableFuture<Void> retired = new CompletableFuture<>();
     private final AtomicBoolean retirementStarted = new AtomicBoolean();
     private FileChannel file;
+    private PackageScratch scratch;
     private long count;
     private long previous;
     private CapturedAcousticSections source;
@@ -40,24 +48,38 @@ final class AcousticCaptureSpool {
         return true;
     }
 
-    void submit(List<Section> sections) {
-        if (sections.isEmpty()) return;
+    void submit(List<Section> sections, CaptureCredits.Reservation reservation) {
+        if (sections.isEmpty()) {
+            reservation.close();
+            return;
+        }
         if (sections.size() > BATCH_SECTIONS || !ready() || source != null || retirementStarted.get())
             throw new IllegalStateException("Acoustic capture spool cannot accept this batch");
 
         var batch = List.copyOf(sections);
         var completion = new CompletableFuture<Void>();
         written = completion;
+        long submitted = System.nanoTime();
         try {
             worker.execute(() -> {
-                try {
+                long start = System.nanoTime();
+                if (encodingStarted < 0) encodingStarted = start;
+                encodingWorker = Thread.currentThread().getName();
+                queuedNanos += start - submitted;
+                Throwable failure = null;
+                try (reservation) {
                     if (!retirementStarted.get()) append(batch);
-                    completion.complete(null);
-                } catch (Throwable failure) {
-                    completion.completeExceptionally(failure);
+                } catch (Throwable error) {
+                    failure = error;
+                } finally {
+                    encodingFinished = System.nanoTime();
+                    encodingNanos += encodingFinished - start;
                 }
+                if (failure == null) completion.complete(null);
+                else completion.completeExceptionally(failure);
             });
         } catch (RuntimeException rejected) {
+            reservation.close();
             completion.completeExceptionally(rejected);
             throw rejected;
         }
@@ -70,7 +92,11 @@ final class AcousticCaptureSpool {
     }
 
     private void append(List<Section> sections) throws IOException {
-        if (file == null) file = open();
+        if (file == null) {
+            var directory = Path.of(System.getProperty("java.io.tmpdir"));
+            scratch = PackageScratch.track(directory);
+            file = open(directory);
+        }
         var bytes = ByteBuffer.allocate(RECORD_BYTES);
         for (var section : sections) {
             if (count != 0 && CapturedAcousticSections.compare(previous, section.key()) >= 0)
@@ -82,14 +108,26 @@ final class AcousticCaptureSpool {
                 bytes.putInt(id);
             });
             bytes.flip();
-            while (bytes.hasRemaining()) file.write(bytes);
+            long started = System.nanoTime();
+            try {
+                scratch.requireRemaining(RECORD_BYTES);
+                while (bytes.hasRemaining()) file.write(bytes);
+                scratch.wrote(RECORD_BYTES);
+            } finally {
+                blockingWriteNanos += System.nanoTime() - started;
+            }
             previous = section.key();
             count++;
+            bytesWritten += RECORD_BYTES;
         }
     }
 
-    private static FileChannel open() throws IOException {
-        var path = Path.of(System.getProperty("java.io.tmpdir"), "veiled-acoustic-capture-" + UUID.randomUUID() + ".tmp");
+    void traceEncoding(net.methanium.veiled.infrastructure.world.preparation.PreparationTrace trace) {
+        trace.encoding(encodingStarted, encodingFinished, queuedNanos, encodingNanos, blockingWriteNanos, count, bytesWritten, encodingWorker);
+    }
+
+    private static FileChannel open(Path directory) throws IOException {
+        var path = directory.resolve("veiled-acoustic-capture-" + UUID.randomUUID() + ".tmp");
         return FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE,
             StandardOpenOption.DELETE_ON_CLOSE);
     }
@@ -113,12 +151,13 @@ final class AcousticCaptureSpool {
     }
 
     private void delete() {
-        try {
+        try (var reservation = scratch) {
             if (source != null) source.close();
             else if (file != null) file.close();
-            retired.complete(null);
         } catch (IOException | RuntimeException failure) {
             retired.completeExceptionally(failure);
+            return;
         }
+        retired.complete(null);
     }
 }

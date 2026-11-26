@@ -177,7 +177,7 @@ public final class PackageArchive {
         return validate(root, release, limits, () -> false);
     }
 
-    private static PackageManifest validate(Path root, MapRelease release, PackageLimits limits,
+    public static PackageManifest validate(Path root, MapRelease release, PackageLimits limits,
             BooleanSupplier cancelled) throws IOException {
         requireActive(cancelled);
         try {
@@ -226,10 +226,30 @@ public final class PackageArchive {
 
     private static void validateDecorations(Path root, PackageManifest manifest, MapRelease release, PackageLimits limits,
             BooleanSupplier cancelled) throws IOException {
-        if (release.preview() != null && !contains(root, manifest, release.preview(), cancelled)
+        if (release.preview() != null && (manifest.preview() == null || !release.preview().path().equals(manifest.preview().path())
+                || !contains(root, manifest, release.preview(), cancelled))
                 || (release.preview() == null) != (manifest.preview() == null)) throw new IOException("Release preview mismatch");
         if (!java.util.Objects.equals(release.panorama(), manifest.panorama())) throw new IOException("Release panorama mismatch");
         var definition = StrictJson.read(root.resolve(manifest.definitionPath()), limits.maximumJsonBytes());
+        var cartography = CartographyArchiveRef.read(definition);
+        if ((cartography != null) != (manifest.compatibility().mapSchema() == CartographyArchiveRef.MAP_SCHEMA)
+                || cartography != null && !contains(root, manifest, cartography.packageFile(manifest.definitionPath()), cancelled)) {
+            throw new IOException("Map cartography archive reference mismatch");
+        }
+        if (cartography != null) {
+            cartography.verifyFormat(root.resolve(cartography.packageFile(manifest.definitionPath()).path()));
+        }
+        if (manifest.preview() != null && manifest.preview().paged()) {
+            var preview = CartographyPreviewPages.read(root.resolve(manifest.preview().path()));
+            if (!preview.archive().equals(cartography) || !preview.mapId().equals(manifest.mapId())
+                    || preview.metadataRevision() != manifest.metadataRevision() || preview.artifactRevision() != manifest.artifactRevision()
+                    || !preview.initialPageId().equals(manifest.preview().initialPageId())) {
+                throw new IOException("Paged preview does not describe the packaged map");
+            }
+            Path archive = root.resolve(cartography.packageFile(manifest.definitionPath()).path());
+            CartographyPreviewPages.validate(archive, root.resolve(CartographyPreviewPages.TREE_PATH), preview,
+                () -> requireActive(cancelled));
+        }
         MapPanoramaRef reference = definition.has("panorama") && !definition.get("panorama").isJsonNull()
             ? StrictJson.decode(definition.getAsJsonObject("panorama"), MapPanoramaRef.class) : null;
         if (!java.util.Objects.equals(reference, manifest.panorama() == null ? null : manifest.panorama().reference()))

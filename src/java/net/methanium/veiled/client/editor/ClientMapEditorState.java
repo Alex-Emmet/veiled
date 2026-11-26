@@ -1,10 +1,26 @@
 package net.methanium.veiled.client.editor;
 
-import net.methanium.veiled.map.cartography.model.*;
-
-import net.methanium.veiled.client.cartography.*;
-
-import net.methanium.veiled.client.*;
+import net.methanium.veiled.client.editor.cartography.ClientEditorCartography;
+import net.methanium.veiled.client.editor.cartography.ClientEditorOverlays;
+import net.methanium.veiled.map.cartography.model.MapPage;
+import net.methanium.veiled.map.cartography.model.MapWorldRegion;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.Position;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries;
+import net.methanium.veiled.client.editor.cartography.ExactCartographyRaster;
+import net.methanium.veiled.client.editor.cartography.EditorCartographyPreview;
+import net.methanium.veiled.client.screen.cartography.viewer.CartographyViewSource;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.methanium.veiled.map.cartography.raster.PixelTile;
+import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
+import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
+import java.util.function.IntConsumer;
+import net.methanium.veiled.client.screen.cartography.support.CartographyLinksScreen;
+import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasEditorScreen;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyQueryCodec;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyPages;
 
 import java.util.UUID;
 import net.methanium.veiled.client.editor.navigation.ClientPathSource;
@@ -24,23 +40,23 @@ public final class ClientMapEditorState {
     private static long cartographyRevision = -1;
     private static final net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState cartographyWorkspace = new net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState();
     public static net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState cartographyWorkspace() { return cartographyWorkspace; }
-    private static net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload cartographySnapshot;
-    private static net.methanium.veiled.network.codec.cartography.CartographyFragmentAssembler cartographyTransfer;
-    private static net.methanium.veiled.network.codec.cartography.CartographyFragmentAssembler cartographyDecoding;
-    private static long cartographyRequestAt;
-    private static int cartographyRetries;
-    private static long requestedRevision = -1;
+    private static final ClientEditorCartography cartographyPages = new ClientEditorCartography();
+    private static EditorCartographyPreview cartographyPreview;
+    private static final ClientEditorOverlays cartographyOverlays = new ClientEditorOverlays();
+    private static boolean overlayTurn = true;
     public enum CartographyStatus { UNAVAILABLE, LOADING, READY, FAILED }
-    private static CartographyStatus cartographyStatus = CartographyStatus.UNAVAILABLE;
-    public static CartographyStatus cartographyStatus() { return cartographyReady() ? CartographyStatus.READY : cartographyStatus; }
-    public static void retryCartography() {
-        cartographyRetries = 0; cartographyRequestAt = 0; cartographySnapshot = null; cartographyTransfer = null; cartographyDecoding = null;
-        cartographyStatus = CartographyStatus.LOADING;
+    public static CartographyStatus cartographyStatus() {
+        if (view == null || !view.cartography().configured()) return CartographyStatus.UNAVAILABLE;
+        if (cartographyReady()) return cartographyPages.rasterFailed() ? CartographyStatus.FAILED : CartographyStatus.READY;
+        return cartographyPages.failed() ? CartographyStatus.FAILED : CartographyStatus.LOADING;
     }
+    public static void retryCartography() { cartographyPages.retry(); }
     public static void recoverCartography() {
-        cartographyRevision = -1;
-        retryCartography();
+        cartographyPages.clear();
+        cartographyOverlays.clear();
     }
+    public static EditorCartographyPagesCodec.Metadata cartographyMetadata() { return cartographyPages.metadata(); }
+    public static boolean cartographyDiagnosticsFailed() { return cartographyPages.diagnosticsFailed(); }
     private static String capturedRegionId, capturedRegionPage;
     private static int capturedRegionPriority;
     private static String capturedRegionName = "";
@@ -64,7 +80,13 @@ public final class ClientMapEditorState {
     private static java.util.List<net.methanium.veiled.map.cartography.model.MapPoint> pendingStroke = java.util.List.of();
 
     public static net.methanium.veiled.map.cartography.model.CartographyDefinition cartography() { return cartography; }
-    public static boolean cartographyReady() { return view != null && view.cartography().configured() && cartography != null && cartographyRevision == view.cartography().revision(); }
+    public static long cartographyContentRevision() { return cartographyRevision; }
+
+    public static boolean cartographyReady() {
+        return view != null && view.cartography().configured() && cartography != null
+            && cartographyRevision == view.cartography().revision() && cartographyPages.ready(cartographyWorkspace.page());
+    }
+
     public static String cartographyPage() { return cartographyWorkspace.page(); }
     public static void cartographyPage(String id) {
         cartographyWorkspace.page(cartography != null && cartography.page(id) == null ? cartography.basePageId() : id);
@@ -73,66 +95,181 @@ public final class ClientMapEditorState {
     public static java.util.List<net.methanium.veiled.map.cartography.model.MapPoint> pendingStroke() { return pendingStroke; }
     public static void pendingStroke(java.util.List<net.methanium.veiled.map.cartography.model.MapPoint> points) { pendingStroke = java.util.List.copyOf(points); }
 
+    public static boolean cartographyRasterLoading() { return cartographyPages.rasterLoading(); }
+
+    public static MapPage cartographySelectedPage() {
+        var page = cartography == null ? null : cartography.page(cartographyWorkspace.page());
+        return page == null ? null : cartographyOverlays.regionPage(page);
+    }
+
+    public static MapPage cartographyRegionPage(MapPage page) { return cartographyOverlays.regionPage(page); }
+
+    public static void requestCartographyRegions(String page) { cartographyOverlays.selectRegions(page); }
+
+    public static boolean cartographyRegionsReady(String page) { return cartographyOverlays.regionsReady(page); }
+
+    public static boolean cartographyRegionsFailed(String page) { return cartographyOverlays.regionsFailed(page); }
+
+    public static long cartographyRegionGeneration() { return cartographyOverlays.regionGeneration(); }
+
+    public static EditorCartographyQueryCodec.PositionResult cartographyPosition(String page, double x, double y, double z,
+            MapWorldRegion replacement) {
+        return cartographyOverlays.position(page, new Position(x, y, z, replacement), true);
+    }
+
+    public static EditorCartographyQueryCodec.PositionResult cartographyPresence(String page, double x, double y, double z) {
+        return cartographyOverlays.position(page, new Position(x, y, z, null), false);
+    }
+
+    public static void resolveCartographyPosition(String page, double x, double y, double z, Screen owner,
+            java.util.function.Consumer<EditorCartographyQueryCodec.PositionResult> completed) {
+        var expected = view;
+        if (!cartographyReady()) return;
+        cartographyOverlays.openPosition(page, new Position(x, y, z, null), () -> view != null
+            && view.sessionId().equals(expected.sessionId()) && view.draftRevision() == expected.draftRevision()
+            && Minecraft.getInstance().gui.screen() == owner, (position, failure) -> {
+                if (failure == null) completed.accept(position);
+            });
+    }
+
+    public static MapPage cartographyOverlayPage(MapPage page) { return cartographyOverlays.projected(page); }
+
+    public static boolean cartographyOverlaysReady(String page) { return cartographyOverlays.ready(page); }
+
+    public static ClientEditorOverlays.Pinned pinCartographyObject(String page, EditorCartographyQueries.ObjectKind kind, String id) {
+        return cartographyOverlays.pin(page, kind, id);
+    }
+
+    public static net.methanium.veiled.network.codec.cartography.EditorCartographyQueryCodec.CategoryPage cartographyCategories(
+            String page, int offset) {
+        return cartographyOverlays.categories(page, offset);
+    }
+
+    public static boolean cartographyCategoriesFailed() { return cartographyOverlays.categoriesFailed(); }
+
+    public static long cartographyCategoryGeneration() { return cartographyOverlays.categoryGeneration(); }
+
+    public static EditorCartographyQueryCodec.LinkGraph cartographyGraph(String pageId) {
+        return cartographyOverlays.graph(pageId);
+    }
+
+    public static EditorCartographyQueryCodec.LinkPage cartographyLinks(String pageId, String search, int offset, int limit) {
+        return cartographyOverlays.links(pageId, search, offset, limit);
+    }
+
+    public static long cartographyLinkGeneration() { return cartographyOverlays.linkGeneration(); }
+    public static boolean cartographyLinksFailed() { return cartographyOverlays.linksFailed(); }
+
+    public static int cartographyOutgoingLinks(String page) { return cartographyPages.outgoingLinks(page); }
+
+    public static net.methanium.veiled.map.cartography.model.CartographyPages.ConnectionWindow cartographyConnections(
+            String page, int offset, int limit) {
+        return cartographyOverlays.connections(page, offset, limit);
+    }
+
+    public static PixelTile cartographyTile(String page, RasterPageAddress address) {
+        return cartographyPages.tile(page, address);
+    }
+
+    public static boolean cartographyHasDrawing(String page) { return cartographyPages.hasDrawing(page); }
+
+    public static void sampleCartography(String page, int x, int y, IntConsumer completed) {
+        if (!cartographyReady()) return;
+        var requested = view;
+        var screen = net.minecraft.client.Minecraft.getInstance().gui.screen();
+        cartographyPages.sample(page, x, y, color -> {
+            if (view != null && view.sessionId().equals(requested.sessionId())
+                    && view.cartography().revision() == requested.cartography().revision()
+                    && page.equals(cartographyWorkspace.page())
+                    && net.minecraft.client.Minecraft.getInstance().gui.screen() == screen) completed.accept(color);
+        });
+    }
+
+    public static void readCartographyInbound(String page, BooleanSupplier current,
+            BiConsumer<java.util.List<EditorCartographyQueryCodec.InboundLink>, Throwable> completed) {
+        cartographyOverlays.inbound(page, current, completed);
+    }
+
+    public static void readExactCartographyGeometry(String page, BooleanSupplier current,
+            BiConsumer<net.methanium.veiled.map.cartography.model.CartographyDefinition, Throwable> completed) {
+        readCartographyInbound(page, current, (rows, failure) -> {
+            if (failure != null) completed.accept(null, failure);
+            else cartographyPages.exactGeometry(page, current, rows, completed);
+        });
+    }
+
+    public static void readExactCartographyRaster(String page, BooleanSupplier current,
+            BiConsumer<ExactCartographyRaster, Throwable> completed) {
+        cartographyPages.exactRaster(page, current, completed);
+    }
+
+    public static void pauseCartographyRaster() {
+        cartographyOverlays.closePosition();
+        cartographyOverlays.cancelInbound();
+        cartographyPages.cancelGeometry();
+        cartographyPages.pauseRaster();
+        cartographyOverlays.update(null);
+    }
+
+    public static void openCartographyPreview(String page, CartographyViewSource.WorldPosition position, Screen back) {
+        if (!cartographyReady()) return;
+        cartographyPreview = new EditorCartographyPreview(view, cartography, page, position, back);
+        Minecraft.getInstance().gui.setScreen(cartographyPreview.screen());
+    }
+
+    public static void closeCartographyPreview(EditorCartographyPreview preview) {
+        if (cartographyPreview != preview) return;
+        cartographyPreview = null;
+        cartographyOverlays.closeConnections();
+        pauseCartographyRaster();
+    }
+
     public static void tickCartography() {
         CartographyEditClient.tick();
-        var client = net.minecraft.client.Minecraft.getInstance();
-        if (view == null || !view.cartography().configured() || !net.methanium.veiled.client.screen.cartography.workspace.MapCanvasEditorScreen.isCartographyEditor(client.gui.screen())
-                || cartographyReady()) return;
-        if (requestedRevision != view.cartography().revision()) { retryCartography(); requestedRevision = view.cartography().revision(); }
-        if (cartographyDecoding != null) return;
-        long now = System.nanoTime();
-        if (now < cartographyRequestAt) return;
-        if (cartographyRetries >= 3) { cartographyStatus = CartographyStatus.FAILED; return; }
-        cartographyRetries++;
-        cartographyRequestAt = now + 20_000_000_000L;
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-            new net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotRequestPayload(view.sessionId(), view.cartography().revision()));
-    }
-
-    public static void cartographySnapshot(net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotPayload snapshot) {
-        if (view == null || !snapshot.sessionId().equals(view.sessionId()) || snapshot.revision() != view.cartography().revision()) return;
-        cartographySnapshot = snapshot; cartographyDecoding = null;
-        cartographyTransfer = new net.methanium.veiled.network.codec.cartography.CartographyFragmentAssembler(snapshot.hash(), snapshot.length(), snapshot.fragments());
-    }
-
-    public static void cartographyFragment(net.methanium.veiled.network.payload.cartography.CartographyEditorFragmentPayload fragment) {
-        if (view == null || cartographySnapshot == null || cartographyTransfer == null || !fragment.sessionId().equals(view.sessionId())
-                || fragment.revision() != view.cartography().revision() || fragment.revision() != cartographySnapshot.revision()
-                || !fragment.hash().equals(cartographySnapshot.hash())) return;
-        try {
-            if (!cartographyTransfer.accept(fragment.index(), fragment.bytes())) return;
-            var completed = cartographyTransfer; cartographyTransfer = null; cartographyDecoding = completed;
-            var snapshot = cartographySnapshot;
-            ClientCartographyNetworking.decodeCompleted(completed, (book, failure) -> {
-                if (view == null || cartographySnapshot != snapshot || cartographyDecoding != completed || !snapshot.sessionId().equals(view.sessionId())
-                        || snapshot.revision() != view.cartography().revision()) return;
-                cartographyDecoding = null;
-                if (failure != null) { cartographyRequestAt = 0; return; }
-                cartography = book; cartographyRevision = snapshot.revision();
-                cartographyStatus = CartographyStatus.READY;
-                if (book.page(cartographyWorkspace.page()) == null) cartographyWorkspace.page(book.basePageId());
-            });
-        } catch (RuntimeException failure) { cartographyTransfer = null; cartographyRequestAt = 0; }
-    }
-
-    public static void cartographyDelta(net.methanium.veiled.network.payload.cartography.CartographyEditorDeltaPayload delta) {
-        if (view == null || !view.sessionId().equals(delta.sessionId()) || delta.revision() <= cartographyRevision) return;
-        if (cartography == null || cartographyRevision != delta.previousRevision() || delta.revision() != delta.previousRevision() + 1) {
-            retryCartography(); return;
+        var screen = Minecraft.getInstance().gui.screen();
+        var preview = cartographyPreview;
+        if (preview != null && (screen != preview.screen() || !preview.available())) {
+            closeCartographyPreview(preview);
+            preview = null;
         }
-        try {
-            var change = net.methanium.veiled.network.codec.cartography.CartographyDeltaCodec.decode(delta.bytes());
-            cartography = change.apply(cartography); cartographyRevision = delta.revision();
-            cartographySnapshot = null; cartographyTransfer = null; cartographyDecoding = null; cartographyStatus = CartographyStatus.READY;
-            if (cartography.page(cartographyWorkspace.page()) == null) cartographyWorkspace.page(cartography.basePageId());
-        } catch (RuntimeException failure) { retryCartography(); }
+        if (view == null || !view.cartography().configured()
+                || !(screen instanceof MapCanvasEditorScreen || screen instanceof CartographyLinksScreen || preview != null)) return;
+        var editor = screen instanceof MapCanvasEditorScreen canvas ? canvas : null;
+        var demand = editor == null ? (preview == null ? null : preview.demand()) : editor.cartographyRasterDemand();
+        cartographyOverlays.update(demand);
+        if (cartographyReady() && cartographyOverlays.wantsQuery() && (cartographyOverlays.pending()
+                || overlayTurn && cartographyPages.permitsOverlayRead())) {
+            overlayTurn = false;
+            cartographyOverlays.tick(view.sessionId(), view.cartography().revision());
+            return;
+        }
+        overlayTurn = true;
+        cartographyPages.tick(view.sessionId(), view.cartography().revision(), cartographyWorkspace.page(), demand, book -> {
+            cartography = book;
+            cartographyRevision = view.cartography().revision();
+            if (book.page(cartographyWorkspace.page()) == null) cartographyWorkspace.page(book.basePageId());
+        });
+    }
+
+    public static void receiveCartographyPage(EditorCartographyPages.Reply reply) {
+        if (view != null && view.sessionId().equals(reply.request().session())
+                && view.cartography().revision() == reply.request().revision()) cartographyPages.receive(reply);
+    }
+
+    public static void receiveCartographyQuery(EditorCartographyQueries.Reply reply) {
+        if (view != null && view.sessionId().equals(reply.request().session())
+                && view.cartography().revision() == reply.request().revision()) cartographyOverlays.receive(reply, cartography);
     }
 
     private static void clearCartography() {
         cartographyFocus.clear();
-        cartography = null; cartographyRevision = -1; cartographyWorkspace.clear(); cartographySnapshot = null;
-        cartographyTransfer = null; cartographyDecoding = null; pendingStroke = java.util.List.of(); requestedRevision = -1; cartographyRetries = 0;
-        cartographyStatus = CartographyStatus.UNAVAILABLE;
+        cartographyPreview = null;
+        cartography = null;
+        cartographyRevision = -1;
+        cartographyWorkspace.clear();
+        cartographyPages.clear();
+        cartographyOverlays.clear();
+        pendingStroke = java.util.List.of();
         capturedRegion(null, null, 0);
     }
     private static MapEditorView view;
@@ -229,10 +366,15 @@ public final class ClientMapEditorState {
         boolean newSession = view == null || !view.sessionId().equals(incoming.sessionId());
         if (!newSession && (incoming.viewRevision() < view.viewRevision()
                 || incoming.pathSource().revision() < view.pathSource().revision()
-                || incoming.pathSource().revision() == view.pathSource().revision() && !incoming.pathSource().equals(view.pathSource()))) return;
+                || incoming.pathSource().repositoryRevision() < view.pathSource().repositoryRevision()
+                || incoming.pathSource().revision() == view.pathSource().revision()
+                    && incoming.pathSource().repositoryRevision() == view.pathSource().repositoryRevision()
+                    && !incoming.pathSource().equals(view.pathSource()))) return;
         if (newSession) { clearCartography(); validation.clear(); saveProgress = null; }
         else if (incoming.cartography().revision() != view.cartography().revision()) {
-            pendingStroke = java.util.List.of(); cartographySnapshot = null; cartographyTransfer = null;
+            pendingStroke = java.util.List.of();
+            cartographyPages.clear();
+            cartographyOverlays.clear();
         }
         if (!incoming.cartography().configured()) clearCartography();
         view = incoming;
@@ -241,9 +383,6 @@ public final class ClientMapEditorState {
         if (incoming.saveProgress() != null) acceptSaveProgress(incoming.sessionId(), incoming.saveProgress());
         cartographyWorkspace.accept(incoming);
         if (!validation.query().isEmpty() || validation.severity() != null || validation.category() != null) validation.requestPage(incoming, 0);
-        if (incoming.cartography().configured() && !cartographyReady()
-                && (cartographyStatus != CartographyStatus.FAILED || requestedRevision != incoming.cartography().revision()))
-            cartographyStatus = CartographyStatus.LOADING;
         if (newSession) {
             resetSelection();
             return;

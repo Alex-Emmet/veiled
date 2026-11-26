@@ -49,7 +49,6 @@ public final class SetupApplicationService {
             net.methanium.veiled.server.runtime.MatchMapSourceAccess maps,
             net.methanium.veiled.map.authoring.MapAdministrationService editors) {}
     record Roster(net.methanium.veiled.game.content.ContentCatalog content,
-            net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService analysis,
             net.methanium.veiled.config.model.WaitingRosterConfigurationEditor editor,
             net.methanium.veiled.config.presets.MatchPresetRepository presets) {}
     private final Room room;
@@ -105,8 +104,64 @@ public final class SetupApplicationService {
         return result;
     }
 
-    public net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result preview(ServerPlayer actor,
-            net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request request) {
+    public java.util.concurrent.CompletableFuture<net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result> preview(
+            ServerPlayer actor, net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request request) {
+        var command = request.command();
+        if (!command.roomEpoch().equals(room.epoch().get())
+                || !SetupAuthority.mayEdit(room.server(), actor, room.waiting().getAsBoolean())) {
+            return java.util.concurrent.CompletableFuture.completedFuture(previewError(request, "error.veiled.setup.unavailable", List.of()));
+        }
+        if (!allowRequest(actor.getUUID())) {
+            return java.util.concurrent.CompletableFuture.completedFuture(previewError(request, "error.veiled.setup.rate_limited", List.of()));
+        }
+        if (previewStale(command)) {
+            return java.util.concurrent.CompletableFuture.completedFuture(previewError(request, "error.veiled.setup.conflict", List.of()));
+        }
+        try {
+            var candidate = candidate(command.patch());
+            var participants = room.connections().waitingParticipants();
+            var job = configuration.coordinator().preparePublicRoster(candidate, participants,
+                configuration.coordinator().nextRoleAssignments());
+            return job.completion().handleAsync((analysis, failure) -> {
+                job.close();
+                if (previewStale(command) || !participants.equals(room.connections().waitingParticipants())
+                        || job.key().pinRevision() != configuration.coordinator().nextRoleAssignments().revision()) {
+                    return previewError(request, "error.veiled.setup.conflict", List.of());
+                }
+                if (!SetupAuthority.mayEdit(room.server(), actor, room.waiting().getAsBoolean())) {
+                    return previewError(request, "error.veiled.setup.unavailable", List.of());
+                }
+                if (failure != null) {
+                    return previewError(request, "error.veiled.setup.unexpected", List.of());
+                }
+                return projectPreview(request, candidate, participants.size(), analysis);
+            }, room.server());
+        } catch (GameRuleException | VeiledOperationException failure) {
+            var notice = failureNotice(failure, "error.veiled.setup.invalid_patch");
+            return java.util.concurrent.CompletableFuture.completedFuture(previewError(request, notice.key(), notice.arguments()));
+        } catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.error("Unexpected preview failure for operation {}", command.operationId(), failure);
+            return java.util.concurrent.CompletableFuture.completedFuture(previewError(request, "error.veiled.setup.unexpected", List.of()));
+        }
+    }
+
+    private boolean previewStale(net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload command) {
+        return !command.roomEpoch().equals(room.epoch().get())
+            || command.expectedConfigRevision() != configuration.coordinator().waitingConfigRevision()
+            || command.expectedEditorContextRevision() != room.presence().editorRevision()
+            || command.patch().usesRosterContext() && command.expectedRosterRevision() != room.presence().rosterRevision();
+    }
+
+    private net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result previewError(
+            net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request request, String key, List<String> arguments) {
+        return new net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result(room.epoch().get(),
+            request.command().operationId(), request.editGeneration(), room.presence().rosterRevision(),
+            null, null, null, null, List.of(), key, arguments);
+    }
+
+    private net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Result projectPreview(
+            net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request request,
+            WaitingConfig candidate, int count, net.methanium.veiled.server.setup.PublicRosterPreparation.Ready analysis) {
         var command = request.command();
         String error = "";
         List<String> arguments=List.of();
@@ -115,18 +170,7 @@ public final class SetupApplicationService {
         net.methanium.veiled.network.view.reference.BookReferenceView book = null;
         net.methanium.veiled.network.view.reference.PublicMatchSettingsView publicSettings = null;
         var differences = new ArrayList<net.methanium.veiled.network.view.setup.settings.MatchPresetSettingDifferenceView>();
-        if (!this.room.epoch().get().equals(command.roomEpoch()) || !SetupAuthority.mayEdit(this.room.server(), actor, this.room.waiting().getAsBoolean()))
-            error = "error.veiled.setup.unavailable";
-        else if (!allowRequest(actor.getUUID())) error = "error.veiled.setup.rate_limited";
-        else if (command.expectedConfigRevision() != this.configuration.coordinator().waitingConfigRevision()
-                || command.expectedEditorContextRevision() != this.room.presence().editorRevision()
-                || command.patch().usesRosterContext() && command.expectedRosterRevision() != this.room.presence().rosterRevision())
-            error = "error.veiled.setup.conflict";
-        else try {
-            var candidate = candidate(command.patch());
-            int count = this.room.connections().waitingParticipants().size();
-            var configuration = candidate.roster().configuration();
-            var analysis = this.configuration.coordinator().candidateRosterAnalysis(candidate, count);
+        try {
             rosterView = net.methanium.veiled.network.projection.setup.SetupRosterProjector.project(
                 0, this.roster.content(), candidate.roster(), count, analysis.validation(), analysis.synergy());
             if (candidate.mapId() != null) {
@@ -145,8 +189,8 @@ public final class SetupApplicationService {
                     }
                 }
             }
-            book = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(0, this.roster.content(), configuration, Set.of(),
-                this.configuration.coordinator().candidatePublicRules(candidate, analysis.synergy()), this.roster.analysis());
+            book = net.methanium.veiled.network.projection.reference.BookReferenceProjector.project(0, analysis.roster(), Set.of(),
+                this.configuration.coordinator().candidatePublicRules(candidate, analysis.synergy()));
         } catch (GameRuleException | VeiledOperationException failure) {
             var notice = failureNotice(failure, "error.veiled.setup.invalid_patch");
             error = notice.key();

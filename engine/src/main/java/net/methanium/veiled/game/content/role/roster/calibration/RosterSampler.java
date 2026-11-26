@@ -32,7 +32,7 @@ public final class RosterSampler {
     private final RosterCalibrationCache calibrationCache;
     private final Runnable checkCancellation;
     private record Scenario(List<RoleDefinition> modifiers, RosterCounts actual, double weight) {}
-    private record CanonicalPlan(String key, List<RoleDefinition> roles, RosterCounts counts, double weight) {}
+    private final java.util.function.Supplier<ExactRosterStore> exactStore;
     public record Diagnostics(long proposals, long accepted, long rejected, long exactFallbacks,
             int calibrationIterations, boolean calibrationConverged, double maximumMarginalDifference) {}
     private long proposals;
@@ -56,7 +56,7 @@ public final class RosterSampler {
             + "|" + rules.cacheKey();
         var cached = calibrationCache.getOrCompute(content, key, () -> {
             var workPlanner = new RosterPlanner(content, checkCancellation);
-            var work = new RosterSampler(content, workPlanner, new RosterCalibrationCache(content, 64), checkCancellation);
+            var work = new RosterSampler(content, workPlanner, new RosterCalibrationCache(content, 64), checkCancellation, exactStore);
             var result = new RosterWeightCalibrator(content, workPlanner)
                 .calibrate(work, configuration, playerCount, forcedRoles, rules, 0x6A09E667F3BCC909L);
             proposals += work.proposals; accepted += work.accepted;
@@ -79,6 +79,12 @@ public final class RosterSampler {
     }
 
     public RosterSampler(ContentCatalog content, RosterPlanner planner, RosterCalibrationCache cache, Runnable checkCancellation) {
+        this(content, planner, cache, checkCancellation, ExactRosterStore::resident);
+    }
+
+    public RosterSampler(ContentCatalog content, RosterPlanner planner, RosterCalibrationCache cache, Runnable checkCancellation,
+            java.util.function.Supplier<ExactRosterStore> exactStore) {
+        this.exactStore = exactStore;
         this.checkCancellation = checkCancellation;
         this.content = content;
         this.planner = planner;
@@ -185,7 +191,33 @@ public final class RosterSampler {
     private RosterPlan exactSample(RosterConfiguration configuration, List<RoleDefinition> roles,
             List<RoleDefinition> forcedRoles, Set<String> requiredFamilies, RosterSamplingRules rules,
             List<Scenario> scenarios, Random random) {
-        Map<String, Map<String, CanonicalPlan>> canonical = new LinkedHashMap<>();
+        try (var canonical = exactStore.get()) {
+            enumerateExact(configuration, roles, forcedRoles, requiredFamilies, rules, scenarios, canonical);
+            var groups = canonical.groups().iterator();
+            if (!groups.hasNext()) {
+                if (planner.findWithForcedRoles(configuration, configuration.publicCounts().total(), forcedRoles).isEmpty())
+                    throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
+                throw new IllegalStateException("Match constraints reject every legal roster.");
+            }
+            var selected = groups.next();
+            double total = canonical.groups().mapToDouble(ExactRosterStore.Group::weight).sum();
+            double choice = random.nextDouble() * total;
+            for (var group = selected; ; group = groups.next()) {
+                choice -= group.weight();
+                if (choice < 0) {
+                    selected = group;
+                    break;
+                }
+                if (!groups.hasNext()) break;
+            }
+            var realization = selected.realization(random.nextInt(selected.realizationCount()));
+            return new RosterPlan(realization.roles().stream().map(content::role).toList(), realization.counts());
+        }
+    }
+
+    private void enumerateExact(RosterConfiguration configuration, List<RoleDefinition> roles,
+            List<RoleDefinition> forcedRoles, Set<String> requiredFamilies, RosterSamplingRules rules,
+            List<Scenario> scenarios, ExactRosterStore canonical) {
         for (Scenario scenario : scenarios) {
             checkCancellation.run();
             List<RoleDefinition> initial = new ArrayList<>(scenario.modifiers());
@@ -211,26 +243,11 @@ public final class RosterSampler {
                 selected -> recordExactPlan(configuration, rules, requiredFamilies, scenario.actual(), selected, canonical));
             while (!search.advance(EXACT_SEARCH_SLICE)) checkCancellation.run();
         }
-        if (canonical.isEmpty()) {
-            if (planner.findWithForcedRoles(configuration, configuration.publicCounts().total(), forcedRoles).isEmpty())
-                throw new IllegalStateException("No valid roster can be produced by the selected role pool.");
-            throw new IllegalStateException("Match constraints reject every legal roster.");
-        }
-        double total = canonical.values().stream().mapToDouble(realizations -> realizations.values().iterator().next().weight()).sum();
-        double choice = random.nextDouble() * total;
-        Map<String, CanonicalPlan> selected = canonical.values().iterator().next();
-        for (Map<String, CanonicalPlan> realizations : canonical.values()) {
-            choice -= realizations.values().iterator().next().weight();
-            if (choice < 0) { selected = realizations; break; }
-        }
-        List<CanonicalPlan> variants = List.copyOf(selected.values());
-        CanonicalPlan result = variants.get(random.nextInt(variants.size()));
-        return new RosterPlan(result.roles(), result.counts());
     }
 
     private void recordExactPlan(RosterConfiguration configuration, RosterSamplingRules rules,
             Set<String> requiredFamilies, RosterCounts actual, List<RoleDefinition> selected,
-            Map<String, Map<String, CanonicalPlan>> output) {
+            ExactRosterStore output) {
         var roster = new RoleRoster(Map.of(), selected, actual);
         if (!hasRequiredFamilies(roster, requiredFamilies)
                 || !RosterPreflight.validate(configuration, roster, content).isEmpty() || !rules.accepts(roster)) return;
@@ -239,8 +256,8 @@ public final class RosterSampler {
         String variantKey = selected.stream().map(RoleDefinition::id).sorted()
             .collect(java.util.stream.Collectors.joining("\u0000"));
         double weight = selected.stream().mapToDouble(weights::weight).reduce(1.0, (left, right) -> left * right);
-        output.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).putIfAbsent(variantKey,
-            new CanonicalPlan(key, List.copyOf(selected), actual, weight));
+        output.append(key, variantKey, weight, new ExactRosterStore.Realization(
+            selected.stream().map(RoleDefinition::id).toList(), actual));
     }
 
     private void collectScenarios(RosterConfiguration configuration, int playerCount, List<RoleDefinition> roles,

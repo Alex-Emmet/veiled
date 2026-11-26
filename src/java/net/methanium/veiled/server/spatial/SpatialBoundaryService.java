@@ -25,6 +25,7 @@ import net.methanium.veiled.position.boundary.BoundaryCompiler;
 import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
+import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.methanium.veiled.spatial.BoundaryUpdate;
 import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.SpatialContextUpdate;
@@ -37,7 +38,6 @@ import net.minecraft.server.level.ServerPlayer;
 // Installs effective boundaries synchronously and coalesces only their revisioned publication.
 public final class SpatialBoundaryService {
     private static final int RESYNC_INTERVAL_TICKS = 20;
-    private static final int PAGES_PER_TICK = 4;
     private static final int ACTIVE_DELIVERIES = 8;
     private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(ACTIVE_DELIVERIES), Thread.ofVirtual().name("veiled-boundary-encode-", 0).factory());
@@ -79,16 +79,19 @@ public final class SpatialBoundaryService {
     private final MinecraftServer server;
     private final PlayerSpatialContexts contexts;
     private final Projector projector;
+    private final AssetSendScheduler assets;
     private final Map<ServerPlayer, Binding> bindings = new IdentityHashMap<>();
     private final Map<ServerPlayer, Delivery> deliveries = new IdentityHashMap<>();
     private final Set<ServerPlayer> pending = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<ServerPlayer, Integer> resyncAfter = new IdentityHashMap<>();
     private long planRevisions;
 
-    public SpatialBoundaryService(MinecraftServer server, PlayerSpatialContexts contexts, Projector projector) {
+    public SpatialBoundaryService(MinecraftServer server, PlayerSpatialContexts contexts, Projector projector,
+            AssetSendScheduler assets) {
         this.server = server;
         this.contexts = contexts;
         this.projector = projector;
+        this.assets = assets;
     }
 
     public void refresh(ServerPlayer player) {
@@ -154,7 +157,9 @@ public final class SpatialBoundaryService {
 
     private void cancelDelivery(ServerPlayer player) {
         var delivery = deliveries.remove(player);
-        if (delivery != null && delivery.encoding.cancel(true)) ENCODER.purge();
+        if (delivery == null) return;
+        assets.cancel(delivery);
+        if (delivery.encoding.cancel(true)) ENCODER.purge();
     }
 
     public void flush() {
@@ -203,20 +208,27 @@ public final class SpatialBoundaryService {
             return;
         }
 
-        if (!delivery.manifestSent) {
-            ServerPlayNetworking.send(player, transfer.manifest());
-            delivery.manifestSent = true;
-        }
-        var pages = transfer.pages();
-        int end = Math.min(delivery.nextPage + PAGES_PER_TICK, pages.size());
-        while (delivery.nextPage < end) {
-            ServerPlayNetworking.send(player, pages.get(delivery.nextPage));
+        assets.offer(delivery, player, () -> delivery.manifestSent
+            ? transfer.manifest().pageLength(delivery.nextPage) + 256L
+            : 256L, sender -> {
+            var binding = bindings.get(player);
+            if (deliveries.get(player) != delivery || binding == null || binding.update() != update
+                    || !owns(player, binding)
+                    || !contexts.canPublishDependents(player, update.contextId(), update.contextSequence())) return false;
+
+            if (!delivery.manifestSent) {
+                sender.send(transfer.manifest());
+                delivery.manifestSent = true;
+                return true;
+            }
+
+            sender.send(transfer.pages().get(delivery.nextPage));
             delivery.nextPage++;
-        }
-        if (delivery.nextPage == pages.size()) {
+            if (delivery.nextPage < transfer.pages().size()) return true;
             deliveries.remove(player);
             pending.remove(player);
-        }
+            return false;
+        });
     }
 
     public static boolean supportsV2(ServerPlayer player) {

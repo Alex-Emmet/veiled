@@ -14,11 +14,18 @@ import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTestGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
+import net.methanium.veiled.map.publication.PublicationCheckpoint;
+import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.publication.PublicationProgress;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.lang.reflect.Proxy;
@@ -172,12 +179,7 @@ class PublishedMapCommitTest {
         AcousticTestGrid.set(grid, net.minecraft.core.BlockPos.ZERO,
             net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType.AIR);
         var topology = new AcousticTopology(grid, rooms, java.util.List.of(), java.util.List.of());
-        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
-            (proxy, method, arguments) -> switch (method.getName()) {
-                case "submitArtifact" -> MapFixtures.submitArtifact(arguments);
-                case "publishEditorWorldAsync", "publishMatchTemplateAsync" -> java.util.concurrent.CompletableFuture.completedFuture(null);
-                default -> throw new AssertionError("Unreadable publication called " + method.getName());
-            });
+        var worlds = templatePublishingWorlds();
         var committer = new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
             (reservation, id) -> storage.submit(reservation, () -> {
                 assertEquals(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED, transactions.loadAll().getFirst().stage());
@@ -192,6 +194,40 @@ class PublishedMapCommitTest {
         assertEquals(previous, maps.get("village"));
         assertFalse(artifacts.exists("village", 7));
         assertTrue(transactions.loadAll().isEmpty());
+    }
+
+    @Test void changedNavigationBlocksMetadataCommitUnderTheAcceptedOperationId() {
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var definition = MapFixtures.map("changed-navigation", 7);
+        var trace = new PreparationTrace(java.util.UUID.randomUUID());
+        var checked = new java.util.concurrent.atomic.AtomicBoolean();
+        var worlds = templatePublishingWorlds();
+        var graph = new NavigationGraph(7, NavigationGraph.STANDARD_PLAYER,
+            java.util.List.of(new NavigationNode(0, new net.minecraft.world.phys.Vec3(0, 64, 0))),
+            java.util.List.of(java.util.List.of()), java.util.List.of());
+        var products = new MapCompilationResult(AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0)), graph);
+        var committer = new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
+            (reservation, id) -> java.util.concurrent.CompletableFuture.completedFuture(false), checkpoint -> {
+                if (checkpoint != PublicationCheckpoint.NAVIGATION_PUBLISHED) return;
+                assertEquals(trace.operation(), transactions.loadAll().getFirst().publicationId());
+                var installed = artifacts.navigationArtifacts().path(definition.worldTemplateId(), definition.artifactRevision());
+                try {
+                    byte[] bytes = java.nio.file.Files.readAllBytes(installed);
+                    bytes[bytes.length - 1] ^= 1;
+                    java.nio.file.Files.write(installed, bytes);
+                    checked.set(true);
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+            });
+        var outcome = committer.commitPublishedAsync(null, definition, products,
+            testMetadata(definition, () -> fail("Changed navigation committed metadata")), PublicationProgress.NONE, trace).join();
+
+        assertTrue(checked.get());
+        var rejected = assertInstanceOf(PublicationOutcome.NotCommitted.class, outcome);
+        assertInstanceOf(net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException.class,
+            net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(rejected.failure()));
     }
 
     @Test void asynchronousCopyFailureRecoversWithoutReplacingThePreviousRevision() {
@@ -233,6 +269,15 @@ class PublishedMapCommitTest {
         maps.save(definition);
         assertEquals(definition, maps.get("village"));
         assertEquals(definition, new MapRepository(new MapStore(directory), new MapValidationService()).get("village"));
+    }
+
+    private static WorldHost templatePublishingWorlds() {
+        return (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> switch (method.getName()) {
+                case "submitArtifact" -> MapFixtures.submitArtifact(arguments);
+                case "publishEditorWorldAsync", "publishMatchTemplateAsync" -> java.util.concurrent.CompletableFuture.completedFuture(null);
+                default -> throw new AssertionError("Unexpected world operation " + method.getName());
+            });
     }
 
     private static net.methanium.veiled.map.persistence.MapRevisionCommitter.MetadataCommit testMetadata(

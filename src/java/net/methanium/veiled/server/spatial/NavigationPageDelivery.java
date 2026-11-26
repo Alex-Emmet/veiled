@@ -3,7 +3,6 @@ package net.methanium.veiled.server.spatial;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.BooleanSupplier;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
@@ -61,7 +60,7 @@ final class NavigationPageDelivery {
             if (send.buffer == null || !send.buffer.workerFinished().isDone()) continue;
             try {
                 var fragment = send.buffer.completion().join();
-                scheduler.offer(send, recipient.player, () -> FRAGMENT_BYTES + 512, () -> emit(send, fragment, current));
+                scheduler.offer(send, recipient.player, () -> FRAGMENT_BYTES + 512, sender -> emit(send, fragment, current, sender));
             } catch (RuntimeException failure) {
                 Veiled.LOGGER.debug("Navigation page read failed", failure);
                 remove(send);
@@ -70,13 +69,14 @@ final class NavigationPageDelivery {
         return started;
     }
 
-    private boolean emit(Send send, NavigationTransferData.Fragment data, BooleanSupplier current) {
+    private boolean emit(Send send, NavigationTransferData.Fragment data, BooleanSupplier current,
+            AssetSendScheduler.FragmentSender sender) {
         if (!current.getAsBoolean() || sends.get(send.address) != send) {
             remove(send);
             return false;
         }
 
-        ServerPlayNetworking.send(recipient.player, new NavigationGraphFragmentPayload(context.id().value(), recipient.sequence,
+        sender.send(new NavigationGraphFragmentPayload(context.id().value(), recipient.sequence,
             this.data.hash(), send.address, data.length(), send.next, data.fragment(send.next)));
         send.next++;
         if (send.next < NavigationFragmentLayout.count(data.length(), FRAGMENT_BYTES)) return true;

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -19,7 +20,11 @@ public final class ShardedNavigationFile implements AutoCloseable {
     private static final long MAGIC = 0x564e415650485931L;
     static final int HEADER_BYTES = 3 * Long.BYTES + ShardedNavigationDirectory.REF_BYTES;
 
-    public record Arc(NavigationNode source, NavigationPage.Arc geometry) {}
+    public record Arc(NavigationNode source, NavigationPage.Arc geometry) {
+        public CompiledPathPiece piece() {
+            return new CompiledPathPiece(source.position(), geometry.traversal(), geometry.cost(), geometry.passage(), geometry.portals());
+        }
+    }
     public record ReceivedPage(ShardedNavigationPage page, ShardedNavigationPage.Key successor) {
         public NavigationPageLookup lookup(NavigationAccounting accounting) {
             if (page != null) return new NavigationPageLookup.Available(new NavigationPageLease(page, accounting));
@@ -51,28 +56,29 @@ public final class ShardedNavigationFile implements AutoCloseable {
     }
 
     public static String write(Path staging, PageProducer producer, Runnable checkpoint) throws IOException {
-        var stagingChannel = FileChannel.open(staging, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        try (stagingChannel) {
-            stagingChannel.position(HEADER_BYTES);
-            var writer = new PageWriter(stagingChannel, checkpoint);
-            producer.produce(writer::append);
-            var root = writer.directory.finish();
-            long length = stagingChannel.position();
-            var header = ByteBuffer.allocate(HEADER_BYTES).putLong(MAGIC).putLong(length).putLong(writer.count);
-            if (root != null) ShardedNavigationDirectory.writeRef(header, root);
-            header.position(0);
-            stagingChannel.position(0);
-            PagedNavigationFile.writeFully(stagingChannel, header);
-            checkpoint.run();
-            stagingChannel.force(true);
-            return NavigationBytes.contentHash(header.array(), checkpoint);
+        var writer = openWriter(staging, checkpoint);
+        try (writer) {
+            producer.produce(writer);
+            return writer.finish();
         } catch (IOException | RuntimeException failure) {
             ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(staging), failure);
             throw failure;
         }
     }
 
-    private static final class PageWriter {
+    public static PageWriter openWriter(Path staging, Runnable checkpoint) throws IOException {
+        var channel = FileChannel.open(staging, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        try {
+            channel.position(HEADER_BYTES);
+            return new PageWriter(channel, checkpoint);
+        } catch (IOException | RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(channel, failure);
+            ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(staging), failure);
+            throw failure;
+        }
+    }
+
+    public static final class PageWriter implements PageSink, AutoCloseable {
         private final FileChannel channel;
         private final Runnable checkpoint;
         private final ShardedNavigationDirectory.Writer directory;
@@ -85,7 +91,7 @@ public final class ShardedNavigationFile implements AutoCloseable {
             directory = new ShardedNavigationDirectory.Writer(channel, checkpoint);
         }
 
-        private void append(ShardedNavigationPage page) throws IOException {
+        @Override public void append(ShardedNavigationPage page) throws IOException {
             checkpoint.run();
             var key = page.key();
             if (previous != null && previous.compareTo(key) >= 0) throw invalid("Physical pages must be strictly ordered");
@@ -94,6 +100,21 @@ public final class ShardedNavigationFile implements AutoCloseable {
             previous = key;
             count++;
         }
+
+        public String finish() throws IOException {
+            var root = directory.finish();
+            long length = channel.position();
+            var header = ByteBuffer.allocate(HEADER_BYTES).putLong(MAGIC).putLong(length).putLong(count);
+            if (root != null) ShardedNavigationDirectory.writeRef(header, root);
+            header.position(0);
+            channel.position(0);
+            PagedNavigationFile.writeFully(channel, header);
+            checkpoint.run();
+            channel.force(true);
+            return NavigationBytes.contentHash(header.array(), checkpoint);
+        }
+
+        @Override public void close() throws IOException { channel.close(); }
     }
 
     public static ShardedNavigationFile open(Path path, String expectedIdentity, Runnable checkpoint) throws IOException {

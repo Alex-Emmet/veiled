@@ -40,23 +40,32 @@ public final class PixelCodec {
 
     public static void writeLayer(FriendlyByteBuf buffer, PixelLayer layer) {
         buffer.writeVarInt(layer.tiles().size());
-        for (var tile : layer.tiles()) {
-            buffer.writeVarInt(tile.tileX()); buffer.writeVarInt(tile.tileY()); buffer.writeByteArray(tile.pixels());
-        }
+        for (var tile : layer.tiles()) writeTile(buffer, tile);
     }
 
     public static PixelLayer readLayer(FriendlyByteBuf buffer) {
         int count = MapElementCodec.count(buffer, 65536);
         var tiles = new ArrayList<PixelTile>(count);
-        int bytes = 0;
+        long bytes = 0;
         for (int i = 0; i < count; i++) {
-            int x = buffer.readVarInt(), y = buffer.readVarInt();
-            byte[] pixels = buffer.readByteArray(PixelTile.CELLS * 6);
-            bytes += pixels.length;
+            var tile = readTile(buffer);
+            bytes = Math.addExact(bytes, tile.encodedBytes());
             if (bytes > CartographyLimits.DOCUMENT_BYTES) throw CartographyValidator.invalid("size");
-            tiles.add(new PixelTile(x, y, pixels));
+            tiles.add(tile);
         }
         return new PixelLayer(tiles);
+    }
+
+    static void writeTile(FriendlyByteBuf buffer, PixelTile tile) {
+        buffer.writeVarInt(tile.tileX());
+        buffer.writeVarInt(tile.tileY());
+        buffer.writeByteArray(tile.pixels());
+    }
+
+    static PixelTile readTile(FriendlyByteBuf buffer) {
+        int x = buffer.readVarInt();
+        int y = buffer.readVarInt();
+        return new PixelTile(x, y, buffer.readByteArray(PixelTile.CELLS * 6));
     }
 
     public static byte[] compress(List<PixelSpan> spans) {
@@ -70,7 +79,7 @@ public final class PixelCodec {
                     previousX = span.x(); previousY = span.y();
                 }
             }
-            if (bytes.size() > CartographyLimits.ACTION_BYTES - 128) throw CartographyValidator.invalid("size");
+            if (bytes.size() > CartographyLimits.ACTION_BYTES - 128) throw CartographyValidator.invalid("gesture_size");
             return bytes.toByteArray();
         } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
     }
@@ -78,7 +87,7 @@ public final class PixelCodec {
     public static List<PixelSpan> decompress(byte[] bytes) {
         try (var input = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(bytes)))) {
             int count = input.readInt();
-            if (count < 0 || count > CartographyLimits.PIXEL_SPANS) throw CartographyValidator.invalid("size");
+            if (count < 0 || count > CartographyLimits.PIXEL_SPANS) throw CartographyValidator.invalid("gesture_size");
             var spans = new ArrayList<PixelSpan>(count);
             int x = 0, y = 0;
             for (int i = 0; i < count; i++) {

@@ -9,9 +9,11 @@ import java.util.Set;
 import java.util.UUID;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.events.*;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticEndpointSample;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSourceProfile;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot;
+import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
 import net.methanium.veiled.spatial.SpatialContextId;
 import org.junit.jupiter.api.AfterEach;
@@ -116,6 +118,64 @@ class ScopedVoiceCallbackTest {
         lease.sink().replace(new AcousticVoiceSnapshot(Set.of(a, b), Map.of(a, Set.of(b))), epochs);
         assertFalse(microphoneCancelled(sender));
         assertFalse(proximityCancelled(sender, listener));
+    }
+
+    @Test void queuedDeliveryRejectsRevocationAndReplacementBeforeTheNextProjection() {
+        var pair = new ManagedPair();
+        var sink = pair.sink;
+        var speaker = pair.speaker;
+        var listener = pair.listener;
+        var sample = new AcousticEndpointSample(1, System.nanoTime(), java.time.Duration.ofMinutes(1).toNanos());
+        var permission = sink.permission();
+        sink.replace(pair.acoustics, epochs(), permission, sample);
+        for (var packet : PACKETS) assertFalse(scopedCancelled(packet, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+
+        registry.mute(Set.of(pair.speakerId));
+        assertTrue(net.methanium.veiled.server.chat.ChatSpatialAudience.mayHear(registry.snapshot(),
+            speaker.getPlayer().getPlayer(), listener.getPlayer().getPlayer()));
+        for (var packet : PACKETS) assertTrue(scopedCancelled(packet, speaker, listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        registry.mute(Set.of());
+        sink.replace(pair.acoustics, epochs(), permission, sample);
+        assertTrue(proximityCancelled(speaker, listener));
+
+        permission = sink.permission();
+        sink.replace(pair.acoustics, epochs(), permission, sample);
+        assertFalse(proximityCancelled(speaker, listener));
+        var replacement = attach(registry, pair.listenerId, pair.context);
+        sink.replace(pair.acoustics, epochs(), permission, sample);
+        assertTrue(proximityCancelled(speaker, listener));
+        assertTrue(proximityCancelled(speaker, replacement));
+
+        sink.replace(pair.acoustics, epochs(), sink.permission(), sample);
+        assertFalse(proximityCancelled(speaker, replacement));
+        var observerBinding = speaker.getPlayer().getPlayer();
+        registry.attach(observerBinding, pair.speakerId, pair.context, SpatialVoiceSnapshot.Status.ACTIVE, SpatialVoiceSnapshot.Role.OBSERVER);
+        sink.replace(pair.acoustics, epochs(), sink.permission(), sample);
+        assertTrue(proximityCancelled(speaker, replacement));
+        var otherContext = SpatialContextId.create();
+        registry.open(otherContext);
+        registry.attach(observerBinding, pair.speakerId, otherContext, SpatialVoiceSnapshot.Status.ACTIVE, SpatialVoiceSnapshot.Role.PARTICIPANT);
+        assertTrue(proximityCancelled(speaker, replacement));
+    }
+
+    @Test void anExpiredInstalledProjectionDeniesAllProximityPacketKinds() {
+        var pair = new ManagedPair();
+        long second = java.time.Duration.ofSeconds(1).toNanos();
+        pair.sink.replace(pair.acoustics, epochs(), pair.sink.permission(), new AcousticEndpointSample(1, System.nanoTime() - second, second));
+        for (var packet : PACKETS) assertTrue(scopedCancelled(packet, pair.speaker, pair.listener, SoundPacketEvent.SOURCE_PROXIMITY));
+        assertFalse(microphoneCancelled(pair.speaker));
+        assertEquals(0, distance(pair.speaker, false));
+    }
+
+    private final class ManagedPair {
+        private final SpatialContextId context = SpatialContextId.create();
+        private final VoiceContributionSink sink = registry.open(context).sink();
+        private final UUID speakerId = UUID.randomUUID();
+        private final UUID listenerId = UUID.randomUUID();
+        private final VoicechatConnection speaker = attach(registry, speakerId, context);
+        private final VoicechatConnection listener = attach(registry, listenerId, context);
+        private final AcousticVoiceSnapshot acoustics =
+            new AcousticVoiceSnapshot(Set.of(speakerId, listenerId), Map.of(speakerId, Set.of(listenerId)));
     }
 
     @Test void emptyDirectoryAfterServerRemovalDeniesEveryCallback() {

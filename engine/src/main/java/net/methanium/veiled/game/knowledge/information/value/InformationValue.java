@@ -2,6 +2,7 @@ package net.methanium.veiled.game.knowledge.information.value;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 import net.methanium.veiled.game.knowledge.information.grimoire.*;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 import java.util.List;
 import java.util.UUID;
@@ -35,11 +36,11 @@ public record InformationValue(
 
     public InformationValue {
         if (type == InformationValueType.ROLE) roleId = net.methanium.veiled.game.content.role.definition.RoleFamilies.publicRoleId(roleId);
-        players = players == null ? List.of() : List.copyOf(players);
+        players = players == null ? List.of() : SegmentedList.freeze(players);
         roleIds = roleIds == null ? List.of() : roleIds.stream()
             .map(net.methanium.veiled.game.content.role.definition.RoleFamilies::publicRoleId).distinct().toList();
         playerRoles = playerRoles == null ? List.of() : List.copyOf(playerRoles);
-        grimoire = grimoire == null ? List.of() : List.copyOf(grimoire);
+        grimoire = grimoire == null ? List.of() : SegmentedList.freeze(grimoire);
     }
 
     public static InformationValue yesNo(boolean value) {

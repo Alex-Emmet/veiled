@@ -38,6 +38,8 @@ import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
 
 /** A short-lived active match for exercising real server and client adapters. */
 public final class ObserverTestMatch implements AutoCloseable {
@@ -121,14 +123,24 @@ public final class ObserverTestMatch implements AutoCloseable {
         manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared));
     }
 
-    static net.minecraft.server.level.ServerPlayer player(GameManager manager, String name) {
-        var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(new com.mojang.authlib.GameProfile(UUID.randomUUID(), name), false);
-        var player = new net.minecraft.server.level.ServerPlayer(manager.server, manager.server.overworld(), cookie.gameProfile(), cookie.clientInformation());
+    static ServerPlayer player(GameManager manager, String name) {
+        var cookie = CommonListenerCookie.createInitial(new com.mojang.authlib.GameProfile(UUID.randomUUID(), name), false);
+        var player = new ServerPlayer(manager.server, manager.server.overworld(), cookie.gameProfile(), cookie.clientInformation());
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);
         manager.server.getPlayerList().placeNewPlayer(connection, player, cookie);
         manager.connections.pendingConnections.remove(player.getUUID());
         return player;
+    }
+
+    static ServerPlayer obsoletePlayer(ServerPlayer player) {
+        var cookie = CommonListenerCookie.createInitial(player.getGameProfile(), false);
+        try {
+            return new ServerPlayer(player.level().getServer(), player.level(), cookie.gameProfile(), cookie.clientInformation());
+        } finally {
+            // Minecraft shares the advancement tracker between player objects with the same UUID.
+            player.getAdvancements().setPlayer(player);
+        }
     }
 
     @Override public void close() {

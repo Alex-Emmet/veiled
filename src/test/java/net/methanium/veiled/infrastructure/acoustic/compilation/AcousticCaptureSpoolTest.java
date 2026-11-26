@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.acoustic.compilation;
 
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticPageKey;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,9 +35,11 @@ class AcousticCaptureSpoolTest {
         palette.set(2, 1, 3, Blocks.WATER.defaultBlockState());
 
         var keys = LongStream.range(0, AcousticCaptureSpool.BATCH_SECTIONS).map(y -> SectionPos.asLong(-1, (int) y, -2)).boxed().toList();
-        spool.submit(keys.stream().map(key -> new AcousticCaptureSpool.Section(key, snapshot)).toList());
+        spool.submit(keys.stream().map(key -> new AcousticCaptureSpool.Section(key, snapshot)).toList(), reserveBatch());
         assertFalse(spool.ready());
-        assertThrows(IllegalStateException.class, () -> spool.submit(List.of(new AcousticCaptureSpool.Section(0, snapshot))));
+        try (var rejected = reserveBatch()) {
+            assertThrows(IllegalStateException.class, () -> spool.submit(List.of(new AcousticCaptureSpool.Section(0, snapshot)), rejected));
+        }
         assertThrows(IllegalStateException.class, spool::seal);
         worker.removeFirst().run();
         assertTrue(spool.ready());
@@ -52,7 +55,7 @@ class AcousticCaptureSpoolTest {
     void cancellationWaitsForQueuedWritingAndRetiresWithoutSealing() {
         var worker = new ArrayDeque<Runnable>();
         var spool = new AcousticCaptureSpool(worker::addLast);
-        spool.submit(List.of(new AcousticCaptureSpool.Section(0, new AcousticSectionSnapshot(palette()))));
+        spool.submit(List.of(new AcousticCaptureSpool.Section(0, new AcousticSectionSnapshot(palette()))), reserveBatch());
         var settled = spool.retireAsync();
         assertFalse(settled.isDone());
         assertSame(settled, spool.retireAsync());
@@ -63,6 +66,30 @@ class AcousticCaptureSpoolTest {
         settled.join();
         assertThrows(IllegalStateException.class, spool::seal);
         assertTrue(worker.isEmpty());
+    }
+
+    @Test
+    void sharedCaptureCreditsRemainHeldUntilQueuedEncoderReturns() {
+        var worker = new ArrayDeque<Runnable>();
+        var credits = new CaptureCredits(1, AcousticCaptureSpool.BATCH_BYTES);
+        var spool = new AcousticCaptureSpool(worker::addLast);
+        var reserved = credits.tryReserve();
+        spool.submit(List.of(new AcousticCaptureSpool.Section(0, new AcousticSectionSnapshot(palette()))), reserved);
+        org.junit.jupiter.api.Assertions.assertNull(credits.tryReserve());
+
+        var settled = spool.retireAsync();
+        org.junit.jupiter.api.Assertions.assertNull(credits.tryReserve());
+        worker.removeFirst().run();
+        try (var returned = credits.tryReserve()) {
+            org.junit.jupiter.api.Assertions.assertNotNull(returned);
+        }
+        worker.removeFirst().run();
+        settled.join();
+    }
+
+    private static CaptureCredits.Reservation reserveBatch() {
+        var credits = new CaptureCredits(1, AcousticCaptureSpool.BATCH_BYTES);
+        return credits.tryReserve();
     }
 
     private static PalettedContainer<net.minecraft.world.level.block.state.BlockState> palette() {

@@ -5,7 +5,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-public record AcousticVoiceSnapshot(Set<UUID> participants, Map<UUID, Set<UUID>> audible, Set<AcousticSourceProfile> pendingProfiles, Map<UUID, Map<UUID, AcousticVoiceMix>> mixes) {
+public record AcousticVoiceSnapshot(Set<UUID> participants, Map<UUID, Set<UUID>> audible,
+        Set<AcousticSourceProfile> pendingProfiles, Map<UUID, Map<UUID, AcousticVoiceMix>> mixes, int terminalDistance) {
+    public AcousticVoiceSnapshot(Set<UUID> participants, Map<UUID, Set<UUID>> audible,
+            Set<AcousticSourceProfile> pendingProfiles, Map<UUID, Map<UUID, AcousticVoiceMix>> mixes) {
+        this(participants, audible, pendingProfiles, mixes, mixes.values().stream().flatMap(row -> row.values().stream())
+            .mapToInt(AcousticVoiceMix::outerCost).max().orElse(0));
+    }
     public AcousticVoiceSnapshot(Set<UUID> participants, Map<UUID, Set<UUID>> audible, Set<AcousticSourceProfile> pendingProfiles) {
         this(participants, audible, pendingProfiles, Map.of());
     }
@@ -24,6 +30,6 @@ public record AcousticVoiceSnapshot(Set<UUID> participants, Map<UUID, Set<UUID>>
     public Set<UUID> pendingSources() {
         return pendingProfiles.stream().map(AcousticSourceProfile::source).collect(Collectors.toUnmodifiableSet());
     }
-    public boolean terminal() { return !mixes.isEmpty(); }
+    public boolean terminal() { return terminalDistance > 0; }
     public boolean canHear(UUID speaker, UUID listener) { return audible.getOrDefault(speaker, Set.of()).contains(listener); }
 }

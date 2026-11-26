@@ -54,7 +54,7 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
                 List.of(new NavigationNode(0, new Vec3(.5, 1, .5))), List.of(List.of()), List.of());
             var grid = new AcousticGrid(-2, 2, 0, 3, -2, 2);
             var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of())
-                .withNavigation(graph).requiringMatchTemplate();
+                .requiringNavigation().requiringMatchTemplate();
             acoustics.navigationArtifacts().save("lobby", revision, graph);
             acoustics.save("lobby", revision, topology);
             var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "lobby", "Lobby", "lobby",

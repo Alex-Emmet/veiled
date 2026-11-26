@@ -200,7 +200,16 @@ public final class SetupNetworking {
             (p, c) -> ServerRuntime.get(c.server()).selectHostedMap(c.player(), p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload.Cancel.TYPE,(p,c) -> ServerRuntime.get(c.server()).cancelHostedMap(c.player(),p));
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.snapshot.SetupPreviewProtocol.Request.TYPE,
-            (payload, context) -> ServerPlayNetworking.send(context.player(), ServerRuntime.get(context.server()).setupApplications().preview(context.player(), payload)));
+            (payload, context) -> {
+                var manager = ServerRuntime.get(context.server());
+                var player = context.player();
+                manager.setupApplications().preview(player, payload).thenAccept(result -> {
+                    if (context.server().getPlayerList().getPlayer(player.getUUID()) == player
+                            && manager.roomEpoch().equals(payload.command().roomEpoch())) {
+                        ServerPlayNetworking.send(player, result);
+                    }
+                });
+            });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload.TYPE,
             (payload, context) -> {
                 var manager = ServerRuntime.get(context.server());

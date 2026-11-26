@@ -6,7 +6,7 @@ import net.methanium.veiled.game.session.state.*;
 
 import java.util.UUID;
 import java.util.List;
-import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateSet;
 import net.methanium.veiled.game.session.state.MatchPhase;
 
 public record KnowledgeEntry(
@@ -16,12 +16,21 @@ public record KnowledgeEntry(
     String source,
     int round,
     MatchPhase phase,
-    List<InformationValue> plausibleValues
+    InformationCandidateSet candidates
 ) {
     public KnowledgeEntry {
         java.util.Objects.requireNonNull(subject);
-        plausibleValues = SegmentedList.freeze(plausibleValues);
+        java.util.Objects.requireNonNull(candidates);
     }
+    public KnowledgeEntry(ObservationType type, InformationSubject subject, InformationValue value,
+            String source, int round, MatchPhase phase, List<InformationValue> plausibleValues) {
+        this(type, subject, value, source, round, phase, new InformationCandidateSet(plausibleValues));
+    }
+
+    public List<InformationValue> plausibleValues() {
+        return candidates.asList();
+    }
+
     public KnowledgeEntry(ObservationType type, InformationSubject subject, InformationValue value,
             String source, int round, MatchPhase phase) {
         this(type, subject, value, source, round, phase, List.of(value));

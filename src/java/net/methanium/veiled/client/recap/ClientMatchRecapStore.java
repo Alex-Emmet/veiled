@@ -5,6 +5,7 @@ import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
+import net.methanium.veiled.client.recap.ClientRecapPageSession.ReferenceState;
 import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
 import net.methanium.veiled.client.screen.recap.RecapOwnedSurface;
 
@@ -37,6 +38,7 @@ public final class ClientMatchRecapStore {
         public int summaryScroll;
         public long historyScroll;
         public Long historyAnchor;
+        public Long selectedEvent;
         public int historyAnchorOffset;
         public boolean returnToLetters, automaticVisit;
         private UUID requestId;
@@ -59,6 +61,78 @@ public final class ClientMatchRecapStore {
         public void loadMore() {
             if (pages == null) return;
             pages.load(page == RecapVisitGate.Page.SUMMARY ? RecapArchiveSection.SUBTITLES : RecapArchiveSection.TIMELINE, 16);
+        }
+
+        public void loadPrevious() {
+            if (pages != null) {
+                pages.loadPrevious(page == RecapVisitGate.Page.SUMMARY ? RecapArchiveSection.SUBTITLES : RecapArchiveSection.TIMELINE, 16);
+            }
+        }
+
+        public void seekEvidence(List<Long> facts) {
+            if (pages == null || facts.isEmpty()) return;
+            String query = facts.stream().limit(16).map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+            pages.seekTimeline("facts:" + query);
+        }
+
+        public boolean hasEventDetails(long rowId) {
+            var row = timeline(rowId);
+            return row != null && (row.hasDetails() || row.nominationId().isPresent());
+        }
+
+        public ReferenceState loadEvent(long rowId) {
+            if (pages == null) return ReferenceState.PRESENT;
+            var row = timeline(rowId);
+            var sections = new ArrayList<RecapArchiveSection>();
+            if (row == null || row.hasDetails()) sections.add(RecapArchiveSection.TIMELINE_DETAILS);
+            if (row == null || row.hasEvidence()) sections.add(RecapArchiveSection.TIMELINE_EVIDENCE);
+            if (row == null || row.nominationId().isPresent()) {
+                sections.add(RecapArchiveSection.BALLOT_VOTERS);
+                sections.add(RecapArchiveSection.BALLOT_REASONS);
+            }
+
+            boolean present = false;
+            boolean loading = false;
+            for (var section : sections) {
+                var state = pages.reference(section, Long.toString(rowId));
+                if (state == ReferenceState.FAILED) return state;
+                present |= state == ReferenceState.PRESENT;
+                loading |= state == ReferenceState.LOADING || state == ReferenceState.NOT_REQUESTED;
+            }
+            if (loading) return ReferenceState.LOADING;
+            return present ? ReferenceState.PRESENT : ReferenceState.ABSENT;
+        }
+
+        public void retryEvent(long rowId) {
+            if (pages == null) return;
+            String id = Long.toString(rowId);
+            for (var section : List.of(RecapArchiveSection.TIMELINE_DETAILS, RecapArchiveSection.TIMELINE_EVIDENCE,
+                    RecapArchiveSection.BALLOT_VOTERS, RecapArchiveSection.BALLOT_REASONS)) {
+                pages.retryReference(section, id);
+            }
+        }
+
+        private RecapArchiveRow.Timeline timeline(long id) {
+            if (pages == null) return null;
+            for (var item : pages.window(RecapArchiveSection.TIMELINE)) {
+                var row = (RecapArchiveRow.Timeline) item.value();
+                if (row.rowId() == id) return row;
+            }
+            return null;
+        }
+
+        public ReferenceState loadReference(RecapArchiveSection section, String identity) {
+            return pages == null ? ReferenceState.ABSENT : pages.reference(section, identity);
+        }
+
+        public void retryReference(RecapArchiveSection section, String identity) {
+            if (pages != null) pages.retryReference(section, identity);
+        }
+
+        public RecapArchiveRow reference(RecapArchiveSection section, String identity) {
+            if (pages == null) return null;
+            var rows = pages.resolved(section, identity);
+            return rows.isEmpty() ? null : rows.getFirst().value();
         }
     }
     private record ReturnTicket(long connectionGeneration, UUID matchId, long lifecycleRevision) {}
@@ -186,10 +260,19 @@ public final class ClientMatchRecapStore {
             discardWork(e);
             e.decodeToken++; e.requestId = null; e.recap = null;
             e.historyIndex = null;
+            e.historyAnchor = null;
+            e.historyAnchorOffset = 0;
+            e.historyScroll = 0;
+            e.summaryScroll = 0;
+            e.selectedEvent = null;
             e.attempts = 0; e.loadState = RecapLoadState.PREPARING;
             e.failureReason = null; e.retryAt = 0;
             e.started = System.nanoTime();
             if (e.automaticPresentation != null) e.automaticPresentation.contentPending();
+        } else if (!e.header.historyReady() && payload.historyReady() && e.recap == null) {
+            e.attempts = 0;
+            e.retryAt = 0;
+            e.started = System.nanoTime();
         }
         e.header = payload;
         if (payload.purpose() == RecapDeliveryPurpose.LIVE_MATCH_END && payload.key().matchId().equals(observedMatch)
@@ -227,10 +310,15 @@ public final class ClientMatchRecapStore {
 
         entry.pages = new ClientRecapPageSession<>(payload, RecapArchiveRecords::read);
         entry.pages.load(RecapArchiveSection.TITLE, 1);
+        entry.pages.load(RecapArchiveSection.ENDING_RULES, 32);
         entry.pages.load(RecapArchiveSection.SUBTITLES, 16);
         entry.pages.load(RecapArchiveSection.PLAYERS, 32);
         entry.pages.load(RecapArchiveSection.ROLES, 32);
         entry.pages.load(RecapArchiveSection.SETTINGS, 32);
+        if (entry.page == RecapVisitGate.Page.HISTORY && entry.historyAnchor != null) {
+            entry.pages.seekTimeline(Long.toString(entry.historyAnchor));
+        }
+        if (entry.selectedEvent != null) entry.loadEvent(entry.selectedEvent);
         applyPages(entry);
         entry.loadState = RecapLoadState.READY;
         if (entry.automaticPresentation != null) entry.automaticPresentation.contentReady();
@@ -347,6 +435,10 @@ public final class ClientMatchRecapStore {
     public static void unavailable(RecapUnavailablePayload payload) {
         var e = get(payload.key());
         if (matches(e, payload.revision(), payload.requestId()) && e.paged()) {
+            if (payload.reason() == RecapUnavailableReason.EXPIRED) {
+                e.recap = null;
+                e.historyIndex = null;
+            }
             fail(e, payload.reason(), payload.reason() != RecapUnavailableReason.EXPIRED);
             return;
         }
@@ -409,7 +501,16 @@ public final class ClientMatchRecapStore {
         for (var e : entries.values()) {
             if (e.pages != null) {
                 e.pages.tick();
-                if (e.pages.failed()) fail(e, RecapUnavailableReason.FAILED, true);
+                if (e.pages.restart()) {
+                    closePages(e);
+                    e.recap = null;
+                    e.historyIndex = null;
+                    e.attempts = 0;
+                    e.loadState = RecapLoadState.RETRY_WAIT;
+                    e.retryAt = now + RecapRetryPolicy.backoff(1);
+                    e.started = now;
+                    e.requestId = null;
+                } else if (e.pages.failed()) fail(e, RecapUnavailableReason.FAILED, true);
                 else if (e.pages.version() != e.pageVersion) applyPages(e);
             }
             var lease = e.automaticPresentation;

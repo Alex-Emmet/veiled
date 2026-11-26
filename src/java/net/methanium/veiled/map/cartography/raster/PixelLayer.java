@@ -6,9 +6,28 @@ import net.methanium.veiled.map.cartography.validation.*;
 import java.util.*;
 
 public record PixelLayer(List<PixelTile> tiles) {
+    public interface DetailIndex {
+        PixelTile tile(RasterPageAddress address);
+        int entries(int detail);
+    }
+
     public PixelLayer {
         tiles = tiles instanceof PixelTileStore ? tiles : new PixelTileStore(tiles);
     }
+    public static PixelLayer indexed(List<PixelTile> tiles, int[] coordinates, long encodedBytes) {
+        return new PixelLayer(PixelTileStore.indexed(tiles, coordinates, encodedBytes));
+    }
+    public static PixelLayer indexed(List<PixelTile> tiles, int[] rowStarts,
+            java.util.function.IntUnaryOperator coordinates, long encodedBytes) {
+        return indexed(tiles, rowStarts, coordinates, encodedBytes, null);
+    }
+    public static PixelLayer indexed(List<PixelTile> tiles, int[] rowStarts,
+            java.util.function.IntUnaryOperator coordinates, long encodedBytes, DetailIndex details) {
+        return new PixelLayer(PixelTileStore.indexed(tiles, rowStarts, coordinates, encodedBytes, details));
+    }
+    public DetailIndex details() { return ((PixelTileStore) tiles).details(); }
+    public boolean resident() { return ((PixelTileStore) tiles).resident(); }
+    public long encodedBytes() { return ((PixelTileStore) tiles).encodedBytes(); }
     public static PixelLayer empty() { return new PixelLayer(List.of()); }
     public int sample(int x, int y) {
         if (x < 0 || y < 0) return 0;
@@ -35,78 +54,73 @@ public record PixelLayer(List<PixelTile> tiles) {
 
     /** Copies only touched tiles. Empty tiles are dropped, including after erasing. */
     public PixelLayer paint(List<PixelSpan> spans, int width, int height) {
-        var result = new HashMap<Integer, PixelTile>();
-        var changed = new HashMap<Integer, int[]>();
+        var bands = new HashMap<Integer, List<PixelSpan>>();
         for (var span : spans) {
             if (span.x() + span.length() > width || span.y() >= height) throw new IllegalArgumentException("Paint outside page");
-            for (int x = span.x(); x < span.x() + span.length();) {
-                int tileX = x / PixelTile.SIZE, tileY = span.y() / PixelTile.SIZE, key = key(tileX, tileY);
-                int[] cells = changed.computeIfAbsent(key, ignored -> tile(tileX, tileY) == null ? new int[PixelTile.CELLS] : tile(tileX, tileY).decode());
-                int end = Math.min(span.x() + span.length(), (tileX + 1) * PixelTile.SIZE);
-                int offset = span.y() % PixelTile.SIZE * PixelTile.SIZE + x % PixelTile.SIZE;
-                Arrays.fill(cells, offset, offset + end - x, span.color()); x = end;
-            }
+            bands.computeIfAbsent(span.y() / PixelTile.SIZE, ignored -> new ArrayList<>()).add(span);
         }
-        changed.forEach((key, cells) -> {
-            if (Arrays.stream(cells).allMatch(color -> color == 0)) result.put(key, null);
-            else result.put(key, PixelTile.encode(key % 256, key / 256, cells));
-        });
+        var result = new HashMap<Integer, PixelTile>();
+        for (var band : bands.entrySet()) paintBand(band.getKey(), band.getValue(), result);
         return new PixelLayer(((PixelTileStore) tiles).patch(result));
     }
 
-    public boolean inside(int width, int height) {
-        for (var tile : tiles) {
-            int[] cells = tile.decode();
-            for (int i = 0; i < cells.length; i++) if (cells[i] != 0
-                    && (tile.tileX() * 32 + i % 32 >= width || tile.tileY() * 32 + i / 32 >= height)) return false;
+    private void paintBand(int tileY, List<PixelSpan> spans, Map<Integer, PixelTile> result) {
+        RasterTransform.checkInterrupted();
+        var changed = new int[CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE][];
+        for (var span : spans) {
+            int limit = span.x() + span.length();
+            for (int x = span.x(); x < limit;) {
+                int tileX = x / PixelTile.SIZE;
+                int[] cells = changed[tileX];
+                if (cells == null) {
+                    var previous = tile(tileX, tileY);
+                    cells = previous == null ? new int[PixelTile.CELLS] : previous.decode();
+                    changed[tileX] = cells;
+                }
+                int end = Math.min(limit, (tileX + 1) * PixelTile.SIZE);
+                int offset = span.y() % PixelTile.SIZE * PixelTile.SIZE + x % PixelTile.SIZE;
+                Arrays.fill(cells, offset, offset + end - x, span.color());
+                x = end;
+            }
+        }
+        for (int tileX = 0; tileX < changed.length; tileX++) {
+            int[] cells = changed[tileX];
+            if (cells == null) continue;
+            result.put(key(tileX, tileY), Arrays.stream(cells).allMatch(color -> color == 0) ? null : PixelTile.encode(tileX, tileY, cells));
+        }
+    }
+
+    public boolean inside(int width, int height, PixelLayer previous) {
+        PixelTileStore old = previous == null ? null : (PixelTileStore) previous.tiles;
+        return ((PixelTileStore) tiles).changedTilesMatch(old, tile -> inside(tile, width, height));
+    }
+
+    private static boolean inside(PixelTile tile, int width, int height) {
+        int left = tile.tileX() * PixelTile.SIZE;
+        int top = tile.tileY() * PixelTile.SIZE;
+        if (left + PixelTile.SIZE <= width && top + PixelTile.SIZE <= height) return true;
+        int[] cells = tile.decode();
+        for (int i = 0; i < cells.length; i++) {
+            if (cells[i] != 0 && (left + i % PixelTile.SIZE >= width || top + i / PixelTile.SIZE >= height)) return false;
         }
         return true;
     }
 
-    /** Sparse nearest-neighbor resampling. A crop passes unit scale and keeps calibration unchanged. */
+    public record PaintedCells(long before, long after) {}
+
     public PixelLayer resize(int width, int height, double sx, double sy) {
-        var spans = new ArrayList<PixelSpan>();
-        for (var tile : tiles) {
-            int[] colors = tile.decode();
-            for (int row = 0; row < PixelTile.SIZE; row++) for (int column = 0; column < PixelTile.SIZE;) {
-                int color = colors[row * PixelTile.SIZE + column], end = column + 1;
-                while (end < PixelTile.SIZE && colors[row * PixelTile.SIZE + end] == color) end++;
-                if (color != 0) {
-                    int left = (int) Math.ceil((tile.tileX() * PixelTile.SIZE + column) * sx);
-                    int right = Math.min(width, (int) Math.ceil((tile.tileX() * PixelTile.SIZE + end) * sx));
-                    int top = (int) Math.ceil((tile.tileY() * PixelTile.SIZE + row) * sy);
-                    int bottom = Math.min(height, (int) Math.ceil((tile.tileY() * PixelTile.SIZE + row + 1) * sy));
-                    if (left < right) for (int y = top; y < bottom; y++) {
-                        if (spans.size() >= CartographyLimits.PIXEL_SPANS) throw new IllegalArgumentException("Resized drawing exceeds the pixel span budget");
-                        spans.add(new PixelSpan(left, y, right - left, color));
-                    }
-                }
-                column = end;
-            }
-        }
-        return empty().paint(spans, width, height);
+        return RasterTransform.resize(width, height, sx, sy).apply(this);
     }
 
-    /** Moves existing cells without scaling them, cropping only cells outside the new window. */
+    public PaintedCells countResized(int width, int height, double sx, double sy) {
+        return RasterTransform.resize(width, height, sx, sy).count(this);
+    }
+
     public PixelLayer window(MapPageWindow window) {
-        var destination = new HashMap<Integer, int[]>();
-        for (var tile : tiles) {
-            int[] source = tile.decode();
-            for (int localY = 0; localY < PixelTile.SIZE; localY++) {
-                int newY = tile.tileY() * PixelTile.SIZE + localY - window.top();
-                if (newY < 0 || newY >= window.height()) continue;
-                for (int localX = 0; localX < PixelTile.SIZE; localX++) {
-                    int color = source[localY * PixelTile.SIZE + localX];
-                    int newX = tile.tileX() * PixelTile.SIZE + localX - window.left();
-                    if (color == 0 || newX < 0 || newX >= window.width()) continue;
-                    int tileX = newX / PixelTile.SIZE, tileY = newY / PixelTile.SIZE;
-                    int[] cells = destination.computeIfAbsent(key(tileX, tileY), ignored -> new int[PixelTile.CELLS]);
-                    cells[newY % PixelTile.SIZE * PixelTile.SIZE + newX % PixelTile.SIZE] = color;
-                }
-            }
-        }
-        var result = new ArrayList<PixelTile>();
-        destination.forEach((tileKey, cells) -> result.add(PixelTile.encode(tileKey % 256, tileKey / 256, cells)));
-        return new PixelLayer(result);
+        return RasterTransform.window(window).apply(this);
+    }
+
+    public PaintedCells countWindow(MapPageWindow window) {
+        return RasterTransform.window(window).count(this);
     }
 }

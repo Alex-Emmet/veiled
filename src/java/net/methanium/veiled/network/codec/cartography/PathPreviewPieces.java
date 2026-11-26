@@ -2,8 +2,10 @@ package net.methanium.veiled.network.codec.cartography;
 
 import io.netty.buffer.ByteBuf;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.UUID;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;
+import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -11,7 +13,13 @@ public final class PathPreviewPieces {
     private PathPreviewPieces() {}
 
     public static void write(ByteBuf buffer, Piece piece) {
-        writeId(buffer, piece.linkId());
+        buffer.writeBoolean(piece.destination() != null);
+        if (piece.destination() == null) writeId(buffer, piece.linkId());
+        else {
+            buffer.writeBytes(HexFormat.of().parseHex(piece.destination().digest()));
+            buffer.writeBoolean(piece.destinationId() != null);
+            if (piece.destinationId() != null) writeId(buffer, piece.destinationId());
+        }
         writeId(buffer, piece.fromId());
         buffer.writeLong(piece.index());
         buffer.writeLong(piece.total());
@@ -23,7 +31,16 @@ public final class PathPreviewPieces {
     }
 
     public static Piece read(ByteBuf buffer) {
-        var link = readId(buffer);
+        boolean approach = buffer.readBoolean();
+        var link = approach ? null : readId(buffer);
+        DestinationKey destination = null;
+        UUID destinationId = null;
+        if (approach) {
+            var digest = new byte[32];
+            buffer.readBytes(digest);
+            destination = new DestinationKey(HexFormat.of().formatHex(digest));
+            if (buffer.readBoolean()) destinationId = readId(buffer);
+        }
         var from = readId(buffer);
         long index = buffer.readLong(), total = buffer.readLong();
         int traversal = buffer.readUnsignedByte(), vertices = buffer.readUnsignedByte(), portals = buffer.readUnsignedByte();
@@ -35,7 +52,7 @@ public final class PathPreviewPieces {
         for (int i = 0; i < vertices; i++) positions.add(new Vec3(buffer.readDouble(), buffer.readDouble(), buffer.readDouble()));
         var doors = new ArrayList<BlockPos>(portals);
         for (int i = 0; i < portals; i++) doors.add(BlockPos.of(buffer.readLong()));
-        return new Piece(link, from, index, total, traversal, positions, doors);
+        return new Piece(link, destination, destinationId, from, index, total, traversal, positions, doors);
     }
 
     private static void writeId(ByteBuf buffer, UUID id) {

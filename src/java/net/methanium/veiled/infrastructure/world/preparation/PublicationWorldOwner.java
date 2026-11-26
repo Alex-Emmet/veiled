@@ -1,5 +1,9 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import java.nio.file.Files;
+import java.util.concurrent.CompletionException;
+import java.util.function.Function;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
@@ -13,6 +17,10 @@ import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
@@ -24,6 +32,9 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.game.session.state.MatchId;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
+import net.methanium.veiled.map.publication.PublicationProgress;
+import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
@@ -47,8 +58,9 @@ final class PublicationWorldOwner {
     private final RuntimeArtifactResidency artifactResidency;
     private final RuntimeWorldAcquisition acquire;
     private final java.util.function.Consumer<RuntimeMap> release;
+    private final RuntimeArtifactResidency.Submitter io;
     private final Map<String, RuntimeMap> templateCleanup = new HashMap<>();
-    PublicationWorldOwner(MinecraftServer server, DynamicDimensionBackend backend, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, SpatialArtifactPins artifactPins, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts, RuntimeArtifactResidency artifactResidency, RuntimeWorldAcquisition acquire, java.util.function.Consumer<RuntimeMap> release) {
+    PublicationWorldOwner(MinecraftServer server, DynamicDimensionBackend backend, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, SpatialArtifactPins artifactPins, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts, RuntimeArtifactResidency artifactResidency, RuntimeWorldAcquisition acquire, java.util.function.Consumer<RuntimeMap> release, RuntimeArtifactResidency.Submitter io) {
         this.server = server;
         this.backend = backend;
         this.leases = leases;
@@ -59,6 +71,7 @@ final class PublicationWorldOwner {
         this.artifactResidency = artifactResidency;
         this.acquire = acquire;
         this.release = release;
+        this.io = io;
     }
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) { return acquire.acquire(id,purpose,owner,map,source); }
     private void release(RuntimeMap runtime) { release.accept(runtime); }
@@ -75,14 +88,63 @@ final class PublicationWorldOwner {
     }
 
     public CompletableFuture<Void> publishMatchTemplateAsync(MapDefinition definition, AcousticTopology topology) {
+        return prepareMatchTemplate(definition, topology,
+            new WorldSource.Template(definition.worldTemplateId(), definition.artifactRevision()),
+            runtime -> backend.publishMatchTemplateAsync(definition.worldTemplateId(), definition.artifactRevision(), runtime.runtimeId()));
+    }
+
+    CompletableFuture<Void> installPublishedWorldAsync(RuntimeMap editor, MapDefinition definition, AcousticTopology topology,
+            PublicationRepository repository, PublicationRepository.Intent intent, PublicationProgress progress) {
+        requirePublicationLease(editor, definition);
+        String templateId = definition.worldTemplateId();
+        long revision = definition.artifactRevision();
+        return io.submit(PerformanceStage.TEMPLATE_COPY, () -> {
+            var root = Files.createDirectories(acousticArtifacts.worldRoot().resolve("publication-staging"));
+            return Files.createTempDirectory(root, "world-");
+        }).thenComposeAsync(staging -> {
+            var templates = new WorldTemplateStore(staging.resolve("templates"));
+            CompletableFuture<Void> workflow;
+            try {
+                workflow = backend.stageTemplateRevisionAsync(templateId, revision, editor.runtimeId(), templates, progress)
+                    .thenComposeAsync(ignored -> {
+                        progress.entered(EditorSaveProgress.Phase.PREPARING_TEMPLATE);
+                        var source = new WorldSource.Template(templateId, revision, false, false, templates);
+                        return prepareMatchTemplate(definition, topology, source, runtime ->
+                            backend.stageTemplateRevisionAsync(templateId, revision, runtime.runtimeId(),
+                                templates.matchVariants(), PublicationProgress.NONE));
+                    }, server).thenCompose(ignored -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
+                        var cancellation = new IoCancellation();
+                        repository.install(intent, PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
+                            owned -> PublishedWorldSnapshot.capture(owned, templates.revisionPath(templateId, revision),
+                                templates.matchVariants().revisionPath(templateId, revision), templateId, revision, cancellation),
+                            PublishedWorldSnapshot.validator(templateId, revision, intent.worldSnapshot(), cancellation));
+                        return null;
+                    }));
+            } catch (RuntimeException failure) {
+                workflow = CompletableFuture.failedFuture(failure);
+            }
+            return workflow.handle((ignored, failure) -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
+                FileTreeOps.deleteTree(staging);
+                return null;
+            }).handle((deleted, cleanup) -> {
+                if (failure != null) {
+                    if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
+                    throw new CompletionException(failure);
+                }
+                if (cleanup != null) throw new CompletionException(cleanup);
+                return (Void) null;
+            })).thenCompose(Function.identity());
+        }, server).copy();
+    }
+
+    private CompletableFuture<Void> prepareMatchTemplate(MapDefinition definition, AcousticTopology topology,
+            WorldSource.Template source, Function<RuntimeMap, CompletableFuture<Void>> publish) {
         String id = "match_template_" + UUID.randomUUID().toString().replace("-", "");
-        return acquireAsync(id, WorldPurpose.PREVIEW, null, definition,
-            new WorldSource.Template(definition.worldTemplateId(), definition.artifactRevision()))
+        return acquireAsync(id, WorldPurpose.PREVIEW, null, definition, source)
             .thenComposeAsync(runtime -> {
                 CompletableFuture<Void> ready;
                 try {
-                    ready = preparations.prepareTemplate(runtime, definition, topology, () -> backend.publishMatchTemplateAsync(
-                        definition.worldTemplateId(), definition.artifactRevision(), runtime.runtimeId()));
+                    ready = preparations.prepareTemplate(runtime, definition, topology, () -> publish.apply(runtime));
                 } catch (RuntimeException failure) { ready = CompletableFuture.failedFuture(failure); }
                 return ready.whenCompleteAsync((ignored, failure) -> {
                     try { release(runtime); }

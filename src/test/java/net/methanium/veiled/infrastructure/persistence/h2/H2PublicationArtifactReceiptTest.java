@@ -1,0 +1,192 @@
+package net.methanium.veiled.infrastructure.persistence.h2;
+
+import static net.methanium.veiled.infrastructure.persistence.h2.H2PublicationRepositoryTest.confirmed;
+import static net.methanium.veiled.infrastructure.persistence.h2.H2PublicationRepositoryTest.id;
+import static net.methanium.veiled.map.publication.PublicationRepository.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
+import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
+import net.methanium.veiled.infrastructure.world.api.PublicationWorlds;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
+import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.persistence.MapDefinitionPublication;
+import net.methanium.veiled.map.persistence.ImmutableMapPublication;
+import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapRevisionCommitter;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.MapStorageCoordinator;
+import net.methanium.veiled.map.publication.PublicationFaultInjector;
+import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.publication.PublicationProgress;
+import net.methanium.veiled.map.publication.PublicationReceiptBinding;
+import net.methanium.veiled.map.spatial.SpatialMetadata;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.Strategy;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+final class H2PublicationArtifactReceiptTest {
+    @TempDir Path directory;
+
+    @Test
+    void publishesRealValidatedAcousticsAndNavigationFromOneIntent() throws Exception {
+        net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest.loadActualClassificationTags();
+        var geometry = geometry();
+        var map = geometry.definition();
+        var input = NavigationValidationInput.from(map);
+        var binding = new AcousticValidationReceipt.Binding(id(10), map.worldTemplateId(), 0, map.artifactRevision(),
+            PublicationReceiptBinding.digest("acoustic dependencies").hex(), true, false);
+        var acoustics = new AcousticArtifactStore(directory.resolve("acoustics"));
+        var navigation = new NavigationArtifactStore(directory.resolve("navigation"));
+        var cancellation = new IoCancellation();
+        var descriptor = new PagedAcousticFile.Descriptor(binding.templateId(), binding.artifactRevision(),
+            new AcousticBounds(0, 16, 0, 12, 0, 16), 0, 0, true, false);
+        Path stagedAcoustics = acoustics.stagePaged(binding, descriptor, Collections.emptyIterator(), cancellation);
+        try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 2);
+                var stagedNavigation = navigation.prepare(geometry, () -> {})) {
+            var source = db.repository().createMap(id(1));
+            var intent = new Intent(binding.publicationId(), id(2), source, PublicationReceiptBinding.digest("world"), Optional.empty(),
+                Policy.CURRENT_DRAFT, Map.of(
+                    ArtifactKind.ACOUSTIC, AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding),
+                    ArtifactKind.MAP_DEFINITION, MapDefinitionPublication.compatibility(map),
+                    ArtifactKind.NAVIGATION, NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.SHARDED_ROUTED_FORMAT,
+                        NavigationGraph.STANDARD_PLAYER, input)));
+            var repo = db.publications();
+            repo.begin(intent);
+            assertThrows(IOException.class, () -> acoustics.installPublication(repo, intent,
+                Files.writeString(directory.resolve("wrong.bin"), "not acoustic"), binding, cancellation));
+            acoustics.installPublication(repo, intent, stagedAcoustics, binding, cancellation);
+            assertThrows(IllegalArgumentException.class,
+                () -> stagedNavigation.installPublication(repo, intent, map.artifactRevision() + 1, input));
+            stagedNavigation.installPublication(repo, intent, map.artifactRevision(), input);
+            MapDefinitionPublication.install(repo, intent, map);
+            assertEquals(State.COMMITTED, confirmed(repo.publish(intent)).state());
+
+            var published = repo.head(source.mapId()).orElseThrow();
+            assertTrue(published.unavailableReason().isEmpty());
+            var acousticBlob = published.manifest().artifacts().get(ArtifactKind.ACOUSTIC).blob();
+            assertEquals(net.methanium.veiled.hosting.catalogue.archive.PackageHashes.sha256(stagedAcoustics), acousticBlob.digest().hex());
+            var navigationBlob = published.manifest().artifacts().get(ArtifactKind.NAVIGATION).blob();
+            assertEquals(stagedNavigation.receipt().contentHash(), navigationBlob.digest().hex());
+            var definitionBlob = published.manifest().artifacts().get(ArtifactKind.MAP_DEFINITION).blob();
+            var decoded = directory.resolve("published-map.json");
+            try (var stream = repo.open(definitionBlob)) {
+                Files.copy(stream, decoded);
+            }
+            assertEquals(map, MapDefinitionPublication.decode(decoded, map.id()));
+            assertEquals(map, MapDefinitionPublication.read(repo, published, map.id()));
+        } finally {
+            acoustics.discardStaging(binding);
+        }
+    }
+
+    @Test
+    void committerAdoptsOnlyTheH2ReleaseWithNoLegacyMetadataWrite() throws Exception {
+        net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest.loadActualClassificationTags();
+        var captured = geometry();
+        var map = captured.definition();
+        var world = PublicationReceiptBinding.digest("world");
+        var cancellation = new IoCancellation();
+        var acoustics = new AcousticArtifactStore(directory.resolve("acoustics"));
+        var binding = new AcousticValidationReceipt.Binding(id(13), map.worldTemplateId(), 0, map.artifactRevision(), "", false, true);
+        var descriptor = new PagedAcousticFile.Descriptor(map.worldTemplateId(), map.artifactRevision(),
+            new AcousticBounds(0, 16, 0, 12, 0, 16), 0, 0, false, true);
+        var encoded = acoustics.stagePaged(binding, descriptor, Collections.emptyIterator(), cancellation);
+        var editorTree = template("editor", map);
+        var matchTree = template("match", map);
+        try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 2);
+                var storage = new MapStorageCoordinator();
+                var paged = PagedAcousticFile.open(encoded, map.worldTemplateId(), map.artifactRevision(), cancellation::check);
+                var navigation = new NavigationArtifactStore(directory.resolve("navigation")).prepare(captured, cancellation::check)) {
+            var source = db.repository().createMap(id(1));
+            var repo = db.publications();
+            var publication = ImmutableMapPublication.begin(repo, source, map, binding.publicationId(), id(2), world,
+                PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), world));
+            var worlds = (PublicationWorlds) java.lang.reflect.Proxy.newProxyInstance(PublicationWorlds.class.getClassLoader(),
+                new Class<?>[]{PublicationWorlds.class}, (proxy, method, arguments) -> {
+                    if (!method.getName().equals("installPublishedWorldAsync")) throw new AssertionError(method.getName());
+                    assertTrue(repo.head(source.mapId()).isEmpty());
+                    repo.install(publication.intent(), ArtifactKind.MATCH_TEMPLATE,
+                        owned -> PublishedWorldSnapshot.capture(owned, editorTree, matchTree, map.worldTemplateId(),
+                            map.artifactRevision(), cancellation),
+                        PublishedWorldSnapshot.validator(map.worldTemplateId(), map.artifactRevision(), world, cancellation));
+                    return CompletableFuture.completedFuture(null);
+                });
+            var adopted = new AtomicReference<MapRepository.PersistedDefinition>();
+            var committer = new MapRevisionCommitter(worlds, acoustics, new MapSaveTransactionStore(directory.resolve("transactions")),
+                storage, Runnable::run, (reservation, id) -> CompletableFuture.completedFuture(false), PublicationFaultInjector.NONE);
+            var owner = new MapRevisionCommitter.MetadataCommit(() -> {}, () -> {
+                throw new AssertionError("Legacy metadata persistence was called");
+            }, adopted::set);
+            var products = new MapCompilationResult(new AcousticTopology(paged, encoded), navigation);
+            var result = committer.commitImmutableAsync(null, publication, products, owner, PublicationProgress.NONE,
+                new PreparationTrace(binding.publicationId())).get(30, TimeUnit.SECONDS);
+            assertInstanceOf(PublicationOutcome.Committed.class, result);
+            assertEquals(map, adopted.get().definition());
+            var head = repo.head(source.mapId()).orElseThrow();
+            assertEquals(publication.intent(), head.manifest().intent());
+            assertEquals(java.util.EnumSet.allOf(ArtifactKind.class), head.manifest().artifacts().keySet());
+            assertTrue(head.unavailableReason().isEmpty());
+        } finally {
+            acoustics.discardStaging(binding);
+        }
+    }
+
+    private Path template(String directoryName, MapDefinition map) throws Exception {
+        var root = Files.createDirectory(directory.resolve(directoryName));
+        var region = Files.createDirectories(root.resolve("dimension/region"));
+        Files.writeString(region.resolve("r.0.0.mca"), directoryName);
+        Files.writeString(root.resolve("stem"), "minecraft:overworld");
+        TemplateManifest.write(root, map.worldTemplateId(), map.artifactRevision(), "minecraft:overworld");
+        return root;
+    }
+
+    private static CapturedMapGeometry geometry() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        var floor = Blocks.STONE.defaultBlockState();
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) palette.set(x, 4, z, floor);
+        }
+        var marker = new PositionRegion(8, 5, 8, 0, 0, 1);
+        var area = new PositionRegion(8, 5, 8, 0, 0, 4);
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "receipt", "Receipt", "receipt", new CircularPlayArea(8, 8, 6),
+            new VerticalPlayBounds(0, 12), marker, List.of(new PlayerSlot(marker, marker)), List.of(marker), GameConfigs.standard(), 1,
+            area, null, 1, MapKind.MATCH, SpatialMetadata.EMPTY, null, PathNetworkDefinition.EMPTY);
+        return new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+    }
+}

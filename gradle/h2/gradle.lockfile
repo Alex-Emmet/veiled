@@ -1,0 +1,6 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# To regenerate this file, run: ./gradlew :h2:dependencies --write-locks
+com.h2database:h2-source:1a1ca49da6ee10ed0502da0eeba0a18649f0e13e=sourceArchive
+empty=

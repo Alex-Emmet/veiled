@@ -10,6 +10,11 @@ subprojects {
     layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/${name}")
 }
 
+project(':h2') {
+    ext.h2Commit = projectMetadata.getProperty('h2Commit')
+    ext.h2UpstreamVersion = projectMetadata.getProperty('h2UpstreamVersion')
+}
+
 tasks.register('checkHostingBoundary') {
     inputs.files(fileTree('../shared-hosting/src') { include '**/*.java' })
     doLast {

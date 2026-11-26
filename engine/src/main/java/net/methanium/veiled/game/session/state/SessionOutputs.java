@@ -1,18 +1,23 @@
 package net.methanium.veiled.game.session.state;
 
 import net.methanium.veiled.game.history.output.DetachedHistoryWork;
+import net.methanium.veiled.game.history.output.FinalHistorySnapshot;
 
 final class SessionOutputs {
     private final GameSession session;
     private final net.methanium.veiled.game.session.ending.MatchEndState matchEnd = new net.methanium.veiled.game.session.ending.MatchEndState();
     private boolean narrativeDetached;
     private DetachedHistoryWork preparedNarrative;
-    private net.methanium.veiled.game.history.output.FinalHistorySnapshot finalHistory;
+    private FinalHistorySnapshot finalHistory;
 
     SessionOutputs(GameSession session) { this.session = session; }
 
-    net.methanium.veiled.game.history.output.FinalHistorySnapshot historySnapshot() {
-        return finalHistory == null ? session.ledger().snapshot(FinalResultCapture.capture(session)) : finalHistory;
+    FinalHistorySnapshot historySnapshot() {
+        return finalHistory == null ? captureHistory() : finalHistory;
+    }
+
+    private FinalHistorySnapshot captureHistory() {
+        return session.ledger().snapshot(FinalResultCapture.capture(session), session.publicDeathAnnouncements());
     }
 
     net.methanium.veiled.game.session.ending.MatchEndState matchEnd() { return matchEnd; }
@@ -24,7 +29,7 @@ final class SessionOutputs {
         if (session.phase() != MatchPhase.GAME_END) throw new IllegalStateException("Cannot seal recap before match end");
         if (session.outcome() != null && !session.resolution().stable())
             throw new IllegalStateException("Recap requested before stable finalisation");
-        finalHistory = session.ledger().snapshot(FinalResultCapture.capture(session));
+        finalHistory = captureHistory();
         session.presentation().sealHistory(finalHistory);
         prepareNarrative();
     }

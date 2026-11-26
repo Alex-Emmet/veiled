@@ -6,12 +6,17 @@ import net.methanium.veiled.game.knowledge.information.value.*;
 import net.methanium.veiled.game.session.state.*;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
@@ -26,12 +31,17 @@ import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
+import net.methanium.veiled.game.content.ContentCatalog;
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import net.methanium.veiled.game.mechanics.status.StatusInstance;
 import net.methanium.veiled.game.knowledge.information.domain.DomainInputs;
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateStore;
+import net.methanium.veiled.game.knowledge.information.domain.PreparedCandidatePages;
 import net.methanium.veiled.game.knowledge.information.domain.WorldRecipeInputs;
 import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
+import net.methanium.veiled.game.knowledge.information.search.PlayerCombinations;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 
 public final class GrimoireService {
     private record ProjectedMark(UUID target, UUID sourceAbilityInstanceId, GrimoireMark mark) {}
@@ -86,78 +96,181 @@ public final class GrimoireService {
         if (observer != null) return beginPlausibleCapture(truth, observer).finish().enumerate();
         LinkedHashSet<InformationValue> candidates = new LinkedHashSet<>();
         candidates.add(truth);
-        candidates.addAll(beginMarkAlternatives(projectedTruth()).finish());
+        var marks = captureMarkInputs();
+        marks.beginVisit(session.content(), entries -> {
+            candidates.add(InformationValue.grimoire(marks.seats().stream().map(entries).toList()));
+            return ExactWork.completed(null);
+        }).finish();
         return List.copyOf(candidates);
     }
 
-    private record Seat(UUID player, String role, boolean alive) {}
+    private record Seat(UUID player, String role, boolean alive, Team effectiveTeam) {}
 
-    // Immutable roster-alternative recipe; it never calls back into the live service.
-    private record Alternatives(UUID observer, InformationValue truth, List<InformationValue> markAlternatives,
-            List<Seat> seats, List<String> possibleRoles, List<ProjectedMark> projected,
-            List<GrimoireOpportunityRecord> opportunities, Set<UUID> fixedPlayers, int round)
-            implements WorldRecipeInputs.Recipe {
-        private Alternatives {
-            markAlternatives = List.copyOf(markAlternatives);
-            seats = List.copyOf(seats);
-            possibleRoles = List.copyOf(possibleRoles);
-            projected = List.copyOf(projected);
-            opportunities = List.copyOf(opportunities);
-            fixedPlayers = Set.copyOf(fixedPlayers);
-        }
-
-        @Override
-        public ExactWork<List<InformationValue>> beginEnumeration(PublicWorldQuery.Inputs world) {
-            var actual = new LinkedHashMap<UUID, String>();
-            seats.forEach(seat -> actual.put(seat.player(), seat.role()));
-            var living = seats.stream().filter(Seat::alive).filter(seat -> !seat.player().equals(observer)).toList();
-            var replacements = living.stream().flatMap(seat -> possibleRoles.stream()
-                .filter(role -> !role.equals(seat.role())).map(role -> {
-                    var assignment = new LinkedHashMap<>(actual);
-                    assignment.put(seat.player(), role);
-                    return java.util.Collections.unmodifiableMap(assignment);
-                }));
-            var swaps = java.util.stream.IntStream.range(0, living.size()).boxed().flatMap(first ->
-                java.util.stream.IntStream.range(first + 1, living.size()).mapToObj(second -> {
-                    var left = living.get(first);
-                    var right = living.get(second);
-                    var assignment = new LinkedHashMap<>(actual);
-                    assignment.put(left.player(), right.role());
-                    assignment.put(right.player(), left.role());
-                    return java.util.Collections.unmodifiableMap(assignment);
-                }));
-            var assignments = java.util.stream.Stream.concat(replacements, swaps).iterator();
-            return DomainSearch.filter(assignments, assignment -> {
-                if (!preservesProjectedActions(world.content(), assignment)) return ExactWork.completed(false);
-                var query = new PublicWorldQuery(world);
-                assignment.forEach((player, role) -> query.role(player, candidate -> candidate.id().equals(role)));
-                return query.beginWork();
-            }, assignment -> snapshot(world.content(), assignment)).map(roster -> {
-                LinkedHashSet<InformationValue> candidates = new LinkedHashSet<>();
-                candidates.add(truth);
-                candidates.addAll(markAlternatives);
-                candidates.addAll(roster);
-                return List.copyOf(candidates);
+    private record MarkInputs(List<Seat> seats, Map<UUID, Integer> positions,
+            Map<UUID, List<ProjectedMark>> projected, List<GrimoireOpportunityRecord> opportunities) {
+        ExactWork<Void> beginVisit(ContentCatalog content,
+                Function<Function<Seat, GrimoireEntry>, ExactWork<Void>> visitor) {
+            return DomainSearch.visit(opportunities.iterator(), opportunity -> {
+                var skip = opportunity.maySkip()
+                    ? visitor.apply(override(content, opportunity, null)) : ExactWork.<Void>completed(null);
+                return skip.then(ignored -> DomainSearch.visit(opportunity.legalTargets().iterator(),
+                    target -> visitor.apply(override(content, opportunity, target))));
             });
         }
 
-        private InformationValue snapshot(net.methanium.veiled.game.content.ContentCatalog content, Map<UUID, String> assignment) {
-            return InformationValue.grimoire(seats.stream().map(seat -> {
-                var role = content.role(assignment.get(seat.player()));
-                return new GrimoireEntry(seat.player(), role.id(), role.team().name(), role.archetype().name(), seat.alive(),
-                    projected.stream().filter(mark -> mark.target().equals(seat.player())).map(ProjectedMark::mark).toList());
-            }).toList());
+        private Function<Seat, GrimoireEntry> override(ContentCatalog content,
+                GrimoireOpportunityRecord opportunity, AbilityTarget target) {
+            var targets = target == null ? List.<UUID>of() : target.explicitPlayers();
+            boolean cartographer = opportunity.abilityId().equals("cartographer_info") && targets.size() == 2;
+            int start = cartographer ? positions.get(targets.getFirst()) : 0;
+            int distance = cartographer ? clockwiseDistance(start, positions.get(targets.getLast())) : 0;
+            return seat -> {
+                var marks = new ArrayList<GrimoireMark>();
+                for (var mark : projected.getOrDefault(seat.player(), List.of())) {
+                    if (!opportunity.abilityInstanceId().equals(mark.sourceAbilityInstanceId())) marks.add(mark.mark());
+                }
+                for (var projection : opportunity.projections()) {
+                    if (projection.type() == GrimoireMarkType.BADGE && opportunity.abilityId().equals("cartographer_info")) {
+                        int offset = clockwiseDistance(start, positions.get(seat.player()));
+                        if (cartographer && seat.alive() && offset > 0 && offset < distance) marks.add(projection);
+                    } else if (targets.contains(seat.player())) {
+                        marks.add(projection);
+                    }
+                }
+                var role = content.role(seat.role());
+                return new GrimoireEntry(seat.player(), role.id(), seat.effectiveTeam().name(), role.archetype().name(),
+                    seat.alive(), marks);
+            };
+        }
+
+        private int clockwiseDistance(int start, int end) {
+            return Math.floorMod(end - start, seats.size());
+        }
+    }
+
+    private record EntryChange(int index, GrimoireEntry value) {}
+
+    private record SnapshotKey(int size, List<EntryChange> changes, int hash) {
+        @Override public int hashCode() { return hash; }
+    }
+
+    private static final class Snapshots {
+        private final List<Seat> seats;
+        private final InformationValue truth;
+        private final Function<InformationValue, ExactWork<Void>> visitor;
+        private final Set<SnapshotKey> seen;
+
+        private Snapshots(List<Seat> seats, InformationValue truth, Function<InformationValue, ExactWork<Void>> visitor) {
+            this.seats = seats;
+            this.truth = truth;
+            this.visitor = visitor;
+            this.seen = truth == null ? null : new HashSet<>();
+        }
+
+        ExactWork<Void> beginVisit(Function<Seat, GrimoireEntry> entry) {
+            if (seen == null) {
+                return ExactWork.sequence(seats, seat -> ExactWork.completed(entry.apply(seat)))
+                    .map(InformationValue::grimoire).then(visitor);
+            }
+            var values = new SegmentedList.Builder<GrimoireEntry>();
+            var changes = new SegmentedList.Builder<EntryChange>();
+            int[] hash = {1};
+            return DomainSearch.visit(IntStream.range(0, seats.size()).iterator(), index -> {
+                var value = entry.apply(seats.get(index));
+                values.add(value);
+                if (index >= truth.grimoire().size() || !truth.grimoire().get(index).equals(value)) {
+                    var change = new EntryChange(index, value);
+                    changes.add(change);
+                    hash[0] = 31 * hash[0] + change.hashCode();
+                }
+                return ExactWork.completed(null);
+            }).then(ignored -> {
+                var value = InformationValue.grimoire(values.seal());
+                var differences = changes.seal();
+                if (differences.isEmpty() && value.equals(truth)
+                        || !seen.add(new SnapshotKey(seats.size(), differences, hash[0]))) {
+                    return ExactWork.completed(null);
+                }
+                return visitor.apply(value);
+            });
+        }
+    }
+
+    // Immutable roster-alternative recipe; it never calls back into the live service.
+    private record Alternatives(UUID observer, InformationValue truth, MarkInputs marks, List<String> possibleRoles,
+            Set<UUID> fixedPlayers, int round) implements WorldRecipeInputs.Recipe {
+        @Override
+        public ExactWork<List<InformationValue>> beginEnumeration(PublicWorldQuery.Inputs world) {
+            return DomainSearch.collect(visitor -> beginVisit(world, visitor));
+        }
+
+        @Override
+        public ExactWork<Void> beginVisit(PublicWorldQuery.Inputs world,
+                Function<InformationValue, ExactWork<Void>> visitor) {
+            return beginAlternatives(world, visitor, truth);
+        }
+
+        @Override
+        public ExactWork<Void> beginVisit(PublicWorldQuery.Inputs world, InformationCandidateStore store,
+                Function<InformationValue, ExactWork<Void>> visitor) {
+            if (store == null) return beginVisit(world, visitor);
+            return PreparedCandidatePages.beginDistinct(store, visitor, append -> beginAlternatives(world, append, null));
+        }
+
+        private ExactWork<Void> beginAlternatives(PublicWorldQuery.Inputs world,
+                Function<InformationValue, ExactWork<Void>> visitor, InformationValue localIndexBaseline) {
+            var snapshots = new Snapshots(marks.seats(), localIndexBaseline, visitor);
+            return ExactWork.completed(truth).then(visitor)
+                .then(ignored -> marks.beginVisit(world.content(), snapshots::beginVisit))
+                .then(ignored -> beginRosterAlternatives(world, snapshots));
+        }
+
+        private ExactWork<Void> beginRosterAlternatives(PublicWorldQuery.Inputs world, Snapshots snapshots) {
+            var actual = new LinkedHashMap<UUID, String>();
+            marks.seats().forEach(seat -> actual.put(seat.player(), seat.role()));
+            var living = marks.seats().stream().filter(Seat::alive).map(Seat::player).filter(player -> !player.equals(observer)).toList();
+            var replacements = LongStream.range(0, (long) living.size() * possibleRoles.size()).<Map<UUID, String>>mapToObj(index -> {
+                var player = living.get((int) (index / possibleRoles.size()));
+                var role = possibleRoles.get((int) (index % possibleRoles.size()));
+                if (role.equals(actual.get(player))) return null;
+                var assignment = new LinkedHashMap<>(actual);
+                assignment.put(player, role);
+                return assignment;
+            }).iterator();
+            Function<Map<UUID, String>, ExactWork<Boolean>> possible = assignment -> {
+                if (assignment == null || !preservesProjectedActions(world.content(), assignment)) return ExactWork.completed(false);
+                var query = new PublicWorldQuery(world);
+                assignment.forEach((player, role) -> query.role(player, candidate -> candidate.id().equals(role)));
+                return query.beginWork();
+            };
+            Function<Map<UUID, String>, ExactWork<Void>> visit = assignment -> snapshots.beginVisit(
+                seat -> rosterEntry(world.content(), assignment, seat));
+            var replace = DomainSearch.visit(replacements, possible, Function.identity(), visit);
+            if (living.size() < 2) return replace;
+            return replace.then(ignored -> DomainSearch.visit(new PlayerCombinations(living, 2), pair -> {
+                var assignment = new LinkedHashMap<>(actual);
+                assignment.put(pair.getFirst(), actual.get(pair.getLast()));
+                assignment.put(pair.getLast(), actual.get(pair.getFirst()));
+                return possible.apply(assignment).then(found ->
+                    found ? visit.apply(assignment) : ExactWork.completed(null));
+            }));
+        }
+
+        private GrimoireEntry rosterEntry(ContentCatalog content, Map<UUID, String> assignment, Seat seat) {
+            var role = content.role(assignment.get(seat.player()));
+            return new GrimoireEntry(seat.player(), role.id(), role.team().name(), role.archetype().name(), seat.alive(),
+                marks.projected().getOrDefault(seat.player(), List.of()).stream().map(ProjectedMark::mark).toList());
         }
 
         /** Reuse marks only when their source actors and visible opportunities still exist in the displayed roster. */
-        private boolean preservesProjectedActions(net.methanium.veiled.game.content.ContentCatalog content, Map<UUID, String> assignment) {
+        private boolean preservesProjectedActions(ContentCatalog content, Map<UUID, String> assignment) {
             var candidateRoles = assignment.values().stream().map(content::role).toList();
-            var currentRoles = seats.stream().map(seat -> content.role(seat.role())).toList();
+            var currentRoles = marks.seats().stream().map(seat -> content.role(seat.role())).toList();
             if (!projectedAbilityIds(candidateRoles).equals(projectedAbilityIds(currentRoles))) return false;
-            for (var opportunity : opportunities) {
+            for (var opportunity : marks.opportunities()) {
                 if (!content.role(assignment.get(opportunity.actor())).abilityIds().contains(opportunity.abilityId())) return false;
             }
-            for (var seat : seats) {
+            for (var seat : marks.seats()) {
                 String candidate = assignment.get(seat.player());
                 if (candidate.equals(seat.role())) continue;
                 // Some conditional poison sources have no target projection. Do not introduce or remove their actions either.
@@ -169,7 +282,7 @@ public final class GrimoireService {
             return true;
         }
 
-        private Set<String> mechanicalAbilityIds(net.methanium.veiled.game.content.ContentCatalog content, RoleDefinition role) {
+        private Set<String> mechanicalAbilityIds(ContentCatalog content, RoleDefinition role) {
             return role.abilityIds().stream().filter(id -> content.ability(id).dysfunctionPolicy()
                     == net.methanium.veiled.game.mechanics.ability.policy.DysfunctionPolicy.NO_EFFECT)
                 .filter(id -> round > 0 || content.ability(id).availabilityRule()
@@ -185,10 +298,7 @@ public final class GrimoireService {
 
     // Freezes actor identities, marks and opportunities now; the public-world search runs under the caller's budget.
     public ExactWork<DomainInputs> beginPlausibleCapture(InformationValue truth, UUID observer) {
-        var projected = projectedTruth();
-        var seats = session.playersBySeat().stream().map(player -> new Seat(player.id(), player.role().definition().id(),
-            player.alive())).toList();
-        var opportunities = session.ledger().grimoireOpportunitiesTonight(session.round());
+        var marks = captureMarkInputs();
         var fixed = new java.util.HashSet<UUID>();
         for (var player : session.playersBySeat()) {
             if (session.round() > 0 && !projectedAbilityIds(List.of(player.role().definition())).isEmpty()) fixed.add(player.id());
@@ -199,22 +309,19 @@ public final class GrimoireService {
         }
         var roles = session.possibleRoleIds().stream().sorted().toList();
         int round = session.round();
-        var marks = beginMarkAlternatives(projected);
-        return PublicWorldQuery.beginCapture(session, observer, Set.of()).then(world -> marks.map(alternatives ->
-            new WorldRecipeInputs(world, new Alternatives(observer, truth, alternatives, seats, roles, projected,
-                opportunities, fixed, round))));
+        return PublicWorldQuery.beginCapture(session, observer, Set.of()).map(world ->
+            new WorldRecipeInputs(world, new Alternatives(observer, truth, marks, roles, Set.copyOf(fixed), round)));
     }
 
-    // Mark overrides in opportunity and target order, one budgeted operation per alternative.
-    private ExactWork<List<InformationValue>> beginMarkAlternatives(List<ProjectedMark> projected) {
-        record Override(GrimoireOpportunityRecord opportunity, AbilityTarget target) {}
-        var overrides = new ArrayList<Override>();
-        for (var opportunity : session.ledger().grimoireOpportunitiesTonight(session.round())) {
-            if (opportunity.maySkip()) overrides.add(new Override(opportunity, null));
-            opportunity.legalTargets().forEach(target -> overrides.add(new Override(opportunity, target)));
-        }
-        return DomainSearch.filter(overrides.iterator(), override -> ExactWork.completed(true),
-            override -> withOverride(projected, override.opportunity(), override.target()));
+    private MarkInputs captureMarkInputs() {
+        var seats = session.playersBySeat().stream().map(player -> new Seat(player.id(), player.role().definition().id(),
+            player.alive(), player.effectiveTeam())).toList();
+        var positions = new HashMap<UUID, Integer>();
+        for (int index = 0; index < seats.size(); index++) positions.put(seats.get(index).player(), index);
+        var projected = projectedTruth().stream().collect(java.util.stream.Collectors.groupingBy(ProjectedMark::target,
+            java.util.stream.Collectors.collectingAndThen(java.util.stream.Collectors.toList(), List::copyOf)));
+        return new MarkInputs(seats, Map.copyOf(positions), Map.copyOf(projected),
+            List.copyOf(session.ledger().grimoireOpportunitiesTonight(session.round())));
     }
 
     private List<ProjectedMark> projectedTruth() {
@@ -249,21 +356,6 @@ public final class GrimoireService {
             }
         }
         return result;
-    }
-
-    private InformationValue withOverride(List<ProjectedMark> projected, GrimoireOpportunityRecord opportunity, AbilityTarget target) {
-        List<ProjectedMark> marks = new ArrayList<>(projected);
-        marks.removeIf(mark -> opportunity.abilityInstanceId().equals(mark.sourceAbilityInstanceId()));
-        if (target != null) {
-            for (GrimoireMark projection : opportunity.projections()) {
-                var players = projection.type() == GrimoireMarkType.BADGE
-                    ? GrimoireBadgeProjection.targets(session, opportunity.abilityId(), target) : target.explicitPlayers();
-                for (UUID player : players) {
-                    marks.add(new ProjectedMark(player, opportunity.abilityInstanceId(), projection));
-                }
-            }
-        }
-        return buildSnapshot(marks);
     }
 
     private InformationValue buildSnapshot(List<ProjectedMark> projected) {

@@ -43,6 +43,11 @@ public interface DynamicDimensionBackend {
             net.methanium.veiled.map.publication.PublicationProgress progress) {
         return publishTemplateRevisionAsync(templateId, revision, sourceRuntimeId);
     }
+    default java.util.concurrent.CompletableFuture<Void> stageTemplateRevisionAsync(String templateId, long revision,
+            String sourceRuntimeId, net.methanium.veiled.infrastructure.world.template.WorldTemplateStore staging,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException("World snapshot staging is unavailable"));
+    }
     void deleteTemplateRevision(String templateId, long revision);
     Set<Long> templateRevisions(String templateId);
     WorldState templateState(String id, long revision);

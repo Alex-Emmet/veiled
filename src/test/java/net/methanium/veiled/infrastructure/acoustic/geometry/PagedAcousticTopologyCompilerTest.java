@@ -4,7 +4,9 @@ import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.position.PlayerSlot;
@@ -28,16 +30,21 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -69,6 +76,80 @@ class PagedAcousticTopologyCompilerTest {
             }
             store.discardStaging(binding);
         }
+    }
+
+    @Test
+    void partitionWindowPreservesBytesAndCrossPageDoorsWithReversedCompletion() throws IOException {
+        var states = states(Direction.EAST, true);
+        var bounds = AcousticBounds.from(grid);
+        var source = sections(states);
+        var expected = directory.resolve("serial.bin");
+        PagedAcousticTopologyCompiler.compile(map, bounds, source, output(expected), () -> {});
+
+        for (int allowance : List.of(1, 2)) {
+            var cpu = new ArrayDeque<Runnable>();
+            var io = new ArrayDeque<Runnable>();
+            var staged = directory.resolve("parallel-" + allowance + ".bin");
+            var result = PagedAcousticTopologyCompiler.compileAsync(map, bounds, source, output(staged),
+                new PartitionWindow(cpu::addLast, io::addLast, allowance, 1), new PreparationTrace(UUID.randomUUID()),
+                () -> {}, descriptor -> descriptor);
+            try (var files = Files.list(directory)) {
+                assertEquals(List.of(expected), files.toList());
+            }
+            assertTrue(cpu.isEmpty());
+            int largestBatch = 0;
+            while (!result.isDone()) {
+                if (!io.isEmpty()) io.removeFirst().run();
+                largestBatch = Math.max(largestBatch, cpu.size());
+                while (!cpu.isEmpty()) cpu.removeLast().run();
+                assertTrue(result.isDone() || !io.isEmpty());
+            }
+            assertEquals(allowance, largestBatch);
+            assertEquals(2, result.join().pageCount());
+            assertArrayEquals(Files.readAllBytes(expected), Files.readAllBytes(staged));
+            Files.delete(staged);
+        }
+    }
+
+    @Test
+    void cancellationAndRejectionRetireScratchAfterAdmittedPartitionsSettle() throws IOException {
+        var cpu = new ArrayDeque<Runnable>();
+        var io = new ArrayDeque<Runnable>();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var source = sections(states(Direction.EAST, false));
+        var window = new PartitionWindow(cpu::addLast, io::addLast, 1, 1);
+        var bounds = AcousticBounds.from(grid);
+        var first = PagedAcousticTopologyCompiler.compileAsync(map, bounds, source,
+            output(directory.resolve("cancelled.bin")), window, new PreparationTrace(UUID.randomUUID()), () -> {
+                if (cancelled.get()) throw new CancellationException();
+            }, descriptor -> descriptor);
+        var second = PagedAcousticTopologyCompiler.compileAsync(map, bounds, source,
+            output(directory.resolve("next.bin")), window, new PreparationTrace(UUID.randomUUID()), () -> {}, descriptor -> descriptor);
+        var rejected = PagedAcousticTopologyCompiler.compileAsync(map, bounds, source,
+            output(directory.resolve("rejected.bin")), window, new PreparationTrace(UUID.randomUUID()), () -> {}, descriptor -> descriptor);
+        assertInstanceOf(RejectedExecutionException.class, assertThrows(CompletionException.class, rejected::join).getCause());
+        assertEquals(1, io.size());
+
+        io.removeFirst().run();
+        assertEquals(1, cpu.size());
+        cancelled.set(true);
+        assertFalse(first.isDone());
+        cpu.removeFirst().run();
+        io.removeFirst().run();
+        assertInstanceOf(CancellationException.class, assertThrows(CompletionException.class, first::join).getCause());
+        while (!second.isDone()) {
+            if (!io.isEmpty()) io.removeFirst().run();
+            while (!cpu.isEmpty()) cpu.removeFirst().run();
+            assertTrue(second.isDone() || !io.isEmpty());
+        }
+        assertEquals(2, second.join().pageCount());
+        try (var files = Files.list(directory)) {
+            assertEquals(List.of(directory.resolve("next.bin")), files.toList());
+        }
+    }
+
+    private PagedAcousticTopologyCompiler.Output output(Path staged) {
+        return new PagedAcousticTopologyCompiler.Output(staged, directory, map.artifactRevision(), false, true);
     }
 
     @Test

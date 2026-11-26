@@ -53,13 +53,23 @@ public final class MapPackageExportService {
         }
         if (stopping.getAsBoolean() || !canReloadMaps.getAsBoolean())
             throw new IllegalStateException("Close map editors and previews before exporting");
-        var definition = maps.require(id);
+        var source = maps.pathSourceHead(id).orElse(null);
+        var publications = source == null ? null : maps.publications().orElseThrow();
+        var definition = publications == null ? maps.require(id) : null;
         inProgress = true;
         var configPath = net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("veiled/package-export.properties");
         String minecraftVersion = net.minecraft.SharedConstants.getCurrentVersion().name();
-        return worker.supply(() -> MapPackageExporter.export(definition, sourceMaps, sourceWorlds, panoramas,
-            transactions, PackageExportConfiguration.load(configPath), minecraftVersion,
-            () -> stopping.getAsBoolean() || Thread.currentThread().isInterrupted()))
+        var work = worker.submit(() -> {
+            var config = PackageExportConfiguration.load(configPath);
+            BooleanSupplier cancelled = () -> stopping.getAsBoolean() || Thread.currentThread().isInterrupted();
+            if (publications != null) {
+                return MapPackageExporter.export(id, source.mapId(), publications, maps::pinPathSource, panoramas, config,
+                    minecraftVersion, cancelled);
+            }
+            return MapPackageExporter.export(definition, sourceMaps, sourceWorlds, panoramas, transactions, config,
+                minecraftVersion, cancelled);
+        });
+        return work.workerFinished().thenCompose(ignored -> work.completion())
             .whenComplete((result, failure) -> server.execute(() -> inProgress = false));
     }
 

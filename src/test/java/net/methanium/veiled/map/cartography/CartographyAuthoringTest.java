@@ -20,6 +20,19 @@ import net.methanium.veiled.map.cartography.raster.PixelStroke;
 import org.junit.jupiter.api.Test;
 
 class CartographyAuthoringTest {
+    @Test void editingOneWorldRegionPreservesOtherRegionsAndTheirOrder() {
+        var first = new MapWorldRegion("first", 0, 0, 0, 10, 20, 10, 1);
+        var second = new MapWorldRegion("second", 20, 0, 20, 30, 20, 30, 2);
+        var third = new MapWorldRegion("third", 30, 0, 30, 40, 20, 40, 3);
+        var updated = new MapWorldRegion("first", 0, 0, 0, 15, 20, 15, 4);
+        var original = CartographyEdits.regions(CartographyFixtures.page("base"), List.of(first, second));
+
+        var expanded = CartographyEdits.putRegion(CartographyEdits.putRegion(original, updated), third);
+        assertEquals(List.of(updated, second, third), expanded.worldRegions());
+        assertEquals(List.of(updated, third), CartographyEdits.removeRegion(expanded, second.id()).worldRegions());
+        assertEquals(List.of(first, second), original.worldRegions());
+    }
+
     @Test void paintingSharesUntouchedTilesAndPatchesDeletedRows() {
         var before = PixelLayer.empty().paint(List.of(new PixelSpan(0, 0, 64, 0xFF112233), new PixelSpan(0, 32, 32, 0xFF445566)), 64, 64);
         var after = before.paint(List.of(new PixelSpan(0, 0, 1, 0xFF778899)), 64, 64);

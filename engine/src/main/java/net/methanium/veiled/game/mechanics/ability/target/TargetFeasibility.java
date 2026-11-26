@@ -4,6 +4,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.function.Supplier;
 import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
 import net.methanium.veiled.game.knowledge.information.search.PlayerCombinations;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
@@ -38,7 +39,7 @@ public final class TargetFeasibility {
         if (inputs == null || !inputs.matches(session)) {
             if (search != null) search.cancel();
             inputs = new TargetSearchInputs(session);
-            search = beginSearch(session, actor, ability, spec);
+            search = beginSearch();
             state = State.PENDING;
         }
         if (state == State.PENDING && search.advance(budget)) {
@@ -56,35 +57,53 @@ public final class TargetFeasibility {
         return new TargetFeasibility(session, actor, ability, spec);
     }
 
-    private static ExactWork<Boolean> beginSearch(GameSession session, GamePlayer actor, AbilityInstance ability, TargetSpec spec) {
-        if (spec.kind() == TargetInputKind.PLAYER_LIST
-                && ability.definition().targetRule() instanceof PlayerListAvailabilityRule rule) {
-            return ExactWork.once(() -> rule.hasLegalTargetList(session, actor, ability, spec));
-        }
-
+    private ExactWork<Boolean> beginSearch() {
         // Text is supplied by the player and has no finite feasibility domain.
         if (spec.kind() == TargetInputKind.TEXT) return ExactWork.completed(true);
 
-        return DomainSearch.any(candidates(session, actor, ability, spec, false), candidate ->
-            ExactWork.completed(AbilityTargetValidator.valid(session, actor, ability, spec, candidate)));
+        var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
+        var rule = ability.definition().targetRule();
+        if (spec.kind() == TargetInputKind.PLAYER_LIST && rule instanceof PlayerListAvailabilityRule listRule) {
+            return listRule.beginLegalTargetList(context, spec, inputs.seats());
+        }
+
+        // Generated candidates satisfy the captured target spec before the ability-specific check.
+        return beginCandidates(context, spec, false, inputs::seats).then(candidates ->
+            DomainSearch.any(candidates, candidate ->
+                ExactWork.completed(rule.valid(context, candidate))));
     }
 
     public static Iterator<? extends AbilityTarget> candidates(GameSession session, GamePlayer actor,
             AbilityInstance ability, TargetSpec spec, boolean randomOrder) {
         var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
-        var exclusions = spec.excludedPlayers();
+        return beginCandidates(context, spec, randomOrder, session::playersBySeat).finish();
+    }
+
+    private static ExactWork<Iterator<? extends AbilityTarget>> beginCandidates(TargetValidationContext context,
+            TargetSpec spec, boolean randomOrder, Supplier<List<GamePlayer>> seats) {
+        var session = context.session();
+        var actor = context.actor();
         var players = switch (spec.kind()) {
             case PLAYER, PLAYER_LIST, PLAYER_DIRECTION, PLAYER_ROLE_GUESS, GUESS_LIST ->
-                session.playersBySeat().stream().map(GamePlayer::id)
-                    .filter(id -> (spec.allowSelf() || !actor.id().equals(id)) && !exclusions.contains(id)
-                        && spec.life().allows(context.alive(id))).toList();
-            default -> List.<UUID>of();
+                spec.beginExcludedPlayers().then(exclusions -> DomainSearch.filter(seats.get().iterator(), player -> {
+                    var id = player.id();
+                    return ExactWork.completed((spec.allowSelf() || !actor.id().equals(id)) && !exclusions.contains(id)
+                        && spec.life().allows(context.alive(id)));
+                }, GamePlayer::id));
+            default -> ExactWork.completed(List.<UUID>of());
         };
         var roles = switch (spec.kind()) {
-            case ROLE, PLAYER_ROLE_GUESS, GUESS_LIST -> session.publicRoleDomain().orderedIds().stream()
-                .filter(id -> spec.allowedRoleIds() == null || spec.allowedRoleIds().contains(id)).toList();
-            default -> List.<String>of();
+            case ROLE, PLAYER_ROLE_GUESS, GUESS_LIST -> DomainSearch.filter(
+                session.publicRoleDomain().orderedIds().iterator(), id ->
+                    ExactWork.completed(spec.allowedRoleIds() == null || spec.allowedRoleIds().contains(id)), id -> id);
+            default -> ExactWork.completed(List.<String>of());
         };
+        return players.then(eligiblePlayers -> roles.map(eligibleRoles ->
+            orderedCandidates(session, spec, randomOrder, eligiblePlayers, eligibleRoles)));
+    }
+
+    private static Iterator<? extends AbilityTarget> orderedCandidates(GameSession session, TargetSpec spec, boolean randomOrder,
+            List<UUID> players, List<String> roles) {
         var playerOrder = randomOrder ? session.random().shuffled(players) : players;
         var roleOrder = randomOrder ? session.random().shuffled(roles) : roles;
         return switch (spec.kind()) {

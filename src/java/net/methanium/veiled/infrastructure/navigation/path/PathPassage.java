@@ -5,20 +5,34 @@ import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
 record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost, long pieces, long chunks,
-        boolean paged) {
-    record Id(boolean terminal, long index) {}
+        boolean paged, long firstPiece) {
+    record Id(boolean terminal, long index, long firstPiece) {
+        Id(boolean terminal, long index) { this(terminal, index, 0); }
+    }
     enum Availability { ALLOWED, BLOCKED, MISSING, INCOMPLETE }
 
     PathPassage(boolean terminal, int index, Vec3 from, Vec3 to, double cost, int pieces, int chunks) {
-        this(terminal, index, from, to, cost, pieces, chunks, false);
+        this(terminal, index, from, to, cost, pieces, chunks, false, 0);
     }
 
     static PathPassage paged(RoadIndex.Descriptor road) {
         return new PathPassage(road.destination() != null, road.id(), road.from(), road.to(), road.cost(), road.pieces(),
-            road.chunks(), true);
+            road.chunks(), true, 0);
     }
 
-    Id id() { return new Id(terminal, index); }
+    static PathPassage suffix(RoadIndex.Descriptor road, RoadIndex.Entry entry) {
+        return new PathPassage(false, road.id(), entry.position(), road.to(), 0, road.pieces(), road.chunks(),
+            true, entry.firstPiece());
+    }
+
+    PathPassage withCost(double traversalCost) {
+        return new PathPassage(terminal, index, from, to, traversalCost, pieces, chunks, paged, firstPiece);
+    }
+
+    long firstChunk() { return firstPiece / RoadIndex.PIECES_PER_PAGE; }
+    int firstOffset() { return (int) (firstPiece % RoadIndex.PIECES_PER_PAGE); }
+
+    Id id() { return new Id(terminal, index, firstPiece); }
     static PathPassage connection(PathCatalogue catalogue, int index) {
         var connection = catalogue.connections().get(index);
         return new PathPassage(false, index, catalogue.point(connection.fromId()).position(),
@@ -75,14 +89,16 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
         }
 
         PathAssetKey awaiting() { return awaiting; }
+        double cost() { return cost; }
 
         Availability check(PathPassage request, PathWork work) throws IOException {
             awaiting = null;
             if (!request.equals(passage)) {
                 passage = request;
                 position = request.from();
-                chunk = pieces = 0;
-                offset = 0;
+                chunk = request.firstChunk();
+                pieces = request.firstPiece();
+                offset = request.firstOffset();
                 cost = 0;
                 if (!context.allows(position, List.of(), List.of())) return finish(false);
             }
@@ -109,7 +125,8 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
             }
 
             if (pieces != request.pieces() || !position.equals(request.to())
-                    || !RoutedCostChecks.matches(cost, request.cost(), pieces))
+                    || (request.firstPiece() == 0 || request.cost() != 0)
+                        && !RoutedCostChecks.matches(cost, request.cost(), pieces - request.firstPiece()))
                 throw new IOException("Path passage does not match its catalogue");
             return finish(true);
         }

@@ -1,13 +1,20 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.IntStream;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
@@ -21,6 +28,7 @@ import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Connection;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Point;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Terminal;
+import net.methanium.veiled.infrastructure.persistence.h2.H2SourceDatabase;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -31,6 +39,8 @@ import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -46,14 +56,15 @@ final class ShardedPathCompilerTest {
     private static final NavigationNodeRef END_REF = new NavigationNodeRef(COORDINATE, 1, 0);
 
     @Test
-    void routesLinkAndExplicitApproachThroughContinuedPhysicalAdjacency(@TempDir Path scratch) throws IOException {
+    void routesLinkAndExplicitApproachThroughContinuedPhysicalAdjacency(@TempDir Path scratch) throws Exception {
         var stage = scratch.resolve("sharded.bin");
         var pages = physicalPages();
         var identity = ShardedNavigationFile.write(stage, pages, CHECKPOINT);
         var recording = new RecordingOutput();
+        var map = definition();
         try (var source = ShardedNavigationFile.open(stage, identity, CHECKPOINT)) {
             source.validatePageStructure(CHECKPOINT);
-            var issues = PathNetworkCompiler.compileTo(definition(), source, scratch, CHECKPOINT, recording);
+            var issues = PathNetworkCompiler.compileTo(map, source, scratch, CHECKPOINT, recording);
             assertTrue(issues.stream().noneMatch(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR));
         }
 
@@ -61,6 +72,68 @@ final class ShardedPathCompilerTest {
         assertEquals(List.of(START_REF, END_REF), recording.bindings);
         assertEquals(List.of(direct), recording.connection);
         assertEquals(List.of(direct), recording.terminal);
+        checkAdmittedContinuation(map, stage, identity, recording);
+    }
+
+    private static void checkAdmittedContinuation(MapDefinition map, Path stage, String identity, RecordingOutput expected)
+            throws Exception {
+        var scratch = stage.getParent();
+        try (var database = H2SourceDatabase.create(Files.createDirectory(scratch.resolve("source")), 1)) {
+            var repository = database.repository();
+            var head = repository.createMap(new UUID(1, 1));
+            var destination = LegacySourceReader.destinations(map).getFirst();
+            var start = map.paths().points().getFirst();
+            var edit = new PathSourceRepository.Edit(head, new UUID(1, 2), new UUID(1, 3), List.of(
+                new PathSourceRepository.Put(new PathSourceRepository.Point(start)),
+                new PathSourceRepository.Put(new PathSourceRepository.Point(map.paths().points().getLast())),
+                new PathSourceRepository.Put(new PathSourceRepository.Link(map.paths().links().getFirst())),
+                new PathSourceRepository.Put(destination),
+                new PathSourceRepository.Put(new PathSourceRepository.Policy(destination.id(), PathSourceRepository.Configuration.EXPLICIT)),
+                new PathSourceRepository.Put(new PathSourceRepository.Approach(new UUID(1, 4), destination.id(), start.id()))));
+            var confirmed = (PathSourceRepository.Confirmed) repository.edit(edit, 16);
+            var revision = confirmed.outcome().committed().orElseThrow();
+            for (boolean cancel : List.of(true, false)) {
+                var cancelled = new AtomicBoolean();
+                var io = new ArrayDeque<Runnable>();
+                var cpu = new ArrayDeque<Runnable>();
+                try (var source = repository.pin(revision)) {
+                    var compilation = PathNetworkCompiler.compileWitnesses(map, source, stage, identity, false,
+                        cpu::addLast, io::addLast, () -> {
+                            if (cancelled.get()) throw new CancellationException();
+                        });
+                    while (cpu.isEmpty()) io.removeFirst().run();
+
+                    cpu.removeFirst().run();
+                    io.removeFirst().run();
+                    assertTrue(cpu.isEmpty());
+                    assertEquals(1, io.size());
+                    assertFalse(compilation.isDone());
+                    cancelled.set(cancel);
+                    io.removeFirst().run();
+                    if (cancel) {
+                        var failure = assertThrows(CompletionException.class, compilation::join);
+                        assertTrue(failure.getCause() instanceof CancellationException);
+                        try (var staged = Files.list(scratch)) {
+                            assertFalse(staged.anyMatch(file -> file.getFileName().toString().startsWith("road-witnesses-")));
+                        }
+                        continue;
+                    }
+
+                    assertEquals(1, cpu.size());
+                    while (!compilation.isDone()) {
+                        assertEquals(1, cpu.size() + io.size());
+                        (cpu.isEmpty() ? io : cpu).removeFirst().run();
+                    }
+                    var actual = new RecordingOutput();
+                    try (var witnesses = compilation.join(); var physical = ShardedNavigationFile.open(stage, identity, CHECKPOINT)) {
+                        witnesses.replay(physical, actual, CHECKPOINT);
+                    }
+                    assertEquals(expected.bindings, actual.bindings);
+                    assertEquals(expected.connection, actual.connection);
+                    assertEquals(expected.terminal, actual.terminal);
+                }
+            }
+        }
     }
 
     private static MapDefinition definition() {
@@ -124,10 +197,10 @@ final class ShardedPathCompilerTest {
     private static final class RecordingOutput implements PathNetworkCompiler.Output {
         final List<PhysicalArcRef> connection = new ArrayList<>();
         final List<PhysicalArcRef> terminal = new ArrayList<>();
-        List<NavigationNodeRef> bindings;
+        final List<NavigationNodeRef> bindings = new ArrayList<>();
 
         @Override public void points(List<Point> points) {
-            bindings = points.stream().map(Point::binding).toList();
+            for (var point : points) bindings.add(point.binding());
         }
 
         @Override public void connection(Connection connection) { throw new AssertionError("Expected witnessed connection"); }

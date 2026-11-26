@@ -4,6 +4,7 @@
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:oit.glsl>
 #include <veiled:boundary_mask.glsl>
+#include <veiled:guidance_appearance.glsl>
 
 uniform sampler2D Sampler0;
 
@@ -33,9 +34,8 @@ void main() {
     float proximity = veiledBoundaryProximity(surfaceLocal, BodyMin.xyz, BodyMax.xyz, BodyMin.w, farFraction * BodyMax.w)
         * (1.0 - heightFade * smoothstep(BodyMin.y, BodyMin.y + 1.5, surfaceLocal.y));
     float peripheral = veiledPeripheralMask(gl_FragCoord.xy, ViewportPx, MaskShape.x, MaskShape.y);
-    vec4 texel = texture(Sampler0, texCoord0);
-    texel.a = clamp(0.5 + (texel.a - 0.5) * MaskShape.w, 0.0, 1.0);
-    vec4 surface = veiledBoundaryStraightColor(texel, BoundaryTint, proximity, MaskShape.z, peripheral);
+    vec4 surface = veiledGuidancePattern(Sampler0, texCoord0, BoundaryTint, MaskShape.w);
+    surface.a = surface.a * clamp(proximity, 0.0, 1.0) * clamp(MaskShape.z, 0.0, 1.0) * peripheral;
     if (surface.a <= 0.0) {
         discard;
     }

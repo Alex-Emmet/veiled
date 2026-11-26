@@ -1,8 +1,11 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
 import net.methanium.veiled.infrastructure.world.WorldHost;
@@ -198,20 +201,33 @@ public final class MinecraftWorldHost implements WorldHost {
         geometryTasks = new WorldIoExecutor((java.util.concurrent.ThreadPoolExecutor) acousticWorkers);
         preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, artifactIo, acousticRuntimeWorkers);
         acousticArtifacts = artifacts;
+        java.util.concurrent.Executor preparationIo = task -> {
+            var submitted = artifactIo.submit(() -> {
+                task.run();
+                return null;
+            });
+            if (!submitted.admitted()) throw new java.util.concurrent.RejectedExecutionException("Preparation I/O unavailable");
+        };
+        var geometry = config.preparationLimits();
+        var partitions = new VeiledWorkerScheduler.PartitionWindow(acousticWorkers, preparationIo,
+            Math.min(geometry.geometryWorkers(), geometry.geometryQueueCapacity()), geometry.geometryQueueCapacity());
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode(),
-            artifacts.navigationArtifacts(), artifacts);
+            artifacts.navigationArtifacts(), artifacts, preparationIo, geometry.geometryWorkers(), partitions);
         inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
             runtime -> leases.require(runtime, WorldPurpose.EDIT));
-        editors = new EditorWorldOwner(server, leases, config, preparations, preparation, inspections, this::acquireAsync);
+        editors = new EditorWorldOwner(server, leases, config, preparations, preparation, inspections, this::acquireAsync,
+            acousticArtifacts.worldRoot().resolve("editor-publication-staging"), artifactIo);
         previews = new PreviewWorldOwner(preparations, leases, this::acquireAsync);
-        publication = new PublicationWorldOwner(server, backend, leases, config, preparations, artifactPins, artifacts, artifactResidency, this::acquireAsync, this::release);
+        publication = new PublicationWorldOwner(server, backend, leases, config, preparations, artifactPins, artifacts,
+            artifactResidency, this::acquireAsync, this::release, this::submitArtifact);
     }
 
     @Override
     public void tick() {
         backend.tick();
         publication.tick();
-        acoustics.tick(config.acousticScanMode());
+        long headroom = server.tickRateManager().nanosecondsPerTick() - server.getAverageTickTimeNanos();
+        acoustics.tick(config.acousticScanMode(), Math.max(0, headroom));
         artifactResidency.tick();
         preparations.tick();
     }
@@ -284,6 +300,9 @@ public final class MinecraftWorldHost implements WorldHost {
 
         var backendOutcome = backend.finishShutdown(deadline);
         if (!backendOutcome.isSettled()) return backendOutcome;
+        if (!deadline.await(server, matches::creationsSettled)) {
+            return DrainOutcome.retained("world host", "Match source creation still owns storage");
+        }
         if (otherArtifactWorkers != null && leases.values().stream()
                 .anyMatch(lease -> lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME)) {
             return DrainOutcome.retained("world host", "A disposable runtime still requires server-thread cleanup");
@@ -369,6 +388,12 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override public CompletableFuture<RuntimeMap> createMatchWorldAsync(ResolvedMatchSource source, MatchId matchId) {
         return matches.create(source, matchId);
     }
+    @Override public CompletableFuture<RuntimeMap> createMatchWorldAsync(PublishedMatchSource source, MatchId matchId) {
+        return matches.create(source, matchId, acousticArtifacts.worldRoot().resolve("match-publication-staging"), artifactIo);
+    }
+    @Override public CompletableFuture<Void> verifyPublishedMatch(RuntimeMap runtime, PublishedMatchSource source) {
+        return matches.verifyPublication(runtime, source, artifactIo);
+    }
     @Override public void cancelMatchWorldCreation(MatchId matchId) { matches.cancel(matchId); }
 
     @Override
@@ -379,6 +404,17 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
         return editors.createEditorWorldAsync(map, editor);
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor, PublishedMatchSource source) {
+        return editors.createEditorWorldAsync(map, editor, source);
+    }
+
+    @Override
+    public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition map, String newId, UUID editor,
+            PublishedMatchSource source) {
+        return editors.createForkEditorWorldAsync(map, newId, editor, source);
     }
 
     @Override
@@ -460,13 +496,25 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public CompletableFuture<AcousticTopology> inspectEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
             AcousticCompilationKey key) {
-        return compileEditorAcoustics(runtime, definition, key);
+        return compileEditorAcoustics(runtime, definition, key).thenApply(MapCompilationResult::topology);
     }
 
     @Override
-    public CompletableFuture<AcousticTopology> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
             AcousticCompilationKey key) {
         return editors.compileEditorAcoustics(runtime, definition, key);
+    }
+
+    @Override
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace) {
+        return editors.compileEditorAcoustics(runtime, definition, key, trace);
+    }
+
+    @Override
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source) {
+        return editors.compileEditorAcoustics(runtime, definition, key, trace, source);
     }
 
     @Override
@@ -539,6 +587,13 @@ public final class MinecraftWorldHost implements WorldHost {
         return publication.publishMatchTemplateAsync(definition, topology);
     }
 
+    @Override
+    public CompletableFuture<Void> installPublishedWorldAsync(RuntimeMap editor, MapDefinition definition, AcousticTopology topology,
+            net.methanium.veiled.map.publication.PublicationRepository repository,
+            net.methanium.veiled.map.publication.PublicationRepository.Intent intent,
+            net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return publication.installPublishedWorldAsync(editor, definition, topology, repository, intent, progress);
+    }
 
     @Override
     public void discardPublishedRevision(MapDefinition definition) {

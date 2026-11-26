@@ -2,14 +2,19 @@ package net.methanium.veiled.game.information;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 import net.methanium.veiled.game.knowledge.information.delivery.InformationGeneration;
 import net.methanium.veiled.game.knowledge.information.delivery.InformationRecipientPolicy;
 import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
+import net.methanium.veiled.game.knowledge.information.delivery.ReceivedInformationValue;
 import net.methanium.veiled.game.knowledge.information.domain.DomainInputs;
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateSet;
 import net.methanium.veiled.game.knowledge.information.domain.InformationDomain;
 import net.methanium.veiled.game.knowledge.information.domain.InformationDomains;
 import net.methanium.veiled.game.knowledge.information.domain.InputInformationDomain;
@@ -27,6 +32,7 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 import net.methanium.veiled.game.fixtures.RoleAbilityTestSupport;
 import net.methanium.veiled.game.session.state.GameSession;
 import org.junit.jupiter.api.Test;
@@ -34,6 +40,26 @@ import org.junit.jupiter.api.Test;
 class PreparedInformationDomainTest {
     private static final InformationValue YES = InformationValue.yesNo(true);
     private static final InformationValue NO = InformationValue.yesNo(false);
+
+    @Test
+    void packetProjectionReadsInOrderAndKeepsDuplicates() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var candidates = List.of(NO, NO, YES, NO);
+        var domain = InformationDomains.values(candidates);
+        var request = request(session, domain);
+        var original = domain.prepare(session, request, null);
+        var template = new ReceivedInformationValue(request.observer(), request.type(), request.subject(), YES, "borrowed");
+        var projectedRequest = ObservationRequest.modifiable(request.observer(), InformationSubject.none(),
+            ObservationType.CUSTOM, InformationValue.receivedInformation(template), request.recipientPolicy(), domain);
+        var projected = original.beginPacketProjection(projectedRequest, template, null).finish();
+        var work = projected.candidates().beginReadOrdinal(BigInteger.TWO);
+
+        assertFalse(work.advance(new ResolutionWorkBudget(0)));
+        assertTrue(work.advance(new ResolutionWorkBudget(2)));
+        assertEquals(projectedRequest.mechanicalValue(), work.completedValue());
+        assertEquals(candidates, projected.values().stream().map(value -> value.receivedInformation().deliveredValue()).toList());
+        assertSame(projected, original.beginPacketProjection(projectedRequest, template, projected).finish());
+    }
 
     @Test
     void literalPreparationPreservesBindingAndOrderedDuplicates() {
@@ -140,6 +166,37 @@ class PreparedInformationDomainTest {
         var entry = session.players().getFirst().knowledge().entries().getLast();
         assertEquals(2, captures.get());
         assertSame(prepared.values(), entry.plausibleValues());
+        assertSame(prepared.candidates(), entry.candidates());
+    }
+
+    @Test
+    void delayedKnowledgeRetainsThePreparedCandidateSetAcrossPageReads() {
+        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var values = IntStream.range(0, 380)
+            .mapToObj(index -> index < 240 ? NO : YES).toList();
+        var domain = InformationDomains.values(values);
+        var request = request(session, domain).forcedUnreliable();
+        var prepared = domain.prepare(session, request, null);
+        session.information().resolve(request.withPreparedDomain(prepared), DeliveryTiming.NEXT_MORNING, "test_reading");
+        session.schedule().deliverMorning(1);
+
+        var candidates = session.players().getFirst().knowledge().entries().getLast().candidates();
+        assertSame(prepared.candidates(), candidates);
+        assertEquals(BigInteger.valueOf(values.size()), candidates.candidateCount());
+        var cursor = candidates.firstPage();
+        var actual = new ArrayList<InformationValue>();
+        while (cursor != null) {
+            var read = candidates.beginRead(cursor);
+            assertFalse(read.advance(new ResolutionWorkBudget(0)));
+            var page = read.finish();
+            actual.addAll(page.values());
+            cursor = page.next();
+        }
+        assertEquals(values, actual);
+        assertEquals(NO, candidates.beginReadOrdinal(BigInteger.valueOf(239)).finish());
+        assertEquals(YES, candidates.beginReadOrdinal(BigInteger.valueOf(240)).finish());
+        assertThrows(IllegalArgumentException.class, () -> candidates.beginRead(
+            new InformationCandidateSet(values).firstPage()));
     }
 
     @Test

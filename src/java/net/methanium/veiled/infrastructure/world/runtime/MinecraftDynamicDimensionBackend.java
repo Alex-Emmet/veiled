@@ -177,6 +177,10 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             net.methanium.veiled.map.publication.PublicationProgress progress) {
         return publisher.publishTemplateRevisionAsync(id, revision, source, progress);
     }
+    @Override public CompletableFuture<Void> stageTemplateRevisionAsync(String id, long revision, String source,
+            WorldTemplateStore staging, net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return publisher.publishTemplateRevisionAsync(id, revision, source, staging, progress);
+    }
     @Override public java.util.Set<Long> templateRevisions(String id) { return publisher.templateRevisions(id); }
 
     @Override

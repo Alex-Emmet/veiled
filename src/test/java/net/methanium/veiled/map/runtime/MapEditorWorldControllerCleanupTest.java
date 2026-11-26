@@ -74,7 +74,7 @@ class MapEditorWorldControllerCleanupTest {
             @Override public void release(RuntimeMap runtime) { throw new IllegalStateException("release failed"); }
             @Override public <T> CompletableFuture<T> submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage stage,
                     java.util.concurrent.Callable<T> operation) { throw new UnsupportedOperationException(); }
-            @Override public CompletableFuture<net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology> compileEditorAcoustics(
+            @Override public CompletableFuture<net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult> compileEditorAcoustics(
                     RuntimeMap runtime, MapDefinition definition, net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey key) { throw new UnsupportedOperationException(); }
             @Override public java.util.Optional<net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress> editorAcousticProgress(
                     net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey key) { throw new UnsupportedOperationException(); }

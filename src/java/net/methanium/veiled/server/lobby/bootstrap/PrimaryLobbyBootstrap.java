@@ -89,14 +89,7 @@ public final class PrimaryLobbyBootstrap {
                 forgetWhenSettled(primary, attempt, attempt.finishWithoutInstallation());
                 return;
             }
-            var releases = attempt.await("release readers", cancellation -> {
-                var templates = net.methanium.veiled.infrastructure.world.template.WorldTemplateStore.readOnly(
-                    paths.worldRoot().resolve("templates"));
-                var acoustics = net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore.readOnly(
-                    paths.worldRoot().resolve("acoustics"));
-                return new LobbyReleaseStore(paths.worldRoot().resolveSibling("lobby-releases"),
-                    paths.worldRoot(), templates, acoustics, attempt.pins, false);
-            });
+            var releases = attempt.await("release readers", cancellation -> deploymentReleases(paths, attempt.pins));
             var config = attempt.await("release selection", cancellation -> PublicLobbyConfig.load(paths.worldConfigPath(), releases));
             boolean enrolled = enrollment == PrimaryLobbyOwnership.Enrollment.ENROLLED;
             if (enrolled && !config.enabled()) {
@@ -145,6 +138,14 @@ public final class PrimaryLobbyBootstrap {
             attempt.waitForSettlement(settlement, cause);
             throw new IllegalStateException("Primary lobby bootstrap failed (" + attempt.diagnostics() + ")", cause);
         }
+    }
+
+    static LobbyReleaseStore deploymentReleases(ServerStorageServices.Paths paths, SpatialArtifactPins pins) {
+        var worlds = paths.worldRoot();
+        var templates = net.methanium.veiled.infrastructure.world.template.WorldTemplateStore.readOnly(worlds.resolve("templates"));
+        var acoustics = net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
+        return new LobbyReleaseStore(worlds.resolveSibling("lobby-releases"), worlds, templates, acoustics, pins,
+            LobbyReleaseStore.InventoryStartup.IGNORE, null, paths.standalonePathSourceDirectory());
     }
 
     static void claim(Path primary, PrimaryLobbyAttempt attempt) {

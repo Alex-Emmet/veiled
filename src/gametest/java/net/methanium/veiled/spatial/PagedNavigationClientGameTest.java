@@ -5,14 +5,19 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.TestServerProperties;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.navigation.ClientNavigationService;
 import net.methanium.veiled.client.navigation.GuidanceRoute;
 import net.methanium.veiled.client.navigation.NavigationGraphReceiver;
 import net.methanium.veiled.client.navigation.NavigationPathRenderer;
+import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.config.model.GameConfigs;
@@ -56,6 +61,7 @@ import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.server.MapPreviewCoordinator;
 import net.methanium.veiled.server.ServerRuntime;
@@ -65,6 +71,7 @@ import net.methanium.veiled.server.lobby.PublicLobbyRuntime;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
@@ -80,12 +87,13 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     private record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence) {}
 
     @Override public void runTest(ClientGameTestContext test) {
-        verifyGuidance(test, false, true);
-        verifyGuidance(test, true, false);
-        verifyGuidance(test, true, true);
+        verifyGuidance(test, false, true, false);
+        verifyGuidance(test, true, false, false);
+        verifyGuidance(test, true, true, false);
+        verifyGuidance(test, true, true, true);
     }
 
-    private static void verifyGuidance(ClientGameTestContext test, boolean authored, boolean sharded) {
+    private static void verifyGuidance(ClientGameTestContext test, boolean authored, boolean sharded, boolean longRoute) {
         try (var world = test.worldBuilder().createServer(TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
             UUID id = test.computeOnClient(client -> client.player.getUUID());
@@ -96,7 +104,8 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var accounting = new NavigationAccounting();
             var destinations = List.of(region(fixture.start()), region(fixture.goal()));
             var roadBend = fixture.crossing().add(0, 0, 1);
-            var pages = fixturePages(fixture, roadBend);
+            var longRoad = longRoute ? new PagedNavigationWindowFixture(fixture.start(), roadBend, fixture.goal()) : null;
+            var pages = longRoute ? longRoad.pages() : fixturePages(fixture, roadBend);
             String identity = null;
             if (sharded) {
                 java.nio.file.Files.createDirectories(artifactPath.getParent());
@@ -104,10 +113,12 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             } else {
                 PagedNavigationFile.write(artifactPath, REVISION, pages, destinations, CHECKPOINT);
             }
-            var paths = authored ? sealRoad(artifactPath, identity, destinations, fixture, roadBend) : PathNetworkDefinition.EMPTY;
+            var paths = longRoute ? longRoad.seal(artifactPath, identity, REVISION, destinations, CHECKPOINT)
+                : authored ? sealRoad(artifactPath, identity, destinations, fixture, roadBend) : PathNetworkDefinition.EMPTY;
             if (sharded && !authored) PagedNavigationFile.sealShardedPaths(artifactPath, identity, REVISION,
                 new NavigationValidationInput(destinations, paths), ignored -> List.of(), CHECKPOINT);
-            var expectedRoute = List.of(fixture.start(), authored ? roadBend : fixture.crossing(), fixture.goal());
+            var expectedRoute = longRoute ? longRoad.firstWindow()
+                : List.of(fixture.start(), authored ? roadBend : fixture.crossing(), fixture.goal());
 
             try (var worker = new WorldIoExecutor("paged-navigation-test", 4);
                  var source = store.loadSource(MAP, REVISION, new NavigationValidationInput(destinations, paths), accounting, CHECKPOINT, null);
@@ -123,12 +134,68 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                             && guidance.route().waypoints().equals(expectedRoute);
                     });
                     test.runOnClient(client -> {
+                        client.player.setYRot(-90);
+                        client.player.setXRot(42);
+                    });
+                    test.waitFor(client -> surfacesVisible());
+                    if (authored && sharded && !longRoute && System.getenv("VEILED_CAPTURE_NAVIGATION") != null) captureSurfaces(test, roadBend);
+                    test.runOnClient(client -> {
                         var usage = NavigationGraphReceiver.usage();
                         if (usage.graphUnits() <= baseline.graphUnits())
                             throw new AssertionError("The paged route arrived without retained decoded pages");
                         if ((usage.pathUnits() > baseline.pathUnits()) != authored)
                             throw new AssertionError("Unexpected authored path asset residency");
                     });
+
+                    if (longRoute) {
+                        var initial = test.computeOnClient(client -> renderedGuidance());
+                        for (var step : longRoad.steps()) {
+                            world.runOnServer(server -> {
+                                var player = server.getPlayerList().getPlayer(id);
+                                var pose = new PositionRegion(step.x, step.y, step.z, -90, 42, .2);
+                                MinecraftPlayerAdapter.teleport(player, player.level(), pose);
+                            });
+                            test.waitFor(client -> client.player.position().equals(step) && client.player.onGround());
+                            test.waitTicks(20);
+                        }
+                        test.waitFor(client -> {
+                            var guidance = renderedGuidance();
+                            return guidance != null && guidance.generation() == initial.generation()
+                                && guidance.startSegment() == 252 && hasAcceptedRoadJourney(true) && surfacesVisible();
+                        });
+                    } else if (authored && sharded) {
+                        world.runOnServer(server -> {
+                            var player = server.getPlayerList().getPlayer(id);
+                            var towardGoal = fixture.goal().subtract(roadBend);
+                            float yaw = (float) Math.toDegrees(Math.atan2(-towardGoal.x, towardGoal.z));
+                            float pitch = (float) Math.toDegrees(Math.atan2(player.getEyeHeight() - towardGoal.y,
+                                towardGoal.horizontalDistance()));
+                            MinecraftPlayerAdapter.teleport(player, player.level(),
+                                new PositionRegion(roadBend.x, roadBend.y, roadBend.z, yaw, pitch, .2));
+                        });
+                        test.waitFor(client -> client.player.position().equals(roadBend) && client.player.onGround());
+                        world.runOnServer(server -> {
+                            var player = server.getPlayerList().getPlayer(id);
+                            var contexts = ServerRuntime.get(server).spatialContexts();
+                            contexts.guidance(player, "paged-interior-goal", region(fixture.goal()).target());
+                            contexts.publish(server);
+                        });
+                        test.waitFor(client -> {
+                            var guidance = renderedGuidance();
+                            return guidance != null && guidance.target().targetId().equals("paged-interior-goal")
+                                && guidance.route().waypoints().equals(List.of(roadBend, fixture.goal()))
+                                && hasAcceptedRoadJourney(false);
+                        });
+                    }
+
+                    if (authored && sharded && !longRoute) {
+                        verifyAccessReplacement(test, permitted -> world.runOnServer(server -> {
+                            var player = server.getPlayerList().getPlayer(id);
+                            var revision = permitted ? 101 : 100;
+                            ServerPlayNetworking.send(player, new NavigationAccessPayload(mounted.context().value(),
+                                mounted.sequence(), source.metadata().contentHash(), revision, permitted, Set.of(), 0, 1, Set.of()));
+                        }));
+                    }
 
                     var goalPage = NavigationPageId.containing(fixture.goal());
                     PathAssetKey path = sharded ? new RoadAssetKey.Geometry(0, 0) : new PathAssetKey.ConnectionChunk(0, 0);
@@ -158,6 +225,18 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         }
     }
 
+    private static void verifyAccessReplacement(ClientGameTestContext test, Consumer<Boolean> publishAccess) {
+        var before = test.computeOnClient(client -> renderedGuidance());
+        publishAccess.accept(false);
+        test.waitFor(client -> renderedGuidance() == null && before.target().equals(ClientSpatialState.target()));
+        publishAccess.accept(true);
+        test.waitFor(client -> {
+            var after = renderedGuidance();
+            return after != null && after.generation() > before.generation()
+                && after.target().equals(before.target()) && after.route().equals(before.route()) && hasAcceptedRoadJourney(false);
+        });
+    }
+
     private static void verifyRetirement(ClientGameTestContext test, SpatialContextId replacement, NavigationAccounting.Usage baseline) {
         try {
             test.waitFor(client -> retired(replacement, baseline));
@@ -176,7 +255,70 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         var context = ClientSpatialState.context();
         var target = ClientSpatialState.target();
         return context != null && context.id().equals(replacement) && target != null && target.contextId().equals(replacement)
-            && target.targetId().equals(REPLACEMENT_TARGET) && renderedGuidance() == null && NavigationGraphReceiver.usage().equals(baseline);
+            && target.targetId().equals(REPLACEMENT_TARGET) && renderedGuidance() == null && NavigationGraphReceiver.usage().equals(baseline)
+            && NavigationSurfaceRenderer.diagnostics().pendingRetirement() == 0
+            && NavigationSurfaceRenderer.diagnostics().destination().equals("visible")
+            && NavigationSurfaceRenderer.diagnostics().route().equals("no valid route");
+    }
+
+    private static boolean surfacesVisible() {
+        var diagnostics = NavigationSurfaceRenderer.diagnostics();
+        return diagnostics.route().equals("visible") && diagnostics.destination().equals("visible")
+            && diagnostics.drawRanges() >= 2;
+    }
+
+    private static void captureSurfaces(ClientGameTestContext test, Vec3 bend) {
+        boolean original = test.computeOnClient(client -> client.options.improvedTransparency().get());
+        var camera = test.computeOnClient(client -> {
+            var player = client.player;
+            var stand = new ArmorStand(client.level, player.getX(), player.getY(), player.getZ());
+            stand.setYHeadRot(player.getYRot());
+            stand.setXRot(player.getXRot());
+            stand.setOldPosAndRot();
+            client.setCameraEntity(stand);
+            return stand;
+        });
+        var offset = test.computeOnClient(client -> camera.position().subtract(bend));
+        var platform = BlockPos.containing(bend.add(0, -1, 0));
+        try {
+            for (boolean improved : List.of(false, true)) {
+                test.runOnClient(client -> client.options.improvedTransparency().set(improved));
+                test.waitTicks(40);
+                var before = test.computeOnClient(client -> NavigationSurfaceRenderer.diagnostics());
+                String mode = improved ? "improved" : "classic";
+                for (int frame = 0; frame < 18; frame++) {
+                    float orbit = (float) Math.toRadians(-17 + 2 * frame);
+                    test.runOnClient(client -> {
+                        camera.setPos(bend.add(offset.yRot(orbit)));
+                        var look = bend.subtract(camera.getEyePosition());
+                        camera.setYHeadRot((float) Math.toDegrees(Math.atan2(-look.x, look.z)));
+                        camera.setXRot((float) Math.toDegrees(Math.atan2(-look.y, look.horizontalDistance())));
+                        camera.setOldPosAndRot();
+                    });
+                    test.waitTick();
+                    if (frame == 0) {
+                        test.waitFor(client -> client.levelRenderer.isSectionCompiledAndVisible(platform, 1));
+                        try {
+                            test.waitFor(client -> surfacesVisible());
+                        } catch (AssertionError failure) {
+                            var diagnostics = test.computeOnClient(client -> NavigationSurfaceRenderer.diagnostics());
+                            throw new AssertionError("Navigation orbit did not show both guidance surfaces in " + mode
+                                + ": " + diagnostics, failure);
+                        }
+                    }
+                    test.takeScreenshot("navigation-%s-%02d".formatted(mode, frame));
+                }
+                var after = test.computeOnClient(client -> NavigationSurfaceRenderer.diagnostics());
+                Veiled.LOGGER.info("Navigation capture mode={} before={} after={}", mode, before, after);
+                if (before.builds() != after.builds() || before.uploadedBytes() != after.uploadedBytes())
+                    throw new AssertionError("Camera movement rebuilt or uploaded navigation geometry in " + mode);
+            }
+        } finally {
+            test.runOnClient(client -> {
+                client.options.improvedTransparency().set(original);
+                client.setCameraEntity(client.player);
+            });
+        }
     }
 
     private static Fixture prepareTerrain(MinecraftServer server, ServerPlayer player) {
@@ -349,6 +491,19 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var field = NavigationPathRenderer.class.getDeclaredField("spatialGuidance");
             field.setAccessible(true);
             return (GuidanceRoute) field.get(null);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private static boolean hasAcceptedRoadJourney(boolean continuation) {
+        try {
+            var owner = ClientNavigationService.class.getDeclaredField("paged");
+            owner.setAccessible(true);
+            var paged = owner.get(null);
+            var window = paged.getClass().getDeclaredField(continuation ? "acceptedRoad" : "window");
+            window.setAccessible(true);
+            return window.get(paged) != null;
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);
         }

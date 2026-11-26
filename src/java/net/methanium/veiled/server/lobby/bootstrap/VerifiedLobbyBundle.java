@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
@@ -116,9 +115,7 @@ public final class VerifiedLobbyBundle {
     }
 
     String verifyForInstallation(IoCancellation cancellation) throws IOException {
-        var store = releaseStore();
-        store.verify(release(), cancellation);
-        return store.runtimeStem(release());
+        return releaseStore().verifyRetained(release(), cancellation);
     }
 
     Path terrain() {
@@ -152,22 +149,20 @@ public final class VerifiedLobbyBundle {
                 invalid.getMessage(), invalid);
         }
 
-        var paths = new HashSet<String>();
-        for (var file : release().artifacts()) paths.add(file.path());
+        long remaining = release().artifacts().size();
         try (var files = Files.walk(worldRoot)) {
             var entries = files.iterator();
             while (entries.hasNext()) {
                 cancellation.check();
                 Path file = entries.next();
                 if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) continue;
-                boolean declared;
                 try {
-                    declared = paths.remove(PackagePaths.relative(worldRoot, file));
+                    PackagePaths.relative(worldRoot, file);
                 } catch (IllegalArgumentException invalid) {
                     throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
                         "Invalid retained lobby bundle path " + file, invalid);
                 }
-                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || !declared) {
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || --remaining < 0) {
                     throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
                         "Unexpected retained lobby bundle entry " + file, null);
                 }
@@ -175,7 +170,7 @@ public final class VerifiedLobbyBundle {
         } catch (UncheckedIOException failure) {
             throw failure.getCause();
         }
-        if (!paths.isEmpty()) {
+        if (remaining != 0) {
             throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_MISSING,
                 "Retained lobby bundle is incomplete", null);
         }

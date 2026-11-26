@@ -14,12 +14,11 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Collectors;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.history.output.FinalResultSnapshot;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
-import net.methanium.veiled.network.recap.RecapArchiveRecords;
 import net.methanium.veiled.network.recap.RecapArchiveSection;
 import net.methanium.veiled.presentation.recap.FinalMatchProjection;
 import net.methanium.veiled.presentation.recap.model.MatchRecap;
@@ -29,25 +28,20 @@ import net.methanium.veiled.presentation.recap.model.RecapKey;
 public final class MatchRecapArchive implements AutoCloseable {
     public enum State { PREPARING, READY, FAILED }
     public enum RetryResult { STARTED, ALREADY_PREPARING, ALREADY_READY, NOT_RETRYABLE }
-    record DetachedCapture(RecapKey key, Set<UUID> audience, FinalMatchProjection projection,
-            CompletableFuture<FinalMatchProjection.Result> result) {}
-
     public static final class Entry {
         private final RecapKey key;
         private final long revision;
         private final Team winner;
         private final boolean aborted;
         private final Map<UUID, PersonalResult> audience;
-        private final long generation, terminalFact, outcomeFact;
         private long sequence;
         private MatchRecap pending;
+        private FinalMatchProjection source;
         private CompletableFuture<RecapArchivePageStore.Published> writing;
         private RecapArchivePageStore.Published ready;
         private State state;
-        private boolean retryable;
 
-        private Entry(RecapKey key, MatchRecap recap, Set<UUID> audience, long generation,
-                long terminalFact, long outcomeFact, boolean projectionFailed) {
+        private Entry(RecapKey key, MatchRecap recap, Set<UUID> audience) {
             this.key = key;
             this.revision = recap.revision();
             this.winner = recap.winningTeam();
@@ -56,12 +50,24 @@ public final class MatchRecapArchive implements AutoCloseable {
             audience.forEach(id -> results.put(id, PersonalResult.OBSERVER));
             recap.players().forEach(player -> results.computeIfPresent(player.id(), (id, ignored) -> player.result()));
             this.audience = Map.copyOf(results);
-            this.generation = generation;
-            this.terminalFact = terminalFact;
-            this.outcomeFact = outcomeFact;
-            pending = projectionFailed ? null : recap;
-            retryable = !projectionFailed;
-            state = projectionFailed ? State.FAILED : State.PREPARING;
+            pending = recap;
+            state = State.PREPARING;
+        }
+
+        private Entry(RecapKey key, FinalMatchProjection source, Set<UUID> audience) {
+            this.key = key;
+            this.source = source;
+            var result = source.history().result();
+            revision = MatchRecap.INITIAL_REVISION;
+            aborted = result.decision() == null;
+            winner = aborted ? Team.NEUTRAL : result.decision().outcome().winningTeam();
+            var results = new HashMap<UUID, PersonalResult>();
+            audience.forEach(id -> results.put(id, PersonalResult.OBSERVER));
+            for (FinalResultSnapshot.Player player : result.players()) {
+                results.computeIfPresent(player.id(), (id, ignored) -> PersonalResult.forTeams(player.team(), winner));
+            }
+            this.audience = Map.copyOf(results);
+            state = State.PREPARING;
         }
 
         private Entry(RecapArchivePageStore.Published published) {
@@ -71,9 +77,6 @@ public final class MatchRecapArchive implements AutoCloseable {
             winner = manifest.winner();
             aborted = manifest.aborted();
             audience = published.audience();
-            generation = manifest.generation();
-            terminalFact = manifest.terminalFact();
-            outcomeFact = manifest.outcomeFact();
             sequence = manifest.sequence();
             ready = published;
             state = State.READY;
@@ -87,12 +90,14 @@ public final class MatchRecapArchive implements AutoCloseable {
         public long sequence() { return sequence; }
         public State state() { return state; }
 
-        RecapArchiveManifest.FileReceipt legacy() {
-            return ready == null ? null : ready.manifest().legacy();
+        RecapArchiveManifest.FileReceipt legacy(UUID viewer) {
+            var projection = ready == null ? null : ready.projection(viewer);
+            return projection == null ? null : projection.manifest().legacy();
         }
 
-        RecapArchiveManifest manifest() {
-            return ready.manifest();
+        RecapArchiveManifest manifest(UUID viewer) {
+            var projection = ready == null ? null : ready.projection(viewer);
+            return projection == null ? null : projection.manifest();
         }
 
         public PersonalResult result(UUID viewer) {
@@ -113,6 +118,7 @@ public final class MatchRecapArchive implements AutoCloseable {
     private final Path directory;
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Recap-Output", 2);
+    private final WorldIoExecutor compactWorker = new WorldIoExecutor("Veiled-Recap-Compact", 1);
     private CompletableFuture<List<RecapArchivePageStore.Published>> recovery;
     private CompletableFuture<Void> deleting;
     private long sequence;
@@ -137,25 +143,29 @@ public final class MatchRecapArchive implements AutoCloseable {
         });
     }
 
-    CompletableFuture<FinalMatchProjection.Result> project(FinalMatchProjection projection) {
-        return worker.supplyTimed(net.methanium.veiled.debug.performance.PerformanceStage.FINAL_HISTORY_PROJECTION,
-            projection::project);
+    CompletableFuture<FinalMatchProjection.Compact> prepareCompact(FinalMatchProjection projection) {
+        return compactWorker.supplyTimed(net.methanium.veiled.debug.performance.PerformanceStage.FINAL_HISTORY_PROJECTION,
+            projection::prepareCompact);
     }
 
     public Entry capture(RecapKey key, MatchRecap recap, Set<UUID> audience) {
-        return capture(key, recap, audience, null, false);
+        if (!key.matchId().equals(recap.matchId())) throw new IllegalArgumentException("Recap key mismatch");
+        return capture(key, () -> new Entry(key, recap, audience));
     }
 
-    Entry capture(RecapKey key, MatchRecap recap, Set<UUID> audience, FinalMatchProjection.Identity identity,
-            boolean projectionFailed) {
+    Entry capture(RecapKey key, FinalMatchProjection source, Set<UUID> audience) {
+        var identity = source.identity();
+        if (!key.matchId().equals(identity.match()) || !key.roomEpoch().equals(identity.room())) {
+            throw new IllegalArgumentException("Recap key mismatch");
+        }
+        return capture(key, () -> new Entry(key, source, audience));
+    }
+
+    private Entry capture(RecapKey key, java.util.function.Supplier<Entry> capture) {
         if (draining) throw new IllegalStateException("Recap archive is draining");
         var old = entries.get(key);
         if (old != null) return old;
-        if (!key.matchId().equals(recap.matchId())) throw new IllegalArgumentException("Recap key mismatch");
-        long generation = identity == null ? 0 : identity.generation();
-        long terminalFact = identity == null ? recap.bounds().historyThroughFactId() : identity.throughFact();
-        long outcomeFact = identity == null ? 0 : identity.outcomeFact();
-        var entry = new Entry(key, recap, audience, generation, terminalFact, outcomeFact, projectionFailed);
+        var entry = capture.get();
         entries.put(key, entry);
         awaiting.add(entry);
         return entry;
@@ -179,7 +189,6 @@ public final class MatchRecapArchive implements AutoCloseable {
         if (entries.get(entry.key) != entry) return RetryResult.NOT_RETRYABLE;
         if (entry.state == State.READY) return RetryResult.ALREADY_READY;
         if (entry.state == State.PREPARING) return RetryResult.ALREADY_PREPARING;
-        if (!entry.retryable) return RetryResult.NOT_RETRYABLE;
 
         entry.state = State.PREPARING;
         awaiting.add(entry);
@@ -222,6 +231,7 @@ public final class MatchRecapArchive implements AutoCloseable {
             try {
                 entry.ready = entry.writing.join();
                 entry.pending = null;
+                entry.source = null;
                 entry.state = State.READY;
                 retain(entry);
             } catch (CompletionException failure) {
@@ -246,26 +256,21 @@ public final class MatchRecapArchive implements AutoCloseable {
     }
 
     private RecapArchivePageStore.Published publish(Entry entry, long sequence) throws java.io.IOException {
-        var recap = entry.pending;
-        Map<String, RecapArchiveSectionFile.Records> records = new HashMap<>();
-        for (var section : RecapArchiveSection.values()) {
-            records.put(sectionId(section), writer -> RecapArchiveRecords.write(recap, section, row -> writer.record(row::write)));
-        }
-        return store.publish(entry.key, sequence, entry.generation, entry.terminalFact, entry.outcomeFact,
-            recap, entry.audience, records);
+        if (entry.source != null) return store.publish(entry.key, sequence, entry.source, entry.audience);
+        return store.publish(entry.key, sequence, entry.pending, entry.audience);
     }
 
     WorldIoExecutor.Submission<byte[]> readLegacy(Entry entry, UUID viewer, int fragment) {
-        if (find(entry.key, viewer) != entry || entry.legacy() == null) return null;
-        var published = entry.ready;
+        if (find(entry.key, viewer) != entry || entry.legacy(viewer) == null) return null;
+        var published = entry.ready.projection(viewer);
         return worker.submit(() -> store.legacyFragment(published, fragment));
     }
 
-    WorldIoExecutor.Submission<RecapArchiveSectionFile.Page> readPage(Entry entry, UUID viewer,
-            RecapArchiveSection section, long ordinal) {
+    WorldIoExecutor.Submission<RecapArchivePageStore.Page> readPage(Entry entry, UUID viewer,
+            RecapArchiveSection section, String identity, long ordinal) {
         if (find(entry.key, viewer) != entry || entry.state != State.READY) return null;
-        var published = entry.ready;
-        return worker.submit(() -> store.page(published, sectionId(section), ordinal));
+        var published = entry.ready.projection(viewer);
+        return worker.submit(() -> store.page(published, sectionId(section), identity, ordinal));
     }
 
     private void retain(Entry entry) {
@@ -317,20 +322,20 @@ public final class MatchRecapArchive implements AutoCloseable {
         return Integer.toString(section.tag());
     }
 
-    CompletableFuture<Void> drain(List<DetachedCapture> captures) {
+    CompletableFuture<Void> drain() {
         if (draining) return closed;
         draining = true;
 
-        var remaining = entries.values().stream().filter(entry -> entry.pending != null).toList();
+        var remaining = entries.values().stream().filter(entry -> entry.pending != null || entry.source != null).toList();
         var retiredArchives = List.copyOf(retired);
         var recovering = recovery;
         long lastSequence = sequence;
-        worker.drain().whenComplete((ignored, failure) -> {
-            if (remaining.isEmpty() && captures.isEmpty() && retiredArchives.isEmpty()) finishClose(failure);
+        CompletableFuture.allOf(worker.drain(), compactWorker.drain()).whenComplete((ignored, failure) -> {
+            if (remaining.isEmpty() && retiredArchives.isEmpty()) finishClose(failure);
             else Thread.ofVirtual().name("Veiled-Recap-Shutdown").start(() -> {
                 Throwable closingFailure = failure;
                 try {
-                    finishPublications(remaining, captures, retiredArchives, recovering, lastSequence);
+                    finishPublications(remaining, retiredArchives, recovering, lastSequence);
                 } catch (Throwable error) {
                     closingFailure = error;
                 } finally {
@@ -346,7 +351,7 @@ public final class MatchRecapArchive implements AutoCloseable {
         return closed;
     }
 
-    private void finishPublications(List<Entry> remaining, List<DetachedCapture> captures,
+    private void finishPublications(List<Entry> remaining,
             List<RecapArchivePageStore.Published> retiredArchives,
             CompletableFuture<List<RecapArchivePageStore.Published>> recovering, long lastSequence) throws java.io.IOException {
         long next = lastSequence;
@@ -355,22 +360,6 @@ public final class MatchRecapArchive implements AutoCloseable {
         }
         for (var entry : remaining) {
             if (!store.contains(entry.key)) publish(entry, entry.sequence == 0 ? ++next : entry.sequence);
-        }
-        for (var capture : captures) {
-            if (store.contains(capture.key())) continue;
-            FinalMatchProjection.Result result;
-            try {
-                result = capture.result().join();
-            } catch (CompletionException failed) {
-                if (!(failed.getCause() instanceof RejectedExecutionException)) throw failed;
-                result = capture.projection().project();
-            }
-            if (result.recapFailure() != null) continue;
-            var identity = result.identity();
-            if (!identity.equals(capture.projection().identity())) throw new IllegalStateException("Stale recap archive projection");
-            var entry = new Entry(capture.key(), result.recap(), capture.audience(), identity.generation(),
-                identity.throughFact(), identity.outcomeFact(), false);
-            publish(entry, ++next);
         }
         for (var archive : retiredArchives) store.retire(archive);
     }
@@ -384,6 +373,6 @@ public final class MatchRecapArchive implements AutoCloseable {
     }
 
     @Override public void close() {
-        drain(List.of());
+        drain();
     }
 }

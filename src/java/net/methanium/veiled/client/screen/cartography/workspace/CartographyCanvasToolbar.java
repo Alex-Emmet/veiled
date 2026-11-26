@@ -4,7 +4,9 @@ import net.methanium.veiled.client.screen.cartography.support.CartographyToolbar
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.map.cartography.model.*;
-import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
+import java.util.Set;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache.Result;
+import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache.Status;
 
 import net.methanium.veiled.client.editor.*;
 
@@ -32,8 +34,8 @@ final class CartographyCanvasToolbar {
         void fit();
         void more();
         void drafts();
-        boolean sizeFailed();
-        void retrySize();
+        boolean diagnosticsFailed();
+        void retryDiagnostics();
         Tool selectedTool();
         void selectTool(Tool tool);
         void brushDiameter(int x);
@@ -56,11 +58,9 @@ final class CartographyCanvasToolbar {
     }
 
     private final Port port;
-    private final CartographyValidationCache validation;
     private Button undo, redo, save, saveDraft;
 
-    CartographyCanvasToolbar(CartographyValidationCache validation, Port port) {
-        this.validation = validation;
+    CartographyCanvasToolbar(Port port) {
         this.port = port;
     }
 
@@ -77,7 +77,7 @@ final class CartographyCanvasToolbar {
         undo.setTooltip(Tooltip.create(Component.translatable("screen.veiled.map_editor.undo")));
         if (ClientMapEditorState.cartographyStatus() == ClientMapEditorState.CartographyStatus.FAILED)
             button("screen.veiled.cartography.retry", width - 100, height - 24, 94, ClientMapEditorState::retryCartography);
-        if (port.sizeFailed()) button("screen.veiled.cartography.retry", width - 198, height - 24, 94, port::retrySize);
+        if (port.diagnosticsFailed()) button("screen.veiled.cartography.retry", width - 198, height - 24, 94, port::retryDiagnostics);
         if (!configured) {
             button("screen.veiled.cartography.create", width / 2 - 90, height / 2, 180, () -> port.commit(new MapEditorAction.CreateMap()));
             return;
@@ -106,16 +106,13 @@ final class CartographyCanvasToolbar {
         var pages = port.pageList();
         pages.reorder = port.choosingDestination() || port.choosingCopy() || port.choosingRedirect() ? null : (id, index) -> port.commit(new MapEditorAction.MoveMapPage(id, index));
         if (port.pageBounds() != null) {
-            var snapshot = ClientMapEditorState.cartographyReady() ? book : null;
-            var result = validation.update(view.sessionId().toString(), view.cartography().revision(), snapshot, () -> {
-                var current = ClientMapEditorState.view();
-                return current != null && current.sessionId().equals(view.sessionId())
-                    && current.cartography().revision() == view.cartography().revision()
-                    && ClientMapEditorState.cartographyReady() && ClientMapEditorState.cartography() == book;
-            });
+            var metadata = ClientMapEditorState.cartographyMetadata();
+            var result = metadata != null ? new Result(Status.READY, metadata.invalidPages())
+                : new Result(port.diagnosticsFailed() ? Status.FAILED : Status.PENDING, Set.of());
             pages.build(port.pageBounds(), port.font(), book,
                 port.choosingDestination() ? port.destinationPageId() : port.choosingRedirect() ? port.deletingPageId() : port.source().id(),
-                result, port::add, port::choosePage, port::rebuildPages, port::newPage);
+                result, port::add, port::choosePage, port::rebuildPages, port::newPage,
+                page -> ClientMapEditorState.cartographyOutgoingLinks(page.id()));
         }
     }
 

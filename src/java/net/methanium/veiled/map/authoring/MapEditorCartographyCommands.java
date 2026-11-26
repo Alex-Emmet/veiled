@@ -89,10 +89,12 @@ final class MapEditorCartographyCommands {
             });
             case MapEditorAction.ReplaceMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspot().id(), value.hotspot(), true));
             case MapEditorAction.RemoveMapHotspot value -> editPage(admin, value.pageId(), page -> CartographyEdits.editHotspot(page, value.hotspotId(), null, true));
-            case MapEditorAction.SetPageWorldRegions value -> {
-                editorWorlds.requireCurrent(admin);
-                editPage(admin, value.pageId(), page -> CartographyEdits.regions(page, value.regions()));
-            }
+            case MapEditorAction.SetPageWorldRegions value -> editRegions(admin, value.pageId(),
+                page -> CartographyEdits.regions(page, value.regions()));
+            case MapEditorAction.PutMapWorldRegion value -> editRegions(admin, value.pageId(),
+                page -> CartographyEdits.putRegion(page, value.region()));
+            case MapEditorAction.RemoveMapWorldRegion value -> editRegions(admin, value.pageId(),
+                page -> CartographyEdits.removeRegion(page, value.regionId()));
             case MapEditorAction.CopyMapDrawing value -> editCartography(admin, book -> CartographyEdits.replacePage(book,
                 CartographyEdits.drawing(CartographyEdits.requirePage(book, value.pageId()), new MapDrawing(
                     CartographyEdits.requirePage(book, value.sourcePageId()).drawing().pixels(),
@@ -124,10 +126,14 @@ final class MapEditorCartographyCommands {
             Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()),
             Math.max(a.getX(), b.getX()) + 1, Math.max(a.getY(), b.getY()) + 1, Math.max(a.getZ(), b.getZ()) + 1, action.priority());
         editPage(admin, action.pageId(), page -> {
-            var regions = new java.util.ArrayList<>(page.worldRegions());
-            regions.add(region);
-            return CartographyEdits.regions(page, regions);
+            var regions = CartographyRows.freeze(page.worldRegions());
+            return CartographyEdits.regions(page, regions.edit(regions.size(), region));
         });
+    }
+
+    private void editRegions(ServerPlayer admin, String pageId, UnaryOperator<MapPage> edit) {
+        editorWorlds.requireCurrent(admin);
+        editPage(admin, pageId, edit);
     }
 
     void editPage(ServerPlayer admin, String pageId, UnaryOperator<MapPage> edit) {

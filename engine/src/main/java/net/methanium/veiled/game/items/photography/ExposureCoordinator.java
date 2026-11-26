@@ -7,9 +7,10 @@ import net.methanium.veiled.game.session.state.*;
 
 import java.io.IOException;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedSet;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.session.state.MatchPhase;
@@ -38,7 +39,7 @@ final class ExposureCoordinator {
     private final Map<UUID, ExposureCompletion> exposureCompletions = new HashMap<>();
     private final Map<UUID, PreparedExposure> uploads = new HashMap<>();
     private final Map<UUID, PreparedExposure> storedReservations = new HashMap<>();
-    private final Set<UUID> discardedPhotos = new HashSet<>();
+    private final SequencedSet<UUID> discardedPhotos = new LinkedHashSet<>();
 
     ExposureCoordinator(UUID matchId, ItemService items, PhotographRepository store,
             CameraEquipmentService equipment, PhotographDevelopmentService development) {
@@ -112,7 +113,7 @@ final class ExposureCoordinator {
             imageHash = record.storedImageHash();
             if (imageHash == null) throw new IllegalStateException("Stored exposure has no image hash");
         } else {
-            PhotographRepository.StoredPhoto stored = store.persist(photoId, image, film.type());
+            PhotographRepository.StoredPhoto stored = store.persist(photoId, playerId, image, film.type());
             imageHash = stored.contentHash();
         }
         record = new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(), record.filmId(),
@@ -190,10 +191,8 @@ final class ExposureCoordinator {
         return commitStoredExposure(actor, exposureId, tick, true);
     }
 
-    public Set<UUID> takeDiscardedPhotos() {
-        Set<UUID> result = Set.copyOf(discardedPhotos);
-        discardedPhotos.clear();
-        return result;
+    public UUID pollDiscardedPhoto() {
+        return discardedPhotos.isEmpty() ? null : discardedPhotos.removeFirst();
     }
 
     private UUID commitStoredExposure(UUID playerId, UUID exposureId, long tick, boolean recoveringStoredImage) {

@@ -126,7 +126,7 @@ final class EditorRuntimeCleanup {
                 for (var entry : runtimes.snapshot().entrySet()) {
                     if (entry.getValue() != runtime) continue;
                     runtimes.remove(entry.getKey(), runtime);
-                    maps.abandon(entry.getKey());
+                    maps.abandonStaleSession(entry.getKey());
                 }
                 if (!releaseOrDefer(runtime, null, "Editor shutdown"))
                     throw VeiledOperationException.translated("error.veiled.map.runtime_queued_for_cleanup");

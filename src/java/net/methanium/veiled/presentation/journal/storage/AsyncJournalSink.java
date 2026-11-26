@@ -1,133 +1,259 @@
 package net.methanium.veiled.presentation.journal.storage;
 
-import java.io.BufferedWriter;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
-public final class AsyncJournalSink {
-    public record Policy(int batches, long bytes, long idleMillis) {
-        public Policy {
-            if (batches < 1 || bytes < 1 || idleMillis < 1) throw new IllegalArgumentException("journal policy");
+final class AsyncJournalSink<T> {
+    record Policy(int batches, long inputBytes, int outputBytes, long idleMillis) {
+        Policy {
+            if (batches < 1 || inputBytes < 1 || outputBytes < 1 || idleMillis < 1) {
+                throw new IllegalArgumentException("journal policy");
+            }
         }
-        public static Policy defaults() { return new Policy(256, 1024 * 1024, 1000); }
+        static Policy defaults() { return new Policy(256, 1024 * 1024, 1024 * 1024, 1000); }
     }
-    public record Drain(CompletableFuture<Void> completion, CompletableFuture<Void> workerFinished) {}
-    public record Status(Throwable failure, long accepted, long written, long flushed) {}
-    public enum AppendResult { ACCEPTED, CLOSED, FAILED }
-    private record Batch(long sequence, List<String> lines, long bytes) {}
-    @FunctionalInterface interface Opener { BufferedWriter open() throws IOException; }
-    private static final java.util.concurrent.ThreadPoolExecutor WORKERS = new java.util.concurrent.ThreadPoolExecutor(
-        2, 2, 0, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16),
+
+    record Drain(CompletableFuture<Void> completion, CompletableFuture<Void> workerFinished) {}
+    record Status(Throwable failure, long failedSequence, long accepted, long written, long flushed) {}
+    enum AppendResult { ACCEPTED, CLOSED, FAILED }
+
+    static final class FormattingFailure extends RuntimeException {
+        FormattingFailure(long sequence, RuntimeException cause) {
+            super("Live journal formatting failed at sequence " + sequence, cause);
+        }
+    }
+
+    private static final class EncodingFailure extends RuntimeException {
+        EncodingFailure(long sequence, String reason, Throwable cause) {
+            super("Live journal encoding failed at sequence " + sequence + ": " + reason, cause);
+        }
+    }
+
+    private record Batch<T>(long sequence, T input, long bytes) {}
+    @FunctionalInterface interface Opener { OutputStream open() throws IOException; }
+
+    private static final byte[] NEWLINE = System.lineSeparator().getBytes(StandardCharsets.UTF_8);
+    private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
+        2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16),
         Thread.ofPlatform().daemon().name("Veiled-Live-Journal-", 0).factory(),
-        new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+        new ThreadPoolExecutor.AbortPolicy());
+
     private final Policy policy;
-    private final ArrayDeque<Batch> queue = new ArrayDeque<>();
+    private final Opener opener;
+    private final BiConsumer<T, Consumer<String>> formatter;
+    private final ArrayDeque<Batch<T>> queue = new ArrayDeque<>();
+    private final TreeMap<Long, CompletableFuture<Void>> checkpoints = new TreeMap<>();
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
     private final Drain drain = new Drain(new CompletableFuture<>(), new CompletableFuture<>());
-    private CompletableFuture<Void> checkpoint;
-    private long checkpointSequence;
+
     private long retainedBytes, accepted, written, flushed;
     private int retainedBatches;
-    private boolean finishing;
+    private boolean finishing, started;
     private Throwable failure;
-    private boolean started;
-    private final Opener opener;
+    private long failedSequence;
 
-    public AsyncJournalSink(Path path) {
+    AsyncJournalSink(Path path, BiConsumer<T, Consumer<String>> formatter) {
         this(() -> {
             Files.createDirectories(path.getParent());
-            return Files.newBufferedWriter(path, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        }, Policy.defaults());
-    }
-    AsyncJournalSink(Opener opener, Policy policy) { this.opener = opener; this.policy = policy; }
-    public synchronized void start() {
-        if (started) return;
-        started = true;
-        try { WORKERS.execute(this::run); }
-        catch (RuntimeException rejected) {
-            fail(rejected); ready.completeExceptionally(rejected);
-            drain.completion().completeExceptionally(rejected); drain.workerFinished().complete(null);
-        }
-    }
-    public CompletableFuture<Void> ready() { return ready; }
-    public synchronized Status status() { return new Status(failure, accepted, written, flushed); }
-    public synchronized AppendResult append(List<String> lines) {
-        if (failure != null) return AppendResult.FAILED;
-        if (finishing) return AppendResult.CLOSED;
-        var copy = List.copyOf(lines);
-        long bytes = copy.stream().mapToLong(line -> line.getBytes(StandardCharsets.UTF_8).length + 1L).sum();
-        if (retainedBatches >= policy.batches() || bytes > policy.bytes() - retainedBytes) {
-            fail(new IOException("Live journal queue full after flushed sequence " + flushed));
-            notifyAll(); return AppendResult.FAILED;
-        }
-        queue.addLast(new Batch(++accepted, copy, bytes));
-        retainedBatches++; retainedBytes += bytes;
-        notifyAll(); return AppendResult.ACCEPTED;
-    }
-    public synchronized CompletableFuture<Void> checkpoint() {
-        if (finishing) return drain.completion();
-        if (failure != null) return CompletableFuture.failedFuture(failure);
-        if (checkpoint == null) checkpoint = new CompletableFuture<>();
-        checkpointSequence = accepted;
-        notifyAll(); return checkpoint;
+            return new BufferedOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
+        }, Policy.defaults(), formatter);
     }
 
-    public synchronized Drain finish() { finishing = true; notifyAll(); return drain; }
-    private synchronized void fail(Throwable cause) { if (failure == null) failure = cause; }
+    AsyncJournalSink(Opener opener, Policy policy, BiConsumer<T, Consumer<String>> formatter) {
+        this.opener = opener;
+        this.policy = policy;
+        this.formatter = formatter;
+    }
+
+    synchronized void start() {
+        if (started) return;
+        started = true;
+        try {
+            WORKERS.execute(this::run);
+        } catch (RuntimeException rejected) {
+            settle(rejected, 1);
+        }
+    }
+
+    CompletableFuture<Void> ready() { return ready; }
+    CompletableFuture<Void> completion() { return drain.completion(); }
+
+    synchronized Status status() { return new Status(failure, failedSequence, accepted, written, flushed); }
+
+    synchronized AppendResult append(T input, long bytes) {
+        if (bytes < 1) throw new IllegalArgumentException("journal input reservation");
+        if (failure != null) return AppendResult.FAILED;
+        if (finishing) return AppendResult.CLOSED;
+        if (retainedBatches >= policy.batches() || bytes > policy.inputBytes() - retainedBytes) {
+            fail(new IOException("Live journal queue rejected sequence " + (accepted + 1)), accepted + 1);
+            notifyAll();
+            return AppendResult.FAILED;
+        }
+
+        queue.addLast(new Batch<>(++accepted, input, bytes));
+        retainedBatches++;
+        retainedBytes += bytes;
+        notifyAll();
+        return AppendResult.ACCEPTED;
+    }
+
+    synchronized CompletableFuture<Void> checkpoint() {
+        if (failure != null) return CompletableFuture.failedFuture(failure);
+        if (flushed >= accepted && ready.isDone()) return CompletableFuture.completedFuture(null);
+        if (finishing) return drain.completion();
+        var checkpoint = checkpoints.computeIfAbsent(accepted, ignored -> new CompletableFuture<>());
+        notifyAll();
+        return checkpoint;
+    }
+
+    synchronized Drain finish() {
+        finishing = true;
+        start();
+        notifyAll();
+        return drain;
+    }
+
     private void run() {
-        try (var writer = opener.open()) {
+        long boundary = 1;
+        try (var output = opener.open()) {
             ready.complete(null);
             long lastFlush = System.nanoTime();
             while (true) {
-                Batch batch;
-                synchronized (this) {
-                    if (queue.isEmpty() && !finishing && checkpoint == null) wait(policy.idleMillis());
-                    batch = queue.pollFirst();
-                }
-                if (batch != null) {
-                    for (String line : batch.lines()) { writer.write(line); writer.newLine(); }
-                    synchronized (this) {
-                        written = batch.sequence(); retainedBatches--; retainedBytes -= batch.bytes();
-                    }
-                }
-                CompletableFuture<Void> flushRequest;
+                Batch<T> batch;
+                boolean flush;
                 boolean finished;
                 synchronized (this) {
-                    flushRequest = checkpoint != null && written >= checkpointSequence ? checkpoint : null;
-                    if (flushRequest != null) checkpoint = null;
-                    finished = finishing && queue.isEmpty();
+                    if (queue.isEmpty() && !finishing && failure == null && checkpoints.isEmpty()) wait(policy.idleMillis());
+                    boolean prefixReady = !checkpoints.isEmpty() && checkpoints.firstKey() <= written;
+                    batch = prefixReady ? null : queue.pollFirst();
+                    flush = batch == null || System.nanoTime() - lastFlush >= TimeUnit.MILLISECONDS.toNanos(policy.idleMillis());
+                    finished = (finishing || failure != null) && batch == null && queue.isEmpty();
                 }
-                if (batch == null || flushRequest != null || finished
-                        || System.nanoTime() - lastFlush >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(policy.idleMillis())) {
+
+                if (batch != null) {
+                    boundary = batch.sequence();
+                    ByteArrayOutputStream encoded;
                     try {
-                        writer.flush(); lastFlush = System.nanoTime();
-                        synchronized (this) { flushed = written; }
-                        if (flushRequest != null) flushRequest.complete(null);
-                    } catch (Throwable failed) {
-                        if (flushRequest != null) flushRequest.completeExceptionally(failed);
+                        encoded = encode(batch);
+                    } catch (FormattingFailure | EncodingFailure failed) {
+                        try {
+                            output.flush();
+                            publishFlush();
+                        } catch (IOException storage) {
+                            storage.addSuppressed(failed);
+                            boundary = flushed + 1;
+                            throw storage;
+                        }
                         throw failed;
                     }
+                    try {
+                        encoded.writeTo(output);
+                    } catch (IOException storage) {
+                        boundary = flushed + 1;
+                        throw storage;
+                    }
+                    synchronized (this) {
+                        written = batch.sequence();
+                        retainedBatches--;
+                        retainedBytes -= batch.bytes();
+                    }
+                }
+                if (flush) {
+                    boundary = flushed + 1;
+                    output.flush();
+                    publishFlush();
+                    boundary = flushed + 1;
+                    lastFlush = System.nanoTime();
                 }
                 if (finished) break;
             }
         } catch (Throwable failed) {
             if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
-            fail(failed); ready.completeExceptionally(failed);
-        } finally {
-            synchronized (this) {
-                queue.clear(); retainedBytes = 0; retainedBatches = 0;
-                if (checkpoint != null) checkpoint.completeExceptionally(failure == null ? new IOException("Journal closed") : failure);
-                checkpoint = null;
-                if (failure == null) drain.completion().complete(null);
-                else drain.completion().completeExceptionally(failure);
-            }
-            drain.workerFinished().complete(null);
+            settle(failed, boundary);
+            return;
         }
+        settle(null, 0);
+    }
+
+    private ByteArrayOutputStream encode(Batch<T> batch) {
+        var encoded = new ByteArrayOutputStream();
+        var utf8 = StandardCharsets.UTF_8.newEncoder();
+        try {
+            formatter.accept(batch.input(), line -> {
+                int remaining = policy.outputBytes() - encoded.size() - NEWLINE.length;
+                if (line.length() > remaining) throw new EncodingFailure(batch.sequence(), "byte limit exceeded", null);
+                try {
+                    var bytes = utf8.encode(CharBuffer.wrap(line));
+                    if (bytes.remaining() > remaining) throw new EncodingFailure(batch.sequence(), "byte limit exceeded", null);
+                    encoded.write(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining());
+                    encoded.writeBytes(NEWLINE);
+                } catch (CharacterCodingException malformed) {
+                    throw new EncodingFailure(batch.sequence(), "invalid UTF-8 input", malformed);
+                }
+            });
+        } catch (EncodingFailure failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw new FormattingFailure(batch.sequence(), failure);
+        }
+        return encoded;
+    }
+
+    private void publishFlush() {
+        List<CompletableFuture<Void>> completed;
+        synchronized (this) {
+            flushed = written;
+            var prefix = checkpoints.headMap(flushed, true);
+            completed = new ArrayList<>(prefix.values());
+            prefix.clear();
+        }
+        completed.forEach(future -> future.complete(null));
+    }
+
+    private void fail(Throwable cause, long sequence) {
+        if (failure == null || sequence < failedSequence) {
+            failure = cause;
+            failedSequence = sequence;
+        }
+    }
+
+    private void settle(Throwable cause, long sequence) {
+        List<CompletableFuture<Void>> abandoned;
+        Throwable terminal;
+        synchronized (this) {
+            if (cause != null) fail(cause, sequence);
+            terminal = failure;
+            queue.clear();
+            retainedBytes = 0;
+            retainedBatches = 0;
+            abandoned = new ArrayList<>(checkpoints.values());
+            checkpoints.clear();
+        }
+        if (terminal == null) {
+            drain.completion().complete(null);
+        } else {
+            ready.completeExceptionally(terminal);
+            abandoned.forEach(future -> future.completeExceptionally(terminal));
+            drain.completion().completeExceptionally(terminal);
+        }
+        drain.workerFinished().complete(null);
     }
 }

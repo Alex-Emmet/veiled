@@ -1,7 +1,9 @@
 package net.methanium.veiled.game.mechanics.ability.target;
 
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPlayers,
         TargetLifeRequirement life, boolean allowSelf, TargetLifeView lifeView, java.util.List<TargetExclusion> exclusions,
@@ -30,6 +32,11 @@ public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPl
     }
     public Set<UUID> excludedPlayers() {
         return exclusions.stream().map(TargetExclusion::player).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+    ExactWork<Set<UUID>> beginExcludedPlayers() {
+        var players = new TreeSet<UUID>();
+        return ExactWork.forEach(exclusions, exclusion -> players.add(exclusion.player()))
+            .map(ignored -> java.util.Collections.unmodifiableSet(players));
     }
     public TargetSpec withExclusions(java.util.List<TargetExclusion> exclusions) {
         return new TargetSpec(kind, minimumPlayers, maximumPlayers, life, allowSelf, lifeView, exclusions, allowedRoleIds);

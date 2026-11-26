@@ -5,6 +5,8 @@ import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 
 import java.util.ArrayList;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationProgress.CaptureWait;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import net.minecraft.core.SectionPos;
@@ -15,6 +17,8 @@ public final class AcousticSnapshotCapture {
     private final ServerLevel level;
     private final AcousticSectionPlan.Cursor cursor;
     private final AcousticCaptureSpool spool;
+    private CaptureCredits credits = new CaptureCredits(1, AcousticCaptureSpool.BATCH_BYTES);
+    private CaptureWait waiting = CaptureWait.NONE;
     private long captureOperations;
     private long copied;
     private long reused;
@@ -36,10 +40,24 @@ public final class AcousticSnapshotCapture {
         cacheCapture = store == null ? null : store.snapshots.beginCapture(revision);
     }
 
+    void useCredits(CaptureCredits value) {
+        credits = value;
+    }
+
     public boolean step(AcousticCompilationBudget budget) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Section capture requires server thread");
         requireCurrentRevision();
-        if (!spool.ready()) return false;
+        waiting = CaptureWait.NONE;
+        if (!spool.ready()) {
+            waiting = CaptureWait.CAPTURE_WRITER;
+            return false;
+        }
+        if (cursor.complete()) return true;
+        var reservation = credits.tryReserve();
+        if (reservation == null) {
+            waiting = CaptureWait.CAPTURE_CREDITS;
+            return false;
+        }
         var batch = new ArrayList<AcousticCaptureSpool.Section>(AcousticCaptureSpool.BATCH_SECTIONS);
         long start = System.nanoTime();
         long allowed = (budget.maxScanCells() + 4095L) / 4096L;
@@ -65,8 +83,11 @@ public final class AcousticSnapshotCapture {
                 batch.add(new AcousticCaptureSpool.Section(packed, snapshot));
                 if (cacheCapture != null) cacheCapture.retain(packed, snapshot);
             }
+            spool.submit(batch, reservation);
+        } catch (RuntimeException | Error failure) {
+            reservation.close();
+            throw failure;
         }
-        spool.submit(batch);
         return cursor.complete() && spool.ready();
     }
 
@@ -82,9 +103,15 @@ public final class AcousticSnapshotCapture {
         return result;
     }
 
+    CaptureWait waiting() { return waiting; }
+    long batchAllowance() { return credits.bytesPerBatch(); }
+    void noteTickPressure() {
+        if (waiting == CaptureWait.NONE) waiting = CaptureWait.TICK_HEADROOM;
+    }
+
     AcousticCaptureSpool spool() { return spool; }
 
-    private void requireCurrentRevision() {
+    void requireCurrentRevision() {
         if (store != null && store.dirty.revision() != revision.worldRevision())
             throw new IllegalStateException("World geometry changed during acoustic capture");
     }

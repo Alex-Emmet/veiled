@@ -3,6 +3,8 @@ package net.methanium.veiled.infrastructure.voice;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticEndpointSample;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot;
 import net.methanium.veiled.spatial.SpatialContextId;
 
@@ -26,9 +28,19 @@ public record SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connecti
         public boolean managed() { return status != Status.UNMANAGED; }
         public boolean mayTransmit() { return status == Status.ACTIVE; }
     }
-    public record Contribution(AcousticVoiceSnapshot acoustics, Map<UUID, Long> epochs) {
+    public record Contribution(AcousticVoiceSnapshot acoustics, Map<UUID, Long> epochs, AcousticEndpointSample sample,
+            boolean terminalVoiceAllowed, boolean voiceCurrent) {
+        public Contribution(AcousticVoiceSnapshot acoustics, Map<UUID, Long> epochs) {
+            this(acoustics, epochs, null, false, true);
+        }
         public Contribution { epochs = Map.copyOf(epochs); }
         boolean current(Endpoint endpoint) { return Long.valueOf(endpoint.epoch()).equals(epochs.get(endpoint.playerId())); }
+        public boolean fresh() { return sample == null || sample.freshAt(System.nanoTime()); }
+        public boolean availableForVoice() { return voiceCurrent && fresh(); }
+
+        public Contribution revokeVoice() {
+            return voiceCurrent ? new Contribution(acoustics, epochs, sample, terminalVoiceAllowed, false) : this;
+        }
     }
     public SpatialVoiceSnapshot {
         connections = java.util.Collections.unmodifiableMap(new java.util.IdentityHashMap<>(connections));
@@ -39,14 +51,18 @@ public record SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connecti
 
     private static Map<SpatialContextId, Integer> distances(Map<Object, Endpoint> connections,
             Map<SpatialContextId, Contribution> contributions) {
+        var observerContexts = new java.util.HashSet<SpatialContextId>();
+        for (var endpoint : connections.values()) {
+            if (endpoint.status() != Status.ACTIVE || endpoint.role() == Role.PARTICIPANT) continue;
+            var contribution = contributions.get(endpoint.contextId());
+            if (contribution != null && contribution.current(endpoint)) observerContexts.add(endpoint.contextId());
+        }
+
         var result = new java.util.HashMap<SpatialContextId, Integer>();
         contributions.forEach((id, contribution) -> {
-            boolean observers = connections.values().stream().anyMatch(endpoint -> endpoint.status() == Status.ACTIVE
-                && id.equals(endpoint.contextId()) && contribution.current(endpoint) && endpoint.role() != Role.PARTICIPANT);
-            int terminalDistance = contribution.acoustics().mixes().values().stream().flatMap(mixes -> mixes.values().stream())
-                .mapToInt(net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceMix::outerCost).max().orElse(0);
-            result.put(id, terminalDistance > 0 ? terminalDistance : observers ? net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER.maxCost()
-                : net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.PARTICIPANT.maxCost());
+            int terminalDistance = contribution.acoustics().terminalDistance();
+            var profile = observerContexts.contains(id) ? AcousticListeningProfile.OBSERVER : AcousticListeningProfile.PARTICIPANT;
+            result.put(id, terminalDistance > 0 ? terminalDistance : profile.maxCost());
         });
         return result;
     }
@@ -54,7 +70,8 @@ public record SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connecti
     public int candidateDistance(Endpoint source) {
         if (!source.mayTransmit() || source.contextId() == null) return 0;
         var contribution = contributions.get(source.contextId());
-        return contribution != null && contribution.current(source) ? candidateDistances.getOrDefault(source.contextId(), 0) : 0;
+        return contribution != null && contribution.availableForVoice() && contribution.current(source)
+            ? candidateDistances.getOrDefault(source.contextId(), 0) : 0;
     }
 
     public Endpoint endpoint(Object player) { return connections.get(player); }
@@ -67,10 +84,9 @@ public record SpatialVoiceSnapshot(UUID serverId, Map<Object, Endpoint> connecti
         if (!from.managed() && !to.managed()) return Decision.PASS_THROUGH;
         if (!from.mayTransmit() || to.status() != Status.ACTIVE || from.contextId() == null || !from.contextId().equals(to.contextId())) return Decision.DENY;
         var frame = contributions.get(from.contextId());
-        boolean terminalPair = frame != null && frame.acoustics().mixes().getOrDefault(from.playerId(), Map.of()).containsKey(to.playerId());
-        if (!terminalPair && !VoiceAudiencePolicy.maySend(from.role(), to.role())) return Decision.DENY;
-        if (frame == null || !frame.current(from) || !frame.current(to)
-                || frame.acoustics().pending(from.playerId(), VoiceAudiencePolicy.listeningProfile(to.role()))) return Decision.DENY;
+        if (frame == null || !frame.availableForVoice() || !frame.current(from) || !frame.current(to)) return Decision.DENY;
+        if (!frame.terminalVoiceAllowed() && !VoiceAudiencePolicy.maySend(from.role(), to.role())) return Decision.DENY;
+        if (frame.acoustics().pending(from.playerId(), VoiceAudiencePolicy.listeningProfile(to.role()))) return Decision.DENY;
         return frame.acoustics().canHear(from.playerId(), to.playerId()) ? Decision.ALLOW : Decision.DENY;
     }
 }

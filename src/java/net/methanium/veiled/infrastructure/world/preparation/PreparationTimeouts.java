@@ -7,13 +7,13 @@ public record PreparationTimeouts(long createWorldMillis, long chunkLoadMillis, 
         }
     }
 
-    public long forStage(MatchPreparationStage stage) {
+    public java.util.OptionalLong stallMillis(MatchPreparationStage stage) {
         return switch (stage) {
-            case CREATING_RUNTIME -> createWorldMillis;
-            case LOADING_CHUNKS -> chunkLoadMillis;
-            case LOADING_ACOUSTICS, SCANNING_ACOUSTICS, BUILDING_ROOMS, VALIDATING_ACOUSTICS -> acousticMillis;
-            case PREPARING_SESSION, INITIALIZING_PARTICIPANTS, WAITING_FOR_CLIENTS, REMOVING_ROOM_BORDERS, VALIDATING_PORTALS, HANDING_OFF_VOICE -> sessionMillis;
-            default -> Long.MAX_VALUE;
+            case CREATING_RUNTIME -> java.util.OptionalLong.of(createWorldMillis);
+            case LOADING_CHUNKS -> java.util.OptionalLong.of(chunkLoadMillis);
+            case INITIALIZING_PARTICIPANTS, WAITING_FOR_CLIENTS, REMOVING_ROOM_BORDERS, VALIDATING_PORTALS, HANDING_OFF_VOICE ->
+                java.util.OptionalLong.of(sessionMillis);
+            default -> java.util.OptionalLong.empty();
         };
     }
 }

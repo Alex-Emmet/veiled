@@ -60,7 +60,11 @@ public final class JournalFormatter {
     }
 
     public String roleIdentity(RoleDefinition role) {
-        return EnglishCatalog.requireText(role.nameTranslationKey()) + " [" + team(role.team()) + ", " + archetype(role.archetype()) + "]";
+        return roleIdentity(role.nameTranslationKey(), role.team(), role.archetype());
+    }
+
+    public String roleIdentity(String nameKey, Team team, RoleArchetype archetype) {
+        return EnglishCatalog.requireText(nameKey) + " [" + team(team) + ", " + archetype(archetype) + "]";
     }
 
     public String target(AbilityTarget target) {

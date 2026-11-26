@@ -66,7 +66,7 @@ public final class PrimaryLobbyInstaller implements AutoCloseable {
         this.primary = primaryDimension.toAbsolutePath().normalize();
         this.worldRoot = worldRoot.toAbsolutePath().normalize();
         this.root = PrimaryLobbyOwnership.directory(primary);
-        this.bundles = new RetainedLobbyBundleStore(root, this.worldRoot, pins, checkpoint);
+        this.bundles = new RetainedLobbyBundleStore(root, this.worldRoot, pins, checkpoint, releases);
         this.candidates = new PrimaryLobbyCandidates(bundles, releases, pins);
         this.bundleCollection = new LobbyBundleCollection(root, bundles, pins, checkpoint);
         this.store = new PrimaryLobbyJournalStore(root, checkpoint);

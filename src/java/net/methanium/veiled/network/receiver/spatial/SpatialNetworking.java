@@ -62,12 +62,19 @@ import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.server.connection.network.AdmissionDecision;
 import net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic;
+import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
+import net.methanium.veiled.network.payload.cartography.UpcomingCartographyUnavailablePayload;
 
 
 public final class SpatialNetworking {
     private SpatialNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(LiveMapPagesProtocol.Root.TYPE, LiveMapPagesProtocol.Root.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(UpcomingCartographyUnavailablePayload.TYPE, UpcomingCartographyUnavailablePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(LiveMapPagesProtocol.Reply.TYPE, LiveMapPagesProtocol.Reply.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(LiveMapPagesProtocol.Request.TYPE, LiveMapPagesProtocol.Request.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(LiveMapPagesProtocol.Cancel.TYPE, LiveMapPagesProtocol.Cancel.CODEC);
         PayloadTypeRegistry.clientboundConfiguration().register(net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE,
             net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload.TYPE,
@@ -87,6 +94,16 @@ public final class SpatialNetworking {
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(LiveMapPagesProtocol.Request.TYPE, (payload, context) -> {
+            var runtime = ServerRuntime.get(context.server());
+            if (!runtime.publishedCartography().requestPage(context.player(), payload))
+                runtime.spatialAssets().requestLiveMapPage(context.player(), payload);
+        });
+        ServerPlayNetworking.registerGlobalReceiver(LiveMapPagesProtocol.Cancel.TYPE, (payload, context) -> {
+            var runtime = ServerRuntime.get(context.server());
+            if (!runtime.publishedCartography().cancelPage(context.player(), payload))
+                runtime.spatialAssets().cancelLiveMapView(context.player(), payload);
+        });
         ServerPlayNetworking.registerGlobalReceiver(LobbyTutorialActionPayload.TYPE, (payload, context) -> {
             var traffic = payload.action() == LobbyTutorialActionPayload.Action.REPLAY ? Traffic.READ : Traffic.PRIVATE;
             if (!admitLobby(context, traffic)) return;
@@ -94,8 +111,6 @@ public final class SpatialNetworking {
             manager.tutorials().request(context.player(), payload,
                 () -> manager.participantNetwork().admitFeedback(context.server(), context.player()));
         });
-        ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.spatial.LiveCartographyRequestPayload.TYPE,
-            (payload, context) -> ServerRuntime.get(context.server()).spatialAssets().requestLiveCartography(context.player(), payload.contextId(), payload.sequence(), payload.hash()));
         ServerPlayNetworking.registerGlobalReceiver(SelectLobbyDestinationPayload.TYPE, (payload, context) -> {
             if (!admitLobby(context, Traffic.READ)) return;
             var manager = ServerRuntime.get(context.server());

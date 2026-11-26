@@ -31,18 +31,23 @@ final class ForwardRoadQueryTest {
             List.of(arc(0, nearest, end, 7), arc(1, farther, end, 1), arc(2, end, wrongWay, 1)),
             List.of(terminal(end)));
         var entries = List.of(new LocalConnectorSearch.Attachment(nearest, 0), new LocalConnectorSearch.Attachment(farther, 2));
-        var query = query(catalogue, entries, Set.of());
-        assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
-        assertEquals(farther.id(), query.candidate().entry().point().id());
-        assertEquals(List.of(new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)),
-            query.candidate().itinerary().stream().map(PathPassage::id).toList());
+        try (var query = query(catalogue, entries, Set.of())) {
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+            assertEquals(farther.id(), query.candidate().entry().point().id());
+            assertEquals(4, query.candidate().cost());
+            assertEquals(List.of(new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)),
+                ids(query));
+        }
 
-        var rejected = query(catalogue, entries, Set.of(new PathPassage.Id(false, 1)));
-        assertEquals(ForwardRoadQuery.Step.FOUND, finish(rejected));
-        assertEquals(nearest.id(), rejected.candidate().entry().point().id());
+        try (var rejected = query(catalogue, entries, Set.of(new PathPassage.Id(false, 1)))) {
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(rejected));
+            assertEquals(nearest.id(), rejected.candidate().entry().point().id());
+            assertEquals(8, rejected.candidate().cost());
+        }
 
-        var reverse = query(catalogue, List.of(new LocalConnectorSearch.Attachment(wrongWay, 0)), Set.of());
-        assertEquals(ForwardRoadQuery.Step.UNREACHABLE, finish(reverse));
+        try (var reverse = query(catalogue, List.of(new LocalConnectorSearch.Attachment(wrongWay, 0)), Set.of())) {
+            assertEquals(ForwardRoadQuery.Step.UNREACHABLE, finish(reverse));
+        }
     }
 
     @Test
@@ -57,9 +62,10 @@ final class ForwardRoadQueryTest {
         var entries = List.of(new LocalConnectorSearch.Attachment(third, 1),
             new LocalConnectorSearch.Attachment(second, 1), new LocalConnectorSearch.Attachment(first, 2));
         for (var order : List.of(entries, entries.reversed())) {
-            var query = query(catalogue, order, Set.of());
-            assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
-            assertEquals(second.id(), query.candidate().entry().point().id());
+            try (var query = query(catalogue, order, Set.of())) {
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+                assertEquals(second.id(), query.candidate().entry().point().id());
+            }
         }
     }
 
@@ -92,28 +98,39 @@ final class ForwardRoadQueryTest {
         var laterDependency = new RoadAssetKey.Dependencies(shortcut.id(), 1);
         var assets = new PagedRoadTestAssets(pages);
         var entries = List.of(new LocalConnectorSearch.Attachment(start, 0));
-        var blocked = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(door), 8, 8, 8);
-        assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
-        assertEquals(laterAdjacency, blocked.awaiting());
-        assertEquals(0, assets.activeLeases());
+        try (var blocked = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(door), 8, 8)) {
+            assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
+            assertEquals(laterAdjacency, blocked.awaiting());
+            assertEquals(0, assets.activeLeases());
 
-        pages.put(laterAdjacency, new RoadIndex.Outgoing(List.of(shortcut), false));
-        assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
-        assertEquals(laterDependency, blocked.awaiting());
-        assertEquals(0, assets.activeLeases());
+            pages.put(laterAdjacency, new RoadIndex.Outgoing(List.of(shortcut), false));
+            assertEquals(ForwardRoadQuery.Step.MISSING, finish(blocked, 1));
+            assertEquals(laterDependency, blocked.awaiting());
+            assertEquals(0, assets.activeLeases());
 
-        pages.put(laterDependency, new RoadIndex.Dependencies(List.of(door), false));
-        assertEquals(ForwardRoadQuery.Step.FOUND, finish(blocked, 1));
-        assertEquals(List.of(new PathPassage.Id(true, slow.id())),
-            blocked.candidate().itinerary().stream().map(PathPassage::id).toList());
+            pages.put(laterDependency, new RoadIndex.Dependencies(List.of(door), false));
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(blocked, 1));
+            assertEquals(List.of(new PathPassage.Id(true, slow.id())),
+                ids(blocked));
+            assertEquals(7, blocked.candidate().cost());
+        }
 
         for (int slice : List.of(1, 17, 512)) {
-            var allowed = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(), 8, 8, 8);
-            assertEquals(ForwardRoadQuery.Step.FOUND, finish(allowed, slice));
-            assertEquals(List.of(new PathPassage.Id(false, shortcut.id()), new PathPassage.Id(true, finish.id())),
-                allowed.candidate().itinerary().stream().map(PathPassage::id).toList());
-            assertEquals(0, assets.activeLeases());
+            try (var allowed = new ForwardRoadQuery(null, assets, DESTINATION, entries, Set.of(), Set.of(), 8, 8)) {
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(allowed, slice));
+                assertEquals(List.of(new PathPassage.Id(false, shortcut.id()), new PathPassage.Id(true, finish.id())),
+                    ids(allowed));
+                assertEquals(3, allowed.candidate().cost());
+                assertEquals(0, assets.activeLeases());
+            }
         }
+    }
+
+    private static List<PathPassage.Id> ids(ForwardRoadQuery query) throws IOException {
+        var passages = query.candidate().itinerary();
+        var ids = new ArrayList<PathPassage.Id>();
+        for (int i = 0; i < passages.size(); i++) ids.add(passages.get(i).id());
+        return ids;
     }
 
     private static RoadIndex.Descriptor road(long id, CompiledPathNetwork.Point from, UUID toId, Vec3 to, double cost,
@@ -124,7 +141,7 @@ final class ForwardRoadQueryTest {
 
     private static ForwardRoadQuery query(PathCatalogue catalogue, List<LocalConnectorSearch.Attachment> entries,
             Set<PathPassage.Id> rejected) {
-        return new ForwardRoadQuery(catalogue, DESTINATION, entries, rejected, 8, 8, 8);
+        return new ForwardRoadQuery(catalogue, DESTINATION, entries, rejected, 8, 8);
     }
 
     private static ForwardRoadQuery.Step finish(ForwardRoadQuery query) throws IOException {

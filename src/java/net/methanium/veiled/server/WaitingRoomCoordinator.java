@@ -239,11 +239,11 @@ public final class WaitingRoomCoordinator {
         var sentView = delivered.get(player.getUUID());
         if (sentView == null || sentView.roster().revision() != cursor.revision() || cursor.offset() >= sentView.roster().size()) return;
         var key = new RosterPageJob(player.getUUID(), cursor.offset());
-        ports.delivery().assets().offer(key, player, () -> 8192, () -> {
+        ports.delivery().assets().offer(key, player, () -> 8192, sender -> {
             var current = sharedForTick().roster();
             if (current.summary().revision() != cursor.revision()) return false;
             int end = cursor.offset() + Math.min(RoomProtocolLimits.ROSTER_PAGE_SIZE, current.players().size() - cursor.offset());
-            ports.delivery().packets().send(player, new RoomRosterPayload.Page(cursor, current.players().subList(cursor.offset(), end)));
+            sender.send(new RoomRosterPayload.Page(cursor, current.players().subList(cursor.offset(), end)));
             return false;
         });
     }

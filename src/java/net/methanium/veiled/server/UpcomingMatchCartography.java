@@ -1,110 +1,226 @@
 package net.methanium.veiled.server;
 
-import net.methanium.veiled.map.cartography.validation.*;
-
 import static net.methanium.veiled.network.payload.cartography.CartographyManifestPayload.PREVIEW;
-import java.util.*;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.map.model.MapDefinition;
-import net.methanium.veiled.map.cartography.validation.CartographyLimits;
-import net.methanium.veiled.network.codec.cartography.CartographyCodec;
-import net.methanium.veiled.network.payload.cartography.*;
-import net.methanium.veiled.network.payload.documents.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-import net.methanium.veiled.network.payload.inventory.*;
-import net.methanium.veiled.network.payload.match.*;
-import net.methanium.veiled.network.payload.photography.*;
-import net.minecraft.server.level.ServerPlayer;
 
-/** Only published, authored cartography is shared with waiting players. */
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapPage;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
+import net.methanium.veiled.network.payload.cartography.UpcomingCartographyUnavailablePayload;
+import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.*;
+import net.methanium.veiled.server.runtime.AssetSendScheduler;
+import net.methanium.veiled.server.spatial.CartographyEncoding;
+import net.methanium.veiled.server.spatial.LiveMapPageRequest;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.Level;
+
 final class UpcomingMatchCartography {
-    private final net.minecraft.server.MinecraftServer server;
-    private final java.util.function.Supplier<MapDefinition> selectedMap;
-    private final java.util.function.Predicate<UUID> editing;
-    private final java.util.function.Predicate<net.minecraft.world.level.Level> activeLevel;
-    private final net.methanium.veiled.server.runtime.AssetSendScheduler assets;
-    private MapDefinition selected;
-    private byte[] bytes;
-    private String hash = "";
+    private final MinecraftServer server;
+    private final Supplier<MapDefinition> selectedMap;
+    private final Supplier<ResolvedMatchSource> retainSource;
+    private final Predicate<UUID> editing;
+    private final Predicate<Level> activeLevel;
+    private final AssetSendScheduler assets;
     private final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
-    private static final class Delivery {
-        final ServerPlayer player;
-        int next = -1;
-        long retryAt;
-        Delivery(ServerPlayer player) { this.player = player; }
+    private long sequence;
+    private MapDefinition selected;
+    private WorldIoExecutor.CancellableSubmission<Document> preparing;
+    private Document document;
+    private boolean failed;
+
+    private static final class Document {
+        final CartographyDefinition book;
+        final byte[] root;
+        byte[] diagnostics;
+
+        Document(CartographyDefinition book) {
+            this.book = book;
+            root = LiveMapPagesCodec.root(book);
+        }
+
+        byte[] readPage(MapPage page, Query query) {
+            return switch (query) {
+                case Diagnostics ignored -> {
+                    if (diagnostics == null) diagnostics = LiveMapPagesCodec.diagnostics(book);
+                    yield diagnostics;
+                }
+                case Connections links -> LiveMapPagesCodec.connections(
+                    book.indexedPages().connections(page.id(), links.offset(), links.limit()));
+                case Overlay overlay -> LiveMapPagesCodec.overlays(page, overlay);
+                case Raster raster -> LiveMapPagesCodec.raster(page, raster);
+                case Location ignored -> throw new IllegalArgumentException("Upcoming map preview has no world position");
+            };
+        }
     }
 
-    UpcomingMatchCartography(net.minecraft.server.MinecraftServer server, java.util.function.Supplier<MapDefinition> selectedMap,
-            java.util.function.Predicate<UUID> editing, java.util.function.Predicate<net.minecraft.world.level.Level> activeLevel,
-            net.methanium.veiled.server.runtime.AssetSendScheduler assets) {
-        this.server = server; this.selectedMap = selectedMap; this.editing = editing;
-        this.activeLevel = activeLevel; this.assets = assets;
+    private static final class Delivery {
+        final ServerPlayer player;
+        final ServerGamePacketListenerImpl connection;
+        final Scope scope;
+        final LiveMapPageRequest page = new LiveMapPageRequest();
+        boolean announced;
+
+        Delivery(ServerPlayer player, Scope scope) {
+            this.player = player;
+            this.connection = player.connection;
+            this.scope = scope;
+        }
+    }
+
+    UpcomingMatchCartography(MinecraftServer server, Supplier<MapDefinition> selectedMap,
+            Supplier<ResolvedMatchSource> retainSource, Predicate<UUID> editing, Predicate<Level> activeLevel,
+            AssetSendScheduler assets) {
+        this.server = server;
+        this.selectedMap = selectedMap;
+        this.retainSource = retainSource;
+        this.editing = editing;
+        this.activeLevel = activeLevel;
+        this.assets = assets;
     }
 
     void tick() {
         var map = selectedMap.get();
         if (selected != map) {
-            selected = map; bytes = null; hash = ""; deliveries.clear();
-            if (map != null && map.cartography() != null) {
-                try { bytes = CartographyCodec.encode(map.cartography()); hash = CartographyCodec.hash(bytes); }
-                catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Lobby cartography unavailable", failure); }
-            }
+            deliveries.values().forEach(this::retire);
+            deliveries.clear();
+            if (preparing != null) preparing.cancel();
+            preparing = null;
+            document = null;
+            failed = false;
+            selected = map;
         }
-        var online = new HashSet<UUID>();
+
+        deliveries.values().removeIf(delivery -> {
+            if (eligible(delivery.player) && connected(delivery)) return false;
+            retire(delivery);
+            return true;
+        });
+
         for (var player : server.getPlayerList().getPlayers()) {
-            if (editing.test(player.getUUID())) continue;
-            if (activeLevel.test(player.level())) continue;
-            online.add(player.getUUID());
-            var delivery = deliveries.get(player.getUUID());
-            if (delivery == null || delivery.player != player) {
-                delivery = new Delivery(player); deliveries.put(player.getUUID(), delivery);
-                if (bytes == null) ServerPlayNetworking.send(player, new CartographyUnavailablePayload(PREVIEW));
-                else ServerPlayNetworking.send(player, new CartographyManifestPayload(PREVIEW, "", map.id(), map.revision(), hash,
-                    bytes.length, (bytes.length + CartographyLimits.FRAGMENT_BYTES - 1) / CartographyLimits.FRAGMENT_BYTES));
-            }
+            if (eligible(player)) deliveries.computeIfAbsent(player.getUUID(), ignored ->
+                new Delivery(player, new Scope(PREVIEW, ++sequence, map == null ? 0 : map.revision(), UUID.randomUUID())));
         }
-        deliveries.keySet().retainAll(online);
-        if (bytes == null) return;
-        for (var delivery : deliveries.values()) {
-            if (delivery.next < 0 || delivery.next * CartographyLimits.FRAGMENT_BYTES >= bytes.length) continue;
-            assets.offer(delivery, delivery.player, () -> CartographyLimits.FRAGMENT_BYTES + 512, () -> {
-                if (deliveries.get(delivery.player.getUUID()) != delivery || bytes == null) return false;
-                int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
-                ServerPlayNetworking.send(delivery.player, new CartographyFragmentPayload(PREVIEW, hash, delivery.next,
-                    Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
-                return ++delivery.next * CartographyLimits.FRAGMENT_BYTES < bytes.length;
-            });
+        if (deliveries.isEmpty()) return;
+
+        if (map != null && map.hasCartography() && document == null && !failed) prepare(map);
+        for (var delivery : deliveries.values()) offer(delivery);
+    }
+
+    private void prepare(MapDefinition map) {
+        if (preparing == null) {
+            var lease = retain(map);
+            var work = CartographyEncoding.viewport(server).submitCancellable(() -> new Document(map.cartography()), () -> {});
+            releaseAfterWorker(lease, work.workerFinished());
+            if (work.admitted()) preparing = work;
+        } else if (preparing.workerFinished().isDone()) {
+            try {
+                document = preparing.completion().join();
+            } catch (CompletionException | CancellationException failure) {
+                failed = true;
+                Veiled.LOGGER.warn("Unable to read upcoming map metadata for {}", map.id(), failure);
+            } finally {
+                preparing = null;
+            }
         }
     }
 
-    void request(UUID player, UUID identity, String requestedHash) {
-        var delivery = deliveries.get(player);
-        long tick = server.getTickCount();
-        if (!PREVIEW.equals(identity) || bytes == null || !hash.equals(requestedHash) || delivery == null
-                || tick < delivery.retryAt || delivery.next >= 0 && delivery.next * CartographyLimits.FRAGMENT_BYTES < bytes.length) return;
-        delivery.next = 0; delivery.retryAt = tick + 100;
+    private boolean eligible(ServerPlayer player) {
+        return player.connection != null && !editing.test(player.getUUID()) && !activeLevel.test(player.level())
+            && ServerPlayNetworking.canSend(player, Root.TYPE)
+            && ServerPlayNetworking.canSend(player, Reply.TYPE)
+            && ServerPlayNetworking.canSend(player, UpcomingCartographyUnavailablePayload.TYPE);
+    }
+
+    private boolean connected(Delivery delivery) {
+        return server.getPlayerList().getPlayer(delivery.player.getUUID()) == delivery.player
+            && delivery.player.connection == delivery.connection;
+    }
+
+    private boolean current(Delivery delivery, Document expected) {
+        return deliveries.get(delivery.player.getUUID()) == delivery && connected(delivery)
+            && eligible(delivery.player) && document == expected && selectedMap.get() == selected;
+    }
+
+    private void offer(Delivery delivery) {
+        var source = document;
+        if (!delivery.announced) {
+            if (source != null) {
+                assets.offer(delivery, delivery.player, () -> source.root.length + 512, sender -> {
+                    if (!current(delivery, source)) return false;
+                    sender.send(new Root(delivery.scope, source.root));
+                    delivery.announced = true;
+                    return false;
+                });
+            } else if (failed || selected == null || !selected.hasCartography()) {
+                sendUnavailable(delivery);
+                delivery.announced = true;
+            }
+            return;
+        }
+
+        delivery.page.offer(assets, delivery, delivery.player, () -> current(delivery, source));
+    }
+
+    void request(ServerPlayer player, Request request) {
+        var delivery = deliveries.get(player.getUUID());
+        var source = document;
+        if (source == null || !matches(player, request.scope(), delivery) || !delivery.page.canAdmit(server.getTickCount())
+                || request.query() instanceof Location) return;
+        var page = source.book.page(request.page());
+        if (page == null) return;
+
+        var lease = retain(selected);
+        var finished = delivery.page.submit(server, request, () -> source.readPage(page, request.query()),
+            failure -> Veiled.LOGGER.warn("Unable to read upcoming map page {}", request.page(), failure));
+        releaseAfterWorker(lease, finished);
+    }
+
+    private ResolvedMatchSource retain(MapDefinition expected) {
+        var lease = retainSource.get();
+        if (lease == null || lease.definition() == expected) return lease;
+        lease.close();
+        throw new IllegalStateException("Selected upcoming map source changed during admission");
+    }
+
+    private static void releaseAfterWorker(ResolvedMatchSource lease, CompletableFuture<Void> finished) {
+        if (lease == null) return;
+        finished.thenRun(() -> {
+            try { lease.close(); }
+            catch (RuntimeException failure) { Veiled.LOGGER.warn("Unable to release upcoming map source", failure); }
+        });
+    }
+
+    void cancel(ServerPlayer player, Cancel cancel) {
+        var delivery = deliveries.get(player.getUUID());
+        if (matches(player, cancel.scope(), delivery) && delivery.page.cancel(cancel)) assets.cancel(delivery);
+    }
+
+    private boolean matches(ServerPlayer player, Scope scope, Delivery delivery) {
+        return delivery != null && delivery.player == player && delivery.announced && delivery.scope.equals(scope)
+            && current(delivery, document);
+    }
+
+    private void retire(Delivery delivery) {
+        assets.cancel(delivery);
+        delivery.page.cancel();
+        if (delivery.announced && connected(delivery)) sendUnavailable(delivery);
+    }
+
+    private static void sendUnavailable(Delivery delivery) {
+        ServerPlayNetworking.send(delivery.player, new UpcomingCartographyUnavailablePayload(delivery.scope.sequence()));
     }
 }

@@ -18,7 +18,6 @@ import net.minecraft.resources.Identifier;
 
 // Texture, pipelines and proximity fade of the movement boundary. Collision never reads any of it.
 final class BoundaryMaterial {
-    static final Identifier TEXTURE = Veiled.id("textures/misc/movement_boundary.png");
     // Blocks between the body and a wall fragment where it starts fading out, and where outer and local walls vanish.
     static final float NEAR_DISTANCE = 0.75f, OUTER_FAR_DISTANCE = 4.5f, LOCAL_FAR_DISTANCE = 2.5f;
     // Vertex color alpha carries each wall's far distance as a fraction of this scale.

@@ -153,7 +153,9 @@ public final class PrimaryLobbyOfflineTool {
             PrimaryLobbyOwnership owner, IoCancellation cancellation, boolean reclaim) throws IOException {
         var indexed = store.migrate(owner);
         var paths = net.methanium.veiled.server.assembly.ServerStorageServices.standalonePaths(Path.of(""));
-        try (var installer = new PrimaryLobbyInstaller(primary, null, paths.worldRoot(), new SpatialArtifactPins())) {
+        var pins = new SpatialArtifactPins();
+        var releases = PrimaryLobbyBootstrap.deploymentReleases(paths, pins);
+        try (var installer = new PrimaryLobbyInstaller(primary, releases, paths.worldRoot(), pins)) {
             installer.recover(indexed, cancellation, reclaim);
         }
         return indexed;

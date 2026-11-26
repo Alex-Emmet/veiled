@@ -84,12 +84,24 @@ public final class SpatialCodecs {
         buf.writeUUID(update.contextId().value()); buf.writeVarLong(update.contextSequence()); buf.writeVarLong(update.targetRevision());
         buf.writeBoolean(update.target().isPresent());
         if (update.target().isPresent()) {
-            buf.writeUtf(update.target().get().targetId(), 80); target(buf, update.target().get().destination());
+            var guidance = update.target().orElseThrow();
+            buf.writeUtf(guidance.targetId(), 80);
+            target(buf, guidance.destination());
+            buf.writeBoolean(guidance.localOnly());
+            buf.writeBoolean(guidance.objectId() != null);
+            if (guidance.objectId() != null) buf.writeUUID(guidance.objectId());
         }
     }
     public static GuidanceUpdate guidance(RegistryFriendlyByteBuf buf) {
-        var id = new SpatialContextId(buf.readUUID()); long sequence = buf.readVarLong(), revision = buf.readVarLong();
-        return new GuidanceUpdate(id, sequence, revision, buf.readBoolean()
-            ? Optional.of(new GuidanceTarget(id, buf.readUtf(80), revision, target(buf))) : Optional.empty());
+        var id = new SpatialContextId(buf.readUUID());
+        long sequence = buf.readVarLong(), revision = buf.readVarLong();
+        if (!buf.readBoolean()) return new GuidanceUpdate(id, sequence, revision, Optional.empty());
+
+        var targetId = buf.readUtf(80);
+        var destination = target(buf);
+        boolean localOnly = buf.readBoolean();
+        var objectId = buf.readBoolean() ? buf.readUUID() : null;
+        return new GuidanceUpdate(id, sequence, revision, Optional.of(new GuidanceTarget(id, targetId, revision, destination,
+            localOnly, objectId)));
     }
 }

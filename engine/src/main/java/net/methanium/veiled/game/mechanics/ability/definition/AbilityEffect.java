@@ -22,6 +22,7 @@ public interface AbilityEffect {
         ResolutionAccumulator accumulator
     );
 
+    // Use Resumable when the effect scans data or emits a growing number of effects.
     default ExactWork<Boolean> begin(ResolutionContext context, AbilityIntent intent, ResolutionAccumulator output) {
         return ExactWork.once(() -> resolve(context, intent, output));
     }

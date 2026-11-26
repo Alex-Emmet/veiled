@@ -16,6 +16,7 @@ import net.methanium.veiled.map.persistence.MapDefinitionMigration;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.PanoramaStore;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -113,13 +114,16 @@ public final class MapEditorWorldController {
             throw VeiledOperationException.translated("error.veiled.map.legacy_dimension_reference",
                 mapId, definition.worldTemplateId());
         }
-        if (worlds.templateState(definition, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+        var source = publishedEditorSource(definition);
+        if (source == null && worlds.templateState(definition, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
                 mapId, definition.worldTemplateId() + "@" + definition.artifactRevision());
         }
         workspace = maps.reserveWorkspace(definition);
         try {
-            queue(editor, mapId, worlds.createEditorWorldAsync(definition, workspace.id()),
+            var created = source == null ? worlds.createEditorWorldAsync(definition, workspace.id())
+                : worlds.createEditorWorldAsync(definition, workspace.id(), source);
+            queue(editor, mapId, created,
                 runtime -> openExistingEditor(editor, mapId, runtime, definition));
         } catch (RuntimeException failure) {
             maps.forgetIdleWorkspace(workspace);
@@ -185,11 +189,14 @@ public final class MapEditorWorldController {
         maps.requireCanCreate(editor, targetId);
         MapDefinition source = repository.require(sourceId);
         requireBoundaryProtocol(editor, source);
-        if (worlds.templateState(source, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+        var published = publishedEditorSource(source);
+        if (published == null && worlds.templateState(source, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.source_template_unavailable");
         }
         UUID workspaceId = UUID.randomUUID();
-        queue(editor, targetId, worlds.createForkEditorWorldAsync(source, targetId, workspaceId), runtime -> {
+        var created = published == null ? worlds.createForkEditorWorldAsync(source, targetId, workspaceId)
+            : worlds.createForkEditorWorldAsync(source, targetId, workspaceId, published);
+        queue(editor, targetId, created, runtime -> {
             MapDraft draft = MapDraft.fork(targetId, source);
             runtimes.bind(editor.getUUID(), runtime, workspaceId);
             try {
@@ -202,6 +209,16 @@ public final class MapEditorWorldController {
             worlds.leaveScene(editor);
             MinecraftPlayerAdapter.teleport(editor, runtime.level(), draft.daySpawn());
         });
+    }
+
+    private PublishedMatchSource publishedEditorSource(MapDefinition definition) {
+        return repository.sourcePublication(definition.id())
+            .filter(publication -> publication.definition().worldTemplateId().equals(definition.worldTemplateId())
+                && publication.definition().artifactRevision() == definition.artifactRevision())
+            .map(publication -> new PublishedMatchSource(publication.definition(),
+                repository.pathSourceHead(definition.id()).orElseThrow().mapId(), publication.operationId(),
+                repository.publications().orElseThrow(), repository::pinPathSource))
+            .orElse(null);
     }
 
     private static VerticalPlayBounds initialVerticalBounds(PositionRegion spawn, net.minecraft.server.level.ServerLevel level) {

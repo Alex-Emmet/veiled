@@ -130,6 +130,12 @@ public final class RelayMain {
             new CatalogueStore(config.catalogueRoot()).importRelease(Path.of(args[3]));
             return;
         }
-        throw new IllegalArgumentException("Usage: serve --config <file> | catalogue import --release-dir <directory> --config <file>");
+        if (args.length == 4 && args[0].equals("catalogue") && args[1].equals("migrate") && args[2].equals("--config")) {
+            var config = RelayConfiguration.load(Path.of(args[3]));
+            new CatalogueStore(config.catalogueRoot()).migrateLegacy();
+            return;
+        }
+        throw new IllegalArgumentException(
+            "Usage: serve --config <file> | catalogue import --release-dir <directory> --config <file> | catalogue migrate --config <file>");
     }
 }

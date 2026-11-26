@@ -15,10 +15,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
 
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -29,7 +32,9 @@ import net.methanium.veiled.game.history.action.ResultContextRecord;
 import net.methanium.veiled.game.history.role.SuccessionRecord;
 import net.methanium.veiled.game.content.role.definition.RoleModifierBinding;
 import net.methanium.veiled.game.mechanics.action.effect.memory.RoleMemoryEffect;
+import net.methanium.veiled.game.mechanics.action.effect.life.LethalAttempt;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public final class DeathService {
     private final GameSession session;
@@ -42,7 +47,7 @@ public final class DeathService {
     public DeathService(GameSession session) { this.session = session; }
 
     public List<DeathRecord> resolve(Collection<DeathRequest> requests) {
-        return finalizeRequests(requests, true);
+        return finalizeRequests(requests, true, null);
     }
 
     public record InterceptionTrace(DeathRequest request, List<Long> terminalOrdinals, List<Long> deferredOrdinals) {
@@ -69,10 +74,16 @@ public final class DeathService {
     }
 
     public List<DeathRecord> finalizeResolved(Collection<DeathRequest> requests) {
-        return finalizeRequests(requests, false);
+        return finalizeRequests(requests, false, null);
     }
 
-    private List<DeathRecord> finalizeRequests(Collection<DeathRequest> requests, boolean intercept) {
+    public List<DeathRecord> finalizeResolved(Collection<DeathRequest> requests,
+            ObjLongConsumer<DeathRequest> committed) {
+        return finalizeRequests(requests, false, committed);
+    }
+
+    private List<DeathRecord> finalizeRequests(Collection<DeathRequest> requests, boolean intercept,
+            ObjLongConsumer<DeathRequest> committed) {
         long batchId = nextBatchId++;
         int livingBefore = (int) session.players().stream().filter(GamePlayer::alive).count();
         Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
@@ -104,6 +115,7 @@ public final class DeathService {
                 session.phase(), request.sources(), snapshots.get(victim.id()), batchId, livingBefore, livingAfter,
                 new DeathEventId(session.matchId().value(), nextDeathSequence++), session.resolution().logicalPhase());
             long deathFactId = session.ledger().death(session.factContext(), record).id();
+            if (committed != null) committed.accept(request, deathFactId);
             if (request.successionCause() == SuccessionCause.POTENTIAL_MAN_REDIRECTION) {
                 CorePotentialManRules.redirectFact(session, request).ifPresent(source ->
                     session.ledger().causalFact(session.factContext(), new ResultContextRecord(ResultContextRecord.Kind.REDIRECTED_SUCCESSION,
@@ -199,21 +211,48 @@ public final class DeathService {
         return current;
     }
 
-    public List<DeathRequest> replaceFinalLethal(List<DeathRequest> requests,
-            List<GameEvent> events) {
+    public ExactWork<Void> beginFinalLethal(List<DeathRequest> requests, List<GameEvent> events,
+            ObjLongConsumer<DeathRequest> committed, Consumer<List<DeathRecord>> finished) {
+        if (requests.isEmpty()) return ExactWork.once(() -> {
+            finished.accept(List.of());
+            return null;
+        });
+
+        Map<UUID, DeathRequest> merged = new HashMap<>();
+        List<UUID> victims = new ArrayList<>();
+        return ExactWork.forEach(requests, request -> {
+            if (!merged.containsKey(request.victim())) victims.add(request.victim());
+            merged.merge(request.victim(), request, DeathRequest::merge);
+        })
+            .then(ignored -> ExactWork.sequence(victims, victim -> {
+                var request = merged.get(victim);
+                Map<UUID, LethalAttempt.SourceRole> sourceRoles = new HashMap<>();
+                return ExactWork.forEach(request.attempts(), attempt -> {
+                    if (attempt.sourceRole() != null) sourceRoles.putIfAbsent(attempt.source(), attempt.sourceRole());
+                }).map(indexed -> new ReplacementInput(request, sourceRoles));
+            }))
+            .map(inputs -> {
+                // Replacement can transform roles before the entire death batch becomes visible.
+                finished.accept(finalizeResolved(replaceFinalLethal(inputs, events), committed));
+                return null;
+            });
+    }
+
+    private record ReplacementInput(DeathRequest request, Map<UUID, LethalAttempt.SourceRole> sourceRoles) {}
+
+    private List<DeathRequest> replaceFinalLethal(List<ReplacementInput> inputs, List<GameEvent> events) {
         pendingFangGu.clear();
         record BoundRule(GamePlayer owner, int roleGeneration, RoleModifierBinding<LethalReplacementRule> binding) {}
         List<DeathRequest> finalRequests = new ArrayList<>();
-        Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
-        for (DeathRequest request : requests) merged.merge(request.victim(), request, DeathRequest::merge);
-        for (DeathRequest initial : merged.values()) {
-            DeathRequest current = initial;
+        for (ReplacementInput input : inputs) {
+            DeathRequest current = input.request();
             var rules = session.playersBySeat().stream().filter(player -> player.role() != null)
-                .flatMap(player -> initial.attempts().stream().filter(attempt -> attempt.source().equals(player.id()))
-                    .map(net.methanium.veiled.game.mechanics.action.effect.life.LethalAttempt::sourceRole).filter(java.util.Objects::nonNull)
-                    .map(snapshot -> session.content().role(snapshot.roleId())).findFirst()
-                    .orElse(player.role().definition()).lethalReplacements().stream()
-                    .map(binding -> new BoundRule(player, player.roleGeneration(), binding)))
+                .flatMap(player -> {
+                    var snapshot = input.sourceRoles().get(player.id());
+                    var definition = snapshot == null ? player.role().definition() : session.content().role(snapshot.roleId());
+                    return definition.lethalReplacements().stream()
+                        .map(binding -> new BoundRule(player, player.roleGeneration(), binding));
+                })
                 .sorted(Comparator
                     .comparingInt((BoundRule entry) -> entry.binding().modifier().order())
                     .thenComparingInt(entry -> entry.owner().seatIndex())

@@ -45,6 +45,7 @@ public final class LobbyReleaseCodec {
         }
 
         public byte[] bytes() { return bytes.clone(); }
+        public int encodedLength() { return bytes.length; }
         public LobbyRelease release() { return decoded.runtime(); }
         public LobbyReleaseIdentity identity() { return identity; }
     }
@@ -62,6 +63,8 @@ public final class LobbyReleaseCodec {
                 case LobbyRelease.CONTENT_FORMAT -> LobbyReleaseContentCodec.readV3(expectedId, object);
                 case LobbyRelease.PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV4(expectedId, object);
                 case LobbyRelease.BOUND_PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV5(expectedId, object);
+                case LobbyRelease.PUBLICATION_FORMAT -> LobbyReleaseContentCodec.readV6(expectedId, object);
+                case LobbyRelease.CARTOGRAPHY_ARCHIVE_FORMAT -> LobbyReleaseContentCodec.readV7(expectedId, object);
                 default -> throw new RepublishingRequired("Unsupported lobby release format " + format);
             };
             return new Document(bytes, decoded);
@@ -73,7 +76,7 @@ public final class LobbyReleaseCodec {
     }
 
     static byte[] encode(LobbyRelease release) {
-        return LobbyReleaseContentCodec.writeV5(release);
+        return LobbyReleaseContentCodec.write(release);
     }
 
     static boolean sameSealedContent(Document stored, Document requested) {

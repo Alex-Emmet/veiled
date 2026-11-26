@@ -10,9 +10,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
+import net.methanium.veiled.infrastructure.navigation.page.RoadWitnessSpool;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Connection;
@@ -22,13 +27,16 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
-import net.methanium.veiled.map.spatial.SpatialDestinations;
+import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.PathSourceRepository.View;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.map.validation.IssueLocation;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.PathBindingValidation;
 import net.methanium.veiled.map.validation.PathIssueSubject;
 import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -41,6 +49,20 @@ public final class PathNetworkCompiler {
     @FunctionalInterface
     public interface RouteSteps {
         void writeTo(RouteSink sink) throws IOException;
+
+        default void writeWitnesses(WitnessSink sink) throws IOException {
+            writeTo((witness, piece) -> sink.accept(witness));
+        }
+    }
+
+    @FunctionalInterface
+    public interface WitnessSink {
+        void accept(PhysicalArcRef witness) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface Witnesses {
+        void writeTo(WitnessSink sink) throws IOException;
     }
 
     public interface Output {
@@ -62,7 +84,27 @@ public final class PathNetworkCompiler {
         }
     }
 
+    public interface WitnessOutput extends Output, WitnessSink {
+        void beginConnection(UUID link, Point from, Point to) throws IOException;
+        void beginTerminal(Point point, DestinationKey destination, PositionRegion target) throws IOException;
+        void endRoute() throws IOException;
+    }
+
     private PathNetworkCompiler() {}
+
+    record RouteInput(CompilationNavigationPages pages, Path scratch, Runnable checkpoint) {
+        RouteSteps steps(Witnesses witnesses) {
+            return new RouteSteps() {
+                @Override public void writeTo(RouteSink sink) throws IOException {
+                    witnesses.writeTo(witness -> pages.emit(witness, sink));
+                }
+
+                @Override public void writeWitnesses(WitnessSink sink) throws IOException {
+                    witnesses.writeTo(sink);
+                }
+            };
+        }
+    }
 
     public static List<ValidationIssue> compileTo(CapturedMapGeometry geometry, PagedNavigationFile physical,
             Runnable checkpoint, Output output) throws IOException {
@@ -79,44 +121,84 @@ public final class PathNetworkCompiler {
         return compileTo(map, new CompilationNavigationPages(physical, checkpoint), scratch, checkpoint, output);
     }
 
+    public static List<ValidationIssue> compileTo(MapDefinition map, View pinned, ShardedNavigationFile physical,
+            Path scratch, boolean stableDestinations, Runnable checkpoint, Output output) throws IOException {
+        var work = new NavigationCompileSteps<List<ValidationIssue>>(Runnable::run, Runnable::run, checkpoint);
+        work.io(() -> compilePinned(map, pinned, physical, scratch, stableDestinations, checkpoint, output, work, work::complete));
+        return work.synchronousResult();
+    }
+
+    public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
+            String physicalIdentity, boolean stableDestinations, Executor cpu, Executor io, Runnable checkpoint) {
+        var work = new NavigationCompileSteps<RoadWitnessSpool>(cpu, io, checkpoint);
+        work.io(() -> {
+            var physical = work.own(ShardedNavigationFile.open(artifact, physicalIdentity, checkpoint));
+            var scratch = artifact.getParent();
+            var writer = work.own(RoadWitnessSpool.open(scratch, stableDestinations, checkpoint));
+            compilePinned(map, pinned, physical, scratch, stableDestinations, checkpoint, writer, work, issues -> {
+                work.close(physical);
+                var spool = writer.finish(issues);
+                work.transfer(writer);
+                work.complete(spool);
+            });
+        });
+        return work.result();
+    }
+
+    private static void compilePinned(MapDefinition map, View pinned, ShardedNavigationFile physical, Path scratch,
+            boolean stableDestinations, Runnable checkpoint, Output output, NavigationCompileSteps<?> work,
+            NavigationCompileSteps.Result<List<ValidationIssue>> done) throws IOException {
+        var routes = new RouteInput(new CompilationNavigationPages(physical, checkpoint), scratch, checkpoint);
+        var compiler = work.own(new PinnedPathNetworkCompiler(map, pinned, routes, stableDestinations, output, work));
+        compiler.compile(issues -> {
+            work.close(compiler);
+            done.accept(issues);
+        });
+    }
+
     private static List<ValidationIssue> compileTo(MapDefinition map, CompilationNavigationPages pages,
             Path scratch, Runnable checkpoint, Output output) throws IOException {
         var bindingIssues = PathBindingValidation.issues(map);
         if (!bindingIssues.isEmpty()) throw new MapCompilationException(bindingIssues);
         if (!map.paths().hasAuthoredIntent()) return List.of();
 
+        var input = NavigationValidationInput.from(map);
+        var subjects = new HashMap<DestinationKey, PathIssueSubject.Binding>();
         var issues = new ArrayList<ValidationIssue>();
         var points = bindPoints(map, pages, issues, checkpoint);
         for (var binding : map.paths().destinationBindings()) {
+            var key = binding.objectId() == null ? binding.destination() : input.objectKeys().get(binding.objectId());
+            var subject = new PathIssueSubject.Binding(key, binding.objectId());
+            subjects.put(key, subject);
             for (var id : binding.pointIds()) {
                 if (!points.containsKey(id)) {
                     var point = map.paths().requirePoint(id);
                     var position = new Vec3(point.x(), point.y(), point.z());
-                    issues.add(bindingIssue("binding_unsupported_point", binding.destination(), id, position));
+                    issues.add(bindingIssue("binding_unsupported_point", subject, id, position));
                 }
             }
         }
         if (!issues.isEmpty()) throw new MapCompilationException(issues);
         output.points(List.copyOf(points.values()));
 
-        var connections = new PathConnectionCompiler(pages, scratch, checkpoint);
+        var routes = new RouteInput(pages, scratch, checkpoint);
+        var connections = new PathConnectionCompiler(routes);
         for (var link : map.paths().links()) {
             checkpoint.run();
             var from = points.get(link.fromId());
             var to = points.get(link.toId());
-            compileDirection(link, from, to, connections, output, issues);
+            compileDirection(link, from, to, connections, output, issues::add);
             if (link.direction() == PathLink.Direction.BOTH) {
-                compileDirection(link, to, from, connections, output, issues);
+                compileDirection(link, to, from, connections, output, issues::add);
             }
         }
         if (!issues.isEmpty()) throw new MapCompilationException(issues);
 
         checkCoverage(points, map.paths().links(), issues, checkpoint);
         var destinations = new LinkedHashMap<DestinationKey, PositionRegion>();
-        for (var target : SpatialDestinations.required(map)) destinations.putIfAbsent(DestinationKey.of(target), target);
-        var explicit = new HashMap<DestinationKey, List<UUID>>();
-        for (var binding : map.paths().destinationBindings()) explicit.put(binding.destination(), binding.pointIds());
-        var compiler = new PathTerminalCompiler(pages, scratch, checkpoint);
+        for (var target : input.destinations()) destinations.putIfAbsent(DestinationKey.of(target), target);
+        var explicit = input.approvedApproaches();
+        var compiler = new PathTerminalCompiler(routes);
         for (var entry : destinations.entrySet()) {
             var key = entry.getKey();
             var target = entry.getValue();
@@ -127,7 +209,7 @@ public final class PathNetworkCompiler {
                 var reached = new HashSet<>(exits);
                 for (var candidate : candidates) {
                     if (!reached.contains(candidate)) {
-                        issues.add(bindingIssue("binding_unreachable_point", key, candidate.id(), candidate.position()));
+                        issues.add(bindingIssue("binding_unreachable_point", subjects.get(key), candidate.id(), candidate.position()));
                     }
                 }
             } else if (exits.isEmpty()) {
@@ -145,30 +227,49 @@ public final class PathNetworkCompiler {
         var boundary = NavigationBoundaryClearance.compile(map.playArea(), map.boundaryContract());
         for (var point : map.paths().points()) {
             checkpoint.run();
-            var position = new Vec3(point.x(), point.y(), point.z());
-            var subject = new PathIssueSubject.Point(point.id());
-            if (Math.abs(point.x()) > 30_000_000 || Math.abs(point.z()) > 30_000_000 || Math.abs(point.y()) > 4096
-                    || !map.verticalBounds().contains(point.y())
-                    || !boundary.contains(NavigationBoundaryClearance.body(point.x(), point.z()))) {
-                issues.add(issue(IssueSeverity.ERROR, "point_outside_bounds", position, subject, List.of()));
-                continue;
-            }
-            var ref = pages.exactGround(position);
-            if (ref == null) {
-                issues.add(issue(IssueSeverity.ERROR, "unsupported_point", position, subject, List.of()));
-            } else {
-                points.put(point.id(), new Point(point.id(), position, ref));
-            }
+            var bound = bindPoint(map, boundary, pages, point, issues::add);
+            if (bound != null) points.put(point.id(), bound);
         }
         return points;
     }
 
-    private static void compileDirection(PathLink link, Point from, Point to, PathConnectionCompiler compiler,
-            Output output, List<ValidationIssue> issues) throws IOException {
-        if (!compiler.compile(link, from, to, output)) {
-            issues.add(issue(IssueSeverity.ERROR, "unreachable_connection", from.position(),
-                new PathIssueSubject.Link(link.id()), List.of(coordinates(from.position()), coordinates(to.position()))));
+    static Point bindPoint(MapDefinition map, CompiledMovementPlan boundary, CompilationNavigationPages pages,
+            PathPoint point, Consumer<ValidationIssue> issueSink) throws IOException {
+        var position = authoredPosition(map, boundary, point, issueSink);
+        if (position == null) return null;
+        return boundPoint(point, position, pages.exactGround(position), issueSink);
+    }
+
+    static Vec3 authoredPosition(MapDefinition map, CompiledMovementPlan boundary, PathPoint point,
+            Consumer<ValidationIssue> issueSink) {
+        var position = new Vec3(point.x(), point.y(), point.z());
+        if (Math.abs(point.x()) > 30_000_000 || Math.abs(point.z()) > 30_000_000 || Math.abs(point.y()) > 4096
+                || !map.verticalBounds().contains(point.y())
+                || !boundary.contains(NavigationBoundaryClearance.body(point.x(), point.z()))) {
+            issueSink.accept(issue(IssueSeverity.ERROR, "point_outside_bounds", position, new PathIssueSubject.Point(point.id()), List.of()));
+            return null;
         }
+        return position;
+    }
+
+    static Point boundPoint(PathPoint point, Vec3 position, NavigationNodeRef ref, Consumer<ValidationIssue> issueSink) {
+        if (ref == null) {
+            issueSink.accept(issue(IssueSeverity.ERROR, "unsupported_point", position, new PathIssueSubject.Point(point.id()), List.of()));
+            return null;
+        }
+        return new Point(point.id(), position, ref);
+    }
+
+    static void compileDirection(PathLink link, Point from, Point to, PathConnectionCompiler compiler,
+            Output output, Consumer<ValidationIssue> issueSink) throws IOException {
+        if (!compiler.compile(link, from, to, output)) {
+            issueSink.accept(unreachableConnection(link, from, to));
+        }
+    }
+
+    static ValidationIssue unreachableConnection(PathLink link, Point from, Point to) {
+        return issue(IssueSeverity.ERROR, "unreachable_connection", from.position(),
+            new PathIssueSubject.Link(link.id()), List.of(coordinates(from.position()), coordinates(to.position())));
     }
 
     private static void checkDirectedCoverage(Map<UUID, Point> points, List<PathLink> links, List<Point> exits,
@@ -238,15 +339,15 @@ public final class PathNetworkCompiler {
         }
     }
 
-    private static ValidationIssue issue(IssueSeverity severity, String code, Vec3 position,
+    static ValidationIssue issue(IssueSeverity severity, String code, Vec3 position,
             PathIssueSubject subject, List<String> arguments) {
         return new ValidationIssue(severity, "map.paths." + code, "paths", arguments,
             IssueLocation.from(BlockPos.containing(position)), subject);
     }
 
-    private static ValidationIssue bindingIssue(String code, DestinationKey destination, UUID point, Vec3 position) {
+    static ValidationIssue bindingIssue(String code, PathIssueSubject.Binding destination, UUID point, Vec3 position) {
         return new ValidationIssue(IssueSeverity.ERROR, "map.paths." + code, "paths.binding." + point,
-            List.of(coordinates(position)), IssueLocation.from(BlockPos.containing(position)), new PathIssueSubject.Binding(destination));
+            List.of(coordinates(position)), IssueLocation.from(BlockPos.containing(position)), destination);
     }
 
     private static String coordinates(Vec3 position) {

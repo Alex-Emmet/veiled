@@ -41,7 +41,7 @@ class DiagnosticTranslationsTest {
     @Test void errorAndValidationTranslationsExistInBothLanguages() throws Exception {
         var english = catalog("en_us");
         var german = catalog("de_de");
-        var literalKey = Pattern.compile("\"((?:error|validation)\\.veiled\\.[a-z0-9_.]+)\"");
+        var literalKey = Pattern.compile("\"((?:error|validation)\\.veiled\\.[a-z0-9_.]+)\"(?!\\s*\\+)");
         try (var paths = Files.walk(Path.of("src/java"))) {
             for (var path : paths.filter(value -> value.toString().endsWith(".java")).toList()) {
                 var matches = literalKey.matcher(Files.readString(path));

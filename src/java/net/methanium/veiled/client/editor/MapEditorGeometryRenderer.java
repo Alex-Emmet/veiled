@@ -58,8 +58,7 @@ public final class MapEditorGeometryRenderer {
         net.methanium.veiled.client.editor.navigation.PathEditorRenderer.addGeometry(minecraft, camera, geometry);
         for(var marker:net.methanium.veiled.client.panorama.RoomBorderMarkers.visible(camera.pos))
             cuboid(geometry,marker.getX(),marker.getY(),marker.getZ(),marker.getX()+1,marker.getY()+1,marker.getZ()+1,0xFF36BFD0);
-        var book = ClientMapEditorState.cartography();
-        var page = book == null ? null : book.page(ClientMapEditorState.cartographyPage());
+        var page = ClientMapEditorState.cartographySelectedPage();
         if (page != null) for (var region : page.worldRegions()) {
             var vertices = region.outline();
             for (int i = 0; i < vertices.size(); i++) {

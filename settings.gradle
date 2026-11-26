@@ -12,3 +12,5 @@ pluginManagement {
 // Should match your mod id
 rootProject.name = 'veiled'
 include 'shared-hosting', 'relay-server', 'telemetry', 'engine'
+include 'h2'
+project(':h2').projectDir = file('gradle/h2')

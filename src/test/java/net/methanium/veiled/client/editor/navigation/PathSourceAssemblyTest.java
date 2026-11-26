@@ -8,6 +8,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
@@ -39,6 +41,25 @@ final class PathSourceAssemblyTest {
         var completed = assembly.accept(new PathSourceProtocol.Page(session, transfer, 2, 1, 1,
             HexFormat.of().formatHex(digest.digest()), last));
         assertEquals(target, completed);
+    }
+
+    @Test
+    void removingTheFinalApprovalLeavesTheExplicitPolicyInTheNextRevision() {
+        var object = UUID.randomUUID();
+        var point = UUID.randomUUID();
+        var target = new DestinationKey("0".repeat(64));
+        var previous = new PathDestinationBinding(target, List.of(point), object);
+        var empty = new PathDestinationBinding(target, List.of(), object);
+        var base = PathNetworkDefinition.EMPTY.editBinding(null, previous);
+        var expected = base.editBinding(previous, empty);
+        var assembly = new PathSourceAssembly(new PathSourceRef(2, expected), base);
+        var rows = List.of(new PathSourceRows.Change(new PathSourceRows.Approval(object.toString(), point), true));
+        var bytes = PathSourceRows.encode(rows);
+        var digest = HexFormat.of().formatHex(PackageHashes.sha256Digest().digest(bytes));
+
+        var result = assembly.accept(new PathSourceProtocol.Page(session, transfer, 2, 1, 0, digest, bytes));
+        assertEquals(expected, result);
+        assertEquals(true, result.hasAuthoredIntent());
     }
 
     @Test

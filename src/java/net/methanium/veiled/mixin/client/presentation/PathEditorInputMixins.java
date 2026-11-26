@@ -31,6 +31,12 @@ public final class PathEditorInputMixins {
 
     @Mixin(MouseHandler.class)
     public abstract static class Mouse {
+        @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
+        private void veiled$pathScroll(long handle, double horizontal, double vertical, CallbackInfo callback) {
+            var client = Minecraft.getInstance();
+            if (handle == client.getWindow().handle() && PathEditorTool.scrollSource(client, vertical)) callback.cancel();
+        }
+
         @Inject(method = "onButton", at = @At("HEAD"))
         private void veiled$pathButtons(long handle, MouseButtonInfo button, int action, CallbackInfo callback) {
             Minecraft client = Minecraft.getInstance();

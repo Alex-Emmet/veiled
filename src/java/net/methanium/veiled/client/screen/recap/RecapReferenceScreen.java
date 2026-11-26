@@ -6,6 +6,8 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 import java.util.*;
 import net.methanium.veiled.client.recap.ClientMatchRecapStore;
+import net.methanium.veiled.client.recap.ClientRecapPageSession.ReferenceState;
+import net.methanium.veiled.network.recap.RecapArchiveSection;
 import net.methanium.veiled.client.recap.RecapTooltipViewport.Rect;
 import net.methanium.veiled.presentation.recap.model.*;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -29,6 +31,7 @@ public final class RecapReferenceScreen extends Screen implements RecapOwnedSurf
     private String language;
     private long resources;
     private RecapLink focusedLink;
+    private Button retry;
     public RecapReferenceScreen(Screen parent, RecapLink target) {
         super(Component.translatable("result.veiled.screen.title")); this.parent = parent; this.target = target;
         var owner = (RecapOwnedSurface) parent; key = owner.recapKey(); generation = owner.connectionGeneration();
@@ -38,6 +41,14 @@ public final class RecapReferenceScreen extends Screen implements RecapOwnedSurf
     @Override public boolean isPauseScreen() { return false; }
     @Override protected void init() {
         addRenderableWidget(Button.builder(Component.translatable("gui.back"), b -> onClose()).bounds(12, Math.max(0, height - 28), 100, 20).build());
+        retry = addRenderableWidget(Button.builder(Component.translatable("result.veiled.button.retry"), button -> {
+            var entry = ClientMatchRecapStore.get(key);
+            if (entry == null) return;
+            if (target instanceof RecapLink.Role role) entry.retryReference(RecapArchiveSection.ROLES, role.roleId());
+            else entry.retryReference(RecapArchiveSection.GLOSSARY, RecapTextRenderer.term(target).id());
+            document = null;
+        }).bounds(Math.max(12, width - 112), Math.max(0, height - 28), 100, 20).build());
+        retry.visible = false;
         document = null; tooltip.clear(); links.clear(); focusedLink = null;
     }
     @Override public void onClose() { RoomNavigation.back(parent); }
@@ -64,8 +75,8 @@ public final class RecapReferenceScreen extends Screen implements RecapOwnedSurf
         String selected = minecraft.getLanguageManager().getSelected();
         if (document != e.recap || !Objects.equals(language, selected) || resources != ClientMatchRecapStore.resourceGeneration()) {
             document = e.recap; language = selected; resources = ClientMatchRecapStore.resourceGeneration();
-            text = new RecapTextRenderer(document); tooltip.clear(); links.clear(); focusedLink = null;
-            if (!text.references().permits(target)) { onClose(); return; }
+            text = new RecapTextRenderer(document, e); tooltip.clear(); links.clear(); focusedLink = null;
+            retry.visible = text.references().state(target) == ReferenceState.FAILED;
             var wrapped = new ArrayList<net.minecraft.util.FormattedCharSequence>();
             for (var paragraph : text.detail(target)) { wrapped.addAll(font.split(paragraph, Math.max(1, width - 48))); wrapped.add(net.minecraft.util.FormattedCharSequence.EMPTY); }
             wrapped.addAll(font.split(Component.translatable("result.veiled.reference.historical"), Math.max(1, width - 48)));

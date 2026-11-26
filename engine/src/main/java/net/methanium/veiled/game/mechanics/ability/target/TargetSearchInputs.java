@@ -37,6 +37,8 @@ public final class TargetSearchInputs {
         return player.role() == null ? null : player.effectiveTeam();
     }
 
+    List<GamePlayer> seats() { return order; }
+
     public boolean matches(GameSession session) {
         if (phase != session.phase() || round != session.round() || fact != session.ledger().latestFactId()
                 || order != session.playersBySeat()) return false;

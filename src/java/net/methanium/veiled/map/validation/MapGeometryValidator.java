@@ -33,8 +33,13 @@ public final class MapGeometryValidator {
             if (slot == null) continue;
             requireInside(map, slot.house(), "playerSlots[" + index + "].house", issues);
             requireInside(map, slot.meetingSeat(), "playerSlots[" + index + "].meetingSeat", issues);
-            requireInsideMeetingArea(map.meetingArea(), slot.meetingSeat(),
-                "playerSlots[" + index + "].meetingSeat", issues);
+            var seat = slot.meetingSeat();
+            var meeting = map.meetingArea();
+            String seatPath = "playerSlots[" + index + "].meetingSeat";
+            requireInsideMeetingArea(meeting, seat, seatPath, issues);
+            if (meeting != null && seat != null && Math.abs(seat.y() - meeting.y()) > meeting.target().verticalTolerance()) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.position.seat_outside_meeting_height", seatPath));
+            }
         }
         warnOverlaps(map.playerSlots().stream().map(slot -> slot == null ? null : slot.meetingSeat()).toList(),
             index -> "playerSlots[" + index + "].meetingSeat", "map.position.meeting_seat_overlap", issues);

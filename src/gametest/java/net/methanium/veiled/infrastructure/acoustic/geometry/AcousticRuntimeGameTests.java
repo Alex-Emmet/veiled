@@ -289,6 +289,8 @@ public final class AcousticRuntimeGameTests {
                 helper.succeedWhen(() -> {
                     placeCurrent.run();
                     runtime.tick(players, AcousticMode.DAY);
+                    while (!worker.isEmpty()) worker.removeFirst().run();
+                    runtime.tick(players, AcousticMode.DAY);
                     helper.assertTrue(runtime.voiceSnapshot().canHear(speaker.getUUID(), listener.getUUID()), "Current same-side listeners recover after valid fields complete: "
                         + runtime.cacheDiagnostics() + ", queued=" + worker.size() + ", revision=" + runtime.portalRevision()
                         + ", speaker=" + speaker.position() + ", listener=" + listener.position());
@@ -301,6 +303,48 @@ public final class AcousticRuntimeGameTests {
             });
         });
     }
+    @GameTest public void changingAudienceRevokesVoiceWhileMotionProjectionIsQueued(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var door = helper.absolutePos(new BlockPos(2, 2, 1));
+        var source = door.west();
+        var target = door.east();
+        var worker = new ArrayDeque<Runnable>();
+        var runtime = new AcousticRuntime(level, openDoorCorridor(level, source, door, target),
+            AcousticSearchMode.SYNCHRONOUS_INDEXED, worker::add);
+        var registry = VoiceRoutingRegistry.forServer(level.getServer());
+        var speaker = playerAt(helper, source);
+        var listener = playerAt(helper, target);
+        var participants = List.of(speaker, listener);
+        try {
+            runtime.tick(participants, AcousticMode.DAY);
+            worker.removeFirst().run();
+            runtime.tick(participants, AcousticMode.DAY);
+            helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.ALLOW,
+                "The current participant projection should allow speech through the open door");
+
+            speaker.setPos(listener.position());
+            runtime.tick(participants, AcousticMode.DAY);
+            helper.assertTrue(!worker.isEmpty(), "Motion should queue a replacement projection");
+            registry.attach(speaker, speaker.getUUID(), runtime.contextId(), SpatialVoiceSnapshot.Status.ACTIVE,
+                SpatialVoiceSnapshot.Role.OBSERVER);
+            helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.DENY,
+                "The role change must revoke delivery before the projection worker completes");
+
+            worker.removeFirst().run();
+            runtime.tick(List.of(listener), List.of(speaker), List.of(), AcousticMode.DAY);
+            worker.removeFirst().run();
+            runtime.tick(List.of(listener), List.of(speaker), List.of(), AcousticMode.DAY);
+            helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.DENY,
+                "The former participant projection cannot restore the revoked audience");
+            helper.assertTrue(registry.snapshot().proximity(listener, speaker) == SpatialVoiceSnapshot.Decision.ALLOW,
+                "The replacement projection preserves the permitted direction");
+        } finally {
+            runtime.release();
+            disconnectPlayers(registry, speaker, listener);
+        }
+        helper.succeed();
+    }
+
     private static AcousticTopology openDoorCorridor(net.minecraft.server.level.ServerLevel level, BlockPos source, BlockPos door, BlockPos end) {
         var open = Blocks.OAK_DOOR.defaultBlockState().setValue(BlockStateProperties.OPEN, true)
             .setValue(net.minecraft.world.level.block.DoorBlock.FACING, net.minecraft.core.Direction.EAST);

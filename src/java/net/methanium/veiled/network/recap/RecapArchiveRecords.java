@@ -30,11 +30,13 @@ import net.methanium.veiled.presentation.recap.model.PersonalResult;
 import net.methanium.veiled.presentation.recap.model.RecapBounds;
 import net.methanium.veiled.presentation.recap.model.RecapPlayer;
 import net.methanium.veiled.presentation.recap.model.RecapRole;
+import net.methanium.veiled.presentation.recap.model.RecapRow;
 import net.methanium.veiled.presentation.recap.model.RecapSectionId;
 import net.methanium.veiled.presentation.recap.model.RecapSectionKind;
 import net.methanium.veiled.presentation.recap.model.ResultContribution;
 import net.methanium.veiled.presentation.recap.model.ResultEdge;
 import net.methanium.veiled.presentation.recap.model.VictoryTitlePlan;
+import net.methanium.veiled.presentation.text.GameTerm;
 
 public final class RecapArchiveRecords {
     private static final RecapCodec.ValueEncoding ARCHIVE = RecapCodec.ValueEncoding.ARCHIVE;
@@ -44,6 +46,14 @@ public final class RecapArchiveRecords {
     @FunctionalInterface
     public interface RecordSink {
         void write(RecordWriter record) throws IOException;
+
+        default void write(String identity, RecordWriter record) throws IOException {
+            write(record);
+        }
+
+        default void write(String identity, List<Long> evidence, RecordWriter record) throws IOException {
+            write(identity, record);
+        }
     }
 
     @FunctionalInterface
@@ -57,14 +67,23 @@ public final class RecapArchiveRecords {
 
         switch (section) {
             case PLAYERS -> {
-                for (var player : recap.players()) sink.write(out -> ARCHIVE.player(out, player));
+                for (var player : recap.players()) sink.write(player.id().toString(), out -> ARCHIVE.player(out, player));
             }
             case ROLES -> {
-                for (var role : recap.roles()) sink.write(out -> ARCHIVE.role(out, role));
+                for (var role : recap.roles()) sink.write(role.id(), out -> ARCHIVE.role(out, role));
             }
             case SETTINGS -> {
                 for (var setting : new TreeMap<>(recap.settings()).entrySet()) {
-                    sink.write(out -> ARCHIVE.setting(out, setting.getKey(), setting.getValue()));
+                    sink.write(setting.getKey(), out -> ARCHIVE.setting(out, setting.getKey(), setting.getValue()));
+                }
+            }
+            case GLOSSARY -> {
+                for (var term : GameTerm.values()) {
+                    sink.write(term.id(), out -> {
+                        ARCHIVE.text(out, term.id());
+                        ARCHIVE.text(out, term.nameTranslationKey());
+                        ARCHIVE.text(out, term.descriptionTranslationKey());
+                    });
                 }
             }
             case TITLE -> sink.write(out -> ARCHIVE.message(out, story.title(), 0));
@@ -92,33 +111,9 @@ public final class RecapArchiveRecords {
             case TITLE_PLAN, TITLE_PLAN_CONTRIBUTIONS, TITLE_PLAN_ENDING_RULES, TITLE_PLAN_EVIDENCE -> {
                 if (story.titlePlan() != null) writeTitlePlan(story.titlePlan(), section, sink);
             }
-            case TIMELINE -> {
-                for (var row : recap.rows()) {
-                    sink.write(out -> {
-                        ARCHIVE.timeline(out, row);
-                        out.writeBoolean(row.ballot().isPresent());
-                        if (row.ballot().isPresent()) out.writeLong(row.ballot().orElseThrow().nominationId());
-                    });
-                }
+            case TIMELINE, TIMELINE_DETAILS, TIMELINE_EVIDENCE, BALLOT_VOTERS, BALLOT_REASONS -> {
+                for (var row : recap.rows()) writeTimeline(row, section, sink);
             }
-            case TIMELINE_DETAILS -> {
-                for (var row : recap.rows()) {
-                    for (var detail : row.details()) {
-                        sink.write(out -> {
-                            out.writeLong(row.rowId());
-                            ARCHIVE.message(out, detail, 0);
-                        });
-                    }
-                }
-            }
-            case TIMELINE_EVIDENCE -> {
-                for (var row : recap.rows()) {
-                    for (long factId : row.supportingFactIds()) {
-                        writeEvidence(sink, row.rowId(), factId);
-                    }
-                }
-            }
-            case BALLOT_VOTERS, BALLOT_REASONS -> writeBallots(recap, section, sink);
             case PUBLIC_ACTIONS -> {
                 for (var action : history.actions()) sink.write(out -> ARCHIVE.action(out, action));
             }
@@ -135,7 +130,7 @@ public final class RecapArchiveRecords {
                 for (int i = 0; i < story.subtitles().size(); i++) {
                     int subtitleIndex = i;
                     for (long factId : story.subtitles().get(i).supportingFactIds()) {
-                        sink.write(out -> {
+                        sink.write(Integer.toString(subtitleIndex), out -> {
                             out.writeInt(subtitleIndex);
                             out.writeLong(factId);
                         });
@@ -163,7 +158,7 @@ public final class RecapArchiveRecords {
     }
 
     private static void writeEvidence(RecordSink sink, long parentId, long factId) throws IOException {
-        sink.write(out -> {
+        sink.write(Long.toString(parentId), out -> {
             out.writeLong(parentId);
             out.writeLong(factId);
         });
@@ -186,27 +181,47 @@ public final class RecapArchiveRecords {
         }
     }
 
-    private static void writeBallots(MatchRecap recap, RecapArchiveSection section, RecordSink sink)
-            throws IOException {
-        for (var row : recap.rows()) {
-            if (row.ballot().isEmpty()) continue;
-            var voters = row.ballot().orElseThrow().voters();
-            for (int i = 0; i < voters.size(); i++) {
-                int voterIndex = i;
-                var voter = voters.get(i);
-                if (section == RecapArchiveSection.BALLOT_VOTERS) {
-                    writeBallotRow(sink, row.rowId(), voterIndex, out -> ARCHIVE.voter(out, voter));
-                } else {
-                    for (var reason : voter.reasons()) {
-                        writeBallotRow(sink, row.rowId(), voterIndex, out -> ARCHIVE.message(out, reason, 0));
+    public static void writeTimeline(RecapRow row, RecapArchiveSection section, RecordSink sink) throws IOException {
+        String identity = Long.toString(row.rowId());
+        switch (section) {
+            case TIMELINE -> sink.write(identity, row.supportingFactIds(), out -> {
+                ARCHIVE.timeline(out, row);
+                out.writeBoolean(!row.details().isEmpty());
+                out.writeBoolean(!row.supportingFactIds().isEmpty());
+                out.writeBoolean(row.ballot().isPresent());
+                if (row.ballot().isPresent()) out.writeLong(row.ballot().orElseThrow().nominationId());
+            });
+            case TIMELINE_DETAILS -> {
+                for (var detail : row.details()) {
+                    sink.write(identity, out -> {
+                        out.writeLong(row.rowId());
+                        ARCHIVE.message(out, detail, 0);
+                    });
+                }
+            }
+            case TIMELINE_EVIDENCE -> {
+                for (long factId : row.supportingFactIds()) writeEvidence(sink, row.rowId(), factId);
+            }
+            case BALLOT_VOTERS, BALLOT_REASONS -> {
+                if (row.ballot().isEmpty()) return;
+                var voters = row.ballot().orElseThrow().voters();
+                for (int i = 0; i < voters.size(); i++) {
+                    var voter = voters.get(i);
+                    if (section == RecapArchiveSection.BALLOT_VOTERS) {
+                        writeBallotRow(sink, row.rowId(), i, out -> ARCHIVE.voter(out, voter));
+                    } else {
+                        for (var reason : voter.reasons()) {
+                            writeBallotRow(sink, row.rowId(), i, out -> ARCHIVE.message(out, reason, 0));
+                        }
                     }
                 }
             }
+            default -> throw new IllegalArgumentException("Not a timeline section: " + section);
         }
     }
 
     private static void writeBallotRow(RecordSink sink, long rowId, int voterIndex, RecordWriter value) throws IOException {
-        sink.write(out -> {
+        sink.write(Long.toString(rowId), out -> {
             out.writeLong(rowId);
             out.writeInt(voterIndex);
             value.write(out);
@@ -221,6 +236,7 @@ public final class RecapArchiveRecords {
                 case PLAYERS -> new RecapArchiveRow.Player(readPlayer(in));
                 case ROLES -> new RecapArchiveRow.Role(readRole(in));
                 case SETTINGS -> new RecapArchiveRow.Setting(ARCHIVE.text(in), ARCHIVE.text(in));
+                case GLOSSARY -> new RecapArchiveRow.Glossary(ARCHIVE.text(in), ARCHIVE.text(in), ARCHIVE.text(in));
                 case TITLE -> new RecapArchiveRow.Title(ARCHIVE.message(in, 0));
                 case SUBTITLES -> new RecapArchiveRow.Subtitle(nonNegative(in), ARCHIVE.message(in, 0));
                 case ENDING_RULES -> new RecapArchiveRow.EndingRule(ARCHIVE.text(in));
@@ -296,8 +312,10 @@ public final class RecapArchiveRecords {
         var section = new RecapSectionId(nonNegative(in), ARCHIVE.enumeration(in, RecapSectionKind.class), in.readLong());
         if (section.occurrence() < 0) throw new IOException("Negative archive section occurrence");
         var sentence = ARCHIVE.message(in, 0);
+        boolean details = in.readBoolean();
+        boolean evidence = in.readBoolean();
         var nomination = in.readBoolean() ? OptionalLong.of(in.readLong()) : OptionalLong.empty();
-        return new RecapArchiveRow.Timeline(rowId, section, sentence, nomination);
+        return new RecapArchiveRow.Timeline(rowId, section, sentence, nomination, details, evidence);
     }
 
     private static RecapArchiveRow.BallotVoter readVoter(DataInputStream in) throws IOException {

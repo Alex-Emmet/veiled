@@ -39,35 +39,32 @@ final class StatusKnowledgeEffectApplier {
         }
     }
 
-    void applyStatuses(List<AbilityResolution> results) {
-        // Protection must apply before poison, including effects from the same night step.
-        for (AbilityResolution result : results) {
-            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
-            var provenance = new EffectProvenance(result.intent().actorId(),
-                result.ability().instanceId(), result.ability().definition().id());
-            for (StatusApplication status : result.effects().statusApplications()) {
-                if (status.status().flags().contains(StatusFlag.POISON_IMMUNE)) session.statuses().apply(status, provenance);
-            }
-            }
+    void applyPoisonImmunity(AbilityResolution result) {
+        var provenance = statusProvenance(result);
+        for (StatusApplication status : result.effects().statusApplications()) {
+            if (status.status().flags().contains(StatusFlag.POISON_IMMUNE)) session.statuses().apply(status, provenance);
         }
-        for (AbilityResolution result : results) {
-            try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
-            EffectProvenance provenance = new EffectProvenance(result.intent().actorId(),
-                result.ability().instanceId(), result.ability().definition().id());
-            for (StatusApplication status : result.effects().statusApplications()) {
-                if (!status.status().flags().contains(StatusFlag.POISON_IMMUNE)
-                        && !session.statuses().apply(status, provenance)) continue;
-                result.effects().statusApplied(status);
-                if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
-                        session.round(), session.currentTick(), result.intent().actorId(),
-                        result.ability().instanceId(), result.ability().definition().id(),
-                        status.target(), status.status().id()));
-                }
-                result.effects().applied();
+    }
+
+    void applyStatuses(AbilityResolution result) {
+        var provenance = statusProvenance(result);
+        for (StatusApplication status : result.effects().statusApplications()) {
+            if (!status.status().flags().contains(StatusFlag.POISON_IMMUNE)
+                    && !session.statuses().apply(status, provenance)) continue;
+            result.effects().statusApplied(status);
+            if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
+                session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
+                    session.round(), session.currentTick(), provenance.actor(),
+                    provenance.abilityInstanceId(), provenance.abilityId(),
+                    status.target(), status.status().id()));
             }
-            }
+            result.effects().applied();
         }
+    }
+
+    private static EffectProvenance statusProvenance(AbilityResolution result) {
+        return new EffectProvenance(result.intent().actorId(),
+            result.ability().instanceId(), result.ability().definition().id());
     }
 
     void applyKnowledge(List<AbilityResolution> results) {
@@ -81,24 +78,21 @@ final class StatusKnowledgeEffectApplier {
         }
     }
 
-    private record Delivery(AbilityResolution result, ObservationRequest request) {}
-
-    ExactWork<List<InformationGeneration>> beginObservations(List<AbilityResolution> results) {
-        var deliveries = results.stream().flatMap(result -> result.effects().observations().stream()
-            .map(request -> new Delivery(result, request))).toList();
-        return ExactWork.sequence(deliveries, this::beginDelivery);
+    ExactWork<?> beginObservations(List<AbilityResolution> results) {
+        return ExactWork.sequence(results, result -> ExactWork.sequence(result.effects().observationsForDelivery(),
+            request -> beginDelivery(result, request)));
     }
 
-    private ExactWork<InformationGeneration> beginDelivery(Delivery delivery) {
-        var result = delivery.result();
+    private ExactWork<InformationGeneration> beginDelivery(AbilityResolution result, ObservationRequest request) {
         var effects = result.effects();
         var provenance = new InformationProvenance(effects.registrationTrace(), effects.unreliabilityCauses());
-        var effective = effects.unreliableInformationForced() ? delivery.request().forcedUnreliable() : delivery.request();
+        var effective = effects.unreliableInformationForced() ? request.forcedUnreliable() : request;
 
         return new ExactWork<>() {
             private ExactWork<InformationGeneration> pending;
 
             public boolean advance(ResolutionWorkBudget budget) {
+                if (pending == null && !budget.trySpend()) return false;
                 try (var ignored = session.ledger().captureFacts(effects::committedFact)) {
                     if (pending == null) {
                         pending = session.information().beginResolve(effective, result.ability().definition().deliveryTiming(),

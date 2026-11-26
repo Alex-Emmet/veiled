@@ -42,14 +42,14 @@ The following settings live in `config/veiled/world.properties`:
 | `preparationBorderNanosPerTick` | `2000000` | Room-border cleanup execution budget |
 | `geometryWorkers` | `2` | Detached compilation workers |
 | `geometryQueueCapacity` | `16` | Queued detached compilation limit |
-| `preparationCreateWorldMillis` | `120000` | Runtime creation stage deadline |
-| `preparationChunkLoadMillis` | `120000` | Chunk preparation stage deadline |
-| `preparationAcousticMillis` | `600000` | Artifact loading/validation stage deadline |
-| `preparationSessionMillis` | `60000` | Session creation, participant initialization, or client readiness stage deadline |
+| `preparationCreateWorldMillis` | `120000` | Match startup runtime creation stall allowance |
+| `preparationChunkLoadMillis` | `120000` | Required-chunk loading stall allowance |
+| `preparationAcousticMillis` | `600000` | Editor section capture stall allowance |
+| `preparationSessionMillis` | `60000` | Match startup stall allowance for participant initialization, client readiness, border cleanup, portal validation, and voice handoff |
 
-Legacy `preparation*Ticks` properties are read as milliseconds at 50 ms per configured tick if the corresponding `Millis` property is absent. Runtime deadline accounting uses elapsed wall time regardless of current TPS. Gameplay phase deadlines remain tick-based.
+Legacy `preparation*Ticks` properties are read as milliseconds at 50 ms per configured tick if the corresponding `Millis` property is absent. Preparation stalls use monotonic elapsed time. Gameplay phase deadlines remain tick-based.
 
-The acoustic capture allowance is shared across all publications owned by the world host. `acousticScanCellsPerTick` rounds up to whole 4096-cell sections. The first job rotates each tick, and worker completion polling runs independently of the capture allowance. `FAST_BLOCKING` is an explicit development benchmark mode.
+The acoustic capture allowance is shared across all publications owned by the world host. `acousticScanCellsPerTick` rounds up to whole 4096-cell sections. The first job rotates each tick, and worker completion polling runs independently of the capture allowance. Recent server tick headroom caps the time allowance. The artifact I/O worker encodes detached capture batches. Shared batch credits apply backpressure before the next palette copy. `FAST_BLOCKING` is an explicit development benchmark mode.
 
 An editor's prior palette capture retains a deterministic subset up to `geometryCacheSections`, favoring retained sections and recording explicit reuse accesses. A large capture no longer discards the entire cache. Block and block-entity writes invalidate neighboring sections; unlocated writes invalidate the full capture. Bounds changes prevent reuse. Datapack reload invalidates editor compilation caches. A complete physical capture remains reusable even if compilation fails. Partial/cancelled captures never replace it. Editor release clears retained palettes. Capture progress includes both copied and reused sections. Classification and room construction still run in full on detached input. Disk-backed geometry caching remains a measured follow-up, not a publication dependency.
 
@@ -62,6 +62,18 @@ The initial-position barrier allows runtime component preparation and participan
 Rules and seat assignments prepare once, in deterministic order. Minecraft participant initialization runs in batches. Each connected participant must acknowledge its expected runtime dimension and house chunk using the current server-issued token. Duplicate and stale acknowledgements do not advance readiness. Disconnected roster members keep their assigned roles and can rejoin; they do not prevent activation while offline. Reconnection invalidates their previous acknowledgement and reinitializes their Minecraft state.
 
 The pending session is not exposed as the active match. Its simulation and ordinary match voice routing remain closed. The initial-night clock starts during activation, after readiness. Timeout and cancellation use the existing failed-start cleanup path.
+
+## Rule resolution
+
+The Minecraft rule resolver stops starting budgeted work when it has spent 5 ms of owner time in a tick. Set the JVM property `veiled.resolution.nanosPerTick` to change the allowance or to zero to disable elapsed-time checks. A callback can run past the allowance. `RULE_PUMP_OVERRUN` counts those crossings, and `RULE_RESOLUTION` records slice duration.
+
+Player-list domains retain the ordered eligible players and reconstruct combinations by ordinal. Their page cache holds at most four pages of 128 values. Selection reserves a random draw until the resolver has read the value and checked the current domain and recipient. Counts through `Integer.MAX_VALUE` use Java's existing bounded draw, including singleton domains. Larger counts use version 1 byte rejection sampling.
+
+Minecraft spills enumerated candidate sets above 128 values to private temporary files under `java.io.tmpdir`. Each page is capped at 4 MiB of encoded data. The rule resolver polls page work and adopts results on the owner thread. Borrowed information can project values as they are read. Copied information keeps the first occurrence of each value in the original order.
+
+No data migration is required. Make sure the JVM temporary directory is writable and has space for active candidate files. If a process exits abruptly, remove abandoned `veiled-information-*` directories after verifying that no running Veiled process owns them. Large archive facts still use the existing archive writer.
+
+Content providers with growing candidate searches can stream ordered values through `DomainInputs.beginVisit`. Keep the visitor's continuation pending until it completes. For rule callbacks that scan players or history, use `AbilityEffect.Resumable` and keep random decisions at the existing commitment point. Final role replacement and death publication still commit together.
 
 ## Reproducible measurements
 
@@ -109,19 +121,66 @@ On a headless Linux host, provide a virtual display for the client suite:
 , xvfb-run -a nix develop -c bash ./gradlew verifyVeiled
 ```
 
+## Cartography and boundary rendering
+
+Historical cartography wire v2 transfers a complete admitted snapshot. The sender encodes it into temporary storage. The receiver verifies the hash and the document semantics, then keeps frame offsets, stable IDs, and tile coordinates for independent content reads. Each accepted document budgets an estimated 512 KiB for cached decoded records. Disk storage, decoded records, and uploaded textures have separate lifetimes.
+
+File-store map and draft metadata reference a hashed cartography archive. Its stored offsets allow tile and overlay reads without initializing a second document. Position-based page selection reads spatial index nodes and resolves exact region footprints when needed. The connections sidebar requests bounded windows from the archive index. Final editor publication runs cartography validation on a worker and checks the captured revision again before accepting the result. File-store saves and immutable publications still rewrite the archive. H2 named-draft checkpoints store raster stripes of up to 16 tiles and overlay blocks of up to 32 records. They reuse unchanged block BLOBs. On reopen they verify and spool every referenced BLOB before decoding individual records.
+
+The editor requests visible raster tiles by address and detail level. Native color sampling reads one addressed tile. Exact tools spool encoded tiles into a temporary indexed file under the existing 4 MiB read limit. A worker holds its file lease through cancellation. Fill bounds decoded tile residency, and crop and resize confirmation count pixels without constructing the transformed raster. Label and link drawing use viewport windows. Inspectors fetch selected objects by ID, and the links screen keeps a graph summary and one search window. The server keeps matching link ordinals in a bitmap and reads only the requested link rows after the first search. The Regions inspector loads one logical page on demand. A position query can test a proposed region edit against the existing indexes without rebuilding the document. Modern mutations validate the changed data and use bounded commands and checkpoint rows.
+
+Match, public lobby, compiled preview, selected-upcoming, and published catalogue viewers receive page metadata first. They request raster detail and viewport overlays and reject replies from older view generations. Archive format 2 stores raster detail tiles and bounds for groups of 32 overlay rows. The overlay worker skips groups outside the query, examines up to 128 candidates per request, and returns a continuation in authored order. Older archives and resident drafts calculate detail samples when asked. Selected-upcoming and published-catalogue workers hold their installed package leases until they finish reading. For a streamed remote preview the game server verifies the relay blocks it needs for those reads. Older releases use the historical wire v2 preview.
+
+The viewer limits each raster window to 2,048 candidates. It uses native tiles at scale 0.5 or higher when the window fits, and samples lower detail on the render worker otherwise. Raster reads are cached up to 16 MiB and 4,096 entries. Native and GPU texture retention share a 32 MiB limit and prepare at most 12 textures per frame. The label index supplies up to 512 candidates per frame. Width measurement caches include the font, language, and style, and the renderer caps both new measurements and final text work.
+
+Boundary wire v2 still installs the admitted collision plan before the client can use it for movement. For drawing, the client indexes the source contours and clips nearby walls on a worker. It retains one padded viewport window for the current plan. A changed plan invalidates that window and any queued result.
+
 ## Navigation and template publication
 
 Publication discovers support heights in detached section geometry. Each compilation window includes the neighboring sections required by its movement rules and emits bounded navigation pages. Primitive half-block column keys retain deduplicated heights. Exact destination columns remain separate, so off-lattice positions cannot alias ordinary samples. Shape queries use a snapshot-backed `BlockGetter`, never a live server world. The fixed movement profile is a standing 0.6 by 1.8 player. Unknown block-entity collision is treated as an obstruction and unsafe support. Nodes retain height, directed edges retain their passage waypoints and door references, and the compiler still validates standing positions and directed passages with `WalkabilityEvaluator`. Reports include publication wall time and the recorded navigation artifact size.
 
-Navigation format 4 uses a hashed directory and bounded pages with stable node references. The reader checks directed edges, incoming relationships, and required destination reachability before publication. Format 3 remains readable under the current movement profile. Acoustic format 11 records the portable lantern classification. Maps with older acoustic artifacts need republication. Live navigation contexts retain metadata and a lease on the published source. Encoding, reads and validation run on owned workers.
+Native H2 publication writes sharded navigation format 9. Destination and approach lookups use the pinned object UUID and containment geometry, so overlapping objects keep independent entries in the index and in compiled previews. Navigation readers also support formats 3, 4, 5, 7, and 8 under their respective compatibility rules. Paged acoustic publication writes format 12. Dense acoustic format 11 remains readable. The readers validate connectivity, capability flags, and the dependencies declared by each format. Live navigation contexts retain metadata and a lease on the published source. Encoding, reads and validation run on owned workers.
+
+Primary lobby release format 7 resolves the exact H2 map publication and stages its files on disk. The release keeps a small metadata root and lists the original indexed cartography archive in the retained inventory. The retained-bundle copy uses the existing paged inventory and checks the sealed hashes before adopting terrain. Runtime navigation uses the portable pinned source and receipt. Cartography sends page metadata first and reads raster and detail on demand from the retained archive. Artifact reads and transfer workers hold bundle leases until they finish. An interrupted bundle copy resumes against the publication UUID in its recorded release manifest. Format 6 keeps its inline cartography under the 16 MiB manifest limit.
+
+Paged acoustic and navigation jobs can compile the same frozen capture concurrently. Each keeps the existing page order and validators. The owner collects both results after the workers finish, then rechecks the editor revision before transfer to publication. The save log records one operation ID with dependency spans for capture, compile, publication, receipt verification, and metadata adoption. Capture summaries include owner time, inspected sections, palette reuse, encoded bytes, and capture writer wait. Compare terminal save elapsed time between cold and warm runs, since compile spans can overlap.
+
+A local Minecraft 26.3 server GameTest on a Ryzen 7 5700X, Nix JDK 25, and ext4 published the same H2 source revision and editor world three times. The map was a 15 × 15 platform with one enclosed house and a door, four destinations, two path points, and one bidirectional link. The first save began after source setup and a draft checkpoint, with an empty section cache.
+
+| Measurement | First publication | Repeat 1 | Repeat 2 |
+| --- | ---: | ---: | ---: |
+| Total publication | 8.29 s | 3.07 s | 2.93 s |
+| Section palettes copied / reused | 4 / 0 | 0 / 4 | 0 / 4 |
+| Owner capture | 36.25 ms | 0.37 ms | 0.11 ms |
+| Navigation compile wall time | 4.57 s | 2.36 s | 2.37 s |
+| World publication wall time | 2.71 s | 0.54 s | 0.40 s |
+| Sampled peak JVM RSS / used heap | 1,234 / 729 MiB | 1,252 / 725 MiB | 1,252 / 722 MiB |
+
+The compiled topology cache stayed empty. Each save encoded 65,568 capture bytes and merged four acoustic pages. Acoustic ordered output peaked at 13,072 pending bytes. All 12 blobs reopened and matched their receipt lengths and digests. This is one in-process sequence with uncontrolled filesystem cache state and host contention. Separate JDBC timings and peak source-page residency remain unmeasured.
+
+The same fixture compared persisted point lookup and point moves in legacy JSON and H2. Each store ran in three fresh JVMs, with one first lookup and move plus 20 repetitions per JVM. Median repeated lookups ranged from 4.69 to 11.19 ms for JSON and from 1.03 to 2.45 ms for H2. Median repeated moves ranged from 10.76 to 23.62 ms for JSON and from 5.95 to 15.39 ms for H2. The legacy read includes reloading and decoding the draft.
+
+Each JSON move durably wrote the complete draft, between 13,334 and 13,336 bytes. The H2 transaction updated one current point and its link coverage and appended a point version, a source revision, and a receipt. Reopening found no new link or destination versions. The 20-repeat batch wrote 327,680 filesystem bytes in the legacy process and 380,928 in H2. Sampled peak RSS ranged from 150 to 163 MiB for JSON and from 153 to 157 MiB for H2. The stores were seeded before timing. A matched whole-publication comparison remains open because the legacy path can reuse previously published artifacts.
+
+Chunk load stalls use the last completed chunk. Accepted compilation has no total deadline. Client readiness, transport connection and read idle, and shutdown settlement use separate timeouts.
 
 The publication transaction writes the editor template, always builds a separate marker-free match template for new published revisions, writes acoustics and any successful navigation artifact, and only then commits map metadata. The clean variant is required even with disabled or failed optional navigation. Recovery removes abandoned variants and graph files and independently validates required committed artifacts. Normally published matches clone the match variant and perform no room-border mutations at startup. Old compatible published maps retain bounded runtime cleanup.
 
-The server sends a manifest for the published artifact. For format 4, clients request pages, verify their directory proofs, and decode bounded fragments on an artifact worker. Format 3 uses the bounded whole-artifact transfer. The send scheduler consumes prefetched bytes. A transfer from a retired context cannot install into its replacement.
+The H2 publication path stages both template variants on the world I/O worker. On the artifact worker it writes a version 1 world snapshot with ordered paths and streamed file bytes, then reopens it and verifies both template inventories before installation. H2 package export streams the selected manifest's blobs into the portable package layout. Export reopens the generated package archive and verifies its inventory before promotion. These passes use disk scratch and bounded memory.
+
+The pinned v3 playable profile also streams canonical source in 128-row pages. The installer and runtime reopen build temporary disk-backed indexes to verify destination and road identities with bounded pages. Package leases keep the verified receipt and source identity. The worker deletes its index after validation, while the runtime keeps the compiled navigation file open.
+
+New streamed packages with schema-12 cartography carry a small preview root and an on-disk proof index for the cartography archive. The standalone host browser and the in-game catalogue server verify archive blocks of at most 64 KiB and cache 16 blocks per open preview. With a format-2 archive, a fitted view reads the stored detail tiles. A format-1 preview may read many native blocks to sample a fitted view of a dense page.
+
+The offline `sourcePackage` command writes navigation authoring snapshots in `veiled-path-source-v1`. Export pins one revision and requests at most 128 rows per page. Import stages batches of up to 128 rows and reconciles current and historical reads after reopening H2. The package byte limit applies to the stream. The historical point and link limits apply to the legacy map definition readers.
+
+The server sends a manifest for the published artifact. For paged formats 4, 5, 7, 8, and 9, clients request pages, verify their directory proofs, and decode bounded fragments on an artifact worker. Formats 8 and 9 also serve keyed road and approach batches. Format 3 uses the bounded whole-artifact transfer. The send scheduler consumes prefetched bytes. A transfer from a retired context cannot install into its replacement.
 
 Clients with graph sharing can inspect physical map connectivity. Set `navigationGraphSharing=false` when passages must remain private. The server still enforces position rules with sharing disabled.
 
 Client routing resumes when missing pages arrive and retains D* cost state independently of decoded graph pages. Cost pages beyond the resident allowance spill to a file owned by the active search. Door changes repair affected routes, including routes made shorter by a newly available door. A concluded unreachable search can be cached. Missing pages, failed transfers and an unavailable starting node do not cache an unreachable result. The client captures local collision inputs before submitting a search.
+
+Authored-road reconstruction writes one 89-byte scratch record per directed passage or terminal approach. The planner releases the road search labels before validating and reading the selected passages in forward order. With the current 40,000-label allowance, one journey uses at most 3,560,089 bytes of scratch file data. A window contains up to 256 segments and overlaps the previous window by four segments. The client can retain a displayed window, its prepared successor, and a replacement search independently. The scratch file stays owned by the road continuation until its final window is ready or the continuation retires. Retirement waits for in-flight navigation work before closing the file.
 
 `NavigationAccessProjector` uses shared guidance eligibility and authoritative physical night locks. The overlay permits guidance only during return-home and meeting positioning, without adding free-day house-ownership restrictions. Effective permission changes increment the access revision; unrelated phase changes do not send another identical overlay. It includes no roles, room owners, or other participants' permissions. Directed access extensions remain unnecessary for current guidance phases. The old live-world navigation adapter remains available for validation GameTests but is no longer part of runtime routing.
 
@@ -132,3 +191,10 @@ The server defaults to asynchronous indexed acoustics. Two workers process a bou
 The missing spyglass state and mixins in the shared checkout were completed as requested. The normal `verifyVeiled` task runs without source exclusions or special test-side overrides. The tests cover indexed acoustic parity, sparse capture coverage and fairness, incremental/full topology equivalence, publication fault recovery including navigation, marker-free template startup, stale route results, transport bounds, readiness-token validation, and delayed initial-night activation.
 
 The timers record final-history projection, terminal traversal, acoustic field search, terminal mix publication, participant save, runtime level close and storage close separately. The automated tests exercise these paths. A populated Pueblo latency comparison remains pending.
+
+
+## Catalogue paging and asset transfers
+
+The relay keeps a handle to the active immutable H2 catalogue generation. Each current page reads at most 16 release records and may look ahead by one row. Family summaries hold one recommendation per family, and the host Versions screen holds one history page plus its two cursors. Direct lookups read one release. The encoded version-page maximum is 2,129,922 bytes. A family summary adds up to 32 bytes for its outer JSON object. Legacy listings use bounded query windows and an 8 MiB encoded response limit.
+
+The relay admits up to `contentWorkers + contentQueue` content connections, with at most `contentWorkers` active request workers. A file download holds a 64 KiB read buffer and at most one copied 64 KiB write buffer per worker, settling that write before reading another chunk. JSON responses also hold their worker until the write settles, so queued connections hold no pre-encoded catalogue page. The Minecraft asset scheduler budgets 4 MiB of encoded charges globally and 256 KiB per connection through transport write completion and acknowledgement. These budgets account for different buffers. H2 uses a 2 MiB cache target per open database, and successive imports retain separate generation files on disk.

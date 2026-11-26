@@ -7,8 +7,9 @@ pluginManagement {
 
 rootProject.name = 'veiled-services'
 include 'shared-hosting', 'relay-server'
-include 'telemetry', 'engine'
+include 'telemetry', 'engine', 'h2'
 project(':engine').projectDir = file('../engine')
 project(':telemetry').projectDir = file('../telemetry')
 project(':shared-hosting').projectDir = file('../shared-hosting')
 project(':relay-server').projectDir = file('../relay-server')
+project(':h2').projectDir = file('../gradle/h2')

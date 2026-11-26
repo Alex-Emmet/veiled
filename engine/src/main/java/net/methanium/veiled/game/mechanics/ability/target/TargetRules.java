@@ -5,7 +5,11 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 
 import java.util.HashSet;
+import java.util.List;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 
 
 public final class TargetRules {
@@ -68,14 +72,29 @@ public final class TargetRules {
             }
 
             @Override
-            public boolean hasLegalTargetList(net.methanium.veiled.game.session.state.GameSession session,
-                    net.methanium.veiled.game.participant.player.GamePlayer actor, AbilityInstance ability, TargetSpec spec) {
-                var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
-                if (spec.minimumPlayers() > amount || spec.maximumPlayers() < amount) return false;
-                var excluded = spec.excludedPlayers();
-                return session.playersBySeat().stream().filter(player ->
-                    ((allowSelf && spec.allowSelf()) || !player.id().equals(actor.id())) && !excluded.contains(player.id())
-                    && context.alive(player.id()) && spec.life().allows(true)).limit(amount).count() == amount;
+            public ExactWork<Boolean> beginLegalTargetList(TargetValidationContext context, TargetSpec spec, List<GamePlayer> seats) {
+                if (spec.minimumPlayers() > amount || spec.maximumPlayers() < amount) return ExactWork.completed(false);
+                if (amount == 0) return ExactWork.completed(true);
+                if (!spec.life().allows(true)) return ExactWork.completed(false);
+
+                var actor = context.actor();
+                return spec.beginExcludedPlayers().then(excluded -> new ExactWork.Capture<>("Player list availability is incomplete") {
+                    private final java.util.Iterator<GamePlayer> players = seats.iterator();
+                    private int eligible;
+
+                    @Override
+                    protected Boolean capture(ResolutionWorkBudget budget) {
+                        while (players.hasNext()) {
+                            if (!budget.trySpend()) return null;
+                            var id = players.next().id();
+                            if (((allowSelf && spec.allowSelf()) || !id.equals(actor.id()))
+                                    && !excluded.contains(id) && context.alive(id) && ++eligible == amount) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                });
             }
         };
     }

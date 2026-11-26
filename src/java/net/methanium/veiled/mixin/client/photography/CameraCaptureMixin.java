@@ -14,6 +14,6 @@ public abstract class CameraCaptureMixin {
     @Inject(method = "renderItemInHand", at = @At("HEAD"))
     private void veiled$captureCompletedWorld(CallbackInfo callback) {
         var purpose = CapturePurpose.of(((GameRenderer) (Object) this).gameRenderState().levelRenderState);
-        if (purpose != null && purpose.photograph() != null) ClientPhotographCapture.capture(purpose.photograph());
+        if (purpose != null && purpose.photograph() != null) ClientPhotographCapture.capture(purpose);
     }
 }

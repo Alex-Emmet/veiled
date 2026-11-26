@@ -99,6 +99,13 @@ public final class ClientUiState {
             timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
                 net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
         }
+        if (previous != null && needsPositionGuidance(previous.requiredPosition())
+                && current.requiredPosition() != null && current.requiredPosition().atRequiredPosition()
+                && previous.requiredPosition().kind() == current.requiredPosition().kind()
+                && current.clientTiming().eventSplashTicks() > 0) {
+            timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.navigation.arrived"),
+                net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
+        }
         if (!after.pending()) NOTICES.invalidateGroup("decision");
     }
 
@@ -289,7 +296,9 @@ public final class ClientUiState {
         if (needsPositionGuidance(position)) {
             Component message = positionMessage(position.kind());
             if (net.methanium.veiled.client.navigation.ClientNavigationService.noRouteAvailable())
-                message = message.copy().append(". ").append(Component.translatable("hud.veiled.navigation.no_route"));
+                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation.no_route"));
+            else if (net.methanium.veiled.client.navigation.ClientNavigationService.routePending())
+                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation.pending"));
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;

@@ -2,9 +2,11 @@ package net.methanium.veiled.game.information;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
@@ -27,6 +29,7 @@ import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRe
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress;
 import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.session.state.SessionTestAccess;
@@ -123,6 +126,66 @@ class ProductionDomainBudgetTest {
     @Test
     void unreliableDeliveryDrawsTheSameValueAcrossAllowances() {
         assertEquals(deliverUnreliableNoble(Long.MAX_VALUE), deliverUnreliableNoble(1));
+    }
+
+    @Test
+    void cancellingAnOrdinalReadDoesNotConsumeTheObservationDraw() {
+        var session = TestSessionFactory.createConfiguredRoles("noble", "monk", "chef", "imp", "poisoner");
+        var observer = session.players().getFirst();
+        var reading = forcedOrdinalRead(session, player -> true);
+        var work = resolve(session, reading);
+
+        var index = advanceToReservation(session, work, BigInteger.TEN);
+        work.cancel();
+
+        try (var retry = session.random().reserveIndex(BigInteger.TEN)) {
+            assertEquals(index, retry.index());
+        }
+        assertTrue(observer.knowledge().entries().isEmpty());
+        resolve(session, reading).finish();
+        var entry = observer.knowledge().entries().getLast();
+        assertEquals(entry.candidates().beginReadOrdinal(index).finish(), entry.value());
+    }
+
+    @Test
+    void changedDomainDuringAnOrdinalReadRecapturesBeforeCommittingTheDraw() {
+        var session = TestSessionFactory.createConfiguredRoles("noble", "monk", "chef", "imp", "poisoner");
+        var observer = session.players().getFirst();
+        var work = resolve(session, forcedOrdinalRead(session, GamePlayer::alive));
+
+        var index = advanceToReservation(session, work, BigInteger.valueOf(6));
+        session.players().getLast().markDead();
+        for (int i = 0; i < 1_000 && !work.advance(new ResolutionWorkBudget(1)); i++) {}
+        work.completedValue();
+
+        var entry = observer.knowledge().entries().getLast();
+        assertEquals(BigInteger.valueOf(6), entry.candidates().candidateCount());
+        assertEquals(entry.candidates().beginReadOrdinal(index).finish(), entry.value());
+        assertFalse(entry.value().players().contains(session.players().getLast().id()));
+        assertEquals(1, observer.knowledge().entries().size());
+    }
+
+    private static ObservationRequest forcedOrdinalRead(GameSession session, Predicate<GamePlayer> eligible) {
+        var observer = session.players().getFirst();
+        var truth = InformationValue.players(session.playersBySeat().subList(1, 3).stream().map(GamePlayer::id).toList());
+        return request(observer.id(), truth, InformationDomains.playerList(2, eligible)).forcedUnreliable();
+    }
+
+    private static BigInteger advanceToReservation(GameSession session, ExactWork<?> work, BigInteger candidateCount) {
+        BigInteger index;
+        try (var expected = session.random().reserveIndex(candidateCount)) {
+            index = expected.index();
+        }
+
+        for (int i = 0; i < 1_000; i++) {
+            assertFalse(work.advance(new ResolutionWorkBudget(1)));
+            try (var probe = session.random().reserveIndex(BigInteger.ONE)) {
+                assertEquals(BigInteger.ZERO, probe.index());
+            } catch (IllegalStateException reserved) {
+                return index;
+            }
+        }
+        return fail("Observation did not reserve a random index");
     }
 
     // Returns the delivered value's index in the plausible list and the next match draw.

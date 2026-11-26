@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
@@ -27,6 +29,8 @@ import net.methanium.veiled.game.mechanics.death.model.DeathSource;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.mechanics.death.rules.LethalImmunityContext;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 
@@ -47,105 +51,122 @@ final class LethalEffectResolver {
         }
     }
 
-    List<GameEvent> resolveLethalBatch(List<AbilityResolution> results, DeathCause cause,
-            Map<java.util.UUID, LethalAttempt.SourceRole> sourceRoles) {
-        List<GameEvent> events = new ArrayList<>();
-        List<ProtectionEffect> protections = new ArrayList<>();
-        List<LethalRedirectEffect> redirects = new ArrayList<>();
-        for (AbilityResolution result : results) {
+    ExactWork<Void> beginLethalBatch(List<AbilityResolution> results, DeathCause cause,
+            Map<UUID, LethalAttempt.SourceRole> sourceRoles, List<GameEvent> events) {
+        boolean nightKill = session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL;
+        if (results.isEmpty() && !nightKill) return ExactWork.completed(null);
+
+        var batch = new LethalBatch(cause, sourceRoles);
+        return ExactWork.forEach(results, batch::collectDefenses)
+            .then(ignored -> {
+                if (!nightKill) return ExactWork.completed(null);
+                return ExactWork.forEach(session.selectedRoles().takeRetaliations(), batch::routeRetaliation)
+                    .then(routed -> ExactWork.forEach(session.committedEffects().takeDueLethals(session.round(),
+                        net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.PROTECTION_AND_LETHAL),
+                        batch::routeScheduled));
+            })
+            .then(ignored -> ExactWork.sequence(results, result ->
+                ExactWork.forEach(result.effects().lethalAttempts(), emitted -> batch.routeEmitted(result, emitted))))
+            .then(ignored -> ExactWork.forEach(batch.grouped.entrySet(), batch::resolveVictim))
+            .then(ignored -> batch.beginFinalizeDeaths(events, nightKill));
+    }
+
+    private final class LethalBatch {
+        private final DeathCause cause;
+        private final Map<UUID, LethalAttempt.SourceRole> sourceRoles;
+        private final Map<UUID, List<ProtectionEffect>> protections = new HashMap<>();
+        private final Map<UUID, List<LethalRedirectEffect>> redirects = new HashMap<>();
+        private final Map<UUID, List<PendingLethal>> grouped = new LinkedHashMap<>();
+        private final Map<Long, AbilityResolution> contributionOwners = new HashMap<>();
+        private final Map<ActionExecutionId, AbilityResolution> owners = new HashMap<>();
+        private final List<DeathRequest> requests = new ArrayList<>();
+        private long ordinal;
+
+        private LethalBatch(DeathCause cause, Map<UUID, LethalAttempt.SourceRole> sourceRoles) {
+            this.cause = cause;
+            this.sourceRoles = sourceRoles;
+        }
+
+        private void collectDefenses(AbilityResolution result) {
             try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
-            for (ProtectionEffect protection : result.effects().protections()) {
-                protections.add(protection);
-                result.effects().applied();
-                if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
-                    session.ledger().protection(session.factContext(), new NightProtectionRecord(session.round(),
-                        session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
-                        result.ability().definition().id(), protection.target(), protection.scope()));
+                for (var protection : result.effects().protections()) {
+                    protections.computeIfAbsent(protection.target(), key -> new ArrayList<>()).add(protection);
+                    result.effects().applied();
+                    if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
+                        session.ledger().protection(session.factContext(), new NightProtectionRecord(session.round(),
+                            session.currentTick(), result.intent().actorId(), result.ability().instanceId(),
+                            result.ability().definition().id(), protection.target(), protection.scope()));
+                    }
+                }
+                for (var redirect : result.effects().lethalRedirects()) {
+                    redirects.computeIfAbsent(redirect.protectedTarget(), key -> new ArrayList<>()).add(redirect);
+                    result.effects().applied();
                 }
             }
-            redirects.addAll(result.effects().lethalRedirects());
-            if (!result.effects().lethalRedirects().isEmpty()) result.effects().applied();
-            }
         }
-        Map<UUID, List<PendingLethal>> grouped = new java.util.LinkedHashMap<>();
-        Map<Long, AbilityResolution> contributionOwners = new java.util.HashMap<>();
-        long ordinal = 0;
-        if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
-            for (var attempt : session.selectedRoles().takeRetaliations()) {
-                var instance = UUID.nameUUIDFromBytes(attempt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                var routed = routeAttempt(new PendingLethal(ordinal++, recordLethalAttempt(attempt, instance)),
-                    cause, protections, redirects, contributionOwners);
-                if (routed != null) grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
-            }
+
+        private void routeRetaliation(LethalAttempt attempt) {
+            var instance = UUID.nameUUIDFromBytes(attempt.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            route(new PendingLethal(ordinal++, recordLethalAttempt(attempt, instance)));
         }
-        if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
-            for (var effect : session.committedEffects().takeDueLethals(session.round(),
-                    net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.PROTECTION_AND_LETHAL)) {
-                var source = effect.source();
-                var attempt = new LethalAttempt(source.actor(), effect.target(), source.abilityId(),
-                    effect.attackKind(), effect.policy(), new LethalAttempt.SourceRole(source.roleId(), source.team(), source.archetype()),
-                    source.executionId());
-                attempt = recordLethalAttempt(attempt, source.abilityInstanceId());
-                RoutedAttempt routed = routeAttempt(new PendingLethal(ordinal++, attempt), cause, protections, redirects, contributionOwners);
-                if (routed != null) grouped.computeIfAbsent(routed.victim(), ignored -> new ArrayList<>()).add(routed.attempt());
-                session.audit("lethal_attempt", source.actor() + ":" + effect.target() + ":" + effect.attackKind());
-            }
+
+        private void routeScheduled(net.methanium.veiled.game.mechanics.effect.ScheduledLethalEffect effect) {
+            var source = effect.source();
+            var attempt = new LethalAttempt(source.actor(), effect.target(), source.abilityId(), effect.attackKind(),
+                effect.policy(), new LethalAttempt.SourceRole(source.roleId(), source.team(), source.archetype()), source.executionId());
+            route(new PendingLethal(ordinal++, recordLethalAttempt(attempt, source.abilityInstanceId())));
+            session.audit("lethal_attempt", source.actor() + ":" + effect.target() + ":" + effect.attackKind());
         }
-        Map<net.methanium.veiled.game.history.action.ActionExecutionId, AbilityResolution> owners = new java.util.HashMap<>();
-        for (AbilityResolution result : results) {
+
+        private void routeEmitted(AbilityResolution result, LethalAttempt emitted) {
             try (var ignored = session.ledger().captureFacts(result.effects()::committedFact)) {
-            for (LethalAttempt emitted : result.effects().lethalAttempts()) {
-                LethalAttempt attempt = (emitted.sourceRole() == null
+                var attempt = (emitted.sourceRole() == null
                     ? emitted.withSourceRole(sourceRoles.get(emitted.source())) : emitted).withExecutionId(result.executionId());
                 owners.put(result.executionId(), result);
                 if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                     attempt = recordLethalAttempt(attempt, result.ability().instanceId());
                 }
                 session.audit("lethal_attempt", attempt.source() + ":" + attempt.target() + ":" + attempt.attackKind());
-                if (attempt.attackKind() == net.methanium.veiled.game.mechanics.death.model.AttackKind.DEMON_NIGHT_KILL
-                        && attempt.sourceRole().team()
-                            != net.methanium.veiled.game.content.role.definition.Team.BAD) {
+                if (attempt.attackKind() == AttackKind.DEMON_NIGHT_KILL
+                        && attempt.sourceRole().team() != net.methanium.veiled.game.content.role.definition.Team.BAD) {
                     throw new IllegalStateException("Instigator night kill used by non-Bad role " + attempt.source());
                 }
                 var pending = new PendingLethal(ordinal++, attempt);
                 contributionOwners.put(pending.ordinal(), result);
-                RoutedAttempt routed = routeAttempt(pending, cause, protections, redirects, contributionOwners);
-                if (routed != null) {
-                    grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
-                }
-            }
+                route(pending);
             }
         }
-        List<DeathRequest> requests = new ArrayList<>();
-        for (var entry : grouped.entrySet()) {
-            DeathRequest resolved = resolveLethalChain(entry.getKey(), entry.getValue(), cause, protections, contributionOwners);
+
+        private void route(PendingLethal pending) {
+            var routed = routeAttempt(pending, cause, protections, redirects, contributionOwners);
+            if (routed != null) grouped.computeIfAbsent(routed.victim(), victim -> new ArrayList<>()).add(routed.attempt());
+        }
+
+        private void resolveVictim(Map.Entry<UUID, List<PendingLethal>> entry) {
+            var resolved = resolveLethalChain(entry.getKey(), entry.getValue(), cause, protections, contributionOwners);
             if (resolved != null) requests.add(resolved);
         }
-        if (!requests.isEmpty()) {
-            var finalRequests = session.deaths().replaceFinalLethal(requests, events);
-            var records = session.deaths().finalizeResolved(finalRequests);
-            for (var record : records) {
-                var fact = session.ledger().timeline().stream().filter(entry -> entry.value() == record).findFirst().orElseThrow();
-                for (var request : finalRequests) {
-                    if (!request.victim().equals(record.victim())) continue;
-                    for (var executionId : request.executionIds()) {
-                        var owner = owners.get(executionId);
-                        if (owner != null) {
-                            owner.effects().committedFact(fact.id());
-                            owner.effects().applied();
-                        }
+
+        private ExactWork<Void> beginFinalizeDeaths(List<GameEvent> events, boolean nightKill) {
+            if (requests.isEmpty() && !nightKill) return ExactWork.completed(null);
+
+            return session.deaths().beginFinalLethal(requests, events, (request, factId) -> {
+                for (var executionId : request.executionIds()) {
+                    var owner = owners.get(executionId);
+                    if (owner != null) {
+                        owner.effects().committedFact(factId);
+                        owner.effects().applied();
                     }
                 }
-            }
-            events.addAll(net.methanium.veiled.game.mechanics.event.GameEvents.forDeaths(records));
+            }, records -> {
+                events.addAll(net.methanium.veiled.game.mechanics.event.GameEvents.forDeaths(records));
+                if (nightKill) {
+                    session.statuses().expireAfterNightStep(session.round(),
+                        net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.PROTECTION_AND_LETHAL);
+                    session.selectedRoles().reactToAttacks();
+                }
+            });
         }
-        if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL) {
-            session.statuses().expireAfterNightStep(session.round(),
-                net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.PROTECTION_AND_LETHAL);
-        }
-        if (session.phase() == MatchPhase.NIGHT_RESOLUTION && cause == DeathCause.NIGHT_KILL)
-            session.selectedRoles().reactToAttacks();
-        return events;
     }
 
     private LethalAttempt recordLethalAttempt(LethalAttempt attempt, UUID abilityInstance) {
@@ -170,7 +191,8 @@ final class LethalEffectResolver {
     }
 
     private RoutedAttempt routeAttempt(PendingLethal pending, DeathCause cause,
-            List<ProtectionEffect> protections, List<LethalRedirectEffect> redirects, Map<Long, AbilityResolution> owners) {
+            Map<UUID, List<ProtectionEffect>> protections, Map<UUID, List<LethalRedirectEffect>> redirects,
+            Map<Long, AbilityResolution> owners) {
         UUID victim = pending.attempt().target();
         Set<UUID> visited = new LinkedHashSet<>();
         while (true) {
@@ -179,11 +201,11 @@ final class LethalEffectResolver {
             if (survivingAgainstDefenses(victim, List.of(pending), cause, protections, owners).isEmpty()) return null;
             UUID currentVictim = victim;
             LethalAttempt currentAttempt = pending.attempt();
-            LethalRedirectEffect redirect = redirects.stream()
+            LethalRedirectEffect redirect = redirects.getOrDefault(victim, List.of()).stream()
                 .filter(effect -> effect.matches(cause, currentAttempt, currentVictim))
-                .sorted(java.util.Comparator.comparingInt((LethalRedirectEffect effect) -> session.player(effect.source()).seatIndex())
+                .min(java.util.Comparator.comparingInt((LethalRedirectEffect effect) -> session.player(effect.source()).seatIndex())
                     .thenComparing(effect -> effect.source().toString()).thenComparing(LethalRedirectEffect::abilityId))
-                .findFirst().orElse(null);
+                .orElse(null);
             if (redirect == null) return new RoutedAttempt(victim, pending);
             UUID next = redirect.redirectTarget();
             if (visited.contains(next)) {
@@ -196,14 +218,14 @@ final class LethalEffectResolver {
     }
 
     private List<PendingLethal> survivingAgainstDefenses(UUID victim, List<PendingLethal> attempts,
-            DeathCause batchCause, List<ProtectionEffect> protections, Map<Long, AbilityResolution> owners) {
+            DeathCause batchCause, Map<UUID, List<ProtectionEffect>> protections, Map<Long, AbilityResolution> owners) {
         GamePlayer target = session.player(victim);
         if (!target.alive()) return List.of();
         List<PendingLethal> surviving = new ArrayList<>();
         for (PendingLethal pending : attempts) {
             LethalAttempt attempt = pending.attempt();
-            boolean protectedTarget = !attempt.policy().ignoresProtection() && protections.stream()
-                .anyMatch(protection -> protection.target().equals(victim) && protection.blocks(batchCause, attempt));
+            boolean protectedTarget = !attempt.policy().ignoresProtection() && protections.getOrDefault(victim, List.of()).stream()
+                .anyMatch(protection -> protection.blocks(batchCause, attempt));
             boolean roleImmune = !protectedTarget && target.role().functionalDefinition().lethalImmunities().stream()
                 .filter(binding -> binding.active(session, target))
                 .anyMatch(binding -> binding.modifier().blocks(new LethalImmunityContext(session, target), attempt));
@@ -228,7 +250,7 @@ final class LethalEffectResolver {
     }
 
     private DeathRequest resolveLethalChain(UUID originalVictim, List<PendingLethal> originalAttempts,
-            DeathCause batchCause, List<ProtectionEffect> protections, Map<Long, AbilityResolution> owners) {
+            DeathCause batchCause, Map<UUID, List<ProtectionEffect>> protections, Map<Long, AbilityResolution> owners) {
         UUID victim = originalVictim;
         List<PendingLethal> attempts = List.copyOf(originalAttempts);
         Set<UUID> visited = new LinkedHashSet<>();

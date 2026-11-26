@@ -19,7 +19,7 @@ public final class GameManagerAssembly {
             if (hostedMaps != null) rollback.own(() -> hostedMaps
                 .finishShutdown(new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
             var world = WorldServices.create(server, context, storage, mapStorage, rollback);
-            var editor = EditorServices.create(server, storage.maps());
+            var editor = EditorServices.create(server, storage.maps(), world.host());
             var runtime = new net.methanium.veiled.server.lifecycle.MatchRuntimeOwner(server);
             var nextTick = new net.methanium.veiled.server.runtime.ServerNextTickQueue();
             rollback.prioritize(storageOwner);

@@ -7,7 +7,6 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.stream.IntStream;
 
 import net.methanium.veiled.game.content.core.roles.state.SelectedRoleState;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
@@ -30,10 +29,11 @@ public final class PublicNightActionDomains {
     private PublicNightActionDomains() {}
 
     public static InformationDomain chambermaid(UUID observer, List<UUID> targets) {
-        return (session, request) -> chambermaid(observer, targets, session.round()).candidates(session, request);
+        return InputInformationDomain.resumable((session, request) ->
+            chambermaid(observer, targets, session.round()).beginCapture(session, request));
     }
 
-    public static InformationDomain chambermaid(UUID observer, List<UUID> targets, int selectedRound) {
+    public static InputInformationDomain chambermaid(UUID observer, List<UUID> targets, int selectedRound) {
         var selected = List.copyOf(targets);
         if (selected.size() >= Integer.SIZE - 1) throw new IllegalArgumentException("Too many Chambermaid targets");
         return InputInformationDomain.resumable((session, request) -> {
@@ -68,20 +68,20 @@ public final class PublicNightActionDomains {
 
         @Override
         public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(IntStream.range(0, 1 << targets.size()).iterator(),
+            return PublicInformationDomains.possibleMaskCounts(targets.size(),
                 mask -> DomainSearch.any(new Branches(alternatives(mask)), branch -> {
                     var query = new PublicWorldQuery(world);
                     branch.forEach(constraint -> constraint.accept(query));
                     return query.beginWork();
-                }), Integer::bitCount).map(counts -> counts.stream().distinct().sorted().map(InformationValue::integer).toList());
+                }));
         }
 
         // Alternatives per target in the previous search order: ordinary action, Hydra-granted action, Godfather.
-        private List<List<Consumer<PublicWorldQuery>>> alternatives(int mask) {
+        private List<List<Consumer<PublicWorldQuery>>> alternatives(long mask) {
             var result = new ArrayList<List<Consumer<PublicWorldQuery>>>();
             for (int index = 0; index < targets.size(); index++) {
                 UUID target = targets.get(index);
-                boolean selected = (mask & 1 << index) != 0;
+                boolean selected = (mask & 1L << index) != 0;
                 var options = new ArrayList<Consumer<PublicWorldQuery>>();
                 options.add(world -> world.roleBeforeNight(target, selectedRound, role -> !role.abilityIds().contains("godfather_kill")
                     && selectionPossible(target, role, selected)));

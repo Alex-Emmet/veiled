@@ -1,46 +1,116 @@
 package net.methanium.veiled.client.navigation;
 
-import net.methanium.veiled.client.presentation.*;
-import net.methanium.veiled.client.session.*;
-
-import net.methanium.veiled.client.*;
-
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.methanium.veiled.config.persistence.ConfigStore;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.participant.PositionView;
+import net.methanium.veiled.spatial.GuidanceTarget;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
 
 public final class NavigationPathRenderer {
     private static NavigationRoutePayload guidance;
-    private static net.methanium.veiled.client.navigation.GuidanceRoute spatialGuidance;
-    private static int tick;
-    private static double visibilityDistance;
+    private static GuidanceRoute spatialGuidance;
+    private static RouteSupportSnapshot support;
+    private static ClientLevel acceptedLevel;
+    private static long geometryRevision;
     private static int routeSegment;
+    private static double routeFraction;
+    private static GuidanceTarget boundTarget;
+    private static ClientLevel targetLevel;
+
+    record Accepted(NavigationSurfaceCache.GeometryKey key, RouteSupportSnapshot support, long startSegment,
+                    double base, int segment, double fraction, boolean arrived) {}
 
     private NavigationPathRenderer() {}
-
-    public static void register() {
-        visibilityDistance = ConfigStore.loadNavigationSettings().visibilityDistance();
-        ClientTickEvents.END_CLIENT_TICK.register(NavigationPathRenderer::onTick);
-    }
 
     public static void update(NavigationRoutePayload payload) {
         if (ClientSpatialState.sequence() > 0) return;
         guidance = payload.route().waypoints().isEmpty() ? null : payload;
-        routeSegment = 0;
+        spatialGuidance = null;
+        accepted();
+        support = guidance == null ? null : RouteSupportSnapshot.capture(acceptedLevel, guidance.route(), null, 0);
     }
-    public static void update(net.methanium.veiled.client.navigation.GuidanceRoute route) {
+
+    public static void update(GuidanceRoute route) {
+        var previous = spatialGuidance;
+        var previousLevel = acceptedLevel;
+        var previousSupport = support;
         guidance = null;
         spatialGuidance = route.route().waypoints().isEmpty() ? null : route;
-        routeSegment = 0;
+        accepted();
+        boolean sameRoute = previous != null && previousLevel == acceptedLevel && previous.generation() == route.generation()
+            && previous.contextSequence() == route.contextSequence() && previous.target().equals(route.target());
+        support = spatialGuidance == null ? null : RouteSupportSnapshot.capture(acceptedLevel, route.route(),
+            sameRoute ? previousSupport : null, sameRoute ? route.startSegment() - previous.startSegment() : 0);
     }
 
-    public static void progress(int segmentIndex) { routeSegment = Math.max(routeSegment, segmentIndex); }
+    private static void accepted() {
+        geometryRevision++;
+        acceptedLevel = Minecraft.getInstance().level;
+        routeSegment = 0;
+        routeFraction = 0;
+    }
 
-    public static void clear() { guidance = null; spatialGuidance = null; }
+    public static void progress(int segmentIndex) { progress(segmentIndex, 0); }
+
+    public static void progress(int segmentIndex, double fraction) {
+        if (segmentIndex < routeSegment) return;
+        routeFraction = segmentIndex == routeSegment ? Math.max(routeFraction, fraction) : fraction;
+        routeSegment = segmentIndex;
+    }
+
+    public static void clear() {
+        guidance = null;
+        spatialGuidance = null;
+        support = null;
+        acceptedLevel = null;
+        NavigationSurfaceRenderer.invalidateGeometry();
+    }
+
+    static Accepted route(ClientLevel level, String dimension, Vec3 body) {
+        if (acceptedLevel != level) return null;
+        var route = spatialGuidance;
+        long connection = ClientSpatialState.connectionEpoch();
+        long context = ClientSpatialState.sequence();
+        if (route != null) {
+            if (!dimension.equals(route.dimension()) || !ClientSpatialState.matches(route.target().contextId(), route.contextSequence())
+                    || !route.target().equals(ClientSpatialState.target())) return null;
+            return new Accepted(new NavigationSurfaceCache.GeometryKey(connection, context, route.generation(), geometryRevision,
+                RouteSurface.HALF_WIDTH), support, route.startSegment(), route.startDistance(), routeSegment, routeFraction,
+                route.target().destination().contains(body.x, body.y, body.z));
+        }
+        var legacy = guidance;
+        if (context != 0 || legacy == null || !dimension.equals(legacy.destination().levelId())
+                || !matches(legacy, ClientGameState.view())) return null;
+        var destination = legacy.destination();
+        double dx = body.x - destination.x();
+        double dz = body.z - destination.z();
+        boolean arrived = dx * dx + dz * dz <= destination.radius() * destination.radius()
+            && Math.abs(body.y - destination.y()) <= PositionRegion.DEFAULT_VERTICAL_TOLERANCE;
+        return new Accepted(new NavigationSurfaceCache.GeometryKey(connection, context, geometryRevision, geometryRevision,
+            RouteSurface.HALF_WIDTH), support, 0, 0, routeSegment, routeFraction, arrived);
+    }
+
+    static PositionTarget destination(ClientLevel level, String dimension) {
+        var context = ClientSpatialState.context();
+        var target = ClientSpatialState.target();
+        if (boundTarget != target) {
+            boundTarget = target;
+            targetLevel = target == null ? null : level;
+        }
+        return context != null && target != null && targetLevel == level && context.dimension().equals(dimension)
+            ? target.destination() : null;
+    }
+
+    static void clearTarget() {
+        boundTarget = null;
+        targetLevel = null;
+    }
 
     public static boolean matches(NavigationRoutePayload payload, PlayerGameView view) {
         if (view == null || view.requiredPosition() == null || !view.matchId().equals(payload.matchId())
@@ -53,36 +123,5 @@ public final class NavigationPathRenderer {
 
     public static void reconcile(PlayerGameView view) {
         if (guidance != null && !matches(guidance, view)) clear();
-    }
-
-    private static void onTick(Minecraft minecraft) {
-        if (spatialGuidance != null) {
-            var route = spatialGuidance;
-            if (!ClientSpatialState.matches(route.target().contextId(), route.contextSequence()) || !route.target().equals(ClientSpatialState.target())) {
-                spatialGuidance = null;
-                return;
-            }
-            if (++tick % 5 != 0 || minecraft.player == null || minecraft.level == null
-                    || !minecraft.level.dimension().identifier().toString().equals(route.dimension())) return;
-            if (route.target().destination().contains(minecraft.player.getX(), minecraft.player.getY(), minecraft.player.getZ())) return;
-            for (var point : GuidanceParticles.localRoute(route.route(), routeSegment, minecraft.player.position(), visibilityDistance))
-                minecraft.level.addParticle(ParticleTypes.END_ROD, point.x, point.y + 0.12, point.z, 0, 0, 0);
-            return;
-        }
-        if (++tick % 5 != 0 || guidance == null || minecraft.player == null || minecraft.level == null) return;
-        var view = ClientGameState.view();
-        if (!matches(guidance, view)) {
-            clear();
-            return;
-        }
-        var target = guidance.destination();
-        if (!minecraft.level.dimension().identifier().toString().equals(target.levelId())) return;
-        double dx = minecraft.player.getX() - target.x();
-        double dz = minecraft.player.getZ() - target.z();
-        if (dx * dx + dz * dz <= target.radius() * target.radius()
-                && Math.abs(minecraft.player.getY() - target.y()) <= net.methanium.veiled.map.model.position.PositionRegion.DEFAULT_VERTICAL_TOLERANCE) return;
-        for (var point : GuidanceParticles.localRoute(guidance.route(), routeSegment, minecraft.player.position(), visibilityDistance)) {
-            minecraft.level.addParticle(ParticleTypes.END_ROD, point.x, point.y + 0.12, point.z, 0, 0, 0);
-        }
     }
 }

@@ -27,7 +27,7 @@ final class CartographyWorkspaceRenderer {
             MapCanvasTransform transform, UUID editorSession, MapEditorView view, LocalPlayer player,
             net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector inspector, long selectionRevision, long documentRevision,
             boolean showGrid, int gridOpacity, boolean chooseCopy, boolean chooseRedirect, String error,
-            boolean selectingPreviewPosition, boolean formConflict, boolean formsDirty, long documentBytes) {}
+            boolean selectingPreviewPosition, boolean formConflict, boolean formsDirty) {}
 
     private final CartographyCanvasRenderer canvasRenderer;
     private final CartographyPageList pages;
@@ -59,7 +59,7 @@ final class CartographyWorkspaceRenderer {
         boolean showGrid = frame.showGrid(); int gridOpacity = frame.gridOpacity();
         boolean chooseCopy = frame.chooseCopy(), chooseRedirect = frame.chooseRedirect();
         String error = frame.error(); boolean selectingPreviewPosition = frame.selectingPreviewPosition();
-        boolean formConflict = frame.formConflict(), formsDirty = frame.formsDirty(); long documentBytes = frame.documentBytes();
+        boolean formConflict = frame.formConflict(), formsDirty = frame.formsDirty();
         graphics.fill(0, 0, width, 80, 0xD0181D19);
         graphics.fill(0, height - 24, width, height, 0xD0181D19);
         for (var bounds : new UiRect[] {layout.pages(), layout.inspector()}) if (bounds != null)
@@ -89,7 +89,8 @@ final class CartographyWorkspaceRenderer {
         String status = error;
         if (selectingPreviewPosition && status.isEmpty()) status = Component.translatable("screen.veiled.cartography.preview_position_prompt").getString();
         if (status.isEmpty() && formConflict) status = Component.translatable("screen.veiled.cartography.form_conflict").getString();
-        if (status.isEmpty() && !ClientMapEditorState.cartographyReady()) status = Component.translatable(ClientMapEditorState.cartographyStatus() == ClientMapEditorState.CartographyStatus.FAILED ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading").getString();
+        if (status.isEmpty() && (!ClientMapEditorState.cartographyReady() || ClientMapEditorState.cartographyRasterLoading()
+                || page != null && !ClientMapEditorState.cartographyOverlaysReady(page.id()))) status = Component.translatable(ClientMapEditorState.cartographyStatus() == ClientMapEditorState.CartographyStatus.FAILED ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading").getString();
         if (status.isEmpty() && (inspector == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.LINK || inspector == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.LABEL) && selectionRevision != documentRevision) status = Component.translatable("error.veiled.map.editor_action_stale").getString();
         if (status.isEmpty() && page != null) status = font.plainSubstrByWidth(page.displayName(), width / 4) + " | " + Component.translatable("screen.veiled.cartography." + tools.tool.name().toLowerCase(Locale.ROOT)).getString() + " | " + Math.round(transform.scale() * 100) + "%";
         if (error.isEmpty() && inspector == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.PROJECTION && page != null && player != null) {
@@ -111,8 +112,6 @@ final class CartographyWorkspaceRenderer {
             if (formsDirty) syncStatus += " | " + Component.translatable("screen.veiled.cartography.local_input").getString();
             if (!view.editorNames().isEmpty()) syncStatus += " | " + Component.translatable("screen.veiled.cartography.editors_present",
                 String.join(", ", view.editorNames())).getString();
-            if (documentBytes >= 0) syncStatus += " | " + Component.translatable("screen.veiled.cartography.size_budget",
-                documentBytes / 1024, CartographyLimits.DOCUMENT_BYTES / 1024).getString();
         }
         graphics.text(font, font.plainSubstrByWidth(status, width - 12), 6, height - 23, 0xFFDCCDA7, false);
         graphics.text(font, font.plainSubstrByWidth(syncStatus, width - 12), 6, height - 11, 0xFFDCCDA7, false);

@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import net.methanium.veiled.config.model.WaitingConfig;
+import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
@@ -42,8 +43,9 @@ public final class SetupAvailabilityService {
     private final MatchPacketSender send;
     private int startCheckTick = Integer.MIN_VALUE;
     private List<ValidationIssue> startIssues = List.of();
-    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map,
-            List<String> participationEvidenceIssues, long roleAssignmentRevision, boolean saving, boolean storageUncertain) {}
+    private record StartCheckInputs(WaitingConfig config, WaitingRoster.Snapshot roster, MapDefinition map, WorldState publicationState,
+            List<String> participationEvidenceIssues, long roleAssignmentRevision, boolean saving, boolean storageUncertain,
+            boolean rosterAnalysisFinished) {}
     private StartCheckInputs startCheckInputs;
 
     SetupAvailabilityService(MinecraftServer server, BooleanSupplier waiting, BooleanSupplier activeMatch,
@@ -123,13 +125,15 @@ public final class SetupAvailabilityService {
         }
         var config = configuration.waitingConfig();
         var map = config.mapId() == null ? null : matchMapSources.matchMap(config.mapId());
-        var inputs = new StartCheckInputs(config, connections.waitingRosterSnapshot(), map,
+        var publicationState = map == null ? null : matchMapSources.publishedMatchState(map).orElse(null);
+        var inputs = new StartCheckInputs(config, connections.waitingRosterSnapshot(), map, publicationState,
             connections.participationEvidenceIssues(connections.requestedRosterSnapshot().participants()),
-            nextMatchRoles.revision(), connections.rosterSaving() || configuration.saving(), configuration.uncertain());
+            nextMatchRoles.revision(), connections.rosterSaving() || configuration.saving(), configuration.uncertain(),
+            configuration.waitingPublicRoster().completion().isDone());
         int tick = server.getTickCount();
         if (!inputs.equals(startCheckInputs) || tick - startCheckTick >= 20) {
             var issues = new java.util.ArrayList<>(startup.checkStart().issues());
-            if (map != null && configuration.mapWorldState(map) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+            if (map != null && (publicationState == null ? configuration.mapWorldState(map) : publicationState) != WorldState.AVAILABLE) {
                 issues.add(new ValidationIssue(IssueSeverity.ERROR, "game.start.unavailable", "map", List.of()));
             }
             startIssues = List.copyOf(issues);

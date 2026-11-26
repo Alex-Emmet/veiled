@@ -52,14 +52,14 @@ public record PathNetworkDefinition(List<PathPoint> points,
             }
         }
         destinationBindings = List.copyOf(destinationBindings);
-        var destinations = new HashSet<DestinationKey>();
+        var destinations = new HashSet<String>();
         for (var binding : destinationBindings) {
-            if (!destinations.add(binding.destination())) {
+            if (!destinations.add(binding.identity())) {
                 throw new IllegalArgumentException("Duplicate destination binding");
             }
         }
         destinationBindings = destinationBindings.stream()
-            .sorted(Comparator.comparing(binding -> binding.destination().digest())).toList();
+            .sorted(Comparator.comparing(PathDestinationBinding::identity)).toList();
         points = points.stream()
             .sorted(Comparator.comparing(PathPoint::id)).toList();
         links = links.stream()
@@ -135,9 +135,16 @@ public record PathNetworkDefinition(List<PathPoint> points,
     }
 
     public PathNetworkDefinition setBinding(DestinationKey destination, List<UUID> pointIds) {
+        return editBinding(null, new PathDestinationBinding(destination, pointIds));
+    }
+
+    public PathNetworkDefinition editBinding(PathDestinationBinding previous, PathDestinationBinding replacement) {
         var next = new ArrayList<>(destinationBindings);
-        next.removeIf(binding -> binding.destination().equals(destination));
-        if (!pointIds.isEmpty()) next.add(new PathDestinationBinding(destination, pointIds));
+        if (previous != null) next.remove(previous);
+        if (replacement != null) {
+            next.removeIf(binding -> binding.identity().equals(replacement.identity()));
+            next.add(replacement);
+        }
         return new PathNetworkDefinition(points, links, next);
     }
 }

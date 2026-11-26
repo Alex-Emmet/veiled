@@ -53,11 +53,37 @@ class CartographyCodecTest {
             var entries=List.of(new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("remote","map","Map",null,
                     true,true,true,false,family,"Release 2",2,true),
                 new net.methanium.veiled.network.view.cartography.CartographyCatalogueEntry("local","map","Map",null,true,true,false,false));
-            var catalogue=new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(),4,0,true,entries);
+            var catalogue = new PublishedCartographyProtocol.Catalogue(UUID.randomUUID(), UUID.randomUUID(), 4,
+                PublishedCartographyProtocol.PageStatus.AVAILABLE, null, entries);
             PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer,catalogue);
             assertEquals(catalogue,PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
+            var prepared = new PublishedCartographyProtocol.Catalogue(catalogue.epoch(), catalogue.requestId(), catalogue.revision(),
+                catalogue.status(), catalogue.nextCursor(), entries, PublishedCartographyProtocol.EncodedRows.prepare(entries));
+            PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer, prepared);
+            assertEquals(catalogue, PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
             assertFalse(buffer.isReadable());
         } finally {buffer.release();}
+    }
+    @Test void emptyCataloguePageCarriesContinuationAndRequestIdentity() {
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            var epoch = UUID.randomUUID();
+            var id = UUID.randomUUID();
+            String cursor = "r" + "a".repeat(64) + ".release";
+            var request = new PublishedCartographyProtocol.CatalogueRequest(epoch, id, 4, cursor, "village", null);
+            PublishedCartographyProtocol.CatalogueRequest.CODEC.encode(buffer, request);
+            assertEquals(request, PublishedCartographyProtocol.CatalogueRequest.CODEC.decode(buffer));
+
+            var page = new PublishedCartographyProtocol.Catalogue(epoch, id, 4,
+                PublishedCartographyProtocol.PageStatus.AVAILABLE, cursor, List.of());
+            PublishedCartographyProtocol.Catalogue.CODEC.encode(buffer, page);
+            assertEquals(page, PublishedCartographyProtocol.Catalogue.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+            assertThrows(IllegalArgumentException.class, () -> new PublishedCartographyProtocol.CatalogueRequest(
+                epoch, id, -1, cursor, "village", null));
+        } finally {
+            buffer.release();
+        }
     }
     @Test void recoveryCarriesOperationIdentityAndServerOutcome() {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
@@ -101,13 +127,13 @@ class CartographyCodecTest {
         String hash = CartographyCodec.hash(bytes);
         var transfer = new CartographyFragmentAssembler(hash, bytes.length, 1);
         assertTrue(transfer.accept(0, bytes)); assertTrue(transfer.accept(0, bytes));
-        assertArrayEquals(bytes, transfer.finish());
+        assertEquals(book, transfer.decode());
         byte[] corrupt = bytes.clone(); corrupt[0]++;
         assertThrows(IllegalArgumentException.class, () -> transfer.accept(0, corrupt));
         assertThrows(IllegalArgumentException.class, () -> transfer.accept(1, bytes));
         assertThrows(IllegalArgumentException.class, () -> transfer.accept(0, new byte[1]));
         var corruptTransfer = new CartographyFragmentAssembler(hash, bytes.length, 1);
-        corruptTransfer.accept(0, corrupt); assertThrows(IllegalArgumentException.class, corruptTransfer::finish);
+        corruptTransfer.accept(0, corrupt); assertThrows(IllegalArgumentException.class, corruptTransfer::decode);
     }
     @Test void refusesOversizeAndTrailingDocumentsBeforeInstalling() {
         assertThrows(RuntimeException.class, () -> CartographyCodec.decode(new byte[CartographyLimits.DOCUMENT_BYTES + 1]));
@@ -132,6 +158,8 @@ class CartographyCodecTest {
             new MapEditorAction.ReplaceMapElement("base", element), new MapEditorAction.RemoveMapElement("base", element.id()),
             new MapEditorAction.AddMapHotspot("base", hotspot), new MapEditorAction.ReplaceMapHotspot("base", hotspot), new MapEditorAction.RemoveMapHotspot("base", hotspot.id()),
             new MapEditorAction.SetPageWorldRegions("base", List.of(new MapWorldRegion("world", 0, -64, 0, 100, 320, 100, 1))),
+            new MapEditorAction.PutMapWorldRegion("base", new MapWorldRegion("world", 0, -64, 0, 100, 320, 100, 3)),
+            new MapEditorAction.RemoveMapWorldRegion("base", "world"),
             new MapEditorAction.CopyMapDrawing("base", "tower"), new MapEditorAction.CaptureMapCorner("base", "region", true, 1),
             new MapEditorAction.AddReciprocalMapHotspot("base", hotspot, hotspot));
         for (var action : actions) {

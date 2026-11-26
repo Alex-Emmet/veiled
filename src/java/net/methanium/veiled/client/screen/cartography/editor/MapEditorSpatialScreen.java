@@ -74,6 +74,15 @@ final class MapEditorSpatialScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("screen.veiled.spatial.remove"), ignored -> {
             MapEditorTools.send(target ? new MapEditorAction.RemoveLocation(selected) : new MapEditorAction.RemoveTriggerVolume(selected));
         }).bounds(x + 200, y, 100, 20).build()).active = !selected.isBlank() && !view.saving();
+        if (target && location != null) {
+            y += 26;
+            var destination = net.methanium.veiled.client.editor.navigation.PathEditorDestinations.from(view).stream()
+                .filter(entry -> entry.value().presentation().map(value -> value.id().equals(location.id())).orElse(false))
+                .findFirst().orElseThrow();
+            addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.path_binding.title"),
+                ignored -> minecraft.gui.setScreen(new MapEditorPathBindingScreen(this, destination.value().id(), null, null)))
+                .bounds(x, y, 300, 20).build());
+        }
         if (!fields.conflicts().isEmpty()) {
             y += 26;
             addRenderableWidget(Button.builder(Component.translatable("screen.veiled.spatial.reload_conflicts"), ignored -> {

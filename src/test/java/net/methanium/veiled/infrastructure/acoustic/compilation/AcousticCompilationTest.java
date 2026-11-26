@@ -80,6 +80,26 @@ class AcousticCompilationTest {
         assertEquals(0, compiler.jobCount());
     }
 
+    @Test void exhaustedTickHeadroomPausesCaptureButDoesNotBlockAdoption() {
+        var tasks = new java.util.ArrayDeque<Runnable>();
+        var reads = new AtomicInteger();
+        var job = new AcousticCompilationJob(map(), pos -> {
+            reads.incrementAndGet();
+            return Blocks.AIR.defaultBlockState();
+        }, -64, 319, tasks::addLast);
+        var coordinator = new AcousticCompilationCoordinator(new AcousticCompilationBudget(4096, 1_000_000_000));
+        var completion = coordinator.submit(AcousticCompilationKey.editor("headroom", 0, 0), () -> job);
+
+        coordinator.tick(AcousticScanMode.BUDGETED, 0);
+        assertEquals(0, reads.get());
+        coordinator.tick(AcousticScanMode.BUDGETED, 1_000_000_000);
+        assertTrue(reads.get() > 0);
+        tasks.removeFirst().run();
+        assertFalse(completion.isDone());
+        coordinator.tick(AcousticScanMode.BUDGETED, 0);
+        assertTrue(completion.isDone());
+    }
+
     @Test void rejectedWorkerCompletesCompilationExceptionally() {
         var job = new AcousticCompilationJob(map(), pos -> Blocks.AIR.defaultBlockState(), -64, 319,
             task -> { throw new java.util.concurrent.RejectedExecutionException("full"); });
@@ -118,7 +138,7 @@ class AcousticCompilationTest {
         assertFalse(job.future().isDone());
         while (!job.future().isDone()) job.step(budget);
         assertEquals(AcousticCompilationJob.Phase.COMPLETE, job.phase());
-        var topology = job.future().join();
+        var topology = job.future().join().topology();
         assertEquals(39, reads.get());
         assertEquals(AcousticCellType.AIR, topology.typeAt(BlockPos.ZERO));
         assertEquals(AcousticCellType.SOLID, topology.typeAt(new BlockPos(2, 0, 2)));
@@ -141,7 +161,7 @@ class AcousticCompilationTest {
             return Blocks.AIR.defaultBlockState();
         }, -64, 319);
         while (!job.future().isDone()) job.step(new AcousticCompilationBudget(5, 1_000_000_000));
-        var topology = job.future().join();
+        var topology = job.future().join().topology();
         assertEquals(List.of(border), topology.roomBorderPositions());
         assertSame(topology.roomBorderPositions(), topology.roomBorderPositions());
         assertEquals(4, topology.portals().size());
@@ -241,6 +261,6 @@ class AcousticCompilationTest {
         state.set(Blocks.STONE.defaultBlockState());
         tasks.getFirst().run();
         job.step(new AcousticCompilationBudget(1000, 1_000_000_000));
-        assertEquals(AcousticCellType.AIR, job.future().join().typeAt(BlockPos.ZERO));
+        assertEquals(AcousticCellType.AIR, job.future().join().topology().typeAt(BlockPos.ZERO));
     }
 }

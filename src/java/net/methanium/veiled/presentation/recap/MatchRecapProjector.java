@@ -55,7 +55,7 @@ import net.methanium.veiled.game.mechanics.meeting.*;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.presentation.recap.model.*;
 
-/** Copies the ledger into presentation values while the authoritative session is still available. */
+// Projects committed history into recap presentation values.
 public final class MatchRecapProjector {
     public MatchRecap project(GameSession session) {
         return project(session.historySnapshot(), session.content());
@@ -68,11 +68,21 @@ public final class MatchRecapProjector {
 
     public MatchRecap project(net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot,
             net.methanium.veiled.game.content.ContentCatalog content, FinalFactIndex index) {
-        var summary = summary(snapshot.result());
         var facts = new RecapFactIndex(index, content);
+        return withTimeline(story(snapshot.result(), facts), facts);
+    }
+
+    public MatchRecap story(net.methanium.veiled.game.history.output.FinalResultSnapshot result, RecapFactIndex facts) {
+        var summary = summary(result);
+        var story = new VictoryStoryProjector().project(result.decision(), facts.outcomeId(), facts,
+            summary.bounds().outcomeEvaluatedAfterFactId());
         return new MatchRecap(summary.matchId(), summary.revision(), summary.bounds(), summary.winningTeam(), summary.aborted(),
-            summary.players(), new VictoryStoryProjector().project(snapshot.result().decision(), facts.outcomeId(), facts,
-                summary.bounds().outcomeEvaluatedAfterFactId()), rows(facts), summary.roles(), summary.settings());
+            summary.players(), story, List.of(), summary.roles(), summary.settings());
+    }
+
+    MatchRecap withTimeline(MatchRecap summary, RecapFactIndex facts) {
+        return new MatchRecap(summary.matchId(), summary.revision(), summary.bounds(), summary.winningTeam(), summary.aborted(),
+            summary.players(), summary.story(), rows(facts), summary.roles(), summary.settings());
     }
 
     public MatchRecap summary(GameSession session) { return summary(session.historySnapshot().result()); }
@@ -95,6 +105,11 @@ public final class MatchRecapProjector {
 
     private List<RecapRow> rows(RecapFactIndex index) {
         List<RecapRow> rows = new ArrayList<>();
+        forEachRow(index, rows::add);
+        return rows;
+    }
+
+    public <E extends Exception> void forEachRow(RecapFactIndex index, RowConsumer<E> rows) throws E {
         RecapSectionKind previous = null;
         int previousRound = -1;
         long occurrence = 0;
@@ -199,10 +214,19 @@ public final class MatchRecapProjector {
                     }
                 });
             }
-            rows.add(new RecapRow(fact.id(), new RecapSectionId(displayRound(fact.context().round(), kind), kind, occurrence),
+            rows.accept(new RecapRow(fact.id(), new RecapSectionId(displayRound(fact.context().round(), kind), kind, occurrence),
                 message, details, ballot, evidence));
         }
-        return List.copyOf(rows);
+    }
+
+    @FunctionalInterface
+    public interface Timeline {
+        void write(RowConsumer<java.io.IOException> rows) throws java.io.IOException;
+    }
+
+    @FunctionalInterface
+    public interface RowConsumer<E extends Exception> {
+        void accept(RecapRow row) throws E;
     }
 
     private int displayRound(int round, RecapSectionKind kind) {

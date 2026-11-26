@@ -120,6 +120,8 @@ public final class MapEditorViewCodec {
                 case PathIssueSubject.Binding binding -> {
                     buffer.writeByte(3);
                     PathNetworkViewCodec.writeDestination(buffer, binding.destination());
+                    buffer.writeBoolean(binding.objectId() != null);
+                    if (binding.objectId() != null) buffer.writeUUID(binding.objectId());
                 }
             }
         }
@@ -131,6 +133,7 @@ public final class MapEditorViewCodec {
         buffer.writeVarLong(paths.points());
         buffer.writeVarLong(paths.links());
         buffer.writeVarLong(paths.bindings());
+        buffer.writeVarLong(paths.repositoryRevision());
     }
 
     private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
@@ -192,7 +195,8 @@ public final class MapEditorViewCodec {
                 case 0 -> null;
                 case 1 -> new PathIssueSubject.Point(buffer.readUUID());
                 case 2 -> new PathIssueSubject.Link(buffer.readUUID());
-                case 3 -> new PathIssueSubject.Binding(PathNetworkViewCodec.readDestination(buffer));
+                case 3 -> new PathIssueSubject.Binding(PathNetworkViewCodec.readDestination(buffer),
+                    buffer.readBoolean() ? buffer.readUUID() : null);
                 default -> throw new IllegalArgumentException("Invalid path issue subject");
             };
             issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location, cartography, pathSubject));
@@ -204,7 +208,7 @@ public final class MapEditorViewCodec {
             new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(configured, base, pages, cartographyRevision,
                 unpublished, canUndoCartography, canRedoCartography), kind, spatial, panorama, evidence, progress,
             new net.methanium.veiled.network.view.cartography.PathSourceRef(
-                buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong()));
+                buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong()));
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {
@@ -217,12 +221,15 @@ public final class MapEditorViewCodec {
         buffer.writeFloat(region.yaw());
         buffer.writeFloat(region.pitch());
         buffer.writeDouble(region.verticalTolerance());
+        buffer.writeBoolean(region.objectId() != null);
+        if (region.objectId() != null) buffer.writeUUID(region.objectId());
     }
 
     private static MapEditorRegionView readRegion(RegistryFriendlyByteBuf buffer) {
         if (!buffer.readBoolean()) return null;
         return new MapEditorRegionView(buffer.readDouble(), buffer.readDouble(),
-            buffer.readDouble(), buffer.readDouble(), buffer.readFloat(), buffer.readFloat(), buffer.readDouble());
+            buffer.readDouble(), buffer.readDouble(), buffer.readFloat(), buffer.readFloat(), buffer.readDouble(),
+            buffer.readBoolean() ? buffer.readUUID() : null);
     }
 
     private static final int VERSIONED_AREA = 3;

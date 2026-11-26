@@ -20,12 +20,19 @@ final class CameraFramePreparer {
     private CameraFramePreparer() {}
 
     static Lease tryReserve(int width, int height, int textureBytesPerPixel) {
-        if (width <= 0 || height <= 0) return null;
+        if (width <= 0 || height <= 0 || textureBytesPerPixel <= 0) return null;
         long pixels = (long) width * height;
         long bytesPerPixel = textureBytesPerPixel + 8L;
-        if (pixels > (PIXEL_BUDGET - OUTPUT_BYTES) / bytesPerPixel) return null;
+        if (pixels > Integer.MAX_VALUE / textureBytesPerPixel || pixels > PIXEL_BUDGET / bytesPerPixel) return null;
 
-        long bytes = pixels * bytesPerPixel + OUTPUT_BYTES;
+        return tryReserve(pixels * bytesPerPixel);
+    }
+
+    static Lease tryReserveOutput() {
+        return tryReserve(OUTPUT_BYTES);
+    }
+
+    private static Lease tryReserve(long bytes) {
         for (long before = reserved.get(); bytes <= PIXEL_BUDGET - before; before = reserved.get()) {
             if (reserved.compareAndSet(before, before + bytes)) return new Lease(bytes);
         }

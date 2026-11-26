@@ -8,6 +8,7 @@ import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.map.cartography.raster.*;
 import net.methanium.veiled.map.cartography.validation.*;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer;
+import net.methanium.veiled.client.screen.cartography.render.CartographyGestureRaster;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
 import net.methanium.veiled.client.screen.cartography.render.MapRenderOptions;
 import net.methanium.veiled.client.screen.cartography.render.MapPaperRenderer;
@@ -20,6 +21,8 @@ import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.map.cartography.raster.PixelStroke;
 import net.methanium.veiled.client.editor.CartographyEditClient;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.ClientEditorRaster;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.methanium.veiled.client.screen.cartography.workspace.MapCanvasToolController.Tool;
 import net.minecraft.client.gui.Font;
@@ -27,11 +30,12 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.player.LocalPlayer;
 
 final class CartographyCanvasRenderer {
+    private final CartographyGestureRaster gestureRaster = new CartographyGestureRaster();
     private final MapPaperRenderer paper = new MapPaperRenderer();
     private final CartographyEditorOverlays overlays = new CartographyEditorOverlays();
 
     MapPage visiblePage(MapPage page, long revision, CartographySettingsInspector settings, boolean paint, boolean labels, boolean links) {
-        return overlays.visiblePage(page, revision, new CartographyEditorOverlays.Options(
+        return overlays.visiblePage(ClientMapEditorState.cartographyOverlayPage(page), revision, new CartographyEditorOverlays.Options(
             paint, labels, links, settings.showReferences(), settings.hiddenLabelCategories()));
     }
 
@@ -74,10 +78,17 @@ final class CartographyCanvasRenderer {
         if (preview == null && labelMode && selectionCurrent)
             preview = elementInspector.previewLabel();
         page = visiblePage(page, revision, settingsInspector, settingsInspector.showPaint(), settingsInspector.showLabels(), settingsInspector.showLinks());
+        if (settingsInspector.showPaint() && !spans.isEmpty()) {
+            var demand = new ClientEditorRaster.Demand(page.id(), page.width(), page.height(), transform, bounds);
+            gestureRaster.use(spans, demand.window());
+        } else gestureRaster.use(List.of(), null);
+        var location = player == null ? null : ClientMapEditorState.cartographyPresence(page.id(), player.getX(), player.getY(), player.getZ());
+        var marker = location == null ? null : MapPlayerMarker.of(page, player.getX(), player.getZ(), player.getYRot(), location.presence());
         MapCanvasRenderer.render(graphics, page, transform, new MapRenderOptions(settingsInspector.showLinks(), showGrid,
             elementInspector.choosingArrival() ? null : tools.selection.id(),
-            settingsInspector.showLabels() ? preview : null, elementInspector.choosingArrival() ? List.of() : polygon, player,
-            settingsInspector.showPaint() ? spans : List.of(), gridOpacity), bounds, paintMask);
+            settingsInspector.showLabels() ? preview : null, elementInspector.choosingArrival() ? List.of() : polygon, null,
+            List.of(), gridOpacity, false, marker), bounds, paintMask, settingsInspector.showPaint()
+                ? address -> gestureRaster.tile(address, ClientMapEditorState.cartographyTile(currentPage.id(), address)) : null);
         if (pageInspector.editingBounds() || pageInspector.draggingBounds()) {
             var proposal = pageInspector.previewBounds() == null
                 ? new MapPageWindow(0, 0, source.width(), source.height())

@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.acoustic.geometry;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.minecraft.core.BlockPos;
 
 import java.io.IOException;
@@ -83,8 +84,8 @@ public final class PagedAcousticFile implements AutoCloseable {
 
     static void writePages(Path staging, Descriptor descriptor, PageReader pages, Runnable checkpoint) throws IOException {
         var file = FileChannel.open(staging, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        try (file) {
-            write(file, descriptor, pages, checkpoint);
+        try (file; var scratch = PackageScratch.track(staging.toAbsolutePath().getParent())) {
+            write(file, descriptor, pages, checkpoint, scratch);
         } catch (IOException | RuntimeException failure) {
             try {
                 java.nio.file.Files.deleteIfExists(staging);
@@ -97,8 +98,8 @@ public final class PagedAcousticFile implements AutoCloseable {
         }
     }
 
-    private static void write(FileChannel file, Descriptor descriptor, PageReader pages, Runnable checkpoint)
-            throws IOException {
+    private static void write(FileChannel file, Descriptor descriptor, PageReader pages, Runnable checkpoint,
+            PackageScratch scratch) throws IOException {
         var directoryDigest = PackageHashes.sha256Digest();
         long offset = directoryOffset(descriptor.pageCount());
         long nonSolidCells = 0;
@@ -114,16 +115,20 @@ public final class PagedAcousticFile implements AutoCloseable {
             entry.putInt(page.key().x()).putInt(page.key().y()).putInt(page.key().z());
             entry.putLong(offset).putInt(payload.remaining()).put(hash(payload)).flip();
             directoryDigest.update(entry.asReadOnlyBuffer());
-            writeFully(file, entry, directoryOffset(ordinal));
             int length = payload.remaining();
+            scratch.requireRemaining(ENTRY_BYTES + (long) length);
+            writeFully(file, entry, directoryOffset(ordinal));
             writeFully(file, payload, offset);
+            scratch.wrote(ENTRY_BYTES + (long) length);
             offset = Math.addExact(offset, length);
             nonSolidCells = Math.addExact(nonSolidCells, page.nonSolidCount());
             previous = page.key();
         }
         if (pages.next() != null || nonSolidCells != descriptor.nonSolidCells()) throw invalid("Acoustic aggregate count disagrees with sections");
         checkpoint.run();
+        scratch.requireRemaining(ROOT_BYTES);
         writeFully(file, encodeRoot(descriptor, directoryDigest.digest()), 0);
+        scratch.wrote(ROOT_BYTES);
         file.force(true);
     }
 

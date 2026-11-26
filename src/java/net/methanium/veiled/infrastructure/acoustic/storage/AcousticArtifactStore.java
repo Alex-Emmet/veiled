@@ -15,6 +15,13 @@ import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
 import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.map.publication.PublicationReceiptBinding;
+import net.methanium.veiled.map.publication.PublicationRepository;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
+import net.methanium.veiled.map.publication.PublicationRepository.Blob;
+import net.methanium.veiled.map.publication.PublicationRepository.Compatibility;
+import net.methanium.veiled.map.publication.PublicationRepository.Digest;
+import net.methanium.veiled.map.publication.PublicationRepository.ValidatedArtifact;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -26,6 +33,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
+import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.UUID;
@@ -180,6 +188,30 @@ public final class AcousticArtifactStore {
         Path staging = scratch.resolve("acoustic-" + UUID.randomUUID() + ".bin");
         var output = new PagedAcousticTopologyCompiler.Output(staging, scratch, map.artifactRevision(), false, true);
         PagedAcousticTopologyCompiler.compile(map, bounds, sections, output, checkpoint);
+        return openCompiled(map, staging, checkpoint);
+    }
+
+    public <T> java.util.concurrent.CompletableFuture<T> compilePagedAsync(MapDefinition map, AcousticBounds bounds,
+            PagedAcousticTopologyCompiler.Sections sections,
+            net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow window,
+            net.methanium.veiled.infrastructure.world.preparation.PreparationTrace trace, Runnable checkpoint,
+            java.util.function.Function<AcousticTopology, T> adopt) {
+        requireWritable();
+        Path scratch = root.resolve(".staging");
+        Path staging = scratch.resolve("acoustic-" + UUID.randomUUID() + ".bin");
+        var output = new PagedAcousticTopologyCompiler.Output(staging, scratch, map.artifactRevision(), false, true);
+        return PagedAcousticTopologyCompiler.compileAsync(map, bounds, sections, output, window, trace, checkpoint, descriptor -> {
+            var topology = openCompiled(map, staging, checkpoint);
+            try {
+                return adopt.apply(topology);
+            } catch (RuntimeException | Error failure) {
+                ResourceCleanup.closeAfterFailure(topology, failure);
+                throw failure;
+            }
+        });
+    }
+
+    private static AcousticTopology openCompiled(MapDefinition map, Path staging, Runnable checkpoint) throws IOException {
         try {
             var source = PagedAcousticFile.open(staging, map.worldTemplateId(), map.artifactRevision(), checkpoint);
             return openTopology(source, staging, checkpoint);
@@ -228,6 +260,58 @@ public final class AcousticArtifactStore {
     public AcousticValidationReceipt validate(AcousticValidationReceipt.Binding binding, IoCancellation cancellation)
             throws IOException {
         return validate(path(binding.templateId(), binding.artifactRevision()), binding, cancellation);
+    }
+
+    public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent, Path encoded,
+            AcousticValidationReceipt.Binding binding, IoCancellation cancellation) throws IOException, SQLException {
+        repository.install(intent, ArtifactKind.ACOUSTIC, encoded, publicationValidator(intent, binding, cancellation));
+    }
+
+    public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent, AcousticTopology topology,
+            AcousticValidationReceipt.Binding binding, IoCancellation cancellation) throws IOException, SQLException {
+        repository.install(intent, ArtifactKind.ACOUSTIC, owned -> {
+            cancellation.check();
+            if (topology.paged()) {
+                Path compiled = topology.stagedAcoustics();
+                if (compiled == null) throw new IOException("Missing staged acoustic compilation");
+                try (var input = new CancellationInputStream(Files.newInputStream(compiled, LinkOption.NOFOLLOW_LINKS), cancellation::check);
+                        var output = Files.newOutputStream(owned)) {
+                    input.transferTo(output);
+                }
+                PagedAcousticFile.requireCapabilities(owned, binding.navigationRequired() || topology.requiresNavigation(),
+                    binding.matchTemplateRequired() || topology.requiresMatchTemplate());
+            } else {
+                var encoded = binding.navigationRequired() ? topology.requiringNavigation() : topology;
+                if (binding.matchTemplateRequired()) encoded = encoded.requiringMatchTemplate();
+                try (var output = Files.newOutputStream(owned)) {
+                    AcousticTopologyCodec.write(output, encoded);
+                }
+            }
+        }, publicationValidator(intent, binding, cancellation));
+    }
+
+    private static PublicationRepository.Validator publicationValidator(PublicationRepository.Intent intent,
+            AcousticValidationReceipt.Binding binding, IoCancellation cancellation) {
+        if (!intent.id().equals(binding.publicationId()) || intent.source().ordinal() != binding.mapRevision()
+                || (intent.required().containsKey(ArtifactKind.NAVIGATION) != binding.navigationRequired())
+                || (intent.required().containsKey(ArtifactKind.MATCH_TEMPLATE) != binding.matchTemplateRequired())) {
+            throw new IllegalArgumentException("Acoustic binding differs from the captured publication");
+        }
+        return persisted -> {
+            var validated = validate(persisted, binding, cancellation);
+            validated.requireBinding(binding);
+            var blob = new Blob(new Digest(validated.sha256()), validated.encodedBytes(), "application/vnd.veiled.acoustic");
+            var result = PublicationReceiptBinding.digest(Boolean.toString(validated.requiresNavigation()),
+                Boolean.toString(validated.requiresMatchTemplate()));
+            return new ValidatedArtifact(blob, publicationCompatibility(validated.format(), binding), result);
+        };
+    }
+
+    public static Compatibility publicationCompatibility(int format, AcousticValidationReceipt.Binding binding) {
+        if (!PagedAcousticFile.supports(format)) throw new IllegalArgumentException("Unsupported acoustic artifact format");
+        var dependencies = PublicationReceiptBinding.digest(binding.templateId(), Long.toString(binding.artifactRevision()),
+            binding.inputDigest(), Boolean.toString(binding.navigationRequired()), Boolean.toString(binding.matchTemplateRequired()));
+        return new Compatibility(format, AcousticTopologyCodec.SEMANTICS, dependencies, "veiled-acoustic-topology-v1");
     }
 
     public void verifyPublishedBytes(AcousticValidationReceipt receipt, IoCancellation cancellation) throws IOException {

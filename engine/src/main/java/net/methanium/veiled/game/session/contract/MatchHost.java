@@ -18,6 +18,8 @@ public interface MatchHost {
     default net.methanium.veiled.game.mechanics.resolution.ResolutionObserver resolutionObserver(UUID matchId) {
         return net.methanium.veiled.game.mechanics.resolution.ResolutionObserver.NONE;
     }
+    default long resolutionNanosPerTick() { return 0; }
+    default net.methanium.veiled.game.knowledge.information.domain.InformationCandidateStore informationCandidateStore() { return null; }
     RuntimePositionPlan runtimePositions();
     PlayerMovementPort movement();
     long currentTick();

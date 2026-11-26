@@ -8,18 +8,53 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.publication.PublicationReceiptBinding;
+import net.methanium.veiled.map.publication.PublicationRepository.Compatibility;
 
 public record NavigationValidationReceipt(String contentHash, String movementProfile,
         String destinationDigest, String pathDefinitionDigest, String compilationSemantics, String compilationFingerprint,
         int validatorVersion) {
-    private static final int CURRENT_VALIDATOR = 4;
+    private static final int HISTORICAL_VALIDATOR = 4;
+    private static final int STABLE_DESTINATION_VALIDATOR = 5;
     private static final int DESTINATION_DIGEST_VERSION = 3;
 
     static NavigationValidationReceipt forSource(NavigationMetadata metadata, NavigationValidationInput input) {
+        return forSource(metadata, PinnedNavigationIdentity.legacy(input));
+    }
+
+    static NavigationValidationReceipt forSource(NavigationMetadata metadata, PinnedNavigationIdentity identity) {
         return new NavigationValidationReceipt(metadata.contentHash(), metadata.movementProfile(),
-            digestDestinations(input.destinations()), input.pathDigest(), metadata.compilationSemantics(),
-            input.compilationFingerprint(), CURRENT_VALIDATOR);
+            identity.destinationDigest(), identity.pathDigest(), metadata.compilationSemantics(),
+            identity.compilationFingerprint(), validatorVersion(metadata.formatVersion()));
+    }
+
+    public static Compatibility publicationCompatibility(int format, String movementProfile, NavigationValidationInput input) {
+        return publicationCompatibility(format, movementProfile, digestDestinations(input.destinations()), input.pathDigest(),
+            input.compilationFingerprint(), validatorVersion(format));
+    }
+
+    public static Compatibility publicationCompatibility(int format, String movementProfile, PinnedNavigationIdentity input) {
+        return publicationCompatibility(format, movementProfile, input.destinationDigest(), input.pathDigest(),
+            input.compilationFingerprint(), validatorVersion(format));
+    }
+
+    Compatibility publicationCompatibility(int format) {
+        return publicationCompatibility(format, movementProfile, destinationDigest, pathDefinitionDigest, compilationFingerprint,
+            validatorVersion);
+    }
+
+    private static int validatorVersion(int format) {
+        return format == PagedNavigationFile.STABLE_DESTINATION_FORMAT
+            ? STABLE_DESTINATION_VALIDATOR : HISTORICAL_VALIDATOR;
+    }
+
+    private static Compatibility publicationCompatibility(int format, String movementProfile, String destinationDigest,
+            String pathDigest, String compilationFingerprint, int validatorVersion) {
+        var dependencies = PublicationReceiptBinding.digest(movementProfile, destinationDigest, pathDigest, compilationFingerprint);
+        return new Compatibility(format, NavigationMetadata.compilationSemantics(format), dependencies,
+            "veiled-navigation-" + validatorVersion);
     }
 
     public static String digestDestinations(List<PositionRegion> destinations) {

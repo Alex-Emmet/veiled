@@ -12,13 +12,12 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record RecapArchiveManifestPayload(RecapArchiveWire.Attempt attempt,
-        long generation, long terminalFact, long outcomeFact, Team winner, boolean aborted,
+        long generation, long terminalFact, long evaluatedAfterFact, Team winner, boolean aborted,
         PersonalResult personalResult, List<Section> sections) implements CustomPacketPayload {
-    public static final Type<RecapArchiveManifestPayload> TYPE = new Type<>(Veiled.id("recap_archive_manifest_v1"));
+    public static final Type<RecapArchiveManifestPayload> TYPE = new Type<>(Veiled.id("recap_archive_manifest_v2"));
 
-    public record Section(RecapArchiveSection id, long rows, long pages, long bytes, String indexHash) {
+    public record Section(RecapArchiveSection id, long rows, long pages, long bytes) {
         public Section {
-            RecapProtocol.hash(indexHash);
             if (id == null || rows < 0 || pages < rows || bytes < pages || rows == 0 && pages != 0) {
                 throw new IllegalArgumentException("Invalid recap archive section descriptor");
             }
@@ -27,7 +26,7 @@ public record RecapArchiveManifestPayload(RecapArchiveWire.Attempt attempt,
 
     public RecapArchiveManifestPayload {
         Objects.requireNonNull(attempt);
-        if (generation < 0 || terminalFact < 0 || outcomeFact < 0 || outcomeFact > terminalFact
+        if (generation < 0 || terminalFact < 0 || evaluatedAfterFact < 0 || evaluatedAfterFact > terminalFact
                 || winner == null || personalResult == null) throw new IllegalArgumentException("Invalid recap archive manifest");
         sections = List.copyOf(sections);
         var ids = EnumSet.noneOf(RecapArchiveSection.class);
@@ -41,7 +40,7 @@ public record RecapArchiveManifestPayload(RecapArchiveWire.Attempt attempt,
         value.attempt.write(buf);
         buf.writeVarLong(value.generation);
         buf.writeVarLong(value.terminalFact);
-        buf.writeVarLong(value.outcomeFact);
+        buf.writeVarLong(value.evaluatedAfterFact);
         buf.writeEnum(value.winner);
         buf.writeBoolean(value.aborted);
         buf.writeEnum(value.personalResult);
@@ -51,11 +50,10 @@ public record RecapArchiveManifestPayload(RecapArchiveWire.Attempt attempt,
             buf.writeVarLong(section.rows());
             buf.writeVarLong(section.pages());
             buf.writeVarLong(section.bytes());
-            buf.writeUtf(section.indexHash(), 64);
         }
     }, buf -> {
         var attempt = RecapArchiveWire.Attempt.read(buf);
-        long generation = buf.readVarLong(), terminal = buf.readVarLong(), outcome = buf.readVarLong();
+        long generation = buf.readVarLong(), terminal = buf.readVarLong(), evaluatedAfter = buf.readVarLong();
         Team winner = buf.readEnum(Team.class);
         boolean aborted = buf.readBoolean();
         var personal = buf.readEnum(PersonalResult.class);
@@ -63,9 +61,9 @@ public record RecapArchiveManifestPayload(RecapArchiveWire.Attempt attempt,
         if (count != RecapArchiveSection.values().length) throw new IllegalArgumentException("Invalid recap section count");
         var sections = new ArrayList<Section>(count);
         for (int i = 0; i < count; i++) sections.add(new Section(RecapArchiveWire.readSection(buf),
-            buf.readVarLong(), buf.readVarLong(), buf.readVarLong(), buf.readUtf(64)));
+            buf.readVarLong(), buf.readVarLong(), buf.readVarLong()));
         return new RecapArchiveManifestPayload(attempt,
-            generation, terminal, outcome, winner, aborted, personal, sections);
+            generation, terminal, evaluatedAfter, winner, aborted, personal, sections);
     });
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

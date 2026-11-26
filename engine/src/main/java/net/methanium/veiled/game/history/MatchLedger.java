@@ -10,6 +10,7 @@ import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
 import net.methanium.veiled.game.history.action.PublicActionMarker;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
+import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect;
 import net.methanium.veiled.game.history.information.GrimoireOpportunityRecord;
@@ -26,6 +27,8 @@ import net.methanium.veiled.game.history.meeting.VoteBoardRejectionReason;
 import net.methanium.veiled.game.history.meeting.VoteOutcomeRecord;
 import net.methanium.veiled.game.history.meeting.VoteRecord;
 import net.methanium.veiled.game.history.outcome.MatchOutcomeRecord;
+import net.methanium.veiled.game.history.output.FinalHistorySnapshot;
+import net.methanium.veiled.game.history.output.FinalResultSnapshot;
 import net.methanium.veiled.game.history.role.PlayerInitialState;
 import net.methanium.veiled.game.history.role.RoleChangeRecord;
 
@@ -43,9 +46,9 @@ public final class MatchLedger implements HistoryView {
     private final SegmentedList.Builder<RecordedFact<?>> timeline = new SegmentedList.Builder<>();
     private final java.util.Map<Class<?>, FactProjection<?>> projections = new java.util.HashMap<>();
     private final java.util.Map<UUID, List<RecordedFact<RoleChangeRecord>>> changesByPlayer = new java.util.HashMap<>();
-    private final java.util.Map<Integer, List<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
+    private final java.util.Map<Integer, SegmentedList.Builder<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
     private long firstDeath = Long.MAX_VALUE;
-    private long nextFactId = 1;
+    private long firstOutcomeFactId;
 
     private static final class FactProjection<T> {
         private final Class<T> type;
@@ -82,7 +85,8 @@ public final class MatchLedger implements HistoryView {
         return List.copyOf(changesByPlayer.getOrDefault(player, List.of()));
     }
     public List<RecordedFact<AbilityDecisionRecord>> decisionsInContextRound(int round) {
-        return List.copyOf(decisionsByRound.getOrDefault(round, List.of()));
+        var decisions = decisionsByRound.get(round);
+        return decisions == null ? List.of() : decisions.snapshot();
     }
     public boolean anyDeathBefore(long exclusiveFactId) { return firstDeath < exclusiveFactId; }
     private java.util.function.LongConsumer factCapture;
@@ -103,11 +107,12 @@ public final class MatchLedger implements HistoryView {
     private final List<NominationRecord> nominations = new ArrayList<>();
     private final List<VoteRecord> votes = new ArrayList<>();
     private final List<ExecutionRecord> executions = new ArrayList<>();
-    private final List<DeathRecord> deaths = new ArrayList<>();
+    private final SegmentedList.Builder<DeathRecord> deaths = new SegmentedList.Builder<>();
+    private final java.util.Map<UUID, DeathRecord> latestDeaths = new java.util.HashMap<>();
     private final List<MeetingRecord> meetings = new ArrayList<>();
     private final List<RoleChangeRecord> roleChanges = new ArrayList<>();
-    private final List<PublicActionRecord> publicActions = new ArrayList<>();
-    private final List<PublicDeclaration> publicDeclarations = new ArrayList<>();
+    private final SegmentedList.Builder<PublicActionRecord> publicActions = new SegmentedList.Builder<>();
+    private final SegmentedList.Builder<PublicDeclaration> publicDeclarations = new SegmentedList.Builder<>();
     private final java.util.Map<String, java.util.Set<UUID>> actionMarkerPlayers = new java.util.LinkedHashMap<>();
     private int actionMarkerRound = -1;
     private final List<NightProtectionRecord> protections = new ArrayList<>();
@@ -124,15 +129,15 @@ public final class MatchLedger implements HistoryView {
     private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value) {
         java.util.Objects.requireNonNull(value);
         if (!value.getClass().isRecord()) throw new IllegalArgumentException("History facts must be immutable records");
-        RecordedFact<T> fact = new RecordedFact<>(nextFactId, java.util.Objects.requireNonNull(context), value);
+        RecordedFact<T> fact = new RecordedFact<>(latestFactId() + 1, java.util.Objects.requireNonNull(context), value);
         timeline.add(fact);
-        nextFactId++;
         projections.values().forEach(projection -> projection.append(fact));
         if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
             .add(new RecordedFact<>(fact.id(), context, change));
-        if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new ArrayList<>())
+        if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new SegmentedList.Builder<>())
             .add(new RecordedFact<>(fact.id(), context, decision));
         if (value instanceof DeathRecord) firstDeath = Math.min(firstDeath, fact.id());
+        if (value instanceof MatchOutcomeRecord && firstOutcomeFactId == 0) firstOutcomeFactId = fact.id();
         if (factCapture != null) factCapture.accept(fact.id());
         return fact;
     }
@@ -143,9 +148,14 @@ public final class MatchLedger implements HistoryView {
         return timeline.snapshot();
     }
 
-    public net.methanium.veiled.game.history.output.FinalHistorySnapshot snapshot(
-            net.methanium.veiled.game.history.output.FinalResultSnapshot result) {
-        return new net.methanium.veiled.game.history.output.FinalHistorySnapshot(result, timeline());
+    public FinalHistorySnapshot snapshot(FinalResultSnapshot result) {
+        return snapshot(result, List.of());
+    }
+
+    public FinalHistorySnapshot snapshot(FinalResultSnapshot result, List<PublicDeathAnnouncement> deathAnnouncements) {
+        var publicHistory = new FinalHistorySnapshot.PublicHistory(publicActions.snapshot(),
+            publicDeclarations.snapshot(), deathAnnouncements);
+        return new FinalHistorySnapshot(result, new CommittedTimeline(timeline.snapshot()), publicHistory);
     }
 
     public boolean diedAfter(java.util.UUID playerId, long tick) {
@@ -153,7 +163,8 @@ public final class MatchLedger implements HistoryView {
             .map(RecordedFact::value).filter(DeathRecord.class::isInstance).map(DeathRecord.class::cast)
             .anyMatch(death -> death.victim().equals(playerId));
     }
-    public long latestFactId() { return nextFactId - 1; }
+    public long latestFactId() { return timeline.size(); }
+    public long firstOutcomeFactId() { return firstOutcomeFactId; }
 
     public void nomination(FactContext context, NominationRecord record) { nominations.add(record); append(context, record); }
     public void nomination(NominationRecord record) { nomination(unspecified(), record); }
@@ -161,7 +172,11 @@ public final class MatchLedger implements HistoryView {
     public void vote(VoteRecord record) { vote(unspecified(), record); }
     public void execution(FactContext context, ExecutionRecord record) { executions.add(record); append(context, record); }
     public void execution(ExecutionRecord record) { execution(unspecified(), record); }
-    public RecordedFact<DeathRecord> death(FactContext context, DeathRecord record) { deaths.add(record); return append(context, record); }
+    public RecordedFact<DeathRecord> death(FactContext context, DeathRecord record) {
+        deaths.add(record);
+        latestDeaths.put(record.victim(), record);
+        return append(context, record);
+    }
     public void death(DeathRecord record) { death(new FactContext(record.round(), record.phase(), 0), record); }
     public void meeting(FactContext context, MeetingRecord record) { meetings.add(record); append(context, record); }
     public void meeting(MeetingRecord record) { meeting(unspecified(), record); }
@@ -188,7 +203,7 @@ public final class MatchLedger implements HistoryView {
     }
     public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
     public void publicDeclaration(int round, PublicNoticeEffect notice) {
-        if (publicDeclarations.stream().anyMatch(declaration -> declaration.round() == round
+        if (publicDeclarations.snapshot().stream().anyMatch(declaration -> declaration.round() == round
                 && declaration.titleTranslationKey().equals(notice.titleTranslationKey())
                 && declaration.subtitleTranslationKey().equals(notice.subtitleTranslationKey())
                 && declaration.argument().equals(notice.argument()))) return;
@@ -270,17 +285,13 @@ public final class MatchLedger implements HistoryView {
     public List<NominationRecord> nominations() { return List.copyOf(nominations); }
     public List<VoteRecord> votes() { return List.copyOf(votes); }
     public List<ExecutionRecord> executions() { return List.copyOf(executions); }
-    public List<DeathRecord> deaths() { return List.copyOf(deaths); }
+    public List<DeathRecord> deaths() { return deaths.snapshot(); }
     public Optional<DeathRecord> latestDeath(UUID player) {
-        for (int index = deaths.size() - 1; index >= 0; index--) {
-            DeathRecord death = deaths.get(index);
-            if (death.victim().equals(player)) return Optional.of(death);
-        }
-        return Optional.empty();
+        return Optional.ofNullable(latestDeaths.get(player));
     }
     public List<MeetingRecord> meetings() { return List.copyOf(meetings); }
     public List<RoleChangeRecord> roleChanges() { return List.copyOf(roleChanges); }
-    public List<PublicActionRecord> publicActions() { return List.copyOf(publicActions); }
+    public List<PublicActionRecord> publicActions() { return publicActions.snapshot(); }
     public int publicActionRevision() { return publicActions.size(); }
 
     public List<PublicActionMarker> publicActionMarkers(int round) {
@@ -294,17 +305,17 @@ public final class MatchLedger implements HistoryView {
             throw new IllegalArgumentException("Invalid public action range");
         }
         int end = afterRevision + Math.min(limit, throughRevision - afterRevision);
-        return List.copyOf(publicActions.subList(afterRevision, end));
+        return List.copyOf(publicActions.snapshot().subList(afterRevision, end));
     }
     public int publicDeclarationRevision() { return publicDeclarations.size(); }
-    public List<PublicDeclaration> publicDeclarations() { return List.copyOf(publicDeclarations); }
+    public List<PublicDeclaration> publicDeclarations() { return publicDeclarations.snapshot(); }
 
     public List<PublicDeclaration> publicDeclarationsAfter(int afterRevision, int throughRevision, int limit) {
         if (afterRevision < 0 || throughRevision < afterRevision || throughRevision > publicDeclarationRevision() || limit < 1) {
             throw new IllegalArgumentException("Invalid public declaration range");
         }
         int end = afterRevision + Math.min(limit, throughRevision - afterRevision);
-        return List.copyOf(publicDeclarations.subList(afterRevision, end));
+        return List.copyOf(publicDeclarations.snapshot().subList(afterRevision, end));
     }
 
     public List<NightProtectionRecord> protections() { return List.copyOf(protections); }
@@ -347,11 +358,11 @@ public final class MatchLedger implements HistoryView {
     }
 
     public List<DeathRecord> deathsInRound(int round) {
-        return deaths.stream().filter(value -> value.round() == round).toList();
+        return deaths().stream().filter(value -> value.round() == round).toList();
     }
 
     public List<DeathRecord> deathsTonight(int round) {
-        return deaths.stream().filter(value -> value.round() == round)
+        return deaths().stream().filter(value -> value.round() == round)
             .filter(value -> value.phase() == MatchPhase.NIGHT_RESOLUTION).toList();
     }
 

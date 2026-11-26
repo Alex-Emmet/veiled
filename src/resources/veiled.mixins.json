@@ -7,6 +7,7 @@
     "inventory.RestrictedMenuMixin",
     "hosting.HostingLoginAccess",
     "hosting.HostingCommonConnectionAccess",
+    "network.AssetConnectionAccess",
     "hosting.HostingLoginMixin",
     "hosting.HostingAuthenticatorMixin",
     "observer.ObserverTrackingMixin",

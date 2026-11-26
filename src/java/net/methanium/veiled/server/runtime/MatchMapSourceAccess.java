@@ -6,10 +6,13 @@ import net.methanium.veiled.server.runtime.*;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
-import net.methanium.veiled.infrastructure.world.api.TemplateWorlds;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
+import net.methanium.veiled.infrastructure.world.WorldHost;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
@@ -24,12 +27,13 @@ public final class MatchMapSourceAccess {
     private final boolean installedSources;
     private final Supplier<InstalledPackageRegistry.Lease> source;
     private final Supplier<InstalledMapSelection> selection;
-    private final Supplier<TemplateWorlds> worldHost;
+    private final Supplier<WorldHost> worldHost;
     private final Supplier<WorldTemplateStore> templates;
     private final Supplier<MapSaveRecovery> recovery;
+    private final MatchPublicationAvailability publicationAvailability;
 
     public MatchMapSourceAccess(MapRepository maps, boolean installedSources, Supplier<InstalledPackageRegistry.Lease> source,
-            Supplier<InstalledMapSelection> selection, Supplier<TemplateWorlds> worldHost,
+            Supplier<InstalledMapSelection> selection, Supplier<WorldHost> worldHost,
             Supplier<WorldTemplateStore> templates, Supplier<MapSaveRecovery> recovery) {
         this.maps = maps;
         this.installedSources = installedSources;
@@ -38,10 +42,41 @@ public final class MatchMapSourceAccess {
         this.worldHost = worldHost;
         this.templates = templates;
         this.recovery = recovery;
+        this.publicationAvailability = new MatchPublicationAvailability(
+            id -> maps.sourcePublication(id).map(publication -> publication.operationId()).orElse(null),
+            check -> worldHost.get().submitArtifactJob(PerformanceStage.ACOUSTIC_ARTIFACT_READ, check));
     }
 
     public ResolvedMatchSource retainMatchSource() {
         return installedSources ? new ResolvedMatchSource(source.get().retain()) : null;
+    }
+
+    public PublishedMatchSource publishedMatchSource(MapDefinition map) {
+        if (installedSources) return null;
+        return maps.pathSourceHead(map.id()).map(revision -> {
+            var publication = maps.sourcePublication(map.id()).filter(value -> map.equals(value.definition()))
+                .orElseThrow(() -> new IllegalStateException("Selected match publication changed"));
+            return new PublishedMatchSource(map, revision.mapId(), publication.operationId(), maps.publications().orElseThrow(),
+                maps::pinPathSource);
+        }).orElse(null);
+    }
+
+    public boolean usesPublishedMatchSource(MapDefinition map) {
+        return !installedSources && maps.pathSourceHead(map.id()).isPresent();
+    }
+
+    public Optional<WorldState> publishedMatchState(MapDefinition map) {
+        if (!usesPublishedMatchSource(map)) return Optional.empty();
+        if (maps.sourcePublication(map.id()).filter(value -> map.equals(value.definition())).isEmpty()) {
+            return Optional.of(WorldState.UNAVAILABLE);
+        }
+        var source = publishedMatchSource(map);
+        return Optional.of(publicationAvailability.state(map.id(), source.publicationId(),
+            () -> source.hasMatchArtifacts() ? WorldState.AVAILABLE : WorldState.UNAVAILABLE));
+    }
+
+    public boolean advancePublicationAvailability(long tick, String selectedMap) {
+        return publicationAvailability.advance(tick, selectedMap);
     }
 
     public String hostedMapId() {

@@ -19,17 +19,17 @@ import java.util.function.Predicate;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.model.geometry.PolygonArea;
 import net.methanium.veiled.map.model.geometry.RectangleArea;
-import net.methanium.veiled.map.cartography.model.CartographyDefinition;
-import net.methanium.veiled.map.cartography.editing.CartographyEdits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.map.cartography.model.MapPage;
-import net.methanium.veiled.map.cartography.model.MapPageResolver;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.cartography.model.MapWorldRegion;
 import net.methanium.veiled.map.cartography.model.WorldXZ;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
+
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 
 final class CartographyRegionInspector {
     private final RegionInspectorContext ui;
@@ -47,22 +47,28 @@ final class CartographyRegionInspector {
     void build() {
         MapPage page = ui.page();
         if (page == null) return;
+        ClientMapEditorState.requestCartographyRegions(page.id());
+        if (!ClientMapEditorState.cartographyRegionsReady(page.id())) {
+            ui.caption(Component.translatable(ClientMapEditorState.cartographyRegionsFailed(page.id())
+                ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading").getString());
+            return;
+        }
         ui.caption(Component.translatable("screen.veiled.cartography.region_handles").getString());
         WorldXZ player = ui.playerWorld();
-        CartographyDefinition book = ui.definition();
         if (player != null) {
-            resolvedPageId = MapPageResolver.resolveOnOpen(book, page.id(), player.x(), ui.playerY(), player.z());
-            MapPage resolved = book.page(resolvedPageId);
-            ui.caption(Component.translatable("screen.veiled.cartography.resolves_to",
-                resolved == null ? "?" : resolved.displayName()).getString());
+            var candidate = previewRegion(page);
+            var resolution = ClientMapEditorState.cartographyPosition(page.id(), player.x(), ui.playerY(), player.z(), candidate);
             resolutionPosition = page.projection().project(player.x(), player.z());
-            CartographyDefinition preview = previewDefinition(book, page);
-            previewResolvedPageId = preview == null ? null
-                : MapPageResolver.resolveOnOpen(preview, page.id(), player.x(), ui.playerY(), player.z());
-            if (previewResolvedPageId != null && !previewResolvedPageId.equals(resolvedPageId)) {
-                MapPage destination = preview.page(previewResolvedPageId);
-                ui.caption(Component.translatable("screen.veiled.cartography.preview_resolves_to",
-                    destination == null ? "?" : destination.displayName()).getString());
+            resolvedPageId = resolution == null ? null : resolution.resolvedPage();
+            previewResolvedPageId = resolution == null ? null : resolution.previewPage();
+            if (resolution != null) {
+                var book = ui.definition();
+                ui.caption(Component.translatable("screen.veiled.cartography.resolves_to",
+                    book.page(resolvedPageId).displayName()).getString());
+                if (previewResolvedPageId != null && !previewResolvedPageId.equals(resolvedPageId)) {
+                    ui.caption(Component.translatable("screen.veiled.cartography.preview_resolves_to",
+                        book.page(previewResolvedPageId).displayName()).getString());
+                }
             }
         } else {
             resolutionPosition = null;
@@ -99,8 +105,7 @@ final class CartographyRegionInspector {
         }));
         if (selected != null) {
             ui.action("screen.veiled.cartography.delete", () -> ui.submitAction(
-                new MapEditorAction.SetPageWorldRegions(page.id(), page.worldRegions().stream()
-                    .filter(candidate -> !candidate.id().equals(selected.id())).toList())));
+                new MapEditorAction.RemoveMapWorldRegion(page.id(), selected.id())));
             ui.action("screen.veiled.cartography.use_gameplay_area", () -> ui.confirmAction(
                 "screen.veiled.cartography.use_gameplay_area", new MapEditorAction.SetPlayArea(
                     selected.footprint().isEmpty()
@@ -141,8 +146,8 @@ final class CartographyRegionInspector {
 
     private void applyRegion(MapPage page, MapWorldRegion selected, CartographyInspectorFields.Binding form) {
         String id = selected == null ? creatingRegionId : selected.id();
-        var regions = replacementRegions(page, id, form);
-        form.apply(new MapEditorAction.SetPageWorldRegions(page.id(), regions), () -> {
+        var replacement = CartographyRegionDraft.parse(form.values()).toRegion(id);
+        form.apply(new MapEditorAction.PutMapWorldRegion(page.id(), replacement), () -> {
             boolean stillEditing = ui.page() != null && ui.page().id().equals(page.id())
                 && (selected == null ? id.equals(creatingRegionId) : id.equals(selectedRegionId()));
             if (stillEditing) {
@@ -150,14 +155,6 @@ final class CartographyRegionInspector {
                 creatingRegionId = null;
             }
         });
-    }
-
-    private static List<MapWorldRegion> replacementRegions(MapPage page, String id, CartographyInspectorFields.Binding form) {
-        var replacement = CartographyRegionDraft.parse(form.values()).toRegion(id);
-        var regions = new ArrayList<>(page.worldRegions());
-        regions.removeIf(region -> region.id().equals(id));
-        regions.add(replacement);
-        return regions;
     }
 
     private void captureFirst(MapPage page, CartographyInspectorFields.Binding form) {
@@ -254,14 +251,13 @@ final class CartographyRegionInspector {
         ui.rebuild();
     }
 
-    CartographyDefinition previewDefinition(CartographyDefinition book, MapPage page) {
-        if (book == null || page == null) return null;
+    private MapWorldRegion previewRegion(MapPage page) {
         MapWorldRegion selected = region(page, selectedRegionId());
+        String id = selected == null ? creatingRegionId : selected.id();
+        if (id == null) return null;
         try {
-            var form = form(page, selected);
-            String id = selected == null ? creatingRegionId : selected.id();
-            var regions = replacementRegions(page, id, form);
-            return CartographyEdits.replacePage(book, CartographyEdits.regions(page, regions));
+            var replacement = CartographyRegionDraft.parse(form(page, selected).values()).toRegion(id);
+            return CartographyValidator.validRegion(replacement) ? replacement : null;
         } catch (IllegalArgumentException failure) {
             return null;
         }

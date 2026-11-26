@@ -7,6 +7,9 @@ import net.methanium.veiled.map.cartography.validation.*;
 
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.ClientEditorOverlays;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.ObjectKind;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
@@ -18,6 +21,7 @@ import net.methanium.veiled.map.cartography.model.MapLabelStyle;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.cartography.model.MapPolygons;
+import net.minecraft.network.chat.Component;
 
 final class CartographyElementInspector {
     interface Ui extends ElementInspectorContext {}
@@ -73,10 +77,10 @@ final class CartographyElementInspector {
         replacingLink = reciprocal = choosingDestination = choosingArrival = false;
     }
 
-    void openLink(MapPage source, MapHotspot hotspot) {
+    void openLink(MapPage source, MapHotspot hotspot, boolean existing) {
         sourcePageId = source.id();
         net.methanium.veiled.client.editor.ClientMapEditorState.cartographyWorkspace().link(hotspot);
-        replacingLink = source.hotspots().stream().anyMatch(existing -> existing.id().equals(hotspot.id()));
+        replacingLink = existing;
         MapHotspotAction.OpenPage action = (MapHotspotAction.OpenPage) hotspot.action();
         destinationPageId = action.pageId();
         arrivalPoint = replacingLink ? action.focus() : null;
@@ -88,6 +92,12 @@ final class CartographyElementInspector {
     void buildLabel() {
         MapElement selected = ui.selectedElement();
         MapElement.Label label = selected instanceof MapElement.Label existing ? existing : null;
+        String selectedId = ClientMapEditorState.cartographyWorkspace().object();
+        if (label == null && selectedId != null) {
+            var pin = ClientMapEditorState.pinCartographyObject(ui.page().id(), ObjectKind.LABEL, selectedId);
+            unresolvedPin(pin, new CartographyEditorForms.FormKey(ui.page().id(), "LABEL", selectedId));
+            return;
+        }
         if (label == null && creatingLabelId == null) creatingLabelId = UUID.randomUUID().toString();
         String formId = label == null ? creatingLabelId : label.id();
         String section = label == null ? "LABEL_CREATE" : "LABEL";
@@ -164,9 +174,26 @@ final class CartographyElementInspector {
         }
     }
 
+    ClientEditorOverlays.Pinned linkPin() {
+        var hotspot = selectedHotspot();
+        if (!replacingLink || hotspot == null) return null;
+        return ClientMapEditorState.pinCartographyObject(sourcePageId, ObjectKind.HOTSPOT, hotspot.id());
+    }
+
+    MapHotspot authoritativeLink() {
+        var pin = linkPin();
+        return pin == null ? selectedHotspot() : pin.value() instanceof MapHotspot hotspot ? hotspot : null;
+    }
+
     void buildLink() {
-        MapHotspot hotspot = selectedHotspot();
-        if (hotspot == null) return;
+        var selected = selectedHotspot();
+        MapHotspot hotspot = authoritativeLink();
+        if (hotspot == null) {
+            var pin = linkPin();
+            if (pin == null) return;
+            unresolvedPin(pin, new CartographyEditorForms.FormKey(sourcePageId, "LINK", selected.id()));
+            return;
+        }
         var form = ui.fields().bind(new CartographyEditorForms.FormKey(sourcePageId, "LINK", hotspot.id()),
             hotspot, ui.cartographyRevision());
         form.field("screen.veiled.cartography.region_name", hotspot.label(), CartographyLimits.NAME_LENGTH, text -> !text.isBlank());
@@ -197,16 +224,18 @@ final class CartographyElementInspector {
     }
 
     private void applyLink() {
+        MapHotspot original = authoritativeLink();
+        if (original == null) throw CartographyValidator.invalid("stale");
         CartographyDefinition definition = ui.definition();
         MapPage target = definition.page(destinationPageId);
         if (!ui.selectionRevisionCurrent()) throw CartographyValidator.invalid("stale");
         if (target == null) throw CartographyValidator.invalid("link");
         if (!CartographyValidator.inside(target, arrivalPoint)) throw CartographyValidator.invalid("focus");
-        var form = ui.fields().bind(new CartographyEditorForms.FormKey(sourcePageId, "LINK", selectedHotspot().id()),
-            selectedHotspot(), ui.cartographyRevision());
+        var form = ui.fields().bind(new CartographyEditorForms.FormKey(sourcePageId, "LINK", original.id()),
+            original, ui.cartographyRevision());
         if (form.value("screen.veiled.cartography.region_name").isBlank()) throw new IllegalArgumentException();
 
-        MapHotspot replacement = new MapHotspot(selectedHotspot().id(), form.value("screen.veiled.cartography.region_name"), selectedHotspot().polygon(),
+        MapHotspot replacement = new MapHotspot(original.id(), form.value("screen.veiled.cartography.region_name"), original.polygon(),
             form.number("screen.veiled.cartography.priority"), new MapHotspotAction.OpenPage(destinationPageId, arrivalPoint));
         MapEditorAction action = replacingLink
             ? new MapEditorAction.ReplaceMapHotspot(sourcePageId, replacement)
@@ -218,10 +247,10 @@ final class CartographyElementInspector {
             int bottom = Math.min(target.height(), top + 6);
             MapHotspot reverse = new MapHotspot(UUID.randomUUID().toString(), replacement.label(), List.of(
                 new MapPoint(left, top), new MapPoint(right, top), new MapPoint(right, bottom), new MapPoint(left, bottom)),
-                replacement.priority(), new MapHotspotAction.OpenPage(sourcePageId, MapPolygons.interiorPoint(selectedHotspot().polygon())));
+                replacement.priority(), new MapHotspotAction.OpenPage(sourcePageId, MapPolygons.interiorPoint(original.polygon())));
             action = new MapEditorAction.AddReciprocalMapHotspot(sourcePageId, replacement, reverse);
         }
-        String submittedHotspotId = selectedHotspot().id();
+        String submittedHotspotId = original.id();
         form.apply(action, () -> {
             boolean stillEditing = ui.isEditingLink(submittedHotspotId);
             if (stillEditing) clearLink();
@@ -229,6 +258,17 @@ final class CartographyElementInspector {
         });
     }
 
+
+    private void unresolvedPin(ClientEditorOverlays.Pinned pin, CartographyEditorForms.FormKey key) {
+        if (pin.status() == ClientEditorOverlays.Status.ABSENT) ui.fields().bind(key, null, ui.cartographyRevision());
+        else pinStatus(pin);
+    }
+
+    private void pinStatus(ClientEditorOverlays.Pinned pin) {
+        String key = pin.status() == ClientEditorOverlays.Status.FAILED
+            ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading";
+        ui.caption(Component.translatable(key).getString());
+    }
 
     private static boolean finiteRange(String value, double minimum, double maximum) {
         try {

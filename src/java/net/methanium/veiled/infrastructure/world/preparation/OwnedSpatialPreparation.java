@@ -15,7 +15,8 @@ public final class OwnedSpatialPreparation {
     private final Runnable cancel;
     private final LongSupplier clock;
     private LobbyPreparationStage stage = LobbyPreparationStage.VERIFYING_ARTIFACTS;
-    private long stageStartedNanos;
+    private long lastUsefulProgressNanos;
+    private long completedInStage;
 
     OwnedSpatialPreparation(CompletableFuture<Void> workersFinished, CompletableFuture<Void> artifactCleanup,
             Runnable cancel) {
@@ -28,7 +29,7 @@ public final class OwnedSpatialPreparation {
         this.artifactCleanup = Objects.requireNonNull(artifactCleanup);
         this.cancel = Objects.requireNonNull(cancel);
         this.clock = Objects.requireNonNull(clock);
-        stageStartedNanos = clock.getAsLong();
+        lastUsefulProgressNanos = clock.getAsLong();
     }
 
     public CompletableFuture<PreparedSpatialRuntime> result() { return result.copy(); }
@@ -38,7 +39,7 @@ public final class OwnedSpatialPreparation {
     public LobbyPreparationStage stage() { return stage; }
 
     public boolean timedOut(long timeoutMillis) {
-        return clock.getAsLong() - stageStartedNanos > TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        return clock.getAsLong() - lastUsefulProgressNanos > TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
     }
 
     public void cancel() {
@@ -49,8 +50,16 @@ public final class OwnedSpatialPreparation {
     boolean terminal() { return result.isDone(); }
 
     void advance(LobbyPreparationStage next) {
-        stage = Objects.requireNonNull(next);
-        stageStartedNanos = clock.getAsLong();
+        if (stage == Objects.requireNonNull(next)) return;
+        stage = next;
+        completedInStage = 0;
+        lastUsefulProgressNanos = clock.getAsLong();
+    }
+
+    void progressed(long completed) {
+        if (completed <= completedInStage) return;
+        completedInStage = completed;
+        lastUsefulProgressNanos = clock.getAsLong();
     }
 
     void complete(PreparedSpatialRuntime prepared) { result.complete(prepared); }

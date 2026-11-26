@@ -28,7 +28,6 @@ final class LobbySealOperations {
     LobbyReleaseCodec.Document prepare(String releaseId, MapDefinition definition, PrimaryLobbyHostContract host,
             HostContentSnapshot content) throws IOException {
         var release = store.snapshot(releaseId, definition, host, content);
-        PrimaryLobbyCompatibility.require(host, content, release, store.runtimeStem(release));
         return LobbyReleaseCodec.decode(releaseId, LobbyReleaseCodec.encode(release));
     }
 
@@ -40,6 +39,7 @@ final class LobbySealOperations {
         try {
             result = store.writeLocked(() -> {
                 if (unresolved.containsKey(releaseId)) throw new IOException("Reconcile the unresolved seal for " + releaseId);
+                store.requireCurrentPublication(document.release());
                 store.verify(document.release());
                 var attempt = committer.prepare(operationId, document);
                 return apply(releaseId, attempt, committer.seal(attempt));

@@ -21,6 +21,7 @@ import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransfer
 import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
@@ -32,6 +33,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
     private final ClientPathAssets paths;
     private final ClientNavigationDownloads<ShardedNavigationPage.Key, Map<ShardedNavigationPage.Key, NavigationPageLookup>> downloads;
     private final NavigationPageCache cache = new NavigationPageCache();
+    private final Map<ShardedNavigationPage.Key, Integer> retryAt = new LinkedHashMap<>();
     private final boolean sharded;
     private int tick;
     private boolean closed;
@@ -42,7 +44,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
         identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, () -> {}),
             PagedNavigationFile.version(header), NavigationGraph.STANDARD_PLAYER);
         paths = new ClientPathAssets(manifest, header, accounting, worker);
-        sharded = identity.formatVersion() == PagedNavigationFile.SHARDED_ROUTED_FORMAT;
+        sharded = PagedNavigationFile.shardedPaths(identity.formatVersion());
         downloads = new ClientNavigationDownloads<>(manifest, accounting, worker,
             paths.hasCatalogue() ? MAX_OUTSTANDING / 2 : MAX_OUTSTANDING,
             key -> sharded ? new NavigationTransferAddress(key) : new NavigationTransferAddress(key.coordinate().value()),
@@ -59,7 +61,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
                 var lookup = decoded.page() == null ? new NavigationPageLookup.Absent(decoded.successor())
                     : new NavigationPageLookup.Available(new NavigationPageLease(decoded.page(), accounting));
                 return Map.of(key, lookup);
-            }, lookups -> lookups.values().forEach(NavigationPageCache::close), false);
+            }, lookups -> lookups.values().forEach(NavigationPageCache::close));
     }
 
     @Override public NavigationArtifactIdentity identity() { return identity; }
@@ -72,7 +74,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
     synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick) {
         var keys = new java.util.LinkedHashSet<ShardedNavigationPage.Key>();
         for (var page : pages) keys.add(transferKey(page));
-        downloads.request(keys, tick, cache::contains, this::fail);
+        downloads.request(keys, tick, key -> cache.contains(key) || retryAt.containsKey(key), this::fail);
     }
 
     synchronized boolean ready(Set<ShardedNavigationPage.Key> pages) {
@@ -92,6 +94,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
 
     synchronized void tick(int tick) {
         this.tick = tick;
+        retryAt.values().removeIf(deadline -> tick - deadline >= 0);
         paths.tick(tick);
         downloads.tick(tick, (key, lookups) -> lookups.forEach(cache::put), this::fail);
     }
@@ -107,6 +110,10 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
     }
 
     private void fail(ShardedNavigationPage.Key page, Throwable failure) {
+        if (NavigationAssetException.retryable(failure)) {
+            retryAt.put(page, tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS);
+            return;
+        }
         if (!cache.contains(page)) cache.put(page, new NavigationPageLookup.Failed(page.coordinate(), failure));
         ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
     }
@@ -120,6 +127,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
         closed = true;
         paths.close();
         downloads.close();
+        retryAt.clear();
         cache.close();
     }
 }

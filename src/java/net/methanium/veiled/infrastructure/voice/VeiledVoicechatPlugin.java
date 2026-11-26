@@ -96,6 +96,7 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             case SoundPacketEvent.SOURCE_PLUGIN -> ScopedVoicePolicy.Source.PLUGIN;
             default -> ScopedVoicePolicy.Source.UNKNOWN;
         };
+        // SVC calls this for each recipient after dequeue and immediately before its send path.
         var result = ScopedVoicePolicy.delivery(VeiledVoiceRouting.servers().values(),
             sender == null ? null : sender.getPlayer().getPlayer(), receiver == null ? null : receiver.getPlayer().getPlayer(),
             source, groupId(sender), groupId(receiver));

@@ -39,9 +39,8 @@ final class FinalResultCapture {
         var shabaloth = net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters.SHABALOTH_REVIVE;
         settings.put("chance.mayor_redirect", mayor.numerator() + "/" + mayor.denominator());
         settings.put("chance.shabaloth_revive", shabaloth.numerator() + "/" + shabaloth.denominator());
-        long outcomeFactId = ledger.facts(net.methanium.veiled.game.history.outcome.MatchOutcomeRecord.class).stream()
-            .mapToLong(net.methanium.veiled.game.history.RecordedFact::id).findFirst().orElse(0);
         return new FinalResultSnapshot(session.matchId().value(), outcome == null ? 0 : outcome.evaluatedAfterFactId(),
-            ledger.latestFactId(), outcomeFactId, session.committedWinDecision(), players, roles, settings, session.publicRosterCounts());
+            ledger.latestFactId(), ledger.firstOutcomeFactId(), session.committedWinDecision(), players, roles, settings,
+            session.publicRosterCounts());
     }
 }

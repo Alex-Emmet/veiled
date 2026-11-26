@@ -61,7 +61,7 @@ public final class MapValidationService {
             error(issues, "map.capacity.players", "playerSlots");
         }
         if (worldState != WorldState.AVAILABLE) {
-            error(issues, "map.world.unavailable", "worldTemplateId");
+            error(issues, worldState == WorldState.PENDING ? "map.world.verifying" : "map.world.unavailable", "worldTemplateId");
         }
         return new ValidationReport(issues);
     }

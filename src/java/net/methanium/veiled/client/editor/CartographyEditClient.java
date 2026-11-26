@@ -74,7 +74,7 @@ public final class CartographyEditClient {
                 net.methanium.veiled.network.codec.cartography.PixelCodec.compress(paint.coverage());
         } catch (RuntimeException failure) {
             net.methanium.veiled.client.hud.ClientUiState.showError("cartography", net.minecraft.network.chat.Component.translatable("screen.veiled.cartography.title"),
-                net.minecraft.network.chat.Component.translatable("validation.veiled.cartography.size"), java.util.List.of());
+                net.minecraft.network.chat.Component.translatable("validation.veiled.cartography.gesture_size"), java.util.List.of());
             return null;
         }
         var id = UUID.randomUUID();

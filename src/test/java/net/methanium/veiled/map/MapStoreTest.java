@@ -131,7 +131,7 @@ class MapStoreTest {
         var json = MapJson.create().toJsonTree(original).getAsJsonObject();
         json.addProperty("schemaVersion", 4);
         json.remove("verticalBounds");
-        json.getAsJsonObject("meetingArea").addProperty("y", 90.5);
+        json.getAsJsonObject("daySpawn").addProperty("y", 90.5);
         Files.createDirectories(root.resolve("vertical"));
         Files.writeString(root.resolve("vertical/map.json"), json.toString());
         var store = new MapStore(root);

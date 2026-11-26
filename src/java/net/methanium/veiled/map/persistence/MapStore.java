@@ -21,6 +21,7 @@ import java.util.ArrayList;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 
 import net.methanium.veiled.Veiled;
@@ -28,6 +29,8 @@ import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
 
 public final class MapStore {
+    public static final int MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
+
     public record MapLoadProblem(String id, String filename, Path path, MapDefinition parsed,
             List<ValidationIssue> issues, String reason) {
         public MapLoadProblem { issues = List.copyOf(issues); }
@@ -266,7 +269,7 @@ public final class MapStore {
             if (!Files.isRegularFile(file)) continue;
             JsonObject json;
             try {
-                json = net.methanium.veiled.hosting.catalogue.json.StrictJson.read(file, 32 * 1024 * 1024);
+                json = StrictJson.read(file, MAX_DOCUMENT_BYTES);
             } catch (RuntimeException failure) {
                 throw new IOException("Cannot inspect map identity in " + file, failure);
             }
@@ -308,9 +311,10 @@ public final class MapStore {
         Path temp =
             mapDirectory.resolve(filename + ".tmp");
 
+        var reference = MapCartographyFiles.install(map, mapDirectory);
         Files.writeString(
             temp,
-            GSON.toJson(map),
+            GSON.toJson(MapCartographyFiles.metadata(map, reference)),
             StandardCharsets.UTF_8
         );
 
@@ -380,6 +384,7 @@ public final class MapStore {
         Files.deleteIfExists(mapDirectory.resolve("map.json.tmp"));
         Files.deleteIfExists(mapDirectory.resolve("draft.json"));
         Files.deleteIfExists(mapDirectory.resolve("draft.json.tmp"));
+        net.methanium.veiled.infrastructure.world.storage.FileTreeOps.deleteTree(mapDirectory.resolve("cartography"));
         if (Files.isDirectory(mapDirectory)) {
             try (var entries = Files.list(mapDirectory)) {
                 if (entries.findAny().isEmpty()) Files.delete(mapDirectory);
@@ -428,6 +433,11 @@ public final class MapStore {
     }
 
     public static MapDefinition decodeInstalled(JsonObject json) throws IOException {
+        if (MapCartographyFiles.reference(json) != null) throw new IOException("Map cartography archive path required");
+        return decodeInstalledMetadata(json);
+    }
+
+    private static MapDefinition decodeInstalledMetadata(JsonObject json) throws IOException {
         long schema = StrictJson.integer(json, "schemaVersion");
         if (!MapDefinition.supportsInstalledSchema(schema) || StrictJson.integer(json, "artifactRevision") <= 0) {
             throw new IOException("Unsupported installed map metadata");
@@ -490,9 +500,28 @@ public final class MapStore {
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {
         Path mapFile = mapDirectory.resolve(filename);
         if (!Files.isRegularFile(mapFile)) throw new IllegalArgumentException("Missing map.json");
-        JsonObject json = net.methanium.veiled.hosting.catalogue.json.StrictJson.read(mapFile, 32 * 1024 * 1024);
-        MapDefinition map = readOnly ? decodeInstalled(json) : migrate(json);
-        String directoryId = mapDirectory.getFileName().toString();
+        return decodeSource(StrictJson.read(mapFile, MAX_DOCUMENT_BYTES), mapDirectory.getFileName().toString(),
+            readOnly, mapDirectory);
+    }
+
+    static MapDefinition decodeSource(JsonObject json, String directoryId, boolean installed) throws IOException {
+        return decodeSource(json, directoryId, installed, null);
+    }
+
+    public static MapDefinition decodeSource(JsonObject json, String directoryId, boolean installed, Path directory)
+            throws IOException {
+        var reference = MapCartographyFiles.reference(json);
+        if (reference != null && directory == null) throw new IOException("Map cartography archive path required");
+        return MapCartographyFiles.resolve(decodeMetadata(json, directoryId, installed), reference, directory);
+    }
+
+    public static MapDefinition decodeMetadata(JsonObject json, String directoryId, boolean installed) throws IOException {
+        if (MapCartographyFiles.reference(json) != null) {
+            json = json.deepCopy();
+            json.addProperty("schemaVersion", MapDefinition.CURRENT_SCHEMA);
+            json.remove(CartographyArchiveRef.FIELD);
+        }
+        MapDefinition map = installed ? decodeInstalledMetadata(json) : migrate(json);
         if (!directoryId.equals(map.id())) throw new IllegalArgumentException(
             "Map ID '" + map.id() + "' does not match directory '" + directoryId + "'");
         return map;

@@ -1,72 +1,51 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
-import net.methanium.veiled.map.cartography.editing.*;
-import net.methanium.veiled.map.cartography.validation.*;
-
-import net.methanium.veiled.server.runtime.*;
-
-import net.methanium.veiled.network.VeiledNetworking;
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
-import java.util.*;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.map.authoring.MapEditorStatus;
 import net.methanium.veiled.map.cartography.editing.EditorOperationHistory;
-import net.methanium.veiled.network.payload.cartography.*;
-import net.methanium.veiled.network.payload.documents.*;
-import net.methanium.veiled.network.payload.inventory.*;
-import net.methanium.veiled.network.payload.match.*;
-import net.methanium.veiled.network.payload.photography.*;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyQueryCodec;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotRequestPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyFragmentPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyManifestPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyRequestPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyUnavailablePayload;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyPages;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.ScopedRequest;
+import net.methanium.veiled.network.payload.cartography.WorldBrushStatePayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
+import net.methanium.veiled.server.spatial.CartographyEncoding;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class CartographyNetworking {
-    private static final class Delivery {
-        final ServerPlayer player;
-        final UUID session;
-        final long revision;
-        final byte[] bytes;
-        final String hash;
-        int next;
-        Delivery(ServerPlayer player, UUID session, long revision, byte[] bytes) {
-            this.player = player; this.session = session; this.revision = revision; this.bytes = bytes;
-            hash = CartographyCodec.hash(bytes);
-        }
-    }
-    private static final Map<UUID, Delivery> deliveries = new LinkedHashMap<>();
-    private record Request(UUID session, long revision, long tick) {}
-    private static final Map<UUID, Request> requestedAt = new HashMap<>();
     private record Operations(UUID session, EditorOperationHistory history) {}
+    private record Read(ServerPlayer player, ScopedRequest request,
+            WorldIoExecutor.CancellableSubmission<byte[]> work) {}
+
+    private static final class EditorPages {
+        final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Editor-Cartography", 16);
+        final Map<UUID, Read> reads = new HashMap<>();
+        final EditorCartographyQueryCodec.DocumentReads queries = new EditorCartographyQueryCodec.DocumentReads();
+    }
+
+    private static final Map<MinecraftServer, EditorPages> servers = new IdentityHashMap<>();
     private static final Map<UUID, Operations> operations = new HashMap<>();
+
+    private CartographyNetworking() {}
+
     static EditorOperationHistory operations(UUID player, UUID session) {
         var entry = operations.get(player);
         if (entry == null || !entry.session().equals(session)) {
@@ -75,78 +54,132 @@ public final class CartographyNetworking {
         }
         return entry.history();
     }
-    private CartographyNetworking() {}
 
     public static void registerTypes() {
         var client = PayloadTypeRegistry.clientboundPlay();
         client.register(CartographyManifestPayload.TYPE, CartographyManifestPayload.CODEC);
         client.register(CartographyFragmentPayload.TYPE, CartographyFragmentPayload.CODEC);
         client.register(CartographyUnavailablePayload.TYPE, CartographyUnavailablePayload.CODEC);
-        client.register(CartographyEditorSnapshotPayload.TYPE, CartographyEditorSnapshotPayload.CODEC);
-        client.register(CartographyEditorFragmentPayload.TYPE, CartographyEditorFragmentPayload.CODEC);
-        client.register(CartographyEditorDeltaPayload.TYPE, CartographyEditorDeltaPayload.CODEC);
+        client.register(EditorCartographyPages.Reply.TYPE, EditorCartographyPages.Reply.CODEC);
+        client.register(EditorCartographyQueries.Reply.TYPE, EditorCartographyQueries.Reply.CODEC);
         client.register(CartographyEditorAckPayload.TYPE, CartographyEditorAckPayload.CODEC);
         client.register(WorldBrushStatePayload.TYPE, WorldBrushStatePayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(CartographyRequestPayload.TYPE, CartographyRequestPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(CartographyEditorSnapshotRequestPayload.TYPE, CartographyEditorSnapshotRequestPayload.CODEC);
+        var server = PayloadTypeRegistry.serverboundPlay();
+        server.register(CartographyRequestPayload.TYPE, CartographyRequestPayload.CODEC);
+        server.register(EditorCartographyPages.Request.TYPE, EditorCartographyPages.Request.CODEC);
+        server.register(EditorCartographyQueries.Request.TYPE, EditorCartographyQueries.Request.CODEC);
+        server.register(CartographyEditorSnapshotRequestPayload.TYPE, CartographyEditorSnapshotRequestPayload.CODEC);
     }
 
     public static void registerServer() {
-        ServerPlayNetworking.registerGlobalReceiver(CartographyRequestPayload.TYPE, (payload, context) ->
-            ServerRuntime.get(context.server()).spatialAssets().requestCartography(context.player().getUUID(), payload.matchId(), payload.hash()));
-        ServerPlayNetworking.registerGlobalReceiver(CartographyEditorSnapshotRequestPayload.TYPE, (payload, context) -> {
-            var player = context.player();
-            if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) return;
-            var editor = ServerRuntime.get(context.server()).mapAdmin();
-            var status = editor.status(player.getUUID());
-            if (status == null || !status.sessionId().equals(payload.sessionId())) return;
-            if (payload.operationId() != null) {
-                var outcome = operations(player.getUUID(), payload.sessionId()).recover(payload.operationId(), status.draftRevision());
-                editor.publishWorkspaceChanged(editor.workspaceFor(player.getUUID()));
-                ServerPlayNetworking.send(player, new CartographyEditorAckPayload(payload.sessionId(), payload.operationId(),
-                    payload.revision(), outcome.revision(), outcome.accepted()));
-            } else if (status.cartographyRevision() != payload.revision()) return;
-            long now = context.server().getTickCount();
-            var previous = requestedAt.get(player.getUUID());
-            if (previous != null && previous.session().equals(payload.sessionId()) && previous.revision() == payload.revision()
-                    && now - previous.tick() < 10) return;
-            requestedAt.put(player.getUUID(), new Request(payload.sessionId(), payload.revision(), now));
-            if (status.definition().cartography() == null) return;
-            try {
-                var delivery = new Delivery(player, payload.sessionId(), status.cartographyRevision(), CartographyCodec.encode(status.definition().cartography()));
-                deliveries.put(player.getUUID(), delivery);
-                int fragments = (delivery.bytes.length + CartographyLimits.FRAGMENT_BYTES - 1) / CartographyLimits.FRAGMENT_BYTES;
-                ServerPlayNetworking.send(player, new CartographyEditorSnapshotPayload(delivery.session, delivery.revision,
-                    delivery.hash, delivery.bytes.length, fragments));
-            } catch (RuntimeException failure) {
-                VeiledNetworking.sendFailure(player, "map_editor_action", new net.methanium.veiled.server.diagnostic.OperationContext(
-                    "error.veiled.operation.action", List.of("cartography")), failure);
-            }
+        ServerPlayNetworking.registerGlobalReceiver(EditorCartographyPages.Request.TYPE,
+            (request, context) -> request(context.server(), context.player(), request));
+        ServerPlayNetworking.registerGlobalReceiver(EditorCartographyQueries.Request.TYPE,
+            (request, context) -> request(context.server(), context.player(), request));
+        ServerPlayNetworking.registerGlobalReceiver(CartographyEditorSnapshotRequestPayload.TYPE,
+            (request, context) -> recover(context.server(), context.player(), request));
+        ServerTickEvents.END_SERVER_TICK.register(CartographyNetworking::publish);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            var pages = servers.remove(server);
+            if (pages != null) pages.worker.terminate();
+            CartographyEncoding.stop(server);
+            operations.clear();
         });
-        ServerTickEvents.END_SERVER_TICK.register(server -> {
-            var iterator = deliveries.entrySet().iterator();
-            while (iterator.hasNext()) {
-                var entry = iterator.next(); var delivery = entry.getValue();
-                var status = ServerRuntime.get(server).mapAdmin().status(entry.getKey());
-                if (server.getPlayerList().getPlayer(entry.getKey()) != delivery.player || status == null
-                        || !status.sessionId().equals(delivery.session) || status.cartographyRevision() != delivery.revision) { iterator.remove(); continue; }
-                ServerRuntime.get(server).assetSendScheduler().offer(delivery, delivery.player,
-                    () -> Math.min(CartographyLimits.FRAGMENT_BYTES, delivery.bytes.length - delivery.next * CartographyLimits.FRAGMENT_BYTES) + 512, () -> {
-                    var current = ServerRuntime.get(server).mapAdmin().status(delivery.player.getUUID());
-                    if (deliveries.get(delivery.player.getUUID()) != delivery || current == null
-                            || !current.sessionId().equals(delivery.session) || current.cartographyRevision() != delivery.revision) return false;
-                    int offset = delivery.next * CartographyLimits.FRAGMENT_BYTES;
-                    ServerPlayNetworking.send(delivery.player, new CartographyEditorFragmentPayload(delivery.session, delivery.revision,
-                        delivery.hash, delivery.next, Arrays.copyOfRange(delivery.bytes, offset,
-                            Math.min(delivery.bytes.length, offset + CartographyLimits.FRAGMENT_BYTES))));
-                    if (++delivery.next * CartographyLimits.FRAGMENT_BYTES < delivery.bytes.length) return true;
-                    deliveries.remove(delivery.player.getUUID(), delivery);
-                    return false;
+    }
+
+    private static void recover(MinecraftServer server, ServerPlayer player, CartographyEditorSnapshotRequestPayload request) {
+        if (request.operationId() == null) return;
+        var status = status(server, player, request.sessionId());
+        if (status == null) return;
+        var id = player.getUUID();
+        var outcome = operations(id, request.sessionId()).recover(request.operationId(), status.draftRevision());
+        var editor = ServerRuntime.get(server).mapAdmin();
+        editor.publishWorkspaceChanged(editor.workspaceFor(id));
+        ServerPlayNetworking.send(player, new CartographyEditorAckPayload(request.sessionId(), request.operationId(),
+            request.revision(), outcome.revision(), outcome.accepted()));
+    }
+
+    private static void request(MinecraftServer server, ServerPlayer player, ScopedRequest request) {
+        var book = current(server, player, request);
+        if (book == null || !ServerPlayNetworking.canSend(player, switch (request) {
+            case EditorCartographyPages.Request ignored -> EditorCartographyPages.Reply.TYPE;
+            case EditorCartographyQueries.Request ignored -> EditorCartographyQueries.Reply.TYPE;
+        })) return;
+        if (!request.page().isEmpty() && book.page(request.page()) == null) return;
+
+        var pages = servers.computeIfAbsent(server, ignored -> new EditorPages());
+        var id = player.getUUID();
+        var previous = pages.reads.get(id);
+        if (previous != null) {
+            if (previous.player() == player && previous.request().equals(request)) return;
+            pages.reads.remove(id);
+            cancel(server, previous);
+        }
+        var work = pages.worker.submitCancellable(() -> encode(pages, book, request), () -> {});
+        if (work.admitted()) pages.reads.put(id, new Read(player, request, work));
+    }
+
+    private static byte[] encode(EditorPages owner, CartographyDefinition book, ScopedRequest request) {
+        return switch (request) {
+            case EditorCartographyPages.Request pages -> pages.layer() == EditorCartographyPages.Layer.METADATA
+                ? EditorCartographyPagesCodec.metadata(book)
+                : EditorCartographyPagesCodec.write(book, pages);
+            case EditorCartographyQueries.Request query -> EditorCartographyQueryCodec.write(owner.queries, book, query.page(), query.query());
+        };
+    }
+
+    private static void publish(MinecraftServer server) {
+        var runtime = ServerRuntime.get(server);
+        operations.keySet().removeIf(id -> !runtime.mapAdmin().hasActiveSession(id));
+        var pages = servers.get(server);
+        if (pages == null) return;
+
+        var iterator = pages.reads.values().iterator();
+        while (iterator.hasNext()) {
+            var read = iterator.next();
+            var request = read.request();
+            var player = read.player();
+            if (current(server, player, request) == null) {
+                iterator.remove();
+                cancel(server, read);
+                continue;
+            }
+            if (!read.work().workerFinished().isDone()) continue;
+
+            var bytes = read.work().completion().exceptionally(failure -> new byte[0]).join();
+            runtime.assetSendScheduler().offer(read, player, () -> bytes.length + 512, sender -> {
+                if (!pages.reads.remove(player.getUUID(), read) || current(server, player, request) == null) return false;
+                sender.send(switch (request) {
+                    case EditorCartographyPages.Request rows -> new EditorCartographyPages.Reply(rows, bytes);
+                    case EditorCartographyQueries.Request query -> new EditorCartographyQueries.Reply(query, bytes);
                 });
-            }
-            requestedAt.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
-            operations.keySet().removeIf(id -> !ServerRuntime.get(server).mapAdmin().hasActiveSession(id));
-        });
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> { deliveries.clear(); requestedAt.clear(); operations.clear(); });
+                return false;
+            });
+        }
+    }
+
+    private static void cancel(MinecraftServer server, Read read) {
+        read.work().cancel();
+        ServerRuntime.get(server).assetSendScheduler().cancel(read);
+    }
+
+    private static CartographyDefinition current(MinecraftServer server, ServerPlayer player, ScopedRequest request) {
+        if (!authorized(server, player)) return null;
+        var workspace = ServerRuntime.get(server).mapAdmin().workspaceFor(player.getUUID());
+        if (workspace == null || workspace.document().cartographyRevision() != request.revision()
+                || workspace.participants().stream().noneMatch(session -> session.administrator().equals(player.getUUID())
+                    && session.sessionId().equals(request.session()))) return null;
+        return workspace.document().draft().cartography();
+    }
+
+    private static boolean authorized(MinecraftServer server, ServerPlayer player) {
+        return server.getPlayerList().getPlayer(player.getUUID()) == player
+            && VeiledPermissions.canAdminister(player.createCommandSourceStack());
+    }
+
+    private static MapEditorStatus status(MinecraftServer server, ServerPlayer player, UUID session) {
+        if (!authorized(server, player)) return null;
+        var status = ServerRuntime.get(server).mapAdmin().status(player.getUUID());
+        return status != null && status.sessionId().equals(session) ? status : null;
     }
 }

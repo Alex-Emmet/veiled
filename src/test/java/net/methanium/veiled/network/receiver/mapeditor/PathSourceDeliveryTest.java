@@ -32,7 +32,8 @@ final class PathSourceDeliveryTest {
 
         var last = delivery.page(1);
         assertEquals(64, last.completionDigest().length());
-        assertEquals(List.of(new PathSourceRows.Change(new PathSourceRows.Approval(destination, approvals.getLast()), false)),
+        assertEquals(approvals.subList(PathSourceProtocol.CHUNK_ROWS - 1, approvals.size()).stream()
+            .map(point -> new PathSourceRows.Change(new PathSourceRows.Approval(destination.digest(), point), false)).toList(),
             PathSourceRows.decode(last.bytes()));
         assertNull(delivery.page(2));
     }

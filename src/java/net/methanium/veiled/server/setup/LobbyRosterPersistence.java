@@ -136,11 +136,12 @@ public final class LobbyRosterPersistence {
 
     private WorldIoExecutor.Submission<Void> closeJob;
 
-    public CompletableFuture<Void> beginClose() {
+    public CompletableFuture<Void> beginClose(CompletableFuture<Void> knownPlayerWrites) {
         requireServerThread();
         if (closeJob == null) {
             closing = true;
             closeJob = worker.submit(() -> {
+                knownPlayerWrites.join();
                 store.close();
                 return null;
             });

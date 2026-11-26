@@ -6,7 +6,6 @@ import java.nio.file.Path;
 import java.util.List;
 import net.methanium.veiled.hosting.catalogue.release.MapFamily;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
-import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.json.CatalogueIndexLimits;
@@ -36,21 +35,6 @@ record CatalogueGeneration(String families, String releases) {
 
     List<MapRelease> releases(Path root) throws IOException {
         return MapReleaseIndexJson.decode(StrictJson.parseDocument(readIndex(root, releases)));
-    }
-
-    CatalogueSnapshot load(Path root) throws IOException {
-        var indexedReleases = releases(root);
-        validateDescriptors(root, indexedReleases);
-        return new CatalogueSnapshot(families(root), indexedReleases);
-    }
-
-    static void validateDescriptors(Path root, List<MapRelease> releases) throws IOException {
-        for (var release : releases) {
-            Path descriptor = root.resolve("releases").resolve(release.releaseId() + ".json");
-            var decoded = VersionedCatalogueJson.decodeRelease(
-                StrictJson.read(descriptor, CatalogueIndexLimits.RELEASE_BYTES));
-            if (!release.equals(decoded)) throw new IOException("Catalogue descriptor differs from generation");
-        }
     }
 
     static byte[] readBounded(Path path, int maximum) throws IOException {

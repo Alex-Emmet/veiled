@@ -16,6 +16,12 @@ import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
 import net.methanium.veiled.client.screen.recap.RecapLink;
 import net.methanium.veiled.client.screen.recap.RecapReferenceScreen;
 import net.methanium.veiled.client.screen.recap.RecapTextRenderer;
+import net.methanium.veiled.client.recap.ClientRecapPageSession.ReferenceState;
+import net.methanium.veiled.game.content.role.definition.RoleArchetype;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.EffectiveVoteState;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
+import net.methanium.veiled.network.recap.RecapArchiveRow;
+import net.methanium.veiled.network.recap.RecapArchiveSection;
 
 import java.util.List;
 import java.util.UUID;
@@ -256,9 +262,24 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
         for (int seat = 1; seat <= net.methanium.veiled.network.recap.RecapProtocol.MAX_PLAYERS; seat++) {
             players.add(new RecapPlayer(new UUID(0, seat), "Player " + seat, seat, "chef", "chef", team, true, PersonalResult.WIN));
         }
+        var latePlayer = players.getLast();
+        var roles = new java.util.ArrayList<RecapRole>();
+        for (int i = 0; i < 40; i++) {
+            roles.add(new RecapRole("probe_" + i, "role.veiled.chef.name", "role.veiled.chef.timing", "role.veiled.chef.ability", "", team,
+                RoleArchetype.VILLAGER, RoleArchetype.VILLAGER.name()));
+        }
+        var lateRole = roles.getLast();
+        var details = List.of(RecapMessage.of("result.veiled.history.start.actual",
+            new RecapMessage.Player(latePlayer.id()), new RecapMessage.Role(lateRole.id())));
+        var ballot = new BallotTooltipView(1, List.of(new BallotVoterView(latePlayer.id(), BallotEntryStatus.LOCKED,
+            VoteIntent.YES, EffectiveVoteState.NO, List.of(RecapMessage.of("result.veiled.value.number", new RecapMessage.Number(9))))));
+        var rows = new java.util.ArrayList<>(historyRows(player));
+        var first = rows.getFirst();
+        rows.set(0, new RecapRow(first.rowId(), first.section(), first.sentence(), details, java.util.Optional.of(ballot), List.of(1L)));
+        var subtitle = new RecapSubtitle(RecapMessage.of("result.veiled.ending.standard_good_no_instigator.subtitle"), List.of(1L));
         var data = new MatchRecap(key.matchId(), MatchRecap.INITIAL_REVISION, new RecapBounds(1, 1), team, false,
             players, new VictoryStory(RecapMessage.of("result.veiled.ending.standard_good_no_instigator.title"),
-                List.of(), List.of("standard_good_no_instigator")), historyRows(player));
+                List.of(subtitle), List.of("standard_good_no_instigator")), rows, roles, java.util.Map.of("probe.setting", "captured"));
         captureArchive(world, key, data);
         context.waitFor(client -> {
             var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
@@ -275,17 +296,64 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             if (entry.failed()) throw new AssertionError("Recap page transfer failed");
             return entry.recap.rows().size() >= 16;
         });
+        var entry = context.computeOnClient(client -> net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key));
         context.runOnClient(client -> {
-            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
             if (entry.recap.rows().getFirst().rowId() != 1 || entry.recap.players().size() >= players.size())
                 throw new AssertionError("Recap did not produce a bounded history window");
-            entry.loadMore();
+            if (entry.loadEvent(1) != ReferenceState.LOADING)
+                throw new AssertionError("Unfetched evidence was treated as empty");
         });
         context.waitFor(client -> {
-            var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
-            if (entry.failed()) throw new AssertionError("Recap continuation page failed");
-            return entry.recap.rows().getLast().rowId() >= 32;
+            if (entry.failed()) throw new AssertionError("Recap event detail transfer failed");
+            return entry.recap.rows().getFirst().equals(data.rows().getFirst())
+                && entry.recap.story().equals(data.story()) && entry.recap.bounds().equals(data.bounds());
         });
+        context.runOnClient(client -> {
+            entry.loadReference(RecapArchiveSection.PLAYERS, latePlayer.id().toString());
+            entry.loadReference(RecapArchiveSection.ROLES, lateRole.id());
+            entry.loadReference(RecapArchiveSection.SETTINGS, "probe.setting");
+        });
+        context.waitFor(client -> entry.reference(RecapArchiveSection.PLAYERS, latePlayer.id().toString()) instanceof RecapArchiveRow.Player person
+            && person.value().equals(latePlayer)
+            && entry.reference(RecapArchiveSection.ROLES, lateRole.id()) instanceof RecapArchiveRow.Role role
+            && role.value().equals(lateRole)
+            && entry.reference(RecapArchiveSection.SETTINGS, "probe.setting") instanceof RecapArchiveRow.Setting setting
+            && setting.value().equals("captured"));
+        for (int boundary : List.of(32, 48)) {
+            context.runOnClient(client -> entry.loadMore());
+            context.waitFor(client -> {
+                if (entry.failed()) throw new AssertionError("Recap continuation failed");
+                return entry.recap.rows().getLast().rowId() >= boundary;
+            });
+        }
+        context.runOnClient(client -> {
+            if (entry.recap.rows().getFirst().rowId() <= 1) throw new AssertionError("Earlier recap rows were not evicted");
+            if (entry.loadEvent(1) != ReferenceState.PRESENT)
+                throw new AssertionError("Event identity stopped resolving after eviction");
+            var screen = (MatchRecapScreen) client.gui.screen();
+            screen.mouseScrolled(12, 12, 0, 500);
+            screen.mouseScrolled(12, 12, 0, 1);
+        });
+        context.waitFor(client -> {
+            if (entry.failed()) throw new AssertionError("Backward recap continuation failed");
+            return entry.recap.rows().getFirst().equals(data.rows().getFirst());
+        });
+        Long anchor = context.computeOnClient(client -> {
+            var screen = (MatchRecapScreen) client.gui.screen();
+            screen.mouseScrolled(12, 12, 0, -4);
+            return entry.historyAnchor;
+        });
+        if (anchor == null || anchor <= 1) throw new AssertionError("Recap did not record an advanced viewport");
+        context.runOnClient(client -> {
+            client.gui.setScreen(null);
+            net.methanium.veiled.client.recap.ClientMatchRecapStore.open(key);
+        });
+        context.waitFor(client -> anchor.equals(entry.historyAnchor) && client.gui.screen() instanceof MatchRecapScreen);
+        UUID previousRequest = context.computeOnClient(client -> entry.requestId());
+        world.getServer().runOnServer(server -> net.methanium.veiled.server.ServerRuntime.get(server).recaps().disconnected(player));
+        context.runOnClient(client -> entry.loadMore());
+        context.waitFor(client -> entry.requestId() != null && !entry.requestId().equals(previousRequest)
+            && entry.recap != null && entry.recap.rows().stream().anyMatch(row -> row.rowId() == anchor));
         context.runOnClient(client -> {
             net.methanium.veiled.client.recap.ClientMatchRecapStore.clear();
             client.gui.setScreen(null);

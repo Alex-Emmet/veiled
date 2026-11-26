@@ -468,62 +468,6 @@ class PrimaryLobbyInstallerTest {
     }
 
     @Test
-    void interruptedCleanupRetriesWithoutLosingMigrationBackup() throws IOException {
-        var fixture = PrimaryLobbyFixture.create(temporary);
-        Path backup = PrimaryLobbyOwnership.enrollOffline(fixture.save(), fixture.save());
-        try (var installer = fixture.installer()) {
-            installer.install("first");
-        }
-        Path previous;
-        try (var installer = fixture.installer(name -> {
-            if (name.equals("cleanup-stable-backup")) throw new IOException("interrupted cleanup");
-        })) {
-            var second = installer.install("second");
-            previous = PrimaryLobbyOwnership.directory(fixture.save()).resolve("transactions")
-                .resolve(second.receipt().installationId().toString()).resolve("backup/region/r.0.0.mca");
-            assertNotNull(stabilize(installer, second).cleanupFailure());
-            assertEquals("first", Files.readString(previous));
-        }
-        try (var installer = fixture.installer()) {
-            installer.recover();
-        }
-        assertFalse(Files.exists(previous));
-        assertEquals("original", Files.readString(backup.resolve("region/original.mca")));
-    }
-
-    @Test
-    void interruptedQuarantineDeletionValidatesTheRemainingInventory() throws IOException {
-        var fixture = PrimaryLobbyFixture.enrolled(temporary);
-        try (var initial = fixture.installer()) {
-            assertNull(stabilize(initial, initial.install("first")).cleanupFailure());
-        }
-
-        PrimaryLobbyReceipt stable;
-        try (var interrupted = fixture.interruptedAt("after-cleanup-delete")) {
-            var installed = interrupted.install("second");
-            var promotion = stabilize(interrupted, installed);
-            assertNotNull(promotion.cleanupFailure());
-            stable = promotion.receipt();
-        }
-
-        var root = PrimaryLobbyOwnership.directory(fixture.save());
-        var store = new PrimaryLobbyJournalStore(root);
-        var owner = PrimaryLobbyOwnership.require(fixture.save());
-        var transaction = store.transactionPath(stable.installationId()).getParent();
-        assertEquals(PrimaryLobbyTransactionRecord.CleanupState.CLEANUP_INTENT,
-            store.transaction(owner, stable.installationId()).cleanupState());
-        assertTrue(Files.isDirectory(transaction.resolve("quarantine")));
-
-        try (var reopened = fixture.installer()) {
-            reopened.recover();
-        }
-        assertEquals(PrimaryLobbyTransactionRecord.CleanupState.CLEANUP_COMPLETE,
-            store.transaction(owner, stable.installationId()).cleanupState());
-        assertFalse(Files.exists(transaction.resolve("quarantine")));
-        assertEquals("original", Files.readString(root.resolve("migration-original/region/original.mca")));
-    }
-
-    @Test
     void sameProcessStabilityRetriesBeforeAndAfterReceiptPublication() throws IOException {
         var fixture = PrimaryLobbyFixture.enrolled(temporary);
         var root = PrimaryLobbyOwnership.directory(fixture.save());

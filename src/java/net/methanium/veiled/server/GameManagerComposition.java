@@ -414,7 +414,7 @@ public final class GameManagerComposition {
             new SetupApplicationService.Room(server, roomPresence::epoch, waitingAccess::waiting,
                 context != null, roomPresence, connections, startup),
             new SetupApplicationService.Configuration(configuration, matchMapSources, mapAdmin),
-            new SetupApplicationService.Roster(content, rosterAnalysis, rosterEditor, matchPresets));
+            new SetupApplicationService.Roster(content, rosterEditor, matchPresets));
         var setupAccess = new SetupAvailabilityService(server, waitingAccess::waiting, () -> matchOwner.session() != null,
             () -> ownedRuntime.pending() != null, () -> shutdownOwner.pendingFailedStartCleanup != null,
             publicLobby, scenes, context != null, mapAdmin, editorWorlds, previews, shutdown, configuration, matchMapSources,
@@ -431,7 +431,7 @@ public final class GameManagerComposition {
         var lobbyCartography = new UpcomingMatchCartography(server, () -> {
             var map = waitingConfiguration.waitingConfig().mapId();
             return map == null ? null : matchSourcesOwner.matchMap(map);
-        }, mapAdmin::hasActiveSession, matchAccess::activeLevel, assetSendScheduler);
+        }, matchSourcesOwner::retainMatchSource, mapAdmin::hasActiveSession, matchAccess::activeLevel, assetSendScheduler);
         var lobbySetupAccess = new LobbySetupAccessPublisher(server, roomPresence::publish,
             setupAccess::canOpenLobbySetup, worldAccess::inventoryRestricted, routedPacketSender);
         var spatialAssets = new SpatialAssetRequests(spatialContexts, previews, publicLobby, matchAccess::session, lobbyCartography);
@@ -497,11 +497,10 @@ public final class GameManagerComposition {
                 new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.MatchRecovery(
                     matchTicks::advanceTerminal, shutdown::tickTermination, shutdown::retryFailedStartCleanup,
                     shutdown::retryDetachedCleanups)));
-        configuration.bind(new WaitingConfigurationCoordinator.Content(content, rosterConfigurationValidator,
-                roleSynergyValidator, rosterEditor, rosterAnalysis, maps, worldHost, worldHost::hasCompiledAcoustics,
+        configuration.bind(new WaitingConfigurationCoordinator.Content(content, rosterEditor, maps, worldHost, worldHost::hasCompiledAcoustics,
                 matchPresets, matchMapSources),
             new WaitingConfigurationCoordinator.Room(server, waitingAccess::require, waitingAccess::requireState,
-                waitingAccess::waiting, matchAccess::session, context != null, roomPresence, connections, setupAccess,
+                waitingAccess::waiting, matchAccess::session, context != null, roomPresence, connections, nextMatchRoles, setupAccess,
                 startup, mapAdmin, mapStorage, routedPacketSender));
         configuration.initializeWaitingConfig(storageServices.dedicatedWaiting());
         startup.bind(MatchStartupPorts.assemble(configuration, mapStorage, hostedMaps, connections, nextMatchRoles,

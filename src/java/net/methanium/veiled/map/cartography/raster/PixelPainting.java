@@ -1,5 +1,6 @@
 package net.methanium.veiled.map.cartography.raster;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.methanium.veiled.map.cartography.validation.*;
 
 import java.util.*;
@@ -61,26 +62,23 @@ public final class PixelPainting {
             int processingBudget, java.util.function.BooleanSupplier cancelled, boolean skipNoop) {
         if (x < 0 || y < 0 || x >= width || y >= height) return List.of();
         if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-        var encoded = new HashMap<Integer, PixelTile>();
-        layer.tiles().forEach(tile -> encoded.put(tile.tileY() * 256 + tile.tileX(), tile));
-        var tiles = new HashMap<Integer, int[]>();
+        var tiles = new PixelSampler(layer);
         int[] remaining = {processingBudget};
         java.util.function.IntBinaryOperator sample = (column, row) -> {
             if (--remaining[0] < 0) throw new IllegalArgumentException("Fill processing budget exceeded");
             if ((remaining[0] & 1023) == 0 && (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()))
                 throw new java.util.concurrent.CancellationException();
-            int key = row / 32 * 256 + column / 32;
-            int[] tile = tiles.computeIfAbsent(key, ignored -> encoded.containsKey(key) ? encoded.get(key).decode() : null);
-            return tile == null ? 0 : tile[row % 32 * 32 + column % 32];
+            return tiles.sample(column, row);
         };
         int original = sample.applyAsInt(x, y);
         if (skipNoop && original == color) return List.of();
         var visited = new BitSet(width * height);
-        var pending = new ArrayDeque<Integer>(); pending.add(y * width + x);
+        var pending = new IntArrayList();
+        pending.push(y * width + x);
         var result = new ArrayList<PixelSpan>();
         while (!pending.isEmpty()) {
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-            int cell = pending.removeLast(), row = cell / width, column = cell % width;
+            int cell = pending.popInt(), row = cell / width, column = cell % width;
             if (visited.get(cell) || sample.applyAsInt(column, row) != original) continue;
             int left = column, right = column;
             while (left > 0 && !visited.get(row * width + left - 1) && sample.applyAsInt(left - 1, row) == original) left--;
@@ -93,7 +91,7 @@ public final class PixelPainting {
                 boolean run = false;
                 for (int next = left; next <= right; next++) {
                     boolean matches = !visited.get(neighbor * width + next) && sample.applyAsInt(next, neighbor) == original;
-                    if (matches && !run) pending.add(neighbor * width + next);
+                    if (matches && !run) pending.push(neighbor * width + next);
                     run = matches;
                 }
             }

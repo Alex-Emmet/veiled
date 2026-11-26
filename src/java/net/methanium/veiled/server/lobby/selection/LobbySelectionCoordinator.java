@@ -5,6 +5,7 @@ import net.methanium.veiled.config.model.LobbyStability;
 import net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore;
 import net.methanium.veiled.infrastructure.persistence.DurableWriteResult;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOwnership;
 import net.methanium.veiled.server.lobby.content.LobbyHostSnapshot;
@@ -145,8 +146,8 @@ public final class LobbySelectionCoordinator {
                 if (select.expectedDigest().isPresent() && !select.expectedDigest().orElseThrow().equals(document.identity().releaseManifestSha256())) {
                     throw new IOException("Release changed before restart selection: " + select.releaseId());
                 }
-                releases.verify(document.release());
-                PrimaryLobbyCompatibility.require(host.contract(), host.content(), document.release(), releases.runtimeStem(document.release()));
+                String stem = releases.verifyAndReadStem(document.release(), new IoCancellation());
+                PrimaryLobbyCompatibility.require(host.contract(), host.content(), document.release(), stem);
             }
             var prior = knownPrior == null ? store.loadOrImport(releases) : knownPrior;
             return new Assessment(Optional.ofNullable(document), prior);

@@ -48,6 +48,18 @@ class MapCompatibilityTest {
         }
     }
 
+    @Test
+    void hostsWithCartographyArchivesCanReadInlineMapSchemas() {
+        var stems = List.of("minecraft:overworld");
+        var archived = new MapCompatibility("26.3", 12, 6, 5, "movement-v1", "build", "content", stems);
+        for (int version : List.of(9, 10, 11)) {
+            var inline = new MapCompatibility("26.3", version, 6, 5, "movement-v1", "build", "content", stems);
+            assertTrue(inline.canLoadOn(archived));
+            assertFalse(archived.canLoadOn(inline));
+            assertEquals("map_schema", archived.mismatches(inline).getFirst().category());
+        }
+    }
+
     @Test void distinguishesArtifactContractsFromExactBuildAndModProvenance() {
         var required=new MapCompatibility("26.3",9,4,2,"movement-v1","build-a","mods-a",List.of("minecraft:overworld"));
         var installed=new MapCompatibility("26.3",9,5,2,"movement-v1","build-b","mods-b",List.of("minecraft:overworld"));

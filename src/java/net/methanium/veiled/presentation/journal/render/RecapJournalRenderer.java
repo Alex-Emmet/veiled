@@ -1,38 +1,60 @@
 package net.methanium.veiled.presentation.journal.render;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import net.methanium.veiled.presentation.recap.MatchRecapProjector.RowConsumer;
+import net.methanium.veiled.presentation.recap.MatchRecapProjector.Timeline;
 import net.methanium.veiled.presentation.recap.model.*;
 
 /** Formats the same immutable messages used by the recap screen, without Minecraft components. */
 public final class RecapJournalRenderer {
     private record TextContext(Map<UUID, String> players, Map<String, String> roles) {}
     public String render(MatchRecap recap) {
+        var result = new StringBuilder();
+        try {
+            write(recap, sink -> {
+                for (var row : recap.rows()) sink.accept(row);
+            }, result);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        }
+        return result.toString();
+    }
+
+    public void write(MatchRecap recap, Timeline timeline, Appendable out) throws IOException {
         var names = new TextContext(recap.players().stream().collect(Collectors.toUnmodifiableMap(RecapPlayer::id, RecapPlayer::name)),
             recap.roles().stream().collect(Collectors.toUnmodifiableMap(RecapRole::id,
                 role -> EnglishCatalog.plainText(net.methanium.veiled.presentation.recap.RecapPresentationRegistry.roleNameKey(role)))));
-        StringBuilder result = new StringBuilder();
-        result.append(message(recap.story().title(), names)).append('\n');
-        recap.story().subtitles().forEach(subtitle -> result.append(message(subtitle.message(), names)).append('\n'));
+        out.append(message(recap.story().title(), names)).append('\n');
+        for (var subtitle : recap.story().subtitles()) out.append(message(subtitle.message(), names)).append('\n');
         if (!recap.settings().isEmpty()) {
-            result.append("\n## Match settings\n\n");
-            new java.util.TreeMap<>(recap.settings()).forEach((key, value) -> result.append(key).append(": ").append(value).append('\n'));
-        }
-        RecapSectionId previous = null;
-        for (RecapRow row : recap.rows()) {
-            if (!row.section().equals(previous)) {
-                String key = "result.veiled.section." + row.section().kind().name().toLowerCase(Locale.ROOT);
-                result.append('\n').append(String.format(Locale.ROOT, EnglishCatalog.text(key), row.section().round())).append('\n');
-                previous = row.section();
+            out.append("\n## Match settings\n\n");
+            for (var setting : new java.util.TreeMap<>(recap.settings()).entrySet()) {
+                out.append(setting.getKey()).append(": ").append(setting.getValue()).append('\n');
             }
-            result.append(message(row.sentence(), names)).append('\n');
-            row.details().forEach(detail -> result.append("  ").append(message(detail, names)).append('\n'));
-            row.ballot().ifPresent(ballot -> ballot.voters().forEach(vote -> result.append("  ")
-                .append(message(net.methanium.veiled.presentation.recap.BallotMessages.voter(vote), names)).append('\n')));
         }
-        return result.toString();
+        timeline.write(new RowConsumer<IOException>() {
+            private RecapSectionId previous;
+
+            @Override
+            public void accept(RecapRow row) throws IOException {
+                if (!row.section().equals(previous)) {
+                    String key = "result.veiled.section." + row.section().kind().name().toLowerCase(Locale.ROOT);
+                    out.append('\n').append(String.format(Locale.ROOT, EnglishCatalog.text(key), row.section().round())).append('\n');
+                    previous = row.section();
+                }
+                out.append(message(row.sentence(), names)).append('\n');
+                for (var detail : row.details()) out.append("  ").append(message(detail, names)).append('\n');
+                if (row.ballot().isPresent()) {
+                    for (var vote : row.ballot().orElseThrow().voters()) {
+                        out.append("  ").append(message(net.methanium.veiled.presentation.recap.BallotMessages.voter(vote), names)).append('\n');
+                    }
+                }
+            }
+        });
     }
 
     private String message(RecapMessage message, TextContext names) {

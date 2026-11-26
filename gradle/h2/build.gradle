@@ -1,0 +1,83 @@
+plugins {
+	id 'base'
+}
+
+group = 'com.h2database'
+version = "veiled-${h2Commit}"
+
+repositories {
+	ivy {
+		url = uri('https://codeload.github.com/h2database/h2database/tar.gz')
+		patternLayout { artifact '[revision]' }
+		metadataSources { artifact() }
+		content { includeModule('com.h2database', 'h2-source') }
+	}
+}
+
+def upstream = configurations.dependencyScope('upstream')
+def sourceArchive = configurations.resolvable('sourceArchive') {
+	extendsFrom(upstream.get())
+	resolutionStrategy.activateDependencyLocking()
+}
+
+dependencies {
+	add(upstream.name, "com.h2database:h2-source:${h2Commit}@tar.gz")
+}
+
+def source = layout.buildDirectory.dir('upstream')
+def pinnedJar = layout.buildDirectory.file("libs/h2-${version}.jar")
+def engineVersion = h2UpstreamVersion.replace('-SNAPSHOT', "_${version}-SNAPSHOT")
+def buildH2 = tasks.register('buildH2', Exec) {
+	inputs.files(sourceArchive).withPathSensitivity(PathSensitivity.NONE)
+	inputs.property('engineVersion', engineVersion)
+	inputs.property('javaRuntime', System.getProperty('java.runtime.version'))
+	inputs.property('javaVendor', System.getProperty('java.vm.vendor'))
+	outputs.file(pinnedJar)
+	localState.register(source)
+
+	workingDir source
+	environment 'JAVA_HOME', System.getProperty('java.home')
+	commandLine 'bash', 'build.sh', 'jar'
+
+	doFirst {
+		project.sync {
+			from tarTree(resources.gzip(sourceArchive.get().singleFile))
+			include '*/h2/**'
+			eachFile { path = relativePath.segments.drop(2).join('/') }
+			includeEmptyDirs = false
+			into source
+		}
+		def root = source.get().asFile
+		def constants = new File(root, 'src/main/org/h2/engine/Constants.java')
+		constants.text = constants.text.replace('BUILD_VENDOR_AND_VERSION = null;', "BUILD_VENDOR_AND_VERSION = \"${project.version}\";")
+
+		// Normalize both the jar and H2's internal resource archive.
+		def buildBase = new File(root, 'src/tools/org/h2/build/BuildBase.java')
+		buildBase.text = buildBase.text
+			.replace('if (sortBySuffix) {', 'if (!jar && !sortBySuffix) {\n            files.sort(Path::compareTo);\n        } else if (sortBySuffix) {')
+			.replace('ZipEntry entry = new ZipEntry(entryName);', 'ZipEntry entry = new ZipEntry(entryName);\n                entry.setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0));')
+		environment 'JDK_JAVA_OPTIONS', "-Duser.home=\"${new File(root, 'home')}\""
+	}
+
+	doLast {
+		def output = pinnedJar.get().asFile.toPath()
+		java.nio.file.Files.createDirectories(output.parent)
+		java.nio.file.Files.move(source.get().file("bin/h2-${engineVersion}.jar").asFile.toPath(),
+			output, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+	}
+}
+
+[Usage.JAVA_API, Usage.JAVA_RUNTIME].each { usage ->
+	configurations.consumable(usage) {
+		attributes {
+			attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, usage))
+			attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+			attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+		}
+		outgoing.artifact(pinnedJar) { builtBy(buildH2) }
+	}
+}
+
+tasks.named('assemble') {
+	dependsOn buildH2
+}

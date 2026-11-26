@@ -10,6 +10,7 @@ import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
+import net.methanium.veiled.presentation.recap.MatchRecapProjector.Timeline;
 import net.methanium.veiled.presentation.recap.RecapPresentationRegistry;
 import net.methanium.veiled.presentation.recap.model.*;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
@@ -27,6 +28,12 @@ public final class RecapCodec {
     private RecapCodec() {}
 
     public static byte[] encode(MatchRecap recap) {
+        return encode(recap, recap.rows().size(), sink -> {
+            for (var row : recap.rows()) sink.accept(row);
+        });
+    }
+
+    public static byte[] encode(MatchRecap recap, int rowCount, Timeline timeline) {
         var bytes = new ByteArrayOutputStream();
         try (var out = new DataOutputStream(new OutputStream() {
             private int written;
@@ -73,8 +80,8 @@ public final class RecapCodec {
                 for (var ending : plan.selectedEndingRuleIds()) NETWORK.text(out, ending);
                 ids(out, plan.supportingFactIds());
             }
-            count(out, recap.rows().size(), RecapProtocol.LIMITS.maxRows());
-            for (var row : recap.rows()) {
+            count(out, rowCount, RecapProtocol.LIMITS.maxRows());
+            timeline.write(row -> {
                 NETWORK.timeline(out, row);
                 NETWORK.messages(out, row.details(), 0); out.writeBoolean(row.ballot().isPresent());
                 if (row.ballot().isPresent()) {
@@ -86,7 +93,7 @@ public final class RecapCodec {
                     }
                 }
                 ids(out, row.supportingFactIds());
-            }
+            });
             publicHistory(out, recap.publicHistory());
         } catch (IOException failure) { throw new IllegalArgumentException("Cannot encode recap", failure); }
         return bytes.toByteArray();

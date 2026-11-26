@@ -51,7 +51,7 @@ public final class MinecraftPresentation implements MatchPresentation {
     private MatchEndPlan matchEndPlan;
     private FinalHistorySnapshot finalHistory;
     private FinalMatchProjection projection;
-    private CompletableFuture<FinalMatchProjection.Result> projectionResult;
+    private CompletableFuture<FinalMatchProjection.Compact> compactPreparation;
     private long projectionGeneration;
     private long preparationDeadline;
     private final MinecraftServer server;
@@ -83,18 +83,16 @@ public final class MinecraftPresentation implements MatchPresentation {
         var result = history.result();
         var identity = new FinalMatchProjection.Identity(room, result.matchId(), result.throughFactId(),
             result.outcomeFactId(), ++projectionGeneration);
-        projection = new FinalMatchProjection(identity, history, session.content(),
-            net.methanium.veiled.network.projection.gameplay.PlayerViewService.finalPublicHistory(session));
+        projection = new FinalMatchProjection(identity, history, session.content());
         finalHistory = history;
-        projectionResult = manager == null
+        compactPreparation = manager == null
             ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
-            : manager.recaps().prepare(projection);
+            : manager.recaps().prepareCompact(projection);
         if (manager != null) manager.recaps().capture(session, false);
     }
 
     @Override public boolean historySealed() { return finalHistory != null; }
     public FinalMatchProjection projection() { return projection; }
-    public CompletableFuture<FinalMatchProjection.Result> projectionResult() { return projectionResult.copy(); }
 
     @Override
     public boolean finalHistoryAvailable() {
@@ -115,18 +113,20 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     @Override
     public MatchEndPreparation pollMatchEndPreparation() {
-        if (!projectionResult.isDone() && System.nanoTime() - preparationDeadline < 0)
-            return new MatchEndPreparation.Pending();
+        var compact = projection.compact();
+        if (compact == null && System.nanoTime() - preparationDeadline < 0
+                && !compactPreparation.isCompletedExceptionally()) return new MatchEndPreparation.Pending();
         try {
-            if (!projectionResult.isDone()) throw new IllegalStateException("Live result preparation timed out");
-            var result = projectionResult.join();
+            if (compact == null) {
+                if (compactPreparation.isCompletedExceptionally()) compactPreparation.join();
+                throw new IllegalStateException("Live result preparation timed out");
+            }
             var manager = ServerRuntime.find(server);
-            if (manager == null || !result.identity().room().equals(manager.roomEpoch())
-                    || !result.identity().equals(projection.identity()))
+            if (manager == null || !projection.identity().room().equals(manager.roomEpoch()))
                 throw new IllegalStateException("Live result does not belong to the current room and match");
-            matchEndPlan = result.plan();
-            if (result.planFailure() != null)
-                return new MatchEndPreparation.Failed(result.planFailure(), receipt(matchEndPlan));
+            matchEndPlan = compact.plan();
+            if (compact.failure() != null)
+                return new MatchEndPreparation.Failed(compact.failure(), receipt(matchEndPlan));
             return new MatchEndPreparation.Ready(receipt(matchEndPlan));
         } catch (RuntimeException failure) {
             var cause = failure instanceof CompletionException && failure.getCause() instanceof RuntimeException underlying

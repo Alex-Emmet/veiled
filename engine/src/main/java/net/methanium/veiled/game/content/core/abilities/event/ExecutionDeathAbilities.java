@@ -9,9 +9,6 @@ import net.methanium.veiled.game.content.core.abilities.policy.AbilityBuilders;
 import net.methanium.veiled.game.content.core.abilities.policy.ActionPolicy;
 import net.methanium.veiled.game.content.core.CoreStatuses;
 
-import java.util.List;
-import java.util.UUID;
-
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
@@ -21,6 +18,7 @@ import net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep;
 import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.policy.UseResetPolicy;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
 import net.methanium.veiled.game.mechanics.action.effect.life.ProtectionEffect;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.mechanics.action.effect.life.ScheduledLethalCommitment;
@@ -30,6 +28,7 @@ import net.methanium.veiled.game.mechanics.death.rules.LethalAttackScope;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.mechanics.status.StatusLifetime;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 public final class ExecutionDeathAbilities {
     private ExecutionDeathAbilities() {}
@@ -39,25 +38,26 @@ public final class ExecutionDeathAbilities {
             (session, owner, ability, event) -> event instanceof GameEvent.PlayerExecuted executed
                 && executed.execution().executedRole() != null
                 && executed.execution().executedRole().archetype() == net.methanium.veiled.game.content.role.definition.RoleArchetype.ACCOMPLICE,
-            OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (context, intent, out) -> {
-                for (var player : context.session().playersBySeat()) {
-                    if (!player.alive() || player.id().equals(intent.actorId())) continue;
-                    out.status(new StatusApplication(intent.actorId(), player.id(), CoreStatuses.POISONED, 1,
-                        new StatusLifetime.EndOfDay(context.session().round() + 1)));
-                }
-                return true;
+            OwnerLifePolicy.ALIVE_OR_DEAD, -1, UseResetPolicy.NEVER, (AbilityEffect.Resumable) (context, intent, out) -> {
+                var expiry = new StatusLifetime.EndOfDay(context.session().round() + 1);
+                return ExactWork.forEach(context.session().playersBySeat(), player -> {
+                    if (player.alive() && !player.id().equals(intent.actorId()))
+                        out.status(new StatusApplication(intent.actorId(), player.id(), CoreStatuses.POISONED, 1, expiry));
+                }).map(ignored -> true);
             });
     }
 
     public static void registerBeloved() {
         AbilityBuilders.eventTrigger("beloved_poison", AbilityTrigger.ON_DEATH, EventRules.OWNER_DEATH,
-            OwnerLifePolicy.ON_DEATH_ONLY, -1, UseResetPolicy.NEVER, (context, intent, out) -> {
-                List<UUID> living = context.session().playersBySeat().stream()
-                    .filter(player -> player.alive()).map(player -> player.id()).toList();
-                if (!living.isEmpty()) out.status(new StatusApplication(intent.actorId(),
-                    context.session().random().choose(living), CoreStatuses.POISONED, 1,
-                    new StatusLifetime.EndOfDay(context.session().round() + 1)));
-                return true;
+            OwnerLifePolicy.ON_DEATH_ONLY, -1, UseResetPolicy.NEVER, (AbilityEffect.Resumable) (context, intent, out) -> {
+                var session = context.session();
+                var expiry = new StatusLifetime.EndOfDay(session.round() + 1);
+                return ExactWork.sequence(session.playersBySeat(), player ->
+                    ExactWork.completed(player.alive() ? player.id() : null)).map(living -> {
+                        if (!living.isEmpty()) out.status(new StatusApplication(intent.actorId(),
+                            session.random().choose(living), CoreStatuses.POISONED, 1, expiry));
+                        return true;
+                    });
             });
     }
 

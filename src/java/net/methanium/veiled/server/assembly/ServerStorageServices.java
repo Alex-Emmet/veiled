@@ -5,6 +5,7 @@ import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 import net.methanium.veiled.server.setup.*;
 
 import java.nio.file.Path;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
@@ -25,6 +26,10 @@ public final class ServerStorageServices {
 
     public record Paths(Path gameDir, Path configDir, Path storageRoot, Path mapsDir, Path transactionsDir,
             Path worldRoot, Path worldConfigPath, Path runtimeDir, Path panoramaUploadDir) {
+        public Path standalonePathSourceDirectory() {
+            return mapsDir.getParent().resolve("path-source");
+        }
+
         public void log() {
             net.methanium.veiled.Veiled.LOGGER.info("Veiled game directory: {}", gameDir);
             if (storageRoot != null) net.methanium.veiled.Veiled.LOGGER.info("Veiled persistent storage override: {}", storageRoot);
@@ -69,9 +74,10 @@ public final class ServerStorageServices {
         return context == null ? WaitingRosterStore.defaultStore() : new WaitingRosterStore(context.storage().profileRoot().resolve("roster.json"));
     }
 
-    public static MapRepository maps(Paths paths, boolean hosted) {
+    public static MapRepository maps(Paths paths, boolean hosted, PathSourceStorage pathSource) {
         var validation = new MapValidationService();
-        return new MapRepository(hosted ? MapStore.readOnly(paths.mapsDir(), validation) : new MapStore(paths.mapsDir(), validation), validation);
+        return new MapRepository(hosted ? MapStore.readOnly(paths.mapsDir(), validation) : new MapStore(paths.mapsDir(), validation),
+            validation, pathSource, !hosted);
     }
 
     public record WorldStores(WorldTemplateStore templates, AcousticArtifactStore acoustics,

@@ -49,6 +49,13 @@ public sealed interface RoadAssetKey extends PathAssetKey {
         }
     }
 
+    record Interior(NavigationPageId coordinate, long ordinal) implements RoadAssetKey {
+        public Interior {
+            Objects.requireNonNull(coordinate);
+            nonnegative(ordinal);
+        }
+    }
+
     private static void nonnegative(long value) {
         if (value < 0) throw new IllegalArgumentException("Negative road asset index");
     }

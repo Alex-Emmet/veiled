@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.methanium.veiled.network.view.setup.roster.RosterSetupView;
 import net.methanium.veiled.network.view.setup.settings.GameSettingsView;
@@ -20,7 +21,9 @@ import net.methanium.veiled.config.validation.ConfigValidator;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigOverrides;
 import net.methanium.veiled.config.model.GameConfigResolver;
+import net.methanium.veiled.config.role.CoreRoleRuleSettings;
 import net.methanium.veiled.config.validation.GameConfigValidator;
+import net.methanium.veiled.config.validation.MatchGameConfigValidator;
 import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.config.persistence.DedicatedWaitingConfigStore;
@@ -29,7 +32,6 @@ import net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore.Snaps
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
-import net.methanium.veiled.game.content.role.roster.search.RosterConfigurationValidator;
 import net.methanium.veiled.game.session.state.MatchParameters;
 import net.methanium.veiled.game.content.role.synergy.RoleSynergyIssue;
 import net.methanium.veiled.game.content.role.synergy.RoleSynergyKind;
@@ -38,6 +40,7 @@ import net.methanium.veiled.network.projection.reference.BookReferenceProjector;
 import net.methanium.veiled.network.view.reference.PublicRuleArgumentView;
 import net.methanium.veiled.network.payload.setup.roster.RolePoolOperation;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.network.view.setup.room.MatchSetupView;
 import net.minecraft.server.level.ServerPlayer;
@@ -45,10 +48,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 public final class WaitingConfigurationCoordinator {
     record Content(net.methanium.veiled.game.content.ContentCatalog catalog,
-            net.methanium.veiled.game.content.role.roster.search.RosterConfigurationValidator validator,
-            net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator synergy,
             net.methanium.veiled.config.model.WaitingRosterConfigurationEditor editor,
-            net.methanium.veiled.game.content.role.roster.search.RosterAnalysisService analysis,
             net.methanium.veiled.map.persistence.MapRepository maps,
             net.methanium.veiled.infrastructure.world.api.TemplateWorlds worlds,
             java.util.function.Predicate<MapDefinition> compiledAcoustics,
@@ -57,6 +57,7 @@ public final class WaitingConfigurationCoordinator {
     record Room(net.minecraft.server.MinecraftServer server, Runnable requireWaiting, Runnable requireWaitingState,
             java.util.function.BooleanSupplier waiting, java.util.function.Supplier<GameSession> session,
             boolean hosted, WaitingRoomCoordinator presence, PlayerConnectionCoordinator connections,
+            net.methanium.veiled.server.admin.NextMatchRoleAdministration roleAssignments,
             SetupAvailabilityService availability, MatchStartupCoordinator startup,
             net.methanium.veiled.map.authoring.MapAdministrationService editors,
             net.methanium.veiled.map.persistence.MapStorageCoordinator storage,
@@ -67,10 +68,15 @@ public final class WaitingConfigurationCoordinator {
     private final WaitingConfigurationCommit commit;
     private final SetupProjectionBuilder projection;
     private final SetupPublicationScheduler publication;
+    private final PublicRosterPreparation publicRoster = new PublicRosterPreparation();
+    private PublicRosterPreparation.Job publishedPublicAnalysis;
+    private UUID preparedReferenceMatch;
+    private List<RoleSynergyIssue> preparedReferenceSynergy = List.of();
     private net.methanium.veiled.network.view.reference.BookReferenceView cachedBookReference;
     private BookInputs cachedBookInputs;
     private boolean rosterAdaptationPending;
-    private record BookInputs(UUID matchId, RosterConfiguration configuration, Set<String> setupGuaranteed, List<PublicRoleRuleView> rules) {}
+    private record BookInputs(UUID matchId, RosterConfiguration configuration, Set<String> setupGuaranteed,
+            List<PublicRoleRuleView> rules, Set<String> guaranteed) {}
     private final PublicReferenceProjector references = new PublicReferenceProjector();
     private UUID lastReferenceMatchId;
     private UUID activeReferenceMatchId;
@@ -101,12 +107,16 @@ public final class WaitingConfigurationCoordinator {
             });
         this.projection = new SetupProjectionBuilder(new SetupProjectionBuilder.Inputs() {
             public net.methanium.veiled.game.content.ContentCatalog content() { return WaitingConfigurationCoordinator.this.content.catalog(); }
-            public RosterConfigurationValidator rosterValidator() { return WaitingConfigurationCoordinator.this.content.validator(); }
-            public net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator synergyValidator() { return WaitingConfigurationCoordinator.this.content.synergy(); }
             public net.methanium.veiled.config.model.WaitingRosterConfigurationEditor rosterEditor() { return WaitingConfigurationCoordinator.this.content.editor(); }
             public net.methanium.veiled.map.persistence.MapRepository maps() { return WaitingConfigurationCoordinator.this.content.maps(); }
-            public net.methanium.veiled.infrastructure.world.WorldState templateState(MapDefinition map) { return WaitingConfigurationCoordinator.this.content.worlds().templateState(map); }
-            public boolean hasCompiledAcoustics(MapDefinition map) { return WaitingConfigurationCoordinator.this.content.compiledAcoustics().test(map); }
+            public net.methanium.veiled.infrastructure.world.WorldState templateState(MapDefinition map) {
+                var content = WaitingConfigurationCoordinator.this.content;
+                return content.sources().publishedMatchState(map).orElseGet(() -> content.worlds().templateState(map));
+            }
+            public boolean missingLegacyAcoustics(MapDefinition map) {
+                var content = WaitingConfigurationCoordinator.this.content;
+                return !content.sources().usesPublishedMatchSource(map) && !content.compiledAcoustics().test(map);
+            }
             public net.methanium.veiled.config.presets.MatchPresetRepository matchPresets() { return WaitingConfigurationCoordinator.this.content.presets(); }
             public boolean installedSources() { return WaitingConfigurationCoordinator.this.room.hosted(); }
             public MapDefinition matchMap(String id) { return WaitingConfigurationCoordinator.this.content.sources().matchMap(id); }
@@ -114,6 +124,7 @@ public final class WaitingConfigurationCoordinator {
             public java.util.Collection<MapDefinition> matchMaps() { return WaitingConfigurationCoordinator.this.content.sources().matchMaps(); }
             public void requireWaitingState() { WaitingConfigurationCoordinator.this.room.requireWaitingState().run(); }
             public List<UUID> waitingParticipants() { return WaitingConfigurationCoordinator.this.room.connections().waitingParticipants(); }
+            public PublicRosterPreparation.Job publicRoster() { return waitingPublicRoster(); }
             public WaitingRoster.Snapshot waitingRosterSnapshot() { return WaitingConfigurationCoordinator.this.room.connections().waitingRosterSnapshot(); }
             public List<net.methanium.veiled.server.PlayerConnectionCoordinator.WaitingPlayerStatus> waitingPlayerStatuses() { return WaitingConfigurationCoordinator.this.room.connections().waitingPlayerStatuses(); }
             public UUID roomEpoch() { return WaitingConfigurationCoordinator.this.room.presence().epoch(); }
@@ -173,7 +184,6 @@ public final class WaitingConfigurationCoordinator {
         if (projection.gameSettingsRevision() == revisionBefore) gameSettingsChanged();
     }
 
-    List<RoleSynergyIssue> roleSynergyIssues(RosterConfiguration configuration, int count) { return projection.roleSynergyIssues(configuration, count); }
     public RosterSetupView rosterSetupView() { return projection.rosterSetupView(); }
     public MatchSetupView matchSetupView() { return projection.matchSetupView(); }
     public GameSettingsView gameSettingsView() { return projection.gameSettingsView(); }
@@ -181,7 +191,29 @@ public final class WaitingConfigurationCoordinator {
     SetupSnapshotPayload setupSnapshot(UUID requestId) { return projection.setupSnapshot(requestId); }
     net.methanium.veiled.infrastructure.world.WorldState mapWorldState(MapDefinition map) { return projection.mapWorldState(map); }
     public net.methanium.veiled.map.publication.MapCompatibilityReport analyzeMap(MapDefinition map, int count) { return projection.analyzeMap(map, count); }
-    List<ValidationIssue> matchMapIssues(MapDefinition map, int count) { return projection.matchMapIssues(map, count); }
+
+    List<ValidationIssue> matchStartMapIssues(MapDefinition map, int playerCount,
+            RosterConfiguration roster, PublicRosterPreparation.Ready prepared) {
+        var issues = new ArrayList<>(projection.matchMapIssues(map, playerCount));
+        var effective = GameConfigResolver.resolve(map.gameDefaults(), waitingConfig().gameOverrides());
+        var configIssues = GameConfigValidator.issues(effective);
+        var matchIssues = MatchGameConfigValidator.issues(effective, roster, playerCount);
+        Stream.concat(configIssues.stream(), matchIssues.stream()).forEach(issue -> issues.add(
+            new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(), issue.settingId(), issue.arguments())));
+
+        if (prepared != null && configIssues.isEmpty() && matchIssues.stream().noneMatch(issue -> issue.code().startsWith("hitman_"))
+                && roster.possibleRoleIds().contains("hitman") && ConfigValidator.errors(waitingConfig()).isEmpty()) {
+            // A public Hitman contract must fit every legal roster.
+            int contractLength = MatchParameters.snapshot(effective, roster).roleRules()
+                .get(CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
+            int minimumEligible = prepared.minimumHitmanSlots();
+            if (contractLength > minimumEligible) {
+                issues.add(new ValidationIssue(IssueSeverity.ERROR, "game.hitman.contract_too_large", "hitmanTargetListLength",
+                    List.of(Integer.toString(contractLength), Integer.toString(minimumEligible))));
+            }
+        }
+        return issues;
+    }
 
     public void setRoleEnabled(String roleId, boolean enabled) {
         this.room.requireWaiting().run();
@@ -250,9 +282,14 @@ public final class WaitingConfigurationCoordinator {
     boolean blocked() { return commit.blocked(); }
     boolean uncertain() { return commit.uncertain(); }
     void tickPersistence() { commit.tick(); }
-    void closeStorage() { commit.close(); }
+    void closeStorage() {
+        publicRoster.close();
+        commit.close();
+    }
 
-    java.util.concurrent.CompletableFuture<Void> beginStorageShutdown() { return commit.beginClose(); }
+    java.util.concurrent.CompletableFuture<Void> beginStorageShutdown() {
+        return java.util.concurrent.CompletableFuture.allOf(publicRoster.shutdown(), commit.beginClose());
+    }
 
     void finishStorageShutdown() { commit.tick(); }
     void replaceWaitingConfigForTest(WaitingConfig candidate) { commit.replaceForTest(candidate); }
@@ -261,53 +298,66 @@ public final class WaitingConfigurationCoordinator {
         commit.restoreForTest(candidate, persisted);
     }
 
-    RosterConfigurationValidator.Result validateRosterConfiguration(RosterConfiguration configuration, int playerCount) {
-        return this.content.validator().validate(configuration, playerCount);
-    }
-
-    int minimumHitmanEligibleSlots(RosterConfiguration configuration, int playerCount) {
-        return this.content.validator().minimumVillagerBurdenerSlots(configuration, playerCount);
-    }
-
     public java.util.Set<String> configuredRoleIds() { return waitingConfig().roster().configuration().possibleRoleIds(); }
 
-    net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView() {
-        return bookReferenceView(this.room.session().get());
+    private PublicRosterPreparation.Key publicRosterKey(WaitingConfig candidate, List<UUID> participants,
+            net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot pins) {
+        var configuration = candidate.roster().configuration();
+        return new PublicRosterPreparation.Key(this.content.catalog(), configuration,
+            projection.lobbyRoleRules(candidate, configuration), participants, pins.revision(), pins.roleIds());
     }
 
-    private net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView(GameSession active) {
+    PublicRosterPreparation.Job waitingPublicRoster() {
+        return publicRoster.waiting(publicRosterKey(waitingConfig(), room.connections().waitingParticipants(), nextRoleAssignments()));
+    }
+
+    net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot nextRoleAssignments() {
+        return room.roleAssignments().nextRoleAssignmentsSnapshot();
+    }
+
+    PublicRosterPreparation.Job preparePublicRoster(WaitingConfig candidate, List<UUID> participants,
+            net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot pins) {
+        return publicRoster.retain(publicRosterKey(candidate, participants, pins));
+    }
+
+    void usePreparedMatchReference(MatchId match, List<RoleSynergyIssue> synergy) {
+        preparedReferenceMatch = match.value();
+        preparedReferenceSynergy = synergy;
+    }
+
+    net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView() {
+        var active = this.room.session().get();
+        return bookReferenceView(active, active == null ? waitingPublicRoster().ready() : null);
+    }
+
+    private net.methanium.veiled.network.view.reference.BookReferenceView bookReferenceView(
+            GameSession active, PublicRosterPreparation.Ready prepared) {
         var configuration = active == null ? waitingConfig().roster().configuration() : active.rosterConfiguration();
         var setupGuaranteed = active == null ? java.util.Set.<String>of()
             : java.util.Set.copyOf(active.setupPlan().publicHitmanContractRoleIds());
         var publicRules = active == null
-            ? candidatePublicRules(waitingConfig(), projection.candidateRosterAnalysis(
-                waitingConfig(), this.room.connections().waitingParticipants().size()).synergy())
-            : matchPublicRules(active, configuration);
-        var inputs = new BookInputs(active == null ? null : active.matchId().value(), configuration, setupGuaranteed, publicRules);
+            ? candidatePublicRules(waitingConfig(), prepared == null ? List.of() : prepared.synergy())
+            : matchPublicRules(active);
+        Set<String> guaranteed = prepared == null ? Set.of() : prepared.roster().analysis().guaranteedRoles();
+        var inputs = new BookInputs(active == null ? null : active.matchId().value(), configuration, setupGuaranteed, publicRules, guaranteed);
         if (inputs.equals(cachedBookInputs)) return cachedBookReference;
         long revision = cachedBookReference == null ? 0 : cachedBookReference.revision() + 1;
-        cachedBookReference = active == null
-            ? BookReferenceProjector.project(revision, this.content.catalog(), configuration, setupGuaranteed,
-                publicRules, this.content.analysis())
-            : BookReferenceProjector.project(revision, active.publicRoster(), setupGuaranteed, publicRules);
+        if (active != null) cachedBookReference = BookReferenceProjector.project(revision, active.publicRoster(), setupGuaranteed, publicRules);
+        else if (prepared != null) cachedBookReference = BookReferenceProjector.project(revision, prepared.roster(), setupGuaranteed, publicRules);
+        else cachedBookReference = BookReferenceProjector.pending(revision, this.content.catalog(), configuration, publicRules);
         cachedBookInputs = inputs;
         return cachedBookReference;
     }
 
-    private List<PublicRoleRuleView> matchPublicRules(GameSession active, RosterConfiguration configuration) {
+    private List<PublicRoleRuleView> matchPublicRules(GameSession active) {
         var rules = active.matchParameters().roleRules();
-        int count = configuration.publicCounts().total();
-        return addPublicInteractions(publicRules(rules), projection.cachedSynergyIssues(
-            configuration, count, rules));
+        return addPublicInteractions(publicRules(rules), active.matchId().value().equals(preparedReferenceMatch)
+            ? preparedReferenceSynergy : List.of());
     }
 
     private static List<PublicRoleRuleView> publicRules(net.methanium.veiled.game.session.state.RoleRuleValues rules) {
         return net.methanium.veiled.network.projection.reference.PublicRuleProjector.project(
             net.methanium.veiled.game.content.core.roles.policies.CoreRolePublicRules.resolve(rules));
-    }
-
-    SetupProjectionBuilder.CandidateRosterAnalysis candidateRosterAnalysis(WaitingConfig candidate, int count) {
-        return projection.candidateRosterAnalysis(candidate, count);
     }
 
     List<PublicRoleRuleView> candidatePublicRules(WaitingConfig candidate, List<RoleSynergyIssue> synergy) {
@@ -358,15 +408,24 @@ public final class WaitingConfigurationCoordinator {
         var scope = active == null ? net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING : active.matchId().value();
         net.methanium.veiled.network.view.reference.PublicMatchSettingsView settings = null;
         var issues = List.<String>of();
+        PublicRosterPreparation.Ready prepared = null;
         if (active == null) {
             try { settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(scope, effectiveGameConfig()); }
             catch (IllegalArgumentException | IllegalStateException unresolved) { issues = List.of("letter.veiled.rules.unresolved"); }
+            var analysis = waitingPublicRoster();
+            prepared = analysis.ready();
+            if (prepared == null) {
+                var notices = new ArrayList<>(issues);
+                notices.add(analysis.completion().isCompletedExceptionally() ? "letter.veiled.rules.analysis_unavailable"
+                    : "letter.veiled.rules.analysis_pending");
+                issues = List.copyOf(notices);
+            }
         } else {
             settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(active);
             activeReferenceMatchId = scope;
         }
         var key = new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), scope);
-        var document = references.project(key, bookReferenceView(active), settings, issues);
+        var document = references.project(key, bookReferenceView(active, prepared), settings, issues);
         var retained = new java.util.HashSet<net.methanium.veiled.network.view.reference.ReferenceKey>();
         retained.add(new net.methanium.veiled.network.view.reference.ReferenceKey(this.room.presence().epoch(), net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING));
         retained.add(key);
@@ -378,7 +437,13 @@ public final class WaitingConfigurationCoordinator {
 
     void publishLobbyPresence() { publication.publishLobbyPresence(); }
 
-    public WaitingConfig waitingConfig() { return commit.config(); }
+    public WaitingConfig waitingConfig() {
+        var config = commit.config();
+        if (config != null && content != null && !room.hosted() && content.maps().isRetired(config.mapId())) {
+            return new WaitingConfig(null, config.roster(), config.gameOverrides());
+        }
+        return config;
+    }
 
     public void selectMap(String id) {
         selectMap(id, false);
@@ -479,9 +544,16 @@ public final class WaitingConfigurationCoordinator {
 
     void publishPendingConfiguration(long tick) {
         if (!this.room.waiting().getAsBoolean()) return;
+        if (content.sources().advancePublicationAvailability(tick, waitingConfig().mapId())) invalidateSetupProjection();
         if (rosterAdaptationPending && this.room.connections().participationEvidenceReady() && !blocked() && (hostedMaps == null || !hostedMaps.blocked())) {
             rosterAdaptationPending = false;
             adaptRoster(this.room.connections().waitingParticipants().size());
+        }
+        var analysis = waitingPublicRoster();
+        if (analysis.completion().isDone() && publishedPublicAnalysis != analysis) {
+            publishedPublicAnalysis = analysis;
+            invalidateSetupProjection();
+            markBookReferenceDirty();
         }
         publication.publishPendingConfiguration(tick);
     }
@@ -516,7 +588,7 @@ public final class WaitingConfigurationCoordinator {
     void validatePersistedWaitingConfiguration(WaitingConfig candidate) {
         ConfigValidator.validate(candidate);
         for (String roleId : candidate.roster().configuration().possibleRoleIds()) this.content.catalog().role(roleId);
-        if (candidate.mapId() == null) return;
+        if (candidate.mapId() == null || !this.room.hosted() && this.content.maps().isRetired(candidate.mapId())) return;
         MapDefinition map = this.content.sources().matchMap(candidate.mapId());
         if (map == null) {
             net.methanium.veiled.Veiled.LOGGER.warn(

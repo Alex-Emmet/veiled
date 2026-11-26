@@ -1,0 +1,26 @@
+# Navigation surfaces
+
+The client draws accepted routes as world-fixed strips and destinations as horizontal rings. The client uses the target's radius and vertical tolerance to detect arrival. A valid target can show its ring while routing is pending or unavailable. Editor path and marker tools use their existing renderers. Update the client and server together for current guidance payloads. Republish from H2 to regenerate navigation with stable destination identities. [Artifact compatibility](h2-source-repository.md#compatibility-ledger)
+
+The strip and ring use the movement boundary texture and its tint, opacity, contrast, scale, animation, and reduced-motion settings. Photographs and panoramas omit both guidance surfaces. The ring's outer edge follows the target radius. Its band extends up to 0.16 blocks inward and is clamped to half the radius for small targets. The texture repeats in world units around the ring, with a seam at its positive X radius when the circumference contains a partial texture period.
+
+The client samples collision top faces for up to 128 new walking spans when it accepts a route window. It keeps the samples in the mesh snapshot. Unsampled walking spans use a world-up approximation. Steep and unsupported spans transport the preceding strip orientation. The surface sits 0.025 blocks above the route and ring anchors to clear coplanar terrain. Tight or incompatible joins can taper to a point. If adjacent geometry still overlaps outside a shared edge, the client omits the affected draw interval and records the count in the build log.
+
+## Verification and captures
+
+### Geometry and cache tests
+
+```sh
+nix develop -c ./gradlew --offline :test \
+  --tests net.methanium.veiled.client.navigation.RouteSurfaceTest \
+  --tests net.methanium.veiled.client.navigation.NavigationSurfaceCacheTest
+```
+
+### Client capture fixture
+
+```sh
+VEILED_CAPTURE_NAVIGATION=1 nix develop -c ./gradlew --offline runClientGameTest \
+  -PclientGameTestClasses=net.methanium.veiled.spatial.PagedNavigationClientGameTest
+```
+
+The fixture places the player on a stone platform facing an authored bend and a destination. With the capture variable set, it moves a separate camera around the bend in both transparency modes and checks that the build count and uploaded bytes stay constant. For frame-by-frame comparison between modes, set `reducedMotion` to `true` in the test client's `config/veiled/boundary.json` before launch. The fixture also checks that changing spatial context removes the old strip while the newly authorized target retains its ring. The log includes build keys, omitted intervals, mesh upload sizes, and capture counters.

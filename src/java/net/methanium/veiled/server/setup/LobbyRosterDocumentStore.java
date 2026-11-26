@@ -52,6 +52,7 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
     private final Path previous;
     private final Path recovery;
     private FileChannel ownership;
+    private KnownPlayerDirectory.Store names;
 
     LobbyRosterDocumentStore(Path file) {
         this.file = file.toAbsolutePath().normalize();
@@ -64,7 +65,7 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
         var store = new LobbyRosterDocumentStore(folder.resolve("roster-preferences.json"));
         try {
             store.claimOwnership();
-            return store.openFiles(legacy, new KnownPlayerDirectory.Store(folder.resolve("known-players.json")));
+            return store.openFiles(legacy, folder.resolve("known-players.json"));
         } catch (IOException | RuntimeException failure) {
             try { store.close(); }
             catch (IOException releaseFailure) { failure.addSuppressed(releaseFailure); }
@@ -72,30 +73,34 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
         }
     }
 
-    private Opened openFiles(WaitingRosterStore legacy, KnownPlayerDirectory.Store names) throws IOException {
+    private Opened openFiles(WaitingRosterStore legacy, Path namesPath) throws IOException {
         if (!exists(file) && !exists(recovery) && !exists(previous)) {
             var entries = legacy.load().entries();
-            try {
-                var identities = entries.stream().map(entry ->
-                    new KnownPlayerDirectory.Identity(entry.playerId(), entry.lastKnownName(), 0)).toList();
-                if (!identities.isEmpty()) names.write(identities);
-            } catch (IOException unavailable) {
-                net.methanium.veiled.Veiled.LOGGER.warn("Could not migrate advisory known-player names", unavailable);
-            }
+            var legacyNames = entries.stream().map(entry ->
+                new KnownPlayerDirectory.Identity(entry.playerId(), entry.lastKnownName(), 0)).toList();
+            var identities = openNames(namesPath, legacyNames);
             var migrated = new LobbyRosterDocument(UUID.randomUUID(), 0, UUID.randomUUID(),
                 "0".repeat(64), entries.stream().filter(entry -> entry.state() != JoinState.UNDECIDED).toList());
             replace(file, LobbyRosterDocumentCodec.encode(migrated).toString());
             if (!migrated.equals(load())) throw new IOException("Migrated roster preferences failed validation");
+            return new Opened(this, recover(), names, identities);
         }
         var current = recover();
-        List<KnownPlayerDirectory.Identity> identities;
-        try {
-            identities = names.load();
-        } catch (IOException failure) {
-            net.methanium.veiled.Veiled.LOGGER.warn("Known player directory could not be loaded; existing data will be retained", failure);
-            identities = List.of();
-        }
+        var identities = openNames(namesPath, List.of());
         return new Opened(this, current, names, identities);
+    }
+
+    private List<KnownPlayerDirectory.Identity> openNames(Path path, List<KnownPlayerDirectory.Identity> legacyNames) {
+        try {
+            names = new KnownPlayerDirectory.Store(path, legacyNames);
+            return names.load();
+        } catch (IOException failure) {
+            try { if (names != null) names.close(); }
+            catch (IOException closeFailure) { failure.addSuppressed(closeFailure); }
+            names = new KnownPlayerDirectory.Store(failure);
+            net.methanium.veiled.Veiled.LOGGER.warn("Known player directory could not be loaded; existing data will be retained", failure);
+            return List.of();
+        }
     }
 
     private void claimOwnership() throws IOException {
@@ -112,9 +117,9 @@ public final class LobbyRosterDocumentStore implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        if (ownership != null) {
-            ownership.close();
+        try (var lock = ownership; var knownPlayers = names) {
             ownership = null;
+            names = null;
         }
     }
 

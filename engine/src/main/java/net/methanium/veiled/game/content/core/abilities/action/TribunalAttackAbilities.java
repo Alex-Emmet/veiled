@@ -45,7 +45,12 @@ import net.methanium.veiled.game.mechanics.action.*;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
 import net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.definition.*;
 import net.methanium.veiled.game.content.role.transition.*;
 import net.methanium.veiled.game.content.role.setup.*;
@@ -76,17 +81,20 @@ public final class TribunalAttackAbilities {
             });
         AbilityBuilders.requiredNightAction("marionettist_kill", TargetRules.OTHER_LIVING_PLAYER, TargetSpec.player(true, false),
             AbilityAvailability.NOT_FIRST_NIGHT, 1, UseResetPolicy.EACH_NIGHT, ResolutionStep.PROTECTION_AND_LETHAL,
-            (context, intent, out) -> {
+            (AbilityEffect.Resumable) (context, intent, out) -> {
+                var session = context.session();
                 UUID chosen = intent.target().explicitPlayers().getFirst();
-                var selections = context.session().ledger().abilityDecisionsInRound(context.selectedRound()).stream()
-                    .filter(decision -> decision.actor().equals(chosen) && decision.trigger() == AbilityTrigger.ACTIVE_NIGHT
-                        && decision.kind() == AbilityDecisionRecord.DecisionKind.SELECTED && decision.target() != null)
-                    .flatMap(decision -> decision.target().explicitPlayers().stream()).filter(id -> !id.equals(chosen))
-                    .collect(java.util.stream.Collectors.toSet());
-                UUID victim = context.session().playersBySeat().stream().filter(player -> player.alive() && selections.contains(player.id()))
-                    .map(player -> player.id()).findFirst().orElse(chosen);
-                out.lethal(new LethalAttempt(intent.actorId(), victim, "marionettist_kill", AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
-                return true;
+                var decisions = session.ledger().decisionsInContextRound(context.selectedRound());
+                var selection = new MarionettistSelection(session, chosen);
+                return DomainSearch.visit(decisions.iterator(), fact -> {
+                    var decision = fact.value();
+                    return ExactWork.completed(decision.actor().equals(chosen) && decision.trigger() == AbilityTrigger.ACTIVE_NIGHT
+                        && decision.kind() == AbilityDecisionRecord.DecisionKind.SELECTED && decision.target() != null);
+                }, RecordedFact::value, decision -> selection.visit(decision.target())).map(ignored -> {
+                    out.lethal(new LethalAttempt(intent.actorId(), selection.victim(), "marionettist_kill",
+                        AttackKind.DEMON_NIGHT_KILL, LethalPolicy.NORMAL));
+                    return true;
+                });
             });
         SelectedAttackAbilities.registerTyrant();
         AbilityBuilders.eventTrigger("vendetta_retaliation", AbilityTrigger.ON_EXECUTION,
@@ -102,5 +110,35 @@ public final class TribunalAttackAbilities {
                     context.session().round(), new LethalAttempt.SourceRole(owner.role().definition().id(), owner.effectiveTeam(), RoleArchetype.ACCOMPLICE)));
                 return true;
             });
+    }
+
+    private static final class MarionettistSelection {
+        private final GameSession session;
+        private final UUID chosen;
+        private GamePlayer first;
+
+        MarionettistSelection(GameSession session, UUID chosen) {
+            this.session = session;
+            this.chosen = chosen;
+        }
+
+        ExactWork<Void> visit(AbilityTarget target) {
+            return switch (target) {
+                case AbilityTarget.PlayerListTarget list -> ExactWork.forEach(list.players(), this::consider);
+                case AbilityTarget.GuessListTarget list -> ExactWork.forEach(list.guesses(), guess -> consider(guess.player()));
+                default -> ExactWork.forEach(target.explicitPlayers(), this::consider);
+            };
+        }
+
+        private void consider(UUID id) {
+            var player = session.findPlayer(id);
+            if (player == null || !player.alive() || chosen.equals(id)) return;
+            if (first == null || player.seatIndex() < first.seatIndex()
+                    || player.seatIndex() == first.seatIndex() && id.compareTo(first.id()) < 0) {
+                first = player;
+            }
+        }
+
+        UUID victim() { return first == null ? chosen : first.id(); }
     }
 }

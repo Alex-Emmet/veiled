@@ -1,0 +1,371 @@
+package net.methanium.veiled.infrastructure.persistence.h2;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.Driver;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.concurrent.Semaphore;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Cell;
+
+public final class H2SourceDatabase implements AutoCloseable {
+    private static final String ENGINE_RESOURCE = "/veiled-persistence/h2-version.txt";
+    private static final String SOURCE_SCHEMA = "/veiled-persistence/source-v1.sql";
+    private static final String PUBLICATION_SCHEMA = "/veiled-persistence/publication-v1.sql";
+    private static final Pattern COLUMN_SELECTIVITY =
+        Pattern.compile("(?m)^(    \"[A-Z0-9_]+\" [A-Z0-9 (),]+) SELECTIVITY [0-9]+(?= NOT NULL|,?$)");
+    private static final String METADATA_SQL = """
+        CREATE TABLE veiled_schema (
+            schema_version INT PRIMARY KEY CHECK (schema_version = 1),
+            migration_digest BINARY(32) NOT NULL,
+            schema_digest BINARY(32),
+            engine_version VARCHAR(64) NOT NULL,
+            cell_size INT NOT NULL
+        )
+        """;
+
+    interface Task<T> {
+        T run(Connection connection) throws SQLException;
+    }
+
+    interface BackupTask<T> {
+        T run(Connection connection) throws SQLException, IOException;
+    }
+
+    @FunctionalInterface
+    interface SchemaInstaller {
+        void install(Connection connection) throws SQLException;
+    }
+
+    private final Driver driver;
+    private final String jdbcUrl;
+    private final Connection keeper;
+    private final FileChannel owner;
+    private final Semaphore ordinary;
+    private final Semaphore settlement = new Semaphore(1);
+    private final H2PathSourceRepository repository;
+    private final H2PublicationRepository publications;
+    private boolean closed;
+    private boolean backingUp;
+    private int active;
+    private int fileActivities;
+
+    public static H2SourceDatabase create(Path directory, int ordinaryConnections) throws IOException, SQLException {
+        return new H2SourceDatabase(directory, ordinaryConnections, true, false);
+    }
+
+    public static H2SourceDatabase open(Path directory, int ordinaryConnections) throws IOException, SQLException {
+        return new H2SourceDatabase(directory, ordinaryConnections, false, true);
+    }
+
+    static H2SourceDatabase openForRestore(Path directory) throws IOException, SQLException {
+        return new H2SourceDatabase(directory, 1, false, false);
+    }
+
+    private H2SourceDatabase(Path directory, int ordinaryConnections, boolean create, boolean recover)
+            throws IOException, SQLException {
+        if (ordinaryConnections < 1) throw new IllegalArgumentException("At least one ordinary connection is required");
+        String engine = engineVersion();
+        driver = pinnedDriver(engine);
+        ordinary = new Semaphore(ordinaryConnections);
+        Path root = directory.toRealPath();
+        if (root.toString().chars().anyMatch(character -> ";\\\r\n\u0000".indexOf(character) >= 0)) {
+            throw new IllegalArgumentException("Unsafe H2 database path");
+        }
+        Path marker = root.resolve(".veiled-h2-source");
+        Path database = root.resolve("map-source.mv.db");
+        if (create) {
+            try (var entries = Files.list(root)) {
+                if (entries.findAny().isPresent()) throw new IOException("Source database requires an empty directory");
+            }
+            owner = FileChannel.open(marker, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        } else {
+            owner = FileChannel.open(marker, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        }
+        String url = "jdbc:h2:file:" + root.resolve("map-source") + ";DB_CLOSE_ON_EXIT=FALSE";
+        jdbcUrl = url + ";IFEXISTS=TRUE";
+
+        Connection opened = null;
+        try {
+            if (owner.tryLock() == null) throw new IOException("Source database already has an owner");
+            if (Files.isSymbolicLink(database)) throw new IOException("Source database file is a symbolic link");
+            if (create) {
+                if (Files.exists(database, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source database already exists");
+            } else {
+                ByteBuffer contents = ByteBuffer.allocate(engine.length() + 1);
+                while (contents.hasRemaining() && owner.read(contents) != -1) {}
+                contents.flip();
+                if (!engine.equals(StandardCharsets.US_ASCII.decode(contents).toString())) {
+                    throw new IOException("Source database bootstrap is incomplete or belongs to another engine");
+                }
+                if (!Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Source database file is missing");
+            }
+            opened = connect(create ? url : jdbcUrl);
+            configure(opened, create, engine);
+            H2PhotographSchema.configure(opened, driver);
+            NamedMapDrafts.configure(opened, driver);
+            if (create) {
+                var contents = StandardCharsets.US_ASCII.encode(engine);
+                while (contents.hasRemaining()) owner.write(contents);
+                owner.force(true);
+            }
+        } catch (IOException | SQLException | RuntimeException failure) {
+            if (opened != null) closeAfterFailure(opened, failure);
+            closeAfterFailure(owner, failure);
+            if (failure instanceof OverlappingFileLockException) throw new IOException("Source database already has an owner", failure);
+            throw failure;
+        }
+
+        keeper = opened;
+        repository = new H2PathSourceRepository(this);
+        publications = new H2PublicationRepository(this, new PublicationFiles(root.resolve("publication-blobs")));
+        try {
+            if (recover) publications.photographs().recoverPending();
+        } catch (IOException | SQLException | RuntimeException failure) {
+            closeAfterFailure(this, failure);
+            throw failure;
+        }
+    }
+
+    public H2PathSourceRepository repository() { return repository; }
+    public H2PublicationRepository publications() { return publications; }
+
+    synchronized FileActivity fileActivity() throws SQLException {
+        if (closed) throw new SQLException("Source database is closed");
+        fileActivities++;
+        return new FileActivity();
+    }
+
+    final class FileActivity implements AutoCloseable {
+        private boolean finished;
+
+        @Override
+        public void close() {
+            synchronized (H2SourceDatabase.this) {
+                if (finished) return;
+                finished = true;
+                fileActivities--;
+                H2SourceDatabase.this.notifyAll();
+            }
+        }
+    }
+
+    <T> T backupBarrier(BackupTask<T> task) throws SQLException, IOException {
+        synchronized (this) {
+            if (closed || backingUp) throw new SQLException("Source database backup admission is unavailable");
+            backingUp = true;
+        }
+        try {
+            synchronized (this) {
+                while (active > 0) wait();
+            }
+            try (var connection = connect(jdbcUrl)) {
+                return task.run(connection);
+            }
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while draining database work for backup", failure);
+        } finally {
+            synchronized (this) {
+                backingUp = false;
+                notifyAll();
+            }
+        }
+    }
+
+    Connection acquire(boolean commit) throws SQLException {
+        synchronized (this) {
+            if (closed) throw new SQLException("Source database is closed");
+            if (backingUp) throw new SQLException("Source database is preparing a backup");
+            if (!(commit ? settlement : ordinary).tryAcquire()) throw new SQLException("Source database admission is full");
+            active++;
+        }
+        try {
+            return connect(jdbcUrl);
+        } catch (SQLException | RuntimeException failure) {
+            release(commit);
+            throw failure;
+        }
+    }
+
+    synchronized void release(boolean commit) {
+        (commit ? settlement : ordinary).release();
+        active--;
+        notifyAll();
+    }
+
+    <T> T read(Task<T> task) throws SQLException {
+        Connection connection = acquire(false);
+        try (connection) {
+            return task.run(connection);
+        } finally {
+            release(false);
+        }
+    }
+
+    private Connection connect(String url) throws SQLException {
+        var options = new Properties();
+        options.setProperty("user", "sa");
+        var connection = driver.connect(url, options);
+        if (connection == null) throw new SQLException("H2 rejected its database URL");
+        try {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            return connection;
+        } catch (SQLException failure) {
+            closeAfterFailure(connection, failure);
+            throw failure;
+        }
+    }
+
+    private static String engineVersion() throws IOException {
+        try (var resource = H2SourceDatabase.class.getResourceAsStream(ENGINE_RESOURCE)) {
+            if (resource == null) throw new IOException("Missing pinned H2 version resource");
+            return new String(resource.readAllBytes(), StandardCharsets.US_ASCII).strip();
+        }
+    }
+
+    static void writeOwnerMarker(Path marker) throws IOException {
+        Files.writeString(marker, engineVersion(), StandardCharsets.US_ASCII, StandardOpenOption.CREATE_NEW);
+        try (var channel = FileChannel.open(marker, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    private static Driver pinnedDriver(String engine) throws SQLException {
+        try {
+            var type = Class.forName("org.h2.Driver", false, H2SourceDatabase.class.getClassLoader()).asSubclass(Driver.class);
+            var constants = Class.forName("org.h2.engine.Constants", true, type.getClassLoader());
+            String version = (String) constants.getField("VERSION").get(null);
+            if (!engine.equals(version)
+                    || !Objects.equals(type.getProtectionDomain().getCodeSource(), constants.getProtectionDomain().getCodeSource())) {
+                throw new SQLException("Source database requires H2 " + engine);
+            }
+            return type.getConstructor().newInstance();
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            throw new SQLException("Pinned H2 engine is unavailable", failure);
+        }
+    }
+
+    private static void configure(Connection connection, boolean create, String engine) throws SQLException, IOException {
+        var metadata = connection.getMetaData();
+        if (!"H2".equals(metadata.getDatabaseProductName())
+                || !metadata.getDatabaseProductVersion().startsWith(engine + " ")
+                || !metadata.getDriverVersion().startsWith(engine + " ")) {
+            throw new SQLException("Unexpected H2 driver or database version");
+        }
+
+        var ddl = new ArrayList<String>();
+        ddl.add(METADATA_SQL.strip());
+        for (String schema : new String[]{SOURCE_SCHEMA, PUBLICATION_SCHEMA}) {
+            try (var resource = H2SourceDatabase.class.getResourceAsStream(schema)) {
+                if (resource == null) throw new IOException("Missing schema resource " + schema);
+                Arrays.stream(new String(resource.readAllBytes(), StandardCharsets.UTF_8).split(";"))
+                    .map(String::strip).filter(sql -> !sql.isEmpty()).forEach(ddl::add);
+            }
+        }
+        for (var table : SourceTable.values()) ddl.addAll(table.schema());
+        byte[] migrationDigest = hash(String.join(";\n", ddl) + "\nLink coverage tile shifts " + SourceLinkCells.partition());
+        try (var statement = connection.createStatement()) {
+            statement.execute("SET WRITE_DELAY 0");
+            if (create) {
+                statement.execute(ddl.getFirst());
+                Jdbc.update(connection, "INSERT INTO veiled_schema VALUES (1, ?, NULL, ?, ?)", migrationDigest, engine, Cell.SIZE);
+                for (int i = 1; i < ddl.size(); i++) statement.execute(ddl.get(i));
+                Jdbc.update(connection, "UPDATE veiled_schema SET schema_digest = ? WHERE schema_version = 1", schemaDigest(connection));
+            }
+        }
+
+        boolean verified = Boolean.TRUE.equals(Jdbc.one(connection, "SELECT * FROM veiled_schema WHERE schema_version = 1",
+            row -> engine.equals(row.getString("engine_version")) && row.getInt("cell_size") == Cell.SIZE
+                && MessageDigest.isEqual(migrationDigest, row.getBytes("migration_digest"))
+                && MessageDigest.isEqual(schemaDigest(connection), row.getBytes("schema_digest"))));
+        if (!verified) throw new SQLException("H2 source schema or engine does not match its completed bootstrap");
+
+        var invalidHead = Jdbc.one(connection, """
+            SELECT m.map_id FROM map_catalog m LEFT JOIN source_revision r
+                ON r.map_id = m.map_id AND r.ordinal = m.draft_ordinal
+            WHERE r.ordinal IS NULL OR NOT r.retained OR r.identity_high_water <> m.next_identity_order - 1
+            FETCH FIRST ROW ONLY
+            """, row -> row.getString(1));
+        if (invalidHead != null) throw new SQLException("Invalid draft head for map " + invalidHead);
+    }
+
+    static void configureSchema(Connection connection, Driver driver, String schema, String mismatch,
+            SchemaInstaller installer, String... dependencies) throws SQLException {
+        installer.install(connection);
+
+        var options = new Properties();
+        options.setProperty("user", "sa");
+        try (var reference = driver.connect("jdbc:h2:mem:", options); var statement = reference.createStatement()) {
+            for (String dependency : dependencies) statement.execute(dependency);
+            installer.install(reference);
+            if (!schemaDefinition(connection, schema).equals(schemaDefinition(reference, schema))) {
+                throw new SQLException(mismatch);
+            }
+        }
+    }
+
+    private static List<String> schemaDefinition(Connection connection, String schema) throws SQLException {
+        return Jdbc.rows(connection, "SCRIPT NODATA NOPASSWORDS NOSETTINGS SCHEMA " + schema, row -> row.getString(1))
+            .stream().filter(command -> !command.startsWith("--"))
+            .map(command -> command.replaceFirst("^CREATE MEMORY TABLE ", "CREATE CACHED TABLE "))
+            .sorted().toList();
+    }
+
+    private static byte[] schemaDigest(Connection connection) throws SQLException {
+        var commands = Jdbc.rows(connection, "SCRIPT NODATA NOPASSWORDS NOSETTINGS SCHEMA PUBLIC", row -> row.getString(1));
+        // H2 includes statistics from automatic ANALYZE in the schema script.
+        return hash(commands.stream().filter(command -> !command.startsWith("--"))
+            .map(command -> COLUMN_SELECTIVITY.matcher(command).replaceAll("$1")).sorted()
+            .collect(Collectors.joining("\n")));
+    }
+
+    private static byte[] hash(String text) {
+        return PackageHashes.sha256Digest().digest(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void closeAfterFailure(AutoCloseable resource, Throwable failure) {
+        try {
+            resource.close();
+        } catch (Exception closeFailure) {
+            failure.addSuppressed(closeFailure);
+        }
+    }
+
+    @Override
+    public void close() throws IOException, SQLException {
+        boolean interrupted = false;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            while (active > 0 || backingUp || fileActivities > 0) {
+                try {
+                    wait();
+                } catch (InterruptedException failure) {
+                    interrupted = true;
+                }
+            }
+        }
+        try (owner; keeper; var statement = keeper.createStatement()) {
+            statement.execute("SHUTDOWN");
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+}

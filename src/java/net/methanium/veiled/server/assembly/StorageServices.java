@@ -1,21 +1,24 @@
 package net.methanium.veiled.server.assembly;
 
-import net.methanium.veiled.config.model.WaitingConfig;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
+import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.config.persistence.DedicatedWaitingConfigStore;
 import net.methanium.veiled.config.persistence.LegacyWaitingConfigDecoder;
 import net.methanium.veiled.config.persistence.WaitingConfigurationDocument;
 import net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore.Snapshot;
-import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage;
 import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.persistence.MapDeletionTransactionStore;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.server.hosting.HostedServerContext;
+import net.methanium.veiled.server.setup.LobbyRosterDocumentStore;
 import net.methanium.veiled.server.setup.WaitingRoster;
 import net.methanium.veiled.server.setup.WaitingRosterStore;
-import net.methanium.veiled.server.setup.LobbyRosterDocumentStore;
 import net.minecraft.server.MinecraftServer;
 
 /** Storage objects selected once for the dedicated or managed server. */
@@ -25,12 +28,8 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
         ServerStorageServices.WorldStores stores, VeiledWorldConfig worldConfig, MapDeletionTransactionStore deletions) {
     static StorageServices create(MinecraftServer server, HostedServerContext context, AssemblyRollback rollback) {
         var rosterStore = ServerStorageServices.rosterStore(context);
-        LobbyRosterDocumentStore.Opened rosterFiles;
-        try {
-            rosterFiles = LobbyRosterDocumentStore.open(rosterStore);
-        } catch (java.io.IOException failure) {
-            throw new IllegalStateException("Unable to open Veiled roster preferences", failure);
-        }
+        var rosterFiles = loadOnWorker(server, "Veiled-Roster-Bootstrap", "Unable to open Veiled roster preferences",
+            () -> LobbyRosterDocumentStore.open(rosterStore));
         rollback.own(() -> {
             try { rosterFiles.store().close(); }
             catch (java.io.IOException failure) { throw new IllegalStateException("Could not release roster storage", failure); }
@@ -43,9 +42,20 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
             .resolve("waiting.json");
         var waitingStore = context == null ? new DedicatedWaitingConfigStore(waitingPath) : null;
         var dedicatedWaiting = waitingStore == null ? Optional.<Snapshot<WaitingConfigurationDocument>>empty()
-            : openDedicatedWaiting(server, waitingStore, waitingPath);
+            : loadOnWorker(server, "Veiled-Waiting-Bootstrap", "Unable to load waiting configuration at " + waitingPath,
+                waitingStore::open);
         paths.log();
-        var maps = ServerStorageServices.maps(paths, context != null);
+        Path sourceDirectory = context == null ? paths.standalonePathSourceDirectory()
+            : context.storage().profileRoot().resolve("path-source");
+        var source = loadOnWorker(server, "Veiled-Source-Bootstrap", "Unable to open path source storage at " + sourceDirectory,
+            () -> PathSourceStorage.open(sourceDirectory, 4, 64));
+        rollback.own(() -> {
+            var closed = source.close();
+            if (!closed.isDone()) return false;
+            closed.join();
+            return true;
+        });
+        var maps = ServerStorageServices.maps(paths, context != null, source);
         var worldConfig = ServerStorageServices.worldConfig(server, paths);
         var stores = ServerStorageServices.worldStores(paths, context != null);
         return new StorageServices(waitingStore, dedicatedWaiting, waitingPath, rosterStore, roster, rosterFiles,
@@ -56,14 +66,13 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
         return LegacyWaitingConfigDecoder.read(waitingPath);
     }
 
-    private static Optional<Snapshot<WaitingConfigurationDocument>> openDedicatedWaiting(MinecraftServer server,
-            DedicatedWaitingConfigStore store, Path path) {
-        try (var storage = new WorldIoExecutor("Veiled-Waiting-Bootstrap", 1)) {
-            var work = storage.submit(store::open);
+    private static <T> T loadOnWorker(MinecraftServer server, String worker, String error, Callable<T> operation) {
+        try (var storage = new WorldIoExecutor(worker, 1)) {
+            var work = storage.submit(operation);
             server.managedBlock(work.workerFinished()::isDone);
             return work.completion().join();
-        } catch (java.util.concurrent.CompletionException failure) {
-            throw new IllegalStateException("Unable to load waiting configuration at " + path, failure.getCause());
+        } catch (CompletionException failure) {
+            throw new IllegalStateException(error, failure.getCause());
         }
     }
 }

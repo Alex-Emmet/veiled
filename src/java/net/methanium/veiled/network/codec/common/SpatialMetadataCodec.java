@@ -35,10 +35,17 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 public final class SpatialMetadataCodec {
     private SpatialMetadataCodec() {}
     public static void location(RegistryFriendlyByteBuf buf, NamedLocation value) {
-        buf.writeUtf(value.id(), SpatialMetadata.MAX_ID_LENGTH); buf.writeUtf(value.labelKey(), NamedLocation.MAX_LABEL_LENGTH); SpatialCodecs.target(buf, value.target().target());
+        buf.writeUtf(value.id(), SpatialMetadata.MAX_ID_LENGTH);
+        buf.writeUtf(value.labelKey(), NamedLocation.MAX_LABEL_LENGTH);
+        SpatialCodecs.target(buf, value.target().target());
+        buf.writeBoolean(value.target().objectId() != null);
+        if (value.target().objectId() != null) buf.writeUUID(value.target().objectId());
     }
     public static NamedLocation location(RegistryFriendlyByteBuf buf) {
-        return new NamedLocation(buf.readUtf(SpatialMetadata.MAX_ID_LENGTH), buf.readUtf(NamedLocation.MAX_LABEL_LENGTH), new PositionRegion(SpatialCodecs.target(buf)));
+        String id = buf.readUtf(SpatialMetadata.MAX_ID_LENGTH);
+        String labelKey = buf.readUtf(NamedLocation.MAX_LABEL_LENGTH);
+        var target = SpatialCodecs.target(buf);
+        return new NamedLocation(id, labelKey, new PositionRegion(target, buf.readBoolean() ? buf.readUUID() : null));
     }
     public static void volume(RegistryFriendlyByteBuf buf, TriggerVolume value) {
         buf.writeUtf(value.id(), SpatialMetadata.MAX_ID_LENGTH); buf.writeDouble(value.minX()); buf.writeDouble(value.minY()); buf.writeDouble(value.minZ());

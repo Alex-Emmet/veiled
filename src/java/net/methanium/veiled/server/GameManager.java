@@ -258,7 +258,7 @@ public final class GameManager {
             new net.methanium.veiled.server.match.MatchBoundaryProjector(server, () -> {
                 if (matches.active() != null) return matches.active().session();
                 return matches.pending() == null ? null : matches.pending().session();
-            }, worldOwners.publicLobby(), worldOwners.scenes(), matchOwners.observers(), worldOwners.editorRuntimes()));
+            }, worldOwners.publicLobby(), worldOwners.scenes(), matchOwners.observers(), worldOwners.editorRuntimes()), assetSendScheduler);
         this.matchAccess = matchOwners.matchAccess();
         this.startup = matchOwners.startup();
         this.matchPortals = matchOwners.matchPortals();
@@ -415,6 +415,7 @@ public final class GameManager {
     private DetachedStorageDrain detachedLobby;
     private DetachedStorageDrain detachedApprovals;
     private DetachedStorageDrain detachedRecaps;
+    private DetachedStorageDrain detachedPathSource;
 
     boolean shutdownSettled() {
         return shutdownCompletion != null && shutdownCompletion.isSettled();
@@ -492,6 +493,16 @@ public final class GameManager {
                 return DrainOutcome.retained("map storage", "Map workers still own storage");
             }
             mapDrain.join();
+            if (detachedMatch != null && !detachedMatch.settled().isDone()) {
+                detachedPathSource = new DetachedStorageDrain("source repository", detachedMatch.settled()
+                    .handle((ignored, failure) -> null).thenCompose(ignored -> this.maps.closePathSource()));
+                return DrainOutcome.settled("map storage owner thread");
+            }
+            var sourceDrain = this.maps.closePathSource();
+            if (!deadline.await(server, sourceDrain::isDone)) {
+                return DrainOutcome.retained("map storage", "Source repository still owns storage");
+            }
+            sourceDrain.join();
             return DrainOutcome.settled("map storage");
         }, lobby, match, evacuation, mapAdmission);
         var worldAdmission = cleanup.drain("world host admission", () -> {
@@ -534,6 +545,7 @@ public final class GameManager {
         if (detachedMatch != null) detached.add(detachedMatch.current());
         if (detachedApprovals != null) detached.add(detachedApprovals.current());
         if (detachedRecaps != null) detached.add(detachedRecaps.current());
+        if (detachedPathSource != null) detached.add(detachedPathSource.current());
         if (report.isSettled() && detached.stream().allMatch(DrainOutcome::isSettled))
             Veiled.LOGGER.info("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
         else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
@@ -546,6 +558,7 @@ public final class GameManager {
         if (detachedLobby != null) dependencies.add(detachedLobby.settled());
         if (detachedMatch != null) dependencies.add(detachedMatch.settled());
         if (detachedRecaps != null) dependencies.add(detachedRecaps.settled());
+        if (detachedPathSource != null) dependencies.add(detachedPathSource.settled());
         return CompletableFuture.allOf(dependencies.toArray(CompletableFuture[]::new));
     }
 

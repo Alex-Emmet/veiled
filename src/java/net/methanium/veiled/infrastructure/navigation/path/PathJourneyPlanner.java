@@ -27,6 +27,11 @@ import net.minecraft.world.phys.Vec3;
 
 public final class PathJourneyPlanner {
     public enum FallbackReason { EMPTY_NETWORK, UNMATCHED_DESTINATION, NO_ALLOWED_TAIL, NO_LOCAL_CONNECTOR, RESOURCE_LIMIT }
+    public enum Stage { ARTIFACT, ATTACHMENT, ROAD_QUERY, PASSAGE, WINDOW }
+
+    public record Progress(Stage stage, NavigationPageId spatialPage, long spatialOrdinal, int spatialOffset,
+            int examinedMarkers, int batchNumber, int queuedMarkers, int legalConnectors, int workUsed,
+            Double journeyCost, Long terminalPassage) {}
 
     public sealed interface Result {
         record Ready(GuidanceJourney.Window window) implements Result {}
@@ -37,9 +42,9 @@ public final class PathJourneyPlanner {
     }
 
     private static final int ROAD_LABEL_LIMIT = 40_000;
+    private static final int RETAINED_MARKER_LIMIT = 40_000;
     private static final int ROAD_QUEUE_LIMIT = 80_000;
     private static final int SLICE_LIMIT = 2_048;
-    private static final int JOURNEY_PASSAGE_LIMIT = 4_096;
     private static final int MAX_JOURNEY_SEARCH_WORK = 1_000_000;
 
     private final PathGraphAccess assets;
@@ -48,45 +53,61 @@ public final class PathJourneyPlanner {
     private final PathSearchContext context;
     private final PathAttachmentPolicy policy = PathAttachmentPolicy.DEFAULT;
     private final PathPassage.Gate gate;
-    private final Comparator<CompiledPathNetwork.Point> closest;
-    private final PriorityQueue<CompiledPathNetwork.Point> nearest;
-    private final Set<PathPassage.Id> rejected = new HashSet<>();
-    private final Set<PathPassage.Id> allowed = new HashSet<>();
+    private Set<PathPassage.Id> rejected = new HashSet<>();
     private PathGraphAccess.Asset.Available<PathCatalogue> catalogueLease;
-    private final NavigationWorkLeases worker = new NavigationWorkLeases(() -> {
-        if (catalogueLease != null) catalogueLease.close();
-    });
-
     private PathCatalogue catalogue;
     private boolean destinationChecked, pagedAnchorChecked, anchorSeedChecked;
     private List<LocalConnectorSearch.Attachment> pagedAnchors;
     private Set<BlockPos> anchorPortals;
+    private List<ForwardRoadQuery.InteriorEntry> interiorEntries = new ArrayList<>();
+    private ForwardRoadQuery.InteriorEntry checkingInterior;
+    private boolean foundInterior;
+    private boolean interiorsChecked;
+    private long interiorPage;
+    private int interiorOffset;
     private NavigationGoalCursor spatial;
     private int spatialOffset;
     private long spatialOrdinal;
     private Iterator<CompiledPathNetwork.Point> nearby;
-    private List<CompiledPathNetwork.Point> shortlist;
+    private PriorityQueue<CompiledPathNetwork.Point> nearest;
+    private boolean discovered, retentionLimitReached;
+    private List<CompiledPathNetwork.Point> batch;
     private LocalConnectorSearch local;
     private List<LocalConnectorSearch.Attachment> entries;
     private LocalConnectorSearch.Step.Found anchor;
     private ForwardRoadQuery query;
     private ForwardRoadQuery.Candidate candidate;
+    private JourneyPassages passages;
     private GuidanceJourney journey;
     private GuidanceJourney.WindowBuilder window;
-    private int groupStart, validationOffset;
+    private int validationOffset, examinedMarkers, batchNumber;
     private int totalWork, connectorWork;
     private boolean reachedLocalEntry;
+    private Stage stage = Stage.ARTIFACT;
+    private Double journeyCost;
+    private Long terminalPassage;
+
+    private final NavigationWorkLeases worker = new NavigationWorkLeases(() -> {
+        try (var catalogue = catalogueLease; var search = query; var output = passages) {
+            // The worker has finished using the catalogue and passage file.
+        }
+    });
 
     public PathJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess graph, PositionRegion target, Vec3 origin,
+            boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary, Set<BlockPos> blocked) {
+        this(assets, graph, DestinationKey.of(target), origin, climbing, seed, boundary, blocked);
+    }
+
+    public PathJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess graph, DestinationKey destination, Vec3 origin,
             boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary, Set<BlockPos> blocked) {
         this.assets = assets;
         this.graph = graph;
         context = new PathSearchContext(origin, climbing, blocked, seed, boundary);
-        destination = DestinationKey.of(target);
+        this.destination = java.util.Objects.requireNonNull(destination);
         gate = new PathPassage.Gate(assets, context);
-        closest = Comparator.comparingDouble((CompiledPathNetwork.Point point) -> point.position().distanceToSqr(origin))
-            .thenComparing(CompiledPathNetwork.Point::id);
-        nearest = new PriorityQueue<>(closest.reversed());
+        nearest = new PriorityQueue<>(Comparator
+            .comparingDouble((CompiledPathNetwork.Point point) -> point.position().distanceToSqr(origin))
+            .thenComparing(CompiledPathNetwork.Point::id));
     }
 
     public Result advance(int budget, GuidanceJourney.Window previous) throws IOException {
@@ -133,12 +154,17 @@ public final class PathJourneyPlanner {
         }
 
         if (entries == null) {
+            stage = Stage.ATTACHMENT;
             var group = prepareEntries(work);
             if (group != null) return group;
+            if (anchor != null) nearest = null;
         }
         if (candidate == null) {
-            if (query == null) query = new ForwardRoadQuery(catalogue, assets, destination, entries, rejected, context.blocked(), ROAD_LABEL_LIMIT,
-                ROAD_QUEUE_LIMIT, JOURNEY_PASSAGE_LIMIT);
+            stage = Stage.ROAD_QUERY;
+            journeyCost = null;
+            terminalPassage = null;
+            if (query == null) query = new ForwardRoadQuery(catalogue, assets, destination, entries, interiorEntries,
+                rejected, context.blocked(), ROAD_LABEL_LIMIT, ROAD_QUEUE_LIMIT);
             switch (query.advance(work)) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case MISSING -> { return await(query.awaiting()); }
@@ -148,25 +174,30 @@ public final class PathJourneyPlanner {
                     return widen();
                 }
                 case FOUND -> {
-                    candidate = query.candidate();
+                    candidate = query.takeCandidate();
+                    passages = candidate.itinerary();
+                    journeyCost = candidate.cost();
+                    terminalPassage = candidate.terminal();
                     query = null;
                 }
             }
         }
+        stage = Stage.PASSAGE;
         var validation = validateCandidate(work);
         if (validation != null) return validation;
 
         var attachment = anchor == null ? local.extract(candidate.entry().point().binding(), work) : anchor;
         return switch (attachment) {
-            case LocalConnectorSearch.Step.Found(var route, var portals) -> {
-                journey = new GuidanceJourney(route, portals, candidate.itinerary());
+            case LocalConnectorSearch.Step.Found(var route, var ignored) -> {
+                journey = new GuidanceJourney(route, passages);
                 local = null;
-                shortlist = null;
+                nearest = null;
+                batch = null;
                 entries = null;
+                interiorEntries = null;
                 anchor = null;
                 candidate = null;
-                allowed.clear();
-                rejected.clear();
+                rejected = null;
                 catalogue = null;
                 if (catalogueLease != null) catalogueLease.close();
                 catalogueLease = null;
@@ -179,7 +210,7 @@ public final class PathJourneyPlanner {
     }
 
     private Result prepareEntries(PathWork work) throws IOException {
-        if (shortlist == null) {
+        if (!discovered) {
             if (assets.pagedRoads()) {
                 var result = collectPagedEntries(work);
                 if (result != null || entries != null) return result;
@@ -190,20 +221,29 @@ public final class PathJourneyPlanner {
                     var origin = context.origin();
                     nearby = catalogue.nearby(origin, policy.horizontal(), policy.vertical());
                 }
-                var result = collectShortlist(work);
-                if (result != null) return result;
+                while (nearby.hasNext() && work.take()) {
+                    if (!addNearby(nearby.next())) return fallback(FallbackReason.RESOURCE_LIMIT);
+                }
+                if (nearby.hasNext()) return new Result.Incomplete();
+                nearby = null;
             }
+            discovered = true;
+            local = new LocalConnectorSearch(graph, context, policy);
         }
-        if (groupStart == shortlist.size()) return fallback(
-            reachedLocalEntry ? FallbackReason.NO_ALLOWED_TAIL : FallbackReason.NO_LOCAL_CONNECTOR);
+        if (batch == null) {
+            if (nearest.isEmpty()) return fallback(
+                reachedLocalEntry ? FallbackReason.NO_ALLOWED_TAIL : FallbackReason.NO_LOCAL_CONNECTOR);
+            batch = new ArrayList<>(policy.batchSize());
+            batchNumber++;
+            while (batch.size() < policy.batchSize() && !nearest.isEmpty()) batch.add(nearest.remove());
+        }
         if (!work.available()) return new Result.Incomplete();
 
         int remaining = policy.cumulativeWork() - connectorWork;
         if (remaining <= 0) return fallback(FallbackReason.RESOURCE_LIMIT);
         var localWork = new PathWork(Math.min(remaining, work.remaining()));
         int initial = localWork.remaining();
-        int end = Math.min(groupStart + policy.initialCandidates(), shortlist.size());
-        var step = local.advance(shortlist.subList(groupStart, end), localWork);
+        var step = local.advance(batch, localWork);
         int used = initial - localWork.remaining();
         connectorWork += used;
         work.spend(used);
@@ -222,48 +262,31 @@ public final class PathJourneyPlanner {
     }
 
     private Result widen() {
-        groupStart = Math.min(groupStart + policy.initialCandidates(), shortlist.size());
+        batch = null;
         entries = null;
         query = null;
         return new Result.Incomplete();
     }
 
-    private Result collectShortlist(PathWork work) {
-        while (nearby.hasNext() && work.take()) addNearby(nearby.next());
-        if (nearby.hasNext()) return new Result.Incomplete();
-        finishShortlist();
-        return null;
-    }
-
-    private void addNearby(CompiledPathNetwork.Point point) {
+    private boolean addNearby(CompiledPathNetwork.Point point) {
+        examinedMarkers++;
         var origin = context.origin();
         var position = point.position();
         if (Math.abs(position.x - origin.x) > policy.horizontal() || Math.abs(position.z - origin.z) > policy.horizontal()
-                || Math.abs(position.y - origin.y) > policy.vertical()) return;
-        if (nearest.size() == policy.maximumCandidates()) {
-            if (closest.compare(point, nearest.element()) >= 0) return;
-            nearest.remove();
-        }
-        nearest.add(point);
-    }
-
-    private void finishShortlist() {
-        shortlist = nearest.stream().sorted(closest).toList();
-        nearest.clear();
-        nearby = null;
-        local = new LocalConnectorSearch(graph, context, policy);
+                || Math.abs(position.y - origin.y) > policy.vertical()) return true;
+        return nearest.size() < RETAINED_MARKER_LIMIT && nearest.offer(point);
     }
 
     private Result collectPagedEntries(PathWork work) throws IOException {
         var origin = context.origin();
         var center = NavigationPageId.containing(origin);
         if (!pagedAnchorChecked) {
-            if (!context.climbing() && !anchorSeedChecked) {
-                var seed = new NavigationSeedValidator(origin, false, context.seedGeometry(), context.boundary(),
+            if (!anchorSeedChecked) {
+                var seed = new NavigationSeedValidator(origin, context.climbing(), context.seedGeometry(), context.boundary(),
                     context.blocked()).to(origin);
                 anchorSeedChecked = true;
                 if (seed != null) {
-                    pagedAnchors = new ArrayList<>();
+                    if (!context.climbing()) pagedAnchors = new ArrayList<>();
                     anchorPortals = Set.copyOf(seed.portals());
                 }
             }
@@ -272,14 +295,26 @@ public final class PathJourneyPlanner {
             if (pagedAnchors != null && !pagedAnchors.isEmpty()) {
                 entries = pagedAnchors;
                 pagedAnchors = null;
-                nearest.clear();
                 anchor = new LocalConnectorSearch.Step.Found(new NavigationRoute(List.of(origin), List.of()), anchorPortals);
                 anchorPortals = null;
                 return null;
             }
             pagedAnchors = null;
-            anchorPortals = null;
             pagedAnchorChecked = true;
+        }
+        if (!interiorsChecked) {
+            if (anchorPortals != null) {
+                var result = scanInteriors(center, work);
+                if (result != null) return result;
+                if (foundInterior) {
+                    entries = List.of();
+                    anchor = new LocalConnectorSearch.Step.Found(new NavigationRoute(List.of(origin), List.of()), anchorPortals);
+                    return null;
+                }
+            }
+            interiorsChecked = true;
+            anchorPortals = null;
+            if (retentionLimitReached) return fallback(FallbackReason.RESOURCE_LIMIT);
             spatial = new NavigationGoalCursor(
                 NavigationPageId.containing(origin.add(-policy.horizontal(), -policy.vertical(), -policy.horizontal())),
                 NavigationPageId.containing(origin.add(policy.horizontal(), policy.vertical(), policy.horizontal())));
@@ -294,7 +329,91 @@ public final class PathJourneyPlanner {
             }
         }
         spatial = null;
-        finishShortlist();
+        return null;
+    }
+
+    private Result scanInteriors(NavigationPageId coordinate, PathWork work) throws IOException {
+        while (work.available()) {
+            var key = new RoadAssetKey.Interior(coordinate, interiorPage);
+            try (var lease = RoadPages.acquire(assets, key)) {
+                if (lease == null) return await(key);
+                if (lease.value() instanceof RoadIndex.Absent && interiorPage == 0) {
+                    work.take();
+                    return null;
+                }
+                if (!(lease.value() instanceof RoadIndex.Interior(var values, var more)) || values.isEmpty()
+                        || values.size() > RoadIndex.RECORDS_PER_PAGE
+                        || more && values.size() != RoadIndex.RECORDS_PER_PAGE)
+                    throw new IOException("Invalid interior road page: " + key);
+
+                while (interiorOffset < values.size() && work.available()) {
+                    var value = values.get(interiorOffset);
+                    if (value.position().equals(context.origin())) {
+                        var pending = checkInterior(value, work);
+                        if (pending != null) return pending;
+                    } else {
+                        work.take();
+                    }
+                    interiorOffset++;
+                }
+                if (interiorOffset < values.size()) return new Result.Incomplete();
+                if (!more) return null;
+                interiorOffset = 0;
+                interiorPage++;
+            }
+        }
+        return new Result.Incomplete();
+    }
+
+    private Result checkInterior(RoadIndex.Entry entry, PathWork work) throws IOException {
+        if (checkingInterior == null) {
+            var ref = entry.witness();
+            var physical = Key.nodes(ref.page(), ref.shard());
+            switch (graph.acquire(physical)) {
+                case NavigationPageLookup.Missing ignored -> { return new Result.AwaitingPhysical(Set.of(physical)); }
+                case NavigationPageLookup.Absent ignored -> throw new IOException("Missing interior road witness");
+                case NavigationPageLookup.Failed(var id, var failure) -> throw new IOException("Interior road witness failed: " + id, failure);
+                case NavigationPageLookup.Available(var lease) -> {
+                    try (lease) {
+                        if (ref.localId() >= lease.nodeCount()) throw new IOException("Missing interior road witness node");
+                        var node = lease.node(ref.localId()).geometry();
+                        if (!node.position().equals(entry.position())) throw new IOException("Interior road witness position mismatch");
+                        var kind = context.climbing() ? NavigationNodeKind.LADDER : NavigationNodeKind.GROUND;
+                        if (node.kind() != kind) {
+                            work.take();
+                            return null;
+                        }
+                    }
+                }
+            }
+
+            foundInterior = true;
+            var key = new RoadAssetKey.Outgoing(entry.fromId(), entry.outgoingPage());
+            try (var lease = RoadPages.acquire(assets, key)) {
+                if (lease == null) return await(key);
+                if (!(lease.value() instanceof RoadIndex.Outgoing(var routes, var more)) || entry.outgoingOffset() >= routes.size())
+                    throw new IOException("Missing interior road direction: " + key);
+                var road = routes.get(entry.outgoingOffset());
+                if (!entry.fromId().equals(road.fromId()) || road.destination() != null || entry.firstPiece() >= road.pieces())
+                    throw new IOException("Invalid interior road direction: " + key);
+                checkingInterior = new ForwardRoadQuery.InteriorEntry(road.toId(), PathPassage.suffix(road, entry));
+            }
+        }
+
+        var suffix = checkingInterior.suffix();
+        int before = work.remaining();
+        var status = gate.check(suffix, work);
+        if (work.remaining() == before) work.take();
+        switch (status) {
+            case MISSING -> { return await(gate.awaiting()); }
+            case INCOMPLETE -> { return new Result.Incomplete(); }
+            case BLOCKED -> {}
+            case ALLOWED -> {
+                if (interiorEntries.size() >= ROAD_LABEL_LIMIT) return fallback(FallbackReason.RESOURCE_LIMIT);
+                interiorEntries.add(new ForwardRoadQuery.InteriorEntry(checkingInterior.exit(), suffix.withCost(gate.cost())));
+            }
+        }
+        checkingInterior = null;
         return null;
     }
 
@@ -325,7 +444,10 @@ public final class PathJourneyPlanner {
                         if (result != null) return result;
                     }
                     work.take();
-                    addNearby(point);
+                    if (!addNearby(point)) {
+                        if (!exact) return fallback(FallbackReason.RESOURCE_LIMIT);
+                        retentionLimitReached = true;
+                    }
                     spatialOffset++;
                 }
                 if (spatialOffset < points.size()) return new Result.Incomplete();
@@ -381,11 +503,9 @@ public final class PathJourneyPlanner {
     }
 
     private Result validateCandidate(PathWork work) throws IOException {
-        var itinerary = candidate.itinerary();
-        while (validationOffset < itinerary.size() && work.available()) {
-            var passage = itinerary.get(validationOffset);
-            var id = passage.id();
-            if (allowed.contains(id)) {
+        while (validationOffset < passages.size() && work.available()) {
+            var passage = passages.get(validationOffset);
+            if (passage.firstPiece() != 0) {
                 work.take();
                 validationOffset++;
                 continue;
@@ -396,22 +516,22 @@ public final class PathJourneyPlanner {
             switch (availability) {
                 case MISSING -> { return await(gate.awaiting()); }
                 case INCOMPLETE -> { return new Result.Incomplete(); }
-                case ALLOWED -> {
-                    allowed.add(id);
-                    validationOffset++;
-                }
+                case ALLOWED -> validationOffset++;
                 case BLOCKED -> {
-                    rejected.add(id);
+                    rejected.add(passage.id());
+                    passages.close();
+                    passages = null;
                     candidate = null;
                     validationOffset = 0;
                     return new Result.Incomplete();
                 }
             }
         }
-        return validationOffset == itinerary.size() ? null : new Result.Incomplete();
+        return validationOffset == passages.size() ? null : new Result.Incomplete();
     }
 
     private Result advanceWindow(GuidanceJourney.Window previous, PathWork work) throws IOException {
+        stage = Stage.WINDOW;
         if (window == null) window = journey.new WindowBuilder(previous);
         var ready = window.advance(assets, work);
         if (ready == null) return window.awaiting() != null ? await(window.awaiting()) : new Result.Incomplete();
@@ -422,13 +542,22 @@ public final class PathJourneyPlanner {
     private static Result await(PathAssetKey asset) { return new Result.AwaitingPaths(Set.of(asset)); }
     private static Result fallback(FallbackReason reason) { return new Result.NotApplicable(reason); }
 
+    public Progress progress() {
+        return new Progress(stage, spatial == null ? null : spatial.page(), spatialOrdinal, spatialOffset, examinedMarkers,
+            batchNumber, nearest == null ? 0 : nearest.size(), (entries == null ? 0 : entries.size()) + (interiorEntries == null ? 0 : interiorEntries.size()), totalWork,
+            journeyCost, terminalPassage);
+    }
+
     public long retainedUnits() {
-        long units = 1L + nearest.size() + allowed.size() + rejected.size();
-        if (shortlist != null) units += shortlist.size();
+        long units = 1;
+        if (rejected != null) units += rejected.size();
+        if (interiorEntries != null) units += interiorEntries.size();
+        if (nearest != null) units += nearest.size();
+        if (batch != null) units += batch.size();
         if (entries != null) units += entries.size();
         if (pagedAnchors != null) units += pagedAnchors.size();
         if (query != null) units += query.retainedUnits();
-        if (candidate != null) units += candidate.itinerary().size();
+        if (passages != null) units++;
         if (local != null) units += local.retainedUnits();
         if (journey != null) units += journey.retainedUnits();
         if (window != null) units += window.retainedUnits();

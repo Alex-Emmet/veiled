@@ -27,7 +27,6 @@ class AcousticTopologyCodecTest {
         AcousticTopologyCodec.write(bytes, topology().requiringNavigation());
         var decoded = AcousticTopologyCodec.read(new ByteArrayInputStream(bytes.toByteArray()));
         assertTrue(decoded.requiresNavigation());
-        assertNull(decoded.navigation(), "The separate graph artifact must still be loaded and validated");
     }
     private static AcousticTopology topology() {
         var grid = new AcousticGrid(-2, 5, -1, 1, 0, 0);

@@ -17,7 +17,7 @@ public final class PathPreviewProtocol {
     private PathPreviewProtocol() {}
 
     public record Request(UUID session, UUID preview, Cell cell, long sequence) implements CustomPacketPayload {
-        public static final Type<Request> TYPE = new Type<>(Veiled.id("map_editor_path_preview_request_v2"));
+        public static final Type<Request> TYPE = new Type<>(Veiled.id("map_editor_path_preview_request_v3"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of(Request::write, Request::read);
 
         public Request {
@@ -42,7 +42,7 @@ public final class PathPreviewProtocol {
     }
 
     public record Page(Request request, CompiledPathPreview.Page page) implements CustomPacketPayload {
-        public static final Type<Page> TYPE = new Type<>(Veiled.id("map_editor_path_preview_page_v2"));
+        public static final Type<Page> TYPE = new Type<>(Veiled.id("map_editor_path_preview_page_v4"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Page> CODEC = StreamCodec.of(Page::write, Page::read);
 
         private static void write(RegistryFriendlyByteBuf buffer, Page value) {
@@ -57,7 +57,7 @@ public final class PathPreviewProtocol {
             var request = Request.read(buffer);
             boolean more = buffer.readBoolean();
             int count = buffer.readUnsignedByte();
-            if (count > CompiledPathPreview.PIECES_PER_PAGE || count > buffer.readableBytes() / 99)
+            if (count > CompiledPathPreview.PIECES_PER_PAGE || count > buffer.readableBytes() / 100)
                 throw new IllegalArgumentException("Invalid path preview piece count");
 
             var pieces = new ArrayList<Piece>(count);

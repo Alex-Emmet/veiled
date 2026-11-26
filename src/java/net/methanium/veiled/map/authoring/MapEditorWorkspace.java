@@ -27,6 +27,7 @@ public final class MapEditorWorkspace {
     private CompilationDiagnostics compilationDiagnostics;
     private long previewDraftRevision = -1;
     private long previewWorldRevision = -1;
+    private long previewRepositoryRevision = -1;
     private PathPreviewStore pathPreview;
     private EditorInspectionWorlds previewWorker;
     private java.util.function.Consumer<PathPreviewStore> retirePreview;
@@ -60,18 +61,20 @@ public final class MapEditorWorkspace {
             source, completed, navigationWarnings);
         document.refreshPresentation();
     }
-    public void installPathPreview(long draftRevision, long worldRevision, PathPreviewStore preview,
+    public void installPathPreview(long draftRevision, long worldRevision, long repositoryRevision, PathPreviewStore preview,
             EditorInspectionWorlds worker, java.util.function.Consumer<PathPreviewStore> retire) {
         clearPathPreview();
         previewDraftRevision = draftRevision;
         previewWorldRevision = worldRevision;
+        previewRepositoryRevision = repositoryRevision;
         previewWorker = worker;
         retirePreview = retire;
         pathPreview = preview;
     }
 
-    public PathPreviewStore pathPreview(long worldRevision) {
-        if (previewDraftRevision != document.draftRevision() || previewWorldRevision != worldRevision) clearPathPreview();
+    public PathPreviewStore pathPreview(long worldRevision, long repositoryRevision) {
+        if (previewDraftRevision != document.draftRevision() || previewWorldRevision != worldRevision
+                || previewRepositoryRevision != repositoryRevision) clearPathPreview();
         return pathPreview;
     }
 

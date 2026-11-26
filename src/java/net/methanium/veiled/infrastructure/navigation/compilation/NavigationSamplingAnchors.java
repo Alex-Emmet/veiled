@@ -26,9 +26,17 @@ final class NavigationSamplingAnchors {
     private final List<Anchor> all;
 
     NavigationSamplingAnchors(MapDefinition map) {
+        this(legacyAnchors(map));
+    }
+
+    private static Set<Anchor> legacyAnchors(MapDefinition map) {
         var anchors = new LinkedHashSet<Anchor>();
         for (var target : SpatialDestinations.required(map)) anchors.add(new Anchor(target.x(), target.z()));
         for (var point : map.paths().points()) anchors.add(new Anchor(point.x(), point.z()));
+        return anchors;
+    }
+
+    NavigationSamplingAnchors(Set<Anchor> anchors) {
         all = List.copyOf(anchors);
         for (var anchor : all) {
             tiles.computeIfAbsent(ChunkPos.pack(tile(anchor.x()), tile(anchor.z())), ignored -> new ArrayList<>()).add(anchor);
@@ -64,7 +72,7 @@ final class NavigationSamplingAnchors {
         }
     }
 
-    private static int tile(double coordinate) {
+    static int tile(double coordinate) {
         return (int) Math.floor(coordinate / TILE_SIZE);
     }
 }

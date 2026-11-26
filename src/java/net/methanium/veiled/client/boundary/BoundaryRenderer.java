@@ -15,11 +15,11 @@ import net.fabricmc.fabric.api.client.rendering.v1.FabricRenderState;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
 import net.methanium.veiled.client.photography.CapturePurpose;
+import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
-import net.minecraft.client.renderer.texture.MipmappedTexture;
 import net.minecraft.util.ARGB;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -33,7 +33,6 @@ public final class BoundaryRenderer {
     private static GpuBuffer vertices;
     private static BoundaryMeshCache.Mesh uploaded;
     private static BoundaryRenderFrame prepared;
-    private static boolean textureLoaded;
 
     private BoundaryRenderer() {}
 
@@ -41,8 +40,7 @@ public final class BoundaryRenderer {
         BoundaryMaterial.register();
         LevelExtractionEvents.END_EXTRACTION.register(context -> {
             var state = (FabricRenderState) context.levelState();
-            var purpose = CapturePurpose.extract();
-            state.setData(CapturePurpose.KEY, purpose);
+            var purpose = CapturePurpose.of(context.levelState());
             state.setData(FRAME, BoundaryRenderExtractor.extract(context, purpose));
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
@@ -57,11 +55,7 @@ public final class BoundaryRenderer {
         var frame = frame(state);
         prepared = frame != null && frame.drawBoundary() ? frame : null;
         if (prepared == null) return;
-        if (!textureLoaded) {
-            // Registered textures reload with resources; mipmaps keep the distant pattern stable.
-            Minecraft.getInstance().getTextureManager().registerAndLoad(BoundaryMaterial.TEXTURE, new MipmappedTexture(BoundaryMaterial.TEXTURE, 4));
-            textureLoaded = true;
-        }
+        GuidanceAppearance.prepareTexture();
         var mesh = prepared.mesh();
         if (mesh != uploaded) {
             if (vertices != null) vertices.close();
@@ -107,10 +101,10 @@ public final class BoundaryRenderer {
     }
 
     private static void draw(RenderPass pass, RenderPipeline pipeline) {
-        var texture = Minecraft.getInstance().getTextureManager().getTexture(BoundaryMaterial.TEXTURE);
+        var texture = Minecraft.getInstance().getTextureManager().getTexture(GuidanceAppearance.TEXTURE);
         var frame = prepared;
         var presentation = frame.presentation();
-        float scroll = presentation.reducedMotion() ? 0 : (float) (frame.animationSeconds() * presentation.textureMotion() % 1);
+        float scroll = GuidanceAppearance.phase(presentation, frame.animationSeconds());
         var transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy(), new Vector4f(1, 1, 1, 1),
             new Vector3f(frame.offsetX(), frame.offsetY(), frame.offsetZ()), new Matrix4f().translation(scroll, 0, 0));
         var indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);

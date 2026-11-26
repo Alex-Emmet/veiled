@@ -8,6 +8,10 @@ import java.util.Objects;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Allowance;
+import net.methanium.veiled.map.persistence.PathSourceRepository.DestinationKind;
+import net.methanium.veiled.map.persistence.PathSourceRepository.View;
+import net.methanium.veiled.map.persistence.PathSourceScan;
 
 final class PagedNavigationValidation {
     private static final int MAX_CACHED_PAGES = 8;
@@ -25,6 +29,49 @@ final class PagedNavigationValidation {
     PagedNavigationValidation(PagedNavigationFile artifact, Runnable checkpoint) {
         this.artifact = artifact;
         this.checkpoint = checkpoint;
+    }
+
+    static void verifySharded(PagedNavigationFile artifact, List<PositionRegion> destinations, Path scratchDirectory,
+            Runnable checkpoint) throws IOException {
+        var required = destinations.stream().filter(Objects::nonNull).toList();
+        var origin = ShardedNavigationRelationships.validate(artifact.sharded(), required.isEmpty() ? null : required.getFirst(),
+            scratchDirectory, checkpoint);
+        if (required.isEmpty()) return;
+        if (origin == null) throw NavigationGraphValidator
+            .destinationFailure("origin_invalid", required.getFirst());
+        new PagedNavigationReachability(artifact, checkpoint).validate(scratchDirectory, origin, required);
+    }
+
+    static void verifySharded(PagedNavigationFile artifact, View source, Path scratch, Runnable checkpoint) throws IOException {
+        var physical = artifact.sharded();
+        if (physical == null) throw new InvalidNavigationArtifactException("Pinned source requires sharded physical navigation");
+        var allowance = new Allowance(64, 64 * 1024, 128);
+        var scan = new PathSourceScan<>(source.revision(), source::destinations, allowance);
+        PositionRegion first = null;
+        PositionRegion spawn = null;
+        while (!scan.exhausted() && spawn == null) {
+            checkpoint.run();
+            for (var destination : scan.nextPage()) {
+                if (first == null) first = destination.target();
+                if (destination.destinationKind() == DestinationKind.SPAWN) {
+                    spawn = destination.target();
+                    break;
+                }
+            }
+        }
+        var originTarget = spawn == null ? first : spawn;
+        var origin = ShardedNavigationRelationships.validate(physical, originTarget, scratch, checkpoint);
+        if (originTarget == null) return;
+        if (origin == null) throw NavigationGraphValidator
+            .destinationFailure("origin_invalid", originTarget);
+
+        new PagedNavigationReachability(artifact, checkpoint).validate(scratch, origin, visitor -> {
+            var required = new PathSourceScan<>(source.revision(), source::destinations, allowance);
+            while (!required.exhausted()) {
+                checkpoint.run();
+                for (var destination : required.nextPage()) visitor.accept(destination.target());
+            }
+        });
     }
 
     void verify(List<PositionRegion> destinations, Path scratchDirectory) throws IOException {

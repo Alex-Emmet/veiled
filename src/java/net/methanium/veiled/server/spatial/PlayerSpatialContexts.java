@@ -43,13 +43,18 @@ public final class PlayerSpatialContexts {
         state.guidanceDirty = false;
     }
     public GuidanceTarget guidance(ServerPlayer player, String targetId, PositionTarget destination) {
+        return guidance(player, targetId, destination, false, null);
+    }
+
+    public GuidanceTarget guidance(ServerPlayer player, String targetId, PositionTarget destination, boolean localOnly, UUID objectId) {
         var state = connections.get(player);
         if (state == null || state.view == null) throw new IllegalStateException("Guidance requires an active attachment");
         if (destination == null && state.target == null) return null;
-        if (state.target != null && state.target.targetId().equals(targetId) && state.target.destination().equals(destination))
+        if (state.target != null && state.target.targetId().equals(targetId) && state.target.destination().equals(destination)
+                && state.target.localOnly() == localOnly && Objects.equals(state.target.objectId(), objectId))
             return state.target;
         long revision = ++state.guidanceRevision;
-        state.target = destination == null ? null : new GuidanceTarget(state.view.id(), targetId, revision, destination);
+        state.target = destination == null ? null : new GuidanceTarget(state.view.id(), targetId, revision, destination, localOnly, objectId);
         state.guidanceDirty = true;
         return state.target;
     }

@@ -1,3 +1,6 @@
+import net.fabricmc.loom.configuration.processors.JarProcessor
+import net.fabricmc.loom.util.ZipReprocessorUtil
+
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
@@ -24,14 +27,38 @@ dependencyLocking {
 	lockAllConfigurations()
 }
 
+configurations.configureEach {
+	resolutionStrategy.dependencySubstitution {
+		substitute module("com.h2database:h2:veiled-${h2Commit}") using project(':h2')
+	}
+}
+
 loom {
 	splitEnvironmentSourceSets()
+
+	// Loom runs legacy processors after its built-in transformations.
+	addJarProcessor(new VeiledMinecraftJarNormalization())
 
 	mods {
 		"veiled" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
+	}
+}
+
+class VeiledMinecraftJarNormalization implements JarProcessor {
+	@Override
+	String getId() {
+		return "veiled-minecraft-zip-v1"
+	}
+
+	@Override
+	void setup() {}
+
+	@Override
+	void process(File jar) {
+		ZipReprocessorUtil.reprocessZip(jar.toPath(), true, false, ZipEntryCompression.STORED)
 	}
 }
 
@@ -71,6 +98,12 @@ sourceSets {
 
 sourceSets.test.compileClasspath += sourceSets.client.output
 sourceSets.test.runtimeClasspath += sourceSets.client.output
+
+processResources {
+	filesMatching("veiled-persistence/h2-version.txt") {
+		expand(h2Version: h2UpstreamVersion.replace("-SNAPSHOT", "_veiled-${h2Commit}-SNAPSHOT"))
+	}
+}
 
 processGametestResources {
     def focusedClientTests = providers.gradleProperty("clientGameTestClasses").orElse("")
@@ -120,6 +153,10 @@ dependencies {
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	// Loom does not recursively package the telemetry module's SDK dependency.
 	include("io.sentry:sentry:${project.sentry_version}") { transitive = false }
+
+	def h2 = "com.h2database:h2:veiled-${h2Commit}"
+	implementation(h2)
+	include(h2)
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
 	testImplementation(testFixtures(project(':engine')))
@@ -201,6 +238,35 @@ tasks.register("primaryLobbyOffline", JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOfflineTool"
 }
+
+tasks.register("stagePathSource", JavaExec) {
+	group = "administration"
+	description = "Stages and verifies navigation source from a stopped server's legacy map directory."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.StagedPathSourceImport"
+}
+
+tasks.register("activatePathSource", JavaExec) {
+	group = "administration"
+	description = "Activates a verified legacy map generation for a stopped server."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.SourceGenerationActivation"
+}
+
+tasks.register("sourcePackage", JavaExec) {
+	group = "administration"
+	description = "Exports a pinned navigation source revision or imports a portable source package."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.PathSourcePackageTool"
+}
+
+tasks.register("importLegacyPhotographs", JavaExec) {
+	group = "administration"
+	description = "Imports a stopped server's legacy match JPEG files into the shared blob repository."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.photography.LegacyPhotographImport"
+}
+
 tasks.named("check") {
 	dependsOn ":engine:check"
 	dependsOn "verifySourceSizes"

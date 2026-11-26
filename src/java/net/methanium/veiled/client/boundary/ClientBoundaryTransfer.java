@@ -77,7 +77,6 @@ final class ClientBoundaryTransfer {
         if (listener == null) return;
         var connection = listener.getConnection();
         var owner = ClientRoomSession.token(connection);
-        double scale = BoundaryRenderExtractor.textureScale();
         long attempt = ++compileAttempt;
         compilation = WORKER.submit(() -> {
             try {
@@ -87,9 +86,11 @@ final class ClientBoundaryTransfer {
                     if (manifest != completed || compileAttempt != attempt) return;
                     accepted = completed;
                     manifest = null;
+                    renderPlan = null;
+                    renderIndex = null;
                     ClientSpatialState.receive(update, plan);
                 }));
-                var index = BoundaryRenderIndex.build(BoundaryContour.of(plan, scale));
+                var index = BoundaryRenderIndex.build(plan);
                 client.execute(() -> ClientPayloadDispatch.applyOwned(owner, connection, () -> {
                     if (accepted != completed || compileAttempt != attempt) return;
                     compilation = null;
@@ -100,9 +101,12 @@ final class ClientBoundaryTransfer {
                 client.execute(() -> ClientPayloadDispatch.applyOwned(owner, connection, () -> {
                     if (compileAttempt != attempt) return;
                     compilation = null;
-                    if (manifest != completed) return;
-                    Veiled.LOGGER.error("Rejected boundary geometry revision {}", completed.boundaryRevision(), failure);
-                    retry();
+                    if (manifest == completed) {
+                        Veiled.LOGGER.error("Rejected boundary geometry revision {}", completed.boundaryRevision(), failure);
+                        retry();
+                    } else if (accepted == completed) {
+                        Veiled.LOGGER.error("Could not index boundary geometry revision {}", completed.boundaryRevision(), failure);
+                    }
                 }));
             }
         });

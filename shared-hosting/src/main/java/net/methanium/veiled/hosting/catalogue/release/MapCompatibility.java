@@ -1,6 +1,7 @@
 package net.methanium.veiled.hosting.catalogue.release;
 
 import java.util.List;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 
 public record MapCompatibility(String minecraftVersion, int mapSchema, int acousticFormat, int navigationFormat,
         String movementProfile, String veiledBuildFingerprint, String registryProfileFingerprint, List<String> requiredStemIds) {
@@ -30,6 +31,7 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
         return switch (installed.mapSchema) {
             case 10 -> mapSchema == 9;
             case 11 -> mapSchema == 9 || mapSchema == 10;
+            case CartographyArchiveRef.MAP_SCHEMA -> mapSchema == 9 || mapSchema == 10 || mapSchema == 11;
             default -> false;
         };
     }
@@ -50,6 +52,7 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
             case 5 -> navigationFormat == 3 || navigationFormat == 4;
             case 6 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5 || navigationFormat == 7;
             case 7 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5;
+            case 9 -> navigationFormat == 8;
             default -> false;
         };
     }

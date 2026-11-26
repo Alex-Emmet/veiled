@@ -22,7 +22,7 @@ final class LobbyCopyPlanStore {
         Page {
             directories = List.copyOf(directories);
             files = List.copyOf(files);
-            if (directories.size() + files.size() > ENTRIES_PER_PAGE || directories.isEmpty() == files.isEmpty()) {
+            if ((long) directories.size() + files.size() > ENTRIES_PER_PAGE || directories.isEmpty() == files.isEmpty()) {
                 throw new IllegalArgumentException("Invalid lobby copy inventory page");
             }
         }
@@ -30,9 +30,7 @@ final class LobbyCopyPlanStore {
 
     record Descriptor(UUID owner, UUID operation, LobbyReleaseIdentity identity, List<String> pageDigests) {
         Descriptor {
-            Objects.requireNonNull(owner);
-            Objects.requireNonNull(operation);
-            Objects.requireNonNull(identity);
+            requireIdentity(owner, operation, identity);
             pageDigests = List.copyOf(pageDigests);
             if (pageDigests.isEmpty() || pageDigests.size() > MAX_PAGES) {
                 throw new IllegalArgumentException("Invalid lobby copy inventory page count");
@@ -43,9 +41,7 @@ final class LobbyCopyPlanStore {
 
     record Root(UUID owner, UUID operation, LobbyReleaseIdentity identity, long pages, String firstDigest) {
         Root {
-            Objects.requireNonNull(owner);
-            Objects.requireNonNull(operation);
-            Objects.requireNonNull(identity);
+            requireIdentity(owner, operation, identity);
             if (pages <= 0) throw new IllegalArgumentException("Invalid lobby copy page count");
             PackagePaths.requireHash(firstDigest);
         }
@@ -59,6 +55,12 @@ final class LobbyCopyPlanStore {
     }
 
     private LobbyCopyPlanStore() {}
+
+    private static void requireIdentity(UUID owner, UUID operation, LobbyReleaseIdentity identity) {
+        Objects.requireNonNull(owner);
+        Objects.requireNonNull(operation);
+        Objects.requireNonNull(identity);
+    }
 
     static void write(Path path, LobbyCopyInventory plan, IoCancellation cancellation) throws IOException {
         Path pages = pageDirectory(path);
@@ -90,10 +92,12 @@ final class LobbyCopyPlanStore {
         long ordinal = 0;
         try (var rows = plan.rows()) {
             for (List<String> names; !(names = batch(rows::nextDirectory, cancellation)).isEmpty();) {
-                PrimaryLobbyJournalStore.write(directory.resolve(ordinal++ + ".json"), Page.class, new Page(names, List.of()));
+                PrimaryLobbyJournalStore.write(directory.resolve(ordinal + ".json"), Page.class, new Page(names, List.of()));
+                ordinal = Math.incrementExact(ordinal);
             }
             for (List<LobbyCopyPlan.File> files; !(files = batch(rows::nextFile, cancellation)).isEmpty();) {
-                PrimaryLobbyJournalStore.write(directory.resolve(ordinal++ + ".json"), Page.class, new Page(List.of(), files));
+                PrimaryLobbyJournalStore.write(directory.resolve(ordinal + ".json"), Page.class, new Page(List.of(), files));
+                ordinal = Math.incrementExact(ordinal);
             }
         }
         return ordinal;
@@ -229,14 +233,11 @@ final class LobbyCopyPlanStore {
         copy(path, expected, target, source, cancellation, checkpoint, null);
     }
 
-    static void copyRetained(Path path, LobbyCopyPlan expected, Path target, java.util.function.Function<String, Path> source,
+    static void copyRetained(Path path, RetainedLobbyCopyInventory expected, Path target, java.util.function.Function<String, Path> source,
             IoCancellation cancellation, PrimaryLobbyInstaller.Checkpoint checkpoint) throws IOException {
         String rootDigest = LobbyCopyPlan.digest(path, cancellation);
         var saved = LobbyCopyProgress.load(path, expected, rootDigest);
-        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            expected.requirePartial(target, source, cancellation,
-                file -> file.sha256().equals(LobbyCopyPlan.digest(source.apply(file.path()), cancellation)));
-        }
+        expected.requirePartial(target, source);
         copy(path, expected, target, source, cancellation, checkpoint, new Resume(rootDigest, saved));
     }
 

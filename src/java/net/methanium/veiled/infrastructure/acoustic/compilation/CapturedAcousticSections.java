@@ -23,7 +23,8 @@ public final class CapturedAcousticSections extends AbstractMap<Long, AcousticSe
     private final FileChannel channel;
     private final long count;
     private final LinkedHashMap<Long, AcousticSectionSnapshot> cache = new LinkedHashMap<>(16, .75f, true);
-    private boolean closed;
+    private volatile boolean closed;
+    private final ThreadLocal<net.methanium.veiled.infrastructure.world.preparation.PreparationTrace.Work> readTrace = new ThreadLocal<>();
 
     CapturedAcousticSections(FileChannel channel, long count) {
         this.channel = channel;
@@ -39,8 +40,10 @@ public final class CapturedAcousticSections extends AbstractMap<Long, AcousticSe
     public AcousticSectionSnapshot get(Object key) {
         if (!(key instanceof Long section)) return null;
         requireOpen();
-        var cached = cache.get(section);
-        if (cached != null) return cached;
+        synchronized (cache) {
+            var cached = cache.get(section);
+            if (cached != null) return cached;
+        }
         long ordinal = find(section);
         if (ordinal < 0) return null;
 
@@ -52,15 +55,21 @@ public final class CapturedAcousticSections extends AbstractMap<Long, AcousticSe
             states[i] = state;
         }
         var snapshot = AcousticSectionSnapshot.fromCapture(states);
-        cache.put(section, snapshot);
-        if (cache.size() > CACHE_SECTIONS) cache.pollFirstEntry();
+        synchronized (cache) {
+            cache.put(section, snapshot);
+            if (cache.size() > CACHE_SECTIONS) cache.pollFirstEntry();
+        }
         return snapshot;
     }
 
     @Override
     public boolean containsKey(Object key) {
         requireOpen();
-        return key instanceof Long section && (cache.containsKey(section) || find(section) >= 0);
+        if (!(key instanceof Long section)) return false;
+        synchronized (cache) {
+            if (cache.containsKey(section)) return true;
+        }
+        return find(section) >= 0;
     }
 
     @Override
@@ -106,16 +115,26 @@ public final class CapturedAcousticSections extends AbstractMap<Long, AcousticSe
 
     private static long offset(long ordinal) { return Math.multiplyExact(ordinal, AcousticCaptureSpool.RECORD_BYTES); }
 
+    void traceReads(net.methanium.veiled.infrastructure.world.preparation.PreparationTrace.Work span) {
+        readTrace.set(span);
+    }
+
+    void stopTracingReads() { readTrace.remove(); }
+
     private ByteBuffer read(long offset, int length) {
         requireOpen();
+        var bytes = ByteBuffer.allocate(length);
+        var span = readTrace.get();
+        long started = span == null ? 0 : System.nanoTime();
         try {
-            var bytes = ByteBuffer.allocate(length);
             while (bytes.hasRemaining()) {
                 if (channel.read(bytes, offset + bytes.position()) < 0) throw new IOException("Truncated acoustic capture spool");
             }
             return bytes.flip();
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
+        } finally {
+            if (span != null) span.blocked(System.nanoTime() - started);
         }
     }
 

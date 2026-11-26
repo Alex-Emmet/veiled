@@ -1,6 +1,7 @@
 package net.methanium.veiled.client;
 
 import net.methanium.veiled.client.hosting.ClientHostedMapSelection;
+import net.methanium.veiled.network.asset.AssetReceipt;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
 import net.methanium.veiled.client.network.ClientParticipantRequests;
@@ -36,6 +37,8 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(AssetReceipt.Marker.TYPE,
+            (marker, context) -> context.responseSender().sendPacket(new AssetReceipt.Ack(marker.id())));
         net.methanium.veiled.client.setup.ClientLobbyActions.register();
         net.methanium.veiled.client.screen.setup.room.LobbyReleaseBrowserScreen.register();
         net.methanium.veiled.client.network.ClientGameplayOutbox.register();
@@ -299,6 +302,10 @@ public final class VeiledClientNetworking {
                 });
             });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Page.TYPE,
+            (payload, context) -> net.methanium.veiled.client.editor.navigation.ClientPathSource.accept(payload));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathEditProtocol.Ack.TYPE,
+            (payload, context) -> context.client().execute(() -> net.methanium.veiled.client.editor.navigation.PathEditorTool.acknowledge(payload)));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page.TYPE,
             (payload, context) -> net.methanium.veiled.client.editor.navigation.ClientPathSource.accept(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathPreviewProtocol.Page.TYPE,
             (payload, context) -> net.methanium.veiled.client.editor.navigation.PathEditorTool.installPreviewPage(payload));

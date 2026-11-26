@@ -11,7 +11,12 @@ import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
 
 
-public record MapEditorRegionView(double x, double y, double z, double radius, float yaw, float pitch, double verticalTolerance) {
+public record MapEditorRegionView(double x, double y, double z, double radius, float yaw, float pitch, double verticalTolerance,
+        java.util.UUID objectId) {
+    public MapEditorRegionView(double x, double y, double z, double radius, float yaw, float pitch, double verticalTolerance) {
+        this(x, y, z, radius, yaw, pitch, verticalTolerance, null);
+    }
+
     public MapEditorRegionView(double x, double y, double z, double radius) {
         this(x, y, z, radius, 0, 0, 2.0);
     }

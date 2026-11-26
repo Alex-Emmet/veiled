@@ -22,7 +22,7 @@ class MapViewerNavigationTest {
                 new MapHotspot("east", "East door", polygon, 1, new MapHotspotAction.OpenPage("b", new MapPoint(40, 40)))), List.of());
         var b = new MapPage("b", "B", 64, 64, a.projection(), MapDrawing.empty(), List.of(), List.of());
         var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
-        var links = CartographyPanel.connections(book, "a");
+        var links = book.indexedPages().connections("a", 0, 10).rows();
         assertEquals(2, links.size()); assertNotEquals(links.get(0).focus(), links.get(1).focus());
     }
     @Test void overviewUsesExistingOutgoingAndIncomingHotspots() {
@@ -31,9 +31,31 @@ class MapViewerNavigationTest {
             List.of(new MapHotspot("link", "Up", polygon, 0, new MapHotspotAction.OpenPage("b", new MapPoint(20, 20)))), List.of());
         var b = new MapPage("b", "B", 64, 64, a.projection(), MapDrawing.empty(), List.of(), List.of());
         var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
-        var outgoing = CartographyPanel.connections(book, "a").getFirst();
+        var outgoing = book.indexedPages().connections("a", 0, 1).rows().getFirst();
         assertTrue(outgoing.outgoing()); assertEquals("b", outgoing.pageId()); assertEquals(new MapPoint(20, 20), outgoing.focus());
-        var incoming = CartographyPanel.connections(book, "b").getFirst();
+        var incoming = book.indexedPages().connections("b", 0, 1).rows().getFirst();
         assertFalse(incoming.outgoing()); assertEquals("a", incoming.pageId()); assertTrue(MapPolygons.contains(polygon, incoming.focus()));
+    }
+
+    @Test void connectionWindowsKeepBookOrderAndClampWhenScrolledPastTheEnd() {
+        var polygon = List.of(new MapPoint(0, 0), new MapPoint(4, 0), new MapPoint(4, 4), new MapPoint(0, 4));
+        var focus = new MapPoint(1, 1);
+        var projection = new MapProjection(0, 0, 0, 0, 1, 1);
+        var a = new MapPage("a", "A", 64, 64, projection, MapDrawing.empty(),
+            List.of(new MapHotspot("forward", "Forward", polygon, 0, new MapHotspotAction.OpenPage("b", focus))), List.of());
+        var b = new MapPage("b", "B", 64, 64, projection, MapDrawing.empty(), List.of(
+            new MapHotspot("back", "Back", polygon, 0, new MapHotspotAction.OpenPage("a", focus)),
+            new MapHotspot("self", "Self", polygon, 1, new MapHotspotAction.OpenPage("b", focus)),
+            new MapHotspot("dangling", "Dangling", polygon, 2, new MapHotspotAction.OpenPage("missing", focus))), List.of());
+        var book = new CartographyDefinition("a", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(a, b));
+
+        var first = book.indexedPages().connections("b", 0, 1);
+        var last = book.indexedPages().connections("b", 99, 2);
+
+        assertEquals(3, first.total());
+        assertEquals("Forward", first.rows().getFirst().label());
+        assertFalse(first.rows().getFirst().outgoing());
+        assertEquals(1, last.offset());
+        assertEquals(List.of("Back", "Self"), last.rows().stream().map(CartographyPages.Connection::label).toList());
     }
 }

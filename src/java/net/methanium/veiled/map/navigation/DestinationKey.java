@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.security.DigestOutputStream;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
@@ -17,10 +18,24 @@ public record DestinationKey(String digest) {
     }
 
     public static DestinationKey of(PositionRegion region) {
+        return digest(region, null);
+    }
+
+    public static DestinationKey authored(PositionRegion region) {
+        return digest(region, Objects.requireNonNull(region.objectId()));
+    }
+
+    private static DestinationKey digest(PositionRegion region, UUID objectId) {
         var target = Objects.requireNonNull(region).target();
         var hash = PackageHashes.sha256Digest();
         try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), hash))) {
-            output.writeUTF("veiled:physical-destination:v1");
+            if (objectId == null) {
+                output.writeUTF("veiled:physical-destination:v1");
+            } else {
+                output.writeUTF("veiled:authored-destination:v1");
+                output.writeLong(objectId.getMostSignificantBits());
+                output.writeLong(objectId.getLeastSignificantBits());
+            }
             output.writeDouble(canonicalZero(region.x()));
             output.writeDouble(canonicalZero(region.y()));
             output.writeDouble(canonicalZero(region.z()));

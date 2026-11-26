@@ -25,9 +25,11 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.map.runtime.RuntimeMap;
-import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.server.lobby.LobbyArtifactIntegrityException;
+import net.methanium.veiled.server.lobby.LobbyCartographyArchive;
+import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 
 final class RuntimeArtifactResidency {
     interface Submitter {
@@ -36,14 +38,14 @@ final class RuntimeArtifactResidency {
 
     record LoadedArtifacts(AcousticTopology topology, NavigationSourceLease source,
             NavigationTransferData navigation, boolean matchTemplate, Runnable acousticPin,
-            Supplier<AutoCloseable> retain, LobbyChunkPlan lobbyPlan) implements AutoCloseable {
+            Supplier<AutoCloseable> retain, LobbyChunkPlan lobbyPlan, CartographyArchive.Opened cartography) implements AutoCloseable {
         LoadedArtifacts attach(Supplier<AutoCloseable> retain) {
-            return new LoadedArtifacts(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan);
+            return new LoadedArtifacts(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan, cartography);
         }
 
         @Override public void close() {
-            try (java.io.Closeable pin = acousticPin == null ? null : acousticPin::run; var acoustic = topology) {
-                if (source != null) source.close();
+            try (java.io.Closeable pin = acousticPin == null ? null : acousticPin::run;
+                    var acoustic = topology; var archive = cartography; var navigation = source) {
             } catch (java.io.IOException failure) {
                 throw new java.io.UncheckedIOException(failure);
             }
@@ -56,7 +58,7 @@ final class RuntimeArtifactResidency {
     private static final class LoadEntry {
         final Key key;
         final IoCancellation cancellation = new IoCancellation();
-        final AtomicReference<InstalledPackageRegistry.Lease> readPin;
+        final AtomicReference<ResolvedMatchSource> readPin;
         final NavigationValidationInput input;
         final ResolvedMatchSource source;
         final Map<MatchChunkPreparation, CompletableFuture<LoadedArtifacts>> subscribers = new IdentityHashMap<>();
@@ -120,8 +122,10 @@ final class RuntimeArtifactResidency {
             var pin = installed == null ? null : installed.assets().retain();
             boolean adopted = false;
             AcousticTopology topology = null;
+            CartographyArchive.Opened cartography = null;
             try {
-                net.methanium.veiled.server.lobby.LobbyReleaseStore.verifyFiles(root, release, cancellation);
+                LobbyReleaseStore.verifyFiles(root, release, cancellation);
+                cartography = LobbyCartographyArchive.open(root, release.cartographyArchive(), cancellation);
                 var map = release.definition();
                 net.methanium.veiled.tutorial.TutorialLessonRegistry.validate(map);
                 if (release.compatibility() != null && release.compatibility().acousticFormat()
@@ -139,8 +143,13 @@ final class RuntimeArtifactResidency {
                     navigation.path(map.worldTemplateId(), map.artifactRevision()));
                 var declared = release.artifacts().stream().filter(artifact -> artifact.path().equals(path)).findFirst()
                     .orElseThrow(() -> new LobbyArtifactIntegrityException("Navigation is missing from the lobby inventory"));
-                var source = navigation.loadSource(map.worldTemplateId(), map.artifactRevision(),
-                    NavigationValidationInput.from(map), navigationAccounting, cancellation::check, installed == null ? null : installed.assets().retain());
+                var expected = LobbyReleaseStore.publishedNavigation(root, navigation, map, release.hasPinnedNavigation(),
+                    release.publicationId(), release.movementProfile(), cancellation);
+                var navigationPin = installed == null ? null : installed.assets().retain();
+                var source = expected == null ? navigation.loadSource(map.worldTemplateId(), map.artifactRevision(),
+                    NavigationValidationInput.from(map), navigationAccounting, cancellation::check, navigationPin)
+                    : navigation.loadPublishedSource(map.worldTemplateId(), map.artifactRevision(), expected,
+                        cancellation::check, navigationPin);
                 if (release.compatibility() != null && release.compatibility().navigationFormat() != source.metadata().formatVersion()) {
                     source.close();
                     throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
@@ -156,10 +165,10 @@ final class RuntimeArtifactResidency {
                 }
                 adopted = true;
                 return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker, navigationAccounting),
-                    true, pin == null ? null : pin::close, null, lobbyPlan);
+                    true, pin == null ? null : pin::close, null, lobbyPlan, cartography);
             } finally {
                 if (!adopted) {
-                    try (pin; var acoustic = topology) {}
+                    try (pin; var acoustic = topology; var archive = cartography) {}
                 }
             }
         };
@@ -226,19 +235,23 @@ final class RuntimeArtifactResidency {
         try {
             var navigation = store.navigationArtifacts();
             boolean matchTemplate = source == null ? hasMatchTemplate.test(key.templateId(), key.revision())
-                : source.templates().matchVariants().exists(key.templateId(), key.revision());
+                : source.hasMatchTemplate();
             if (topology.requiresMatchTemplate() && !matchTemplate)
                 throw new IllegalStateException("Published revision is missing its required match template");
-            if (topology.requiresNavigation() || entry.input.hasPaths() || navigation.exists(key.templateId(), key.revision())) {
-                var navigationSource = navigation.loadSource(key.templateId(), key.revision(), entry.input,
-                    navigationAccounting, cancellation::check, pin == null ? null : pin.retain());
+            boolean legacyAuthored = (source == null || source.publicationId() == null) && entry.input.hasPaths();
+            if (topology.requiresNavigation() || legacyAuthored || navigation.exists(key.templateId(), key.revision())) {
+                var expected = source == null ? null : source.navigation();
+                var navigationPin = pin == null ? null : pin.retain();
+                var navigationSource = expected == null
+                    ? navigation.loadSource(key.templateId(), key.revision(), entry.input, navigationAccounting, cancellation::check, navigationPin)
+                    : navigation.loadPublishedSource(key.templateId(), key.revision(), expected, cancellation::check, navigationPin);
                 var acousticPin = pin == null ? null : pin.retain();
                 return new LoadedArtifacts(topology, navigationSource,
                     new NavigationTransferData(navigationSource, navigationWorker, navigationAccounting), matchTemplate,
-                    acousticPin == null ? null : acousticPin::close, null, null);
+                    acousticPin == null ? null : acousticPin::close, null, null, null);
             }
             var acousticPin = pin == null ? null : pin.retain();
-            return new LoadedArtifacts(topology, null, null, matchTemplate, acousticPin == null ? null : acousticPin::close, null, null);
+            return new LoadedArtifacts(topology, null, null, matchTemplate, acousticPin == null ? null : acousticPin::close, null, null, null);
         } catch (java.io.IOException | RuntimeException | Error failure) {
             net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(topology, failure);
             throw failure;
@@ -308,7 +321,11 @@ final class RuntimeArtifactResidency {
 
     LoadedArtifacts retainLobby(RuntimeMap runtime, LoadedArtifacts loaded,
             net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed) {
-        var key = installed == null ? key(runtime) : key(runtime, "lobby:" + installed.receipt().installationId());
+        if (installed != null && !runtime.definition().equals(installed.release().definition())) {
+            loaded.close();
+            throw new IllegalArgumentException("Runtime definition differs from the installed lobby");
+        }
+        var key = installed == null ? key(runtime) : installedLobbyKey(runtime, installed, loaded);
         var existing = runtimeArtifacts.get(runtime.runtimeId());
         if (existing != null) {
             loaded.close();
@@ -317,7 +334,18 @@ final class RuntimeArtifactResidency {
 
         var lease = admit(key, loaded);
         runtimeArtifacts.put(runtime.runtimeId(), lease);
+        if (installed != null) artifacts.invalidate(key);
         return lease.value();
+    }
+
+    private static Key installedLobbyKey(RuntimeMap runtime, net.methanium.veiled.server.lobby.bootstrap.InstalledLobby installed,
+            LoadedArtifacts loaded) {
+        var namespace = "lobby:" + installed.receipt().installationId();
+        if (!installed.release().hasPinnedNavigation()) return key(runtime, namespace);
+        var map = runtime.definition();
+        var receipt = loaded.source().validationReceipt();
+        return new Key(namespace, map.worldTemplateId(), map.artifactRevision(), receipt.destinationDigest(),
+            receipt.pathDefinitionDigest(), receipt.compilationFingerprint());
     }
 
     private ArtifactResidency<Key, LoadedArtifacts>.Lease admit(Key key, LoadedArtifacts loaded) {
@@ -336,6 +364,10 @@ final class RuntimeArtifactResidency {
     }
 
     void releaseRuntime(String runtimeId) {
+        var source = sources.apply(runtimeId);
+        if (source != null && source.publicationId() != null) {
+            artifacts.invalidateMatching(key -> key.namespace().equals(source.namespace()));
+        }
         var retained = runtimeArtifacts.remove(runtimeId);
         if (retained != null) retained.close();
     }
@@ -389,7 +421,14 @@ final class RuntimeArtifactResidency {
 
     private Key key(RuntimeMap runtime) {
         var source = sources.apply(runtime.runtimeId());
-        return key(runtime, source == null ? "editable" : source.namespace());
+        if (source == null) return key(runtime, "editable");
+        var navigation = source.navigation();
+        if (navigation == null) return key(runtime, source.namespace());
+
+        var definition = runtime.definition();
+        var input = navigation.identity();
+        return new Key(source.namespace(), definition.worldTemplateId(), definition.artifactRevision(), input.destinationDigest(),
+            input.pathDigest(), input.compilationFingerprint());
     }
 
     private static Key key(RuntimeMap runtime, String namespace) {

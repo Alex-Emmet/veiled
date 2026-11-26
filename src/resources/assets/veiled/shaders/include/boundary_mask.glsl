@@ -13,11 +13,4 @@ float veiledBoundaryProximity(vec3 surfaceLocal, vec3 bodyMinLocal, vec3 bodyMax
     vec3 gap = max(max(bodyMinLocal - surfaceLocal, surfaceLocal - bodyMaxLocal), vec3(0.0));
     return 1.0 - smoothstep(nearDistance, farDistance, length(gap));
 }
-
-// Straight alpha: the pipeline's blend state multiplies by alpha exactly once.
-vec4 veiledBoundaryStraightColor(vec4 texel, vec4 tint, float proximity, float activation, float peripheral) {
-    float alpha = texel.a * tint.a * clamp(proximity, 0.0, 1.0) * clamp(activation, 0.0, 1.0) * peripheral;
-    return vec4(texel.rgb * tint.rgb, alpha);
-}
-
 #endif

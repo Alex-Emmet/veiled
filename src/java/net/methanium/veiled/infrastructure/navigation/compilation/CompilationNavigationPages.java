@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.compilation;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Optional;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
@@ -22,6 +23,8 @@ final class CompilationNavigationPages {
     interface ArcVisitor { void visit(long ordinal, NavigationPage.Arc arc) throws IOException; }
     @FunctionalInterface
     interface PredecessorVisitor { void visit(NavigationNodeRef ref) throws IOException; }
+
+    record Adjacency<T>(List<T> entries, long next, boolean exhausted) {}
 
     private static final int PAGE_CACHE_SIZE = 48;
 
@@ -104,6 +107,26 @@ final class CompilationNavigationPages {
         }
     }
 
+    Adjacency<NavigationPage.Arc> outgoing(NavigationNodeRef ref, long first) throws IOException {
+        long count = shardedNode(ref).outgoing();
+        if (first == count) return new Adjacency<>(List.of(), first, true);
+        var page = (ShardedNavigationPage.Outgoing) adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, first, count);
+        long next = first + page.size();
+        return new Adjacency<>(page.entries(), next, next == count);
+    }
+
+    Adjacency<NavigationNodeRef> incoming(NavigationNodeRef ref, long first) throws IOException {
+        long count = shardedNode(ref).incoming();
+        if (first == count) return new Adjacency<>(List.of(), first, true);
+        var page = (ShardedNavigationPage.Incoming) adjacency(ref, ShardedNavigationPage.Kind.INCOMING, first, count);
+        long next = first + page.size();
+        return new Adjacency<>(page.entries(), next, next == count);
+    }
+
+    ShardedNavigationPage.Nodes nodes(NavigationPageId coordinate, long index) throws IOException {
+        return (ShardedNavigationPage.Nodes) shard(ShardedNavigationPage.Key.nodes(coordinate, index));
+    }
+
     private ShardedNavigationPage adjacency(NavigationNodeRef ref, ShardedNavigationPage.Kind kind, long first, long count)
             throws IOException {
         var page = shard(ShardedNavigationPage.Key.adjacency(ref, kind, first));
@@ -126,20 +149,14 @@ final class CompilationNavigationPages {
         return sharded == null ? legacy.pageIdAtOrAfter(id, checkpoint) : sharded.coordinateAtOrAfter(id, checkpoint);
     }
 
-    void emit(NavigationNodeRef from, long ordinal, PathNetworkCompiler.RouteSink sink) throws IOException {
-        var witness = new PhysicalArcRef(from, ordinal);
-        Vec3 position;
-        NavigationPage.Arc arc;
+    void emit(PhysicalArcRef witness, PathNetworkCompiler.RouteSink sink) throws IOException {
         if (sharded == null) {
-            var node = legacyNode(from);
-            arc = node.outgoing().get(Math.toIntExact(ordinal));
-            position = node.geometry().position();
+            var node = legacyNode(witness.from());
+            var arc = node.outgoing().get(Math.toIntExact(witness.outgoingOrdinal()));
+            sink.accept(witness, new CompiledPathPiece(node.geometry().position(), arc.traversal(), arc.cost(), arc.passage(), arc.portals()));
         } else {
-            var resolved = sharded.arc(witness, checkpoint);
-            arc = resolved.geometry();
-            position = resolved.source().position();
+            sink.accept(witness, sharded.arc(witness, checkpoint).piece());
         }
-        sink.accept(witness, new CompiledPathPiece(position, arc.traversal(), arc.cost(), arc.passage(), arc.portals()));
     }
 
     private NavigationPage page(NavigationPageId id) throws IOException {

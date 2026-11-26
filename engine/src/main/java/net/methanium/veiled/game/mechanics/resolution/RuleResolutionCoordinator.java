@@ -22,6 +22,12 @@ public final class RuleResolutionCoordinator {
     private boolean abandoned;
     private final ResolutionLimits limits;
     private final ResolutionObserver observer;
+    private final long nanosPerTick;
+    private final java.util.function.LongSupplier clock;
+    private long timedTick = Long.MIN_VALUE;
+    private long elapsedThisTick;
+    private long sliceStarted;
+    private boolean timing;
     private long observedCandidates;
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
     private record PendingEffects(List<AbilityResolution> results, DeathCause cause, Runnable committed) {}
@@ -148,11 +154,13 @@ public final class RuleResolutionCoordinator {
     }
     public <T> T observeExternalEvaluation(ExternalEvaluation token, java.util.function.Supplier<T> evaluation) {
         if (!owns(token)) throw new IllegalStateException("Stale evaluation");
-        long started = System.nanoTime(), before = observedCandidates;
+        long started = beginTiming(session.currentTick()), before = observedCandidates;
         try { return evaluation.get(); }
         finally {
-            try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - started,
-                observedCandidates - before, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
+            long duration = finishTiming(started);
+            try { observer.observed(new ResolutionObserver.Observation(status, duration,
+                observedCandidates - before, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size(),
+                nanosPerTick > 0 && elapsedThisTick - duration <= nanosPerTick && elapsedThisTick > nanosPerTick)); }
             catch (RuntimeException | LinkageError ignored) { }
         }
     }
@@ -182,7 +190,7 @@ public final class RuleResolutionCoordinator {
         if (abandoned || status == ResolutionStatus.FAILED) return false;
         if (budgetTick != tick) { budgetTick = tick; candidatesThisTick = 0; }
         if (cascadeCandidates >= limits.maxCandidatesPerCascade()) { fail(ResolutionObserver.FailureKind.CANDIDATE_LIMIT_EXCEEDED, "CANDIDATE_LIMIT_EXCEEDED:" + position, null); return false; }
-        if (candidatesThisTick >= limits.maxCandidatesPerTick()) { status = ResolutionStatus.DEFERRED; return false; }
+        if (candidatesThisTick >= limits.maxCandidatesPerTick() || timeSpent()) { status = ResolutionStatus.DEFERRED; return false; }
         candidatesThisTick++; cascadeCandidates++; observedCandidates++;
         lastCandidate = position; status = ResolutionStatus.RUNNING; return true;
     }
@@ -216,9 +224,17 @@ public final class RuleResolutionCoordinator {
     }
 
     public RuleResolutionCoordinator(GameSession session, ResolutionLimits limits, ResolutionObserver observer) {
+        this(session, limits, observer, session.host().resolutionNanosPerTick(), System::nanoTime);
+    }
+
+    public RuleResolutionCoordinator(GameSession session, ResolutionLimits limits, ResolutionObserver observer,
+            long nanosPerTick, java.util.function.LongSupplier clock) {
         this.session = session;
         this.limits = limits;
         this.observer = java.util.Objects.requireNonNull(observer);
+        if (nanosPerTick < 0) throw new IllegalArgumentException("Negative resolution time allowance");
+        this.nanosPerTick = nanosPerTick;
+        this.clock = java.util.Objects.requireNonNull(clock);
     }
 
     public ResolutionStatus status() { return status; }
@@ -285,13 +301,34 @@ public final class RuleResolutionCoordinator {
     }
 
     private boolean chargeWork() {
-        if (status == ResolutionStatus.FAILED) return false;
+        if (status == ResolutionStatus.FAILED || timeSpent()) return false;
         if (cascadeWork >= limits.maxOperationsPerCascade()) {
             fail(ResolutionObserver.FailureKind.WORK_LIMIT_EXCEEDED, "WORK_LIMIT_EXCEEDED", null);
             return false;
         }
         cascadeWork++;
         return true;
+    }
+
+    private long beginTiming(long tick) {
+        if (timedTick != tick) {
+            timedTick = tick;
+            elapsedThisTick = 0;
+        }
+        timing = true;
+        sliceStarted = clock.getAsLong();
+        return sliceStarted;
+    }
+
+    private long finishTiming(long started) {
+        long duration = clock.getAsLong() - started;
+        elapsedThisTick += duration;
+        timing = false;
+        return duration;
+    }
+
+    private boolean timeSpent() {
+        return nanosPerTick > 0 && timing && clock.getAsLong() - sliceStarted >= nanosPerTick - elapsedThisTick;
     }
 
     public void pump() { pumpForTick(session.currentTick()); }
@@ -317,7 +354,7 @@ public final class RuleResolutionCoordinator {
     }
 
     private void pumpSlice(long tick) {
-        long observedStart = System.nanoTime(), candidatesBefore = observedCandidates;
+        long observedStart = beginTiming(tick), candidatesBefore = observedCandidates;
         if (budgetTick != tick) {
             budgetTick = tick;
             candidatesThisTick = 0;
@@ -413,8 +450,10 @@ public final class RuleResolutionCoordinator {
             if (status != ResolutionStatus.FAILED) fail(ResolutionObserver.FailureKind.DISPATCH_FAILED, "DISPATCH_FAILED:" + (cursor == null ? "effects" : cursor.position()) + ":" + exception, exception);
         } finally {
             pumping = false;
-            try { observer.observed(new ResolutionObserver.Observation(status, System.nanoTime() - observedStart,
-                observedCandidates - candidatesBefore, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size())); }
+            long duration = finishTiming(observedStart);
+            try { observer.observed(new ResolutionObserver.Observation(status, duration,
+                observedCandidates - candidatesBefore, cascadeCandidates, cascadeEvents, eventBatches.size(), pendingEffects.size(), promptCandidates.size(),
+                nanosPerTick > 0 && elapsedThisTick - duration <= nanosPerTick && elapsedThisTick > nanosPerTick)); }
             catch (RuntimeException | LinkageError ignored) { }
         }
         if (stable() && !settled) {

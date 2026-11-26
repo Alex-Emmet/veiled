@@ -1,6 +1,6 @@
 package net.methanium.veiled.presentation.journal.render;
 
-import net.methanium.veiled.game.knowledge.information.value.*;
+import net.methanium.veiled.game.knowledge.information.value.InformationSubject;
 
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
@@ -15,13 +15,18 @@ public final class JournalInformationRenderer {
     }
 
     public String render(Observation observation, InformationValue value) {
-        String sentence = presentations.render(observation.sourceAbilityId(), observation.subject(), value);
-        return sentence == null ? render(observation.sourceAbilityId(), value) : sentence;
+        return render(observation.sourceAbilityId(), observation.subject(), value);
+    }
+
+    public String render(String sourceAbilityId, InformationSubject subject, InformationValue value) {
+        if (sourceAbilityId == null) return generic(value);
+        String sentence = presentations.render(sourceAbilityId, subject, value);
+        return sentence == null ? render(sourceAbilityId, value) : sentence;
     }
 
     public String render(String sourceAbilityId, InformationValue value) {
         if (sourceAbilityId == null) return generic(value);
-        String sentence = presentations.render(sourceAbilityId, net.methanium.veiled.game.knowledge.information.value.InformationSubject.none(), value);
+        String sentence = presentations.render(sourceAbilityId, InformationSubject.none(), value);
         if (sentence != null) return sentence;
         return switch (sourceAbilityId) {
             case "oracle_info" -> evilCount(value, "dead player", "dead players");

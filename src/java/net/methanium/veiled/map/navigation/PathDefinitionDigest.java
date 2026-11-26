@@ -27,10 +27,20 @@ public final class PathDefinitionDigest {
             hash.update(record.flip());
         }
         if (!network.destinationBindings().isEmpty()) {
-            hash.update("veiled-path-destination-bindings-v1".getBytes(StandardCharsets.US_ASCII));
+            boolean stable = network.destinationBindings().stream().anyMatch(binding -> binding.objectId() != null);
+            hash.update((stable ? "veiled-path-destination-bindings-v2" : "veiled-path-destination-bindings-v1")
+                .getBytes(StandardCharsets.US_ASCII));
             hash.update(record.clear().putInt(network.destinationBindings().size()).flip());
             for (var binding : network.destinationBindings()) {
-                hash.update(HexFormat.of().parseHex(binding.destination().digest()));
+                if (stable) {
+                    var identity = binding.objectId();
+                    hash.update((byte) (identity == null ? 0 : 1));
+                    if (identity != null) {
+                        putId(record.clear(), identity);
+                        hash.update(record.flip());
+                    }
+                }
+                if (binding.objectId() == null) hash.update(HexFormat.of().parseHex(binding.destination().digest()));
                 hash.update(record.clear().putInt(binding.pointIds().size()).flip());
                 for (UUID pointId : binding.pointIds()) {
                     putId(record.clear(), pointId);

@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.lobby;
 
 import com.google.gson.JsonObject;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
@@ -8,6 +9,10 @@ import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapDrawing;
+import net.methanium.veiled.map.cartography.model.MapPage;
+import net.methanium.veiled.map.cartography.model.MapProjection;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
@@ -66,7 +71,7 @@ final class LobbyReleaseCodecTest {
             .replace("\"amount\": 25", "\"amount\": 25, \"amount\": 25"));
     }
 
-    @Test void currentReleaseSealsBindingsAndHistoricalFormatsKeepTheirBytes() throws IOException {
+    @Test void boundPathReleaseSealsBindingsAndHistoricalFormatsKeepTheirBytes() throws IOException {
         String id = "legacy-prices";
         var legacy = LobbyReleaseCodec.decode(id, fixture("format2-map9-tagged-prices.json")).release();
         var draft = MapDraft.from(legacy.definition());
@@ -80,10 +85,11 @@ final class LobbyReleaseCodecTest {
             prior.movementProfile(), prior.veiledBuildFingerprint(), prior.registryProfileFingerprint(), prior.requiredStemIds());
         var requirements = new LobbyContentRequirements(LobbyContentRequirements.SCHEMA, List.of(), List.of(),
             "fixture-acoustics", NavigationMetadata.AUTHORED_PATH_SEMANTICS);
-        var release = new LobbyRelease(id, LobbyRelease.FORMAT, legacy.movementProfile(), draft.build(legacy.definition().revision()),
+        var release = new LobbyRelease(id, LobbyRelease.BOUND_PATH_SOURCE_FORMAT, legacy.movementProfile(), draft.build(legacy.definition().revision()),
             legacy.artifacts(), compatibility, legacy.primaryAdapterPolicy(), requirements);
         var current = LobbyReleaseCodec.encode(release);
         assertEquals(paths, LobbyReleaseCodec.decode(id, current).release().definition().paths());
+        assertCartographyFormats(release);
 
         var historical = StrictJson.parse(current);
         historical.getAsJsonObject("definition").getAsJsonObject("paths").remove("destinationBindings");
@@ -110,6 +116,32 @@ final class LobbyReleaseCodecTest {
         assertEquals(PathNetworkDefinition.EMPTY, decoded.release().definition().paths());
         historical.remove("contentRequirements");
         assertRejectedUnchanged(historical.toString());
+    }
+
+    private static void assertCartographyFormats(LobbyRelease release) throws IOException {
+        var page = new MapPage("base", "Test page", 32, 32, new MapProjection(0, 0, 0, 0, 1, 1),
+            MapDrawing.empty(), List.of(), List.of());
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
+        var publication = UUID.randomUUID();
+        var inline = new LobbyRelease(release.releaseId(), LobbyRelease.PUBLICATION_FORMAT, release.movementProfile(),
+            release.definition().withCartography(book), release.artifacts(), release.compatibility(),
+            release.primaryAdapterPolicy(), release.contentRequirements(), publication, null);
+        var inlineBytes = LobbyReleaseCodec.encode(inline);
+        var old = LobbyReleaseCodec.decode(release.releaseId(), inlineBytes);
+        assertArrayEquals(inlineBytes, old.bytes());
+        assertEquals(book, old.release().definition().cartography());
+
+        var archive = new CartographyArchiveRef(CartographyArchiveRef.FORMAT, 331, "1".repeat(64));
+        var artifacts = new java.util.ArrayList<>(release.artifacts());
+        artifacts.add(LobbyRelease.cartographyArtifact(archive));
+        var indexed = new LobbyRelease(release.releaseId(), LobbyRelease.FORMAT, release.movementProfile(),
+            release.definition(), artifacts, release.compatibility(), release.primaryAdapterPolicy(),
+            release.contentRequirements(), publication, archive);
+        var bytes = LobbyReleaseCodec.encode(indexed);
+        assertEquals(indexed, LobbyReleaseCodec.decode(release.releaseId(), bytes).release());
+        var changed = StrictJson.parse(bytes);
+        changed.getAsJsonObject(CartographyArchiveRef.FIELD).addProperty("bytes", archive.bytes() + 1);
+        assertRejectedUnchanged(changed.toString());
     }
 
     private static JsonObject products(JsonObject source) {

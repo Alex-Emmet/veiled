@@ -17,7 +17,6 @@ import net.methanium.veiled.game.content.core.roles.state.DemagogueProgress;
 import net.methanium.veiled.game.content.core.roles.state.HitmanContract;
 import net.methanium.veiled.game.content.core.roles.state.ScytheRoute;
 
-import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -100,7 +99,7 @@ public final class ProvocateurInformation {
                             net.methanium.veiled.game.knowledge.information.value.InformationSubject.of(report.voterId()),
                             net.methanium.veiled.game.knowledge.information.delivery.ObservationType.CUSTOM, truth,
                             net.methanium.veiled.game.knowledge.information.delivery.InformationRecipientPolicy.ALIVE_ONLY,
-                            receivedInformationDomain(report.voterId(), delivered)));
+                            InputInformationDomain.copiedPacket(delivered.candidates(), packet)));
                     }
                 }
                 return true;
@@ -150,24 +149,10 @@ public final class ProvocateurInformation {
                 != net.methanium.veiled.game.knowledge.information.value.InformationValueType.RECEIVED_INFORMATION;
     }
 
-    private static net.methanium.veiled.game.knowledge.information.domain.InformationDomain roleInformationDomain() {
-        return (session, request) -> net.methanium.veiled.game.knowledge.information.domain.InformationDomains.includingTruth(
-            net.methanium.veiled.game.knowledge.information.domain.InformationDomains.publicRole(
-                role -> session.possibleRoleIds().contains(role.id()))).candidates(session, request);
+    private static InformationDomain.Resumable roleInformationDomain() {
+        return (session, request) -> InformationDomains.includingTruth(
+            InformationDomains.publicRole(role -> session.possibleRoleIds().contains(role.id())))
+                .beginCandidates(session, request);
     }
 
-    private static net.methanium.veiled.game.knowledge.information.domain.InformationDomain receivedInformationDomain(
-            UUID originalRecipient, net.methanium.veiled.game.knowledge.information.delivery.KnowledgeEntry original) {
-        return (session, request) -> {
-            var values = new LinkedHashSet<net.methanium.veiled.game.knowledge.information.value.InformationValue>();
-            for (var candidate : original.plausibleValues()) {
-                if (candidate.type() == net.methanium.veiled.game.knowledge.information.value.InformationValueType.RECEIVED_INFORMATION) continue;
-                values.add(net.methanium.veiled.game.knowledge.information.value.InformationValue.receivedInformation(
-                    new net.methanium.veiled.game.knowledge.information.delivery.ReceivedInformationValue(originalRecipient,
-                        original.type(), original.subject(), candidate, original.source())));
-            }
-            values.add(request.mechanicalValue());
-            return java.util.List.copyOf(values);
-        };
-    }
 }

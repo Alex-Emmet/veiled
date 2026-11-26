@@ -34,6 +34,25 @@ final class PagedNavigationReachability {
     }
 
     void validate(Path scratchDirectory, NavigationNodeRef origin, List<PositionRegion> required) throws IOException {
+        validate(scratchDirectory, origin, required, null);
+    }
+
+    @FunctionalInterface
+    interface Regions {
+        void visit(RegionVisitor visitor) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface RegionVisitor {
+        void accept(PositionRegion target) throws IOException;
+    }
+
+    void validate(Path scratchDirectory, NavigationNodeRef origin, Regions regions) throws IOException {
+        validate(scratchDirectory, origin, null, regions);
+    }
+
+    private void validate(Path scratchDirectory, NavigationNodeRef origin, List<PositionRegion> required, Regions regions)
+            throws IOException {
         var scratch = new ArrayList<Path>(3);
         try (var reservation = PackageScratch.track(scratchDirectory)) {
             var workspace = new Workspace(reservation, reservation.blockSize());
@@ -43,9 +62,20 @@ final class PagedNavigationReachability {
             try (var queue = open(queuePath); var forward = open(forwardPath); var backward = open(backwardPath)) {
                 traverse(origin, queue, forward, null, null, workspace);
                 queue.truncate(0);
-                var remaining = new ArrayList<>(required);
-                traverse(origin, queue, backward, forward, remaining, workspace);
-                if (!remaining.isEmpty()) throw NavigationGraphValidator.destinationFailure("destination_unreachable", remaining.getFirst());
+                if (regions == null) {
+                    var remaining = new ArrayList<>(required);
+                    traverse(origin, queue, backward, forward, remaining, workspace);
+                    if (!remaining.isEmpty()) {
+                        throw NavigationGraphValidator.destinationFailure("destination_unreachable", remaining.getFirst());
+                    }
+                } else {
+                    traverse(origin, queue, backward, forward, null, workspace);
+                    regions.visit(target -> {
+                        if (!reachable(target, forward, backward)) {
+                            throw NavigationGraphValidator.destinationFailure("destination_unreachable", target);
+                        }
+                    });
+                }
             }
         } finally {
             for (var path : scratch) Files.deleteIfExists(path);
@@ -81,7 +111,7 @@ final class PagedNavigationReachability {
     private boolean traverseSharded(NavigationNodeRef ref, FileChannel queue, FileChannel visited,
             FileChannel forward, List<PositionRegion> remaining, Workspace workspace) throws IOException {
         var node = sharded.node(ref, checkpoint);
-        if (forward != null && (readByte(forward, byteOffset(ref)) & bit(ref)) != 0) {
+        if (remaining != null && (readByte(forward, byteOffset(ref)) & bit(ref)) != 0) {
             var p = node.geometry().position();
             remaining.removeIf(target -> target.target().contains(p.x, p.y, p.z));
             if (remaining.isEmpty()) return true;
@@ -103,6 +133,34 @@ final class PagedNavigationReachability {
                 case ShardedNavigationPage.Nodes ignored -> throw new IllegalStateException();
             }
             ordinal += page.size();
+        }
+        return false;
+    }
+
+    private boolean reachable(PositionRegion target, FileChannel forward, FileChannel backward) throws IOException {
+        var cursor = new NavigationGoalCursor(target);
+        while (cursor.page() != null) {
+            checkpoint.run();
+            var coordinate = sharded.coordinateAtOrAfter(cursor.page(), checkpoint);
+            if (!cursor.page().equals(coordinate)) {
+                cursor.skipTo(coordinate);
+                continue;
+            }
+            for (long shard = 0;; shard++) {
+                var key = ShardedNavigationPage.Key.nodes(coordinate, shard);
+                if (!(sharded.read(key, checkpoint) instanceof ShardedNavigationPage.Nodes nodes)) break;
+                long offset = sharded.nodeShardStorageOffset(coordinate, shard, checkpoint);
+                for (var node : nodes.entries()) {
+                    var point = node.geometry().position();
+                    if (!target.target().contains(point.x, point.y, point.z)) continue;
+
+                    int id = node.geometry().id();
+                    int bit = 1 << (id % Byte.SIZE);
+                    long location = offset + id / Byte.SIZE;
+                    if ((readByte(forward, location) & readByte(backward, location) & bit) != 0) return true;
+                }
+            }
+            cursor.advance();
         }
         return false;
     }

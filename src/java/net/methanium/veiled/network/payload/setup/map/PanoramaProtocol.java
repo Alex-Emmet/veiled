@@ -99,9 +99,11 @@ public final class PanoramaProtocol {
             bytes = bytes.clone();
         }
         @Override public byte[] bytes() { return bytes.clone(); }
+        public int byteCount() { return bytes.length; }
+
         public static final Type<Chunk> TYPE = new Type<>(Veiled.id("panorama_chunk"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Chunk> CODEC = StreamCodec.of((b,p) -> {
-            b.writeUUID(p.request()); b.writeUtf(p.digest(),64); b.writeVarInt(p.file()); b.writeVarInt(p.offset()); b.writeVarInt(p.total()); b.writeByteArray(p.bytes()); b.writeUtf(p.error(),256);
+            b.writeUUID(p.request()); b.writeUtf(p.digest(),64); b.writeVarInt(p.file()); b.writeVarInt(p.offset()); b.writeVarInt(p.total()); b.writeByteArray(p.bytes); b.writeUtf(p.error(),256);
         }, b -> {
             var id=b.readUUID(); String digest=b.readUtf(64); int file=b.readVarInt(),offset=b.readVarInt(),total=b.readVarInt();
             return new Chunk(id,digest,file,offset,total,b.readByteArray(file == -1 ? PanoramaLimits.MAX_MANIFEST_BYTES : PanoramaLimits.MAX_FRAGMENT_BYTES),b.readUtf(256));

@@ -99,7 +99,7 @@ public final class PublicWorldQuery {
         var registrationPool = CandidateRoles.ids(session).stream().sorted().map(content::role).toList();
         var delivered = viewer.knowledge().history().retainBaseline();
 
-        return new ExactWork<>() {
+        return new ExactWork.Capture<>("Cancelled world capture", "World capture is incomplete") {
             private record Normalization(RoleBoundary boundary, UUID player, String starting) {}
             private final Set<String> absentClaims = new LinkedHashSet<>();
             private final Map<UUID, List<RecordedFact<RoleChangeRecord>>> changes = new LinkedHashMap<>();
@@ -110,15 +110,11 @@ public final class PublicWorldQuery {
             private long knowledgeCursor;
             private boolean knowledgeComplete;
             private long firstDeath = Long.MAX_VALUE;
-            private Inputs result;
-            private boolean cancelled;
 
             @Override
-            public boolean advance(ResolutionWorkBudget budget) {
-                if (cancelled) throw new IllegalStateException("Cancelled world capture");
-                if (result != null) return true;
+            protected Inputs capture(ResolutionWorkBudget budget) {
                 while (!knowledgeComplete) {
-                    if (!budget.trySpend()) return false;
+                    if (!budget.trySpend()) return null;
                     var row = delivered.nextRowAfter(knowledgeCursor);
                     if (row == null) {
                         delivered.close();
@@ -132,7 +128,7 @@ public final class PublicWorldQuery {
                         absentClaims.addAll(entry.value().roleIds());
                 }
                 while (phaseFacts.hasNext()) {
-                    if (!budget.trySpend()) return false;
+                    if (!budget.trySpend()) return null;
                     long id = phaseFacts.next();
                     if (id < 1 || id > history.throughFact()) throw new IllegalArgumentException("Fact is outside captured history");
                     phases.put(id, session.ledger().fact(id).orElseThrow().context().phase());
@@ -144,7 +140,7 @@ public final class PublicWorldQuery {
                     }
                     if (fact.value() instanceof DeathRecord) firstDeath = Math.min(firstDeath, fact.id());
                 });
-                if (!scanned) return false;
+                if (!scanned) return null;
                 if (normalization == null) normalization = boundaries.stream().flatMap(boundary -> {
                     transitions.put(boundary, new LinkedHashMap<>());
                     return changes.entrySet().stream().flatMap(subject -> subject.getValue().stream()
@@ -152,7 +148,7 @@ public final class PublicWorldQuery {
                         .map(starting -> new Normalization(boundary, subject.getKey(), starting)));
                 }).toList().iterator();
                 while (normalization.hasNext()) {
-                    if (!budget.trySpend()) return false;
+                    if (!budget.trySpend()) return null;
                     var next = normalization.next();
                     String reached = transform(changes.get(next.player()), next.starting(), next.boundary());
                     if (!reached.equals(next.starting()))
@@ -160,27 +156,19 @@ public final class PublicWorldQuery {
                             .put(next.starting(), reached);
                 }
                 changes.clear();
-                result = new Inputs(content, configuration, seats, observer, apparent.id(),
+                return new Inputs(content, configuration, seats, observer, apparent.id(),
                     apparent.team() == Team.GOOD && apparent.archetype() == RoleArchetype.VILLAGER,
                     teammates, absentClaims, transitions, life, phases, firstDeath, round, phase, registrationPool);
-                return true;
             }
 
             @Override
-            public Inputs completedValue() {
-                if (result == null || cancelled) throw new IllegalStateException("World capture is incomplete");
-                return result;
-            }
-
-            @Override
-            public void cancel() {
-                cancelled = true;
+            protected void cancelPending() {
+                forgetResult();
                 delivered.close();
                 absentClaims.clear();
                 changes.clear();
                 transitions.clear();
                 phases.clear();
-                result = null;
             }
         };
     }
@@ -293,21 +281,7 @@ public final class PublicWorldQuery {
 
     public ExactWork<Boolean> beginWork() {
         var cursor = begin();
-        return new ExactWork<>() {
-            private boolean complete;
-
-            @Override
-            public boolean advance(ResolutionWorkBudget budget) {
-                while (!complete && budget.trySpend()) complete = cursor.step();
-                return complete;
-            }
-
-            @Override
-            public Boolean completedValue() {
-                if (!complete) throw new IllegalStateException("Public world search is incomplete");
-                return cursor.possible();
-            }
-        };
+        return ExactWork.stepped(cursor::step, cursor::possible, "Public world search is incomplete");
     }
 
     private Predicate<RoleDefinition> seatPredicate(UUID player) {

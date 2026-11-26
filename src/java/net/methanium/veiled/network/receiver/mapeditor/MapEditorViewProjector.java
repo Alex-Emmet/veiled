@@ -42,6 +42,7 @@ import net.methanium.veiled.network.view.cartography.MapEditorRegionView;
 import net.methanium.veiled.network.view.cartography.MapEditorSlotView;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.methanium.veiled.network.view.cartography.MapEditorIssueView;
+import net.methanium.veiled.network.view.cartography.PathSourceRef;
 
 public final class MapEditorViewProjector {
     private MapEditorViewProjector() {}
@@ -50,6 +51,10 @@ public final class MapEditorViewProjector {
         return project(status, levelId, false);
     }
     public static MapEditorView project(MapEditorStatus status, String levelId, boolean unpublishedCartography) {
+        return project(status, levelId, unpublishedCartography, new PathSourceRef(status.pathSourceRevision(), status.definition().paths()));
+    }
+
+    static MapEditorView project(MapEditorStatus status, String levelId, boolean unpublishedCartography, PathSourceRef paths) {
         MapDefinition map = status.definition();
         List<MapEditorSlotView> slots = IntStream.range(0, map.playerSlots().size())
             .mapToObj(index -> {
@@ -78,12 +83,12 @@ public final class MapEditorViewProjector {
                 : new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(true, map.cartography().basePageId(),
                     map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.cartography.MapPageSummary(page.id(), page.displayName())).toList(),
                     status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress(),
-            new net.methanium.veiled.network.view.cartography.PathSourceRef(status.pathSourceRevision(), map.paths()));
+            paths);
     }
 
     private static MapEditorRegionView region(PositionRegion value) {
         if (value == null) return null;
-        return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius(), value.yaw(), value.pitch(), value.target().verticalTolerance());
+        return new MapEditorRegionView(value.x(), value.y(), value.z(), value.radius(), value.yaw(), value.pitch(), value.target().verticalTolerance(), value.objectId());
     }
 
     private static MapEditorAreaView area(MapDefinition map) {

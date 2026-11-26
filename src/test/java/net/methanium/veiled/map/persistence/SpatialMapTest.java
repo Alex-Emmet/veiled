@@ -46,7 +46,7 @@ final class SpatialMapTest {
         var store = new MapStore(root);
         store.save(map);
         assertEquals(map, store.loadAll().current().getFirst());
-        assertEquals(List.of(map.daySpawn(), location.target()), SpatialDestinations.required(map));
+        assertEquals(List.of(map.daySpawn(), map.spatial().locations().getFirst().target()), SpatialDestinations.required(map));
         assertEquals(MapKind.LOBBY, map.withArtifactRevision(1).kind());
     }
 
@@ -115,6 +115,8 @@ final class SpatialMapTest {
         draft.putLocation(new NamedLocation("reference", "old.label", draft.daySpawn()));
         var before = draft.build(1);
         draft.putLocation(new NamedLocation("reference", "new.label", draft.daySpawn()));
+        assertEquals(before.spatial().locations().getFirst().target().objectId(),
+            draft.spatial().locations().getFirst().target().objectId());
         draft.putTriggerVolume(new TriggerVolume("area", 0, 63, 0, 2, 66, 2));
         assertTrue(before.sameGeometryAs(draft.build(2)));
         draft.putLocation(new NamedLocation("reference", "new.label", new PositionRegion(5, 64, 0, 0, 0, 1)));

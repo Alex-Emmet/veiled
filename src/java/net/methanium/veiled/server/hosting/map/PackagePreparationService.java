@@ -62,7 +62,8 @@ final class PackagePreparationService {
             Throwable failure = null;
             try {
                 job.phase(PackageWorkPhase.AUTHENTICATING);
-                var release=packages.installed().stream().filter(value -> value.selection().equals(command.selection()) && value.releaseId().equals(command.releaseId())).findFirst().orElse(null);
+                var release = packages.installed(command.selection());
+                if (release != null && !release.releaseId().equals(command.releaseId())) release = null;
                 boolean repair=false;
                 if(release!=null) {
                     try {job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));}
@@ -73,9 +74,7 @@ final class PackagePreparationService {
                     if(origin==null)throw new CatalogueException(CatalogueException.Reason.UNAVAILABLE,"Catalogue is unavailable");
                     try(var catalogue=new net.methanium.veiled.hosting.catalogue.PublishedCatalogue(origin)){
                         job.transport=catalogue;if(job.cancelled)throw new java.util.concurrent.CancellationException();
-                        release=catalogue.list().stream().filter(value -> value.releaseId().equals(command.releaseId()) && value.selection().equals(command.selection())).findFirst()
-                            .orElseThrow(() -> new CatalogueException(CatalogueException.Reason.DESCRIPTOR_MISMATCH,"Release identity is not in the configured catalogue"));
-                        release=catalogue.authenticate(release);
+                        release=catalogue.release(command.releaseId(), command.selection());
                     }finally{job.transport=null;}
                     job.name=release.displayName();job.expected=release.archiveBytes();
                     try(var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(origin,packageRoot,packages)){

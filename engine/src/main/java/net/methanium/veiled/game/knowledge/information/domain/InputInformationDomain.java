@@ -28,6 +28,12 @@ public abstract class InputInformationDomain implements InformationDomain {
         };
     }
 
+    public static InputInformationDomain copiedPacket(InformationCandidateSet candidates,
+            net.methanium.veiled.game.knowledge.information.delivery.ReceivedInformationValue template) {
+        var inputs = new CopiedPacketInputs(candidates, template);
+        return resumable((session, request) -> ExactWork.completed(inputs));
+    }
+
     @Override
     public final List<InformationValue> candidates(
             GameSession session, ObservationRequest request) {
@@ -57,7 +63,25 @@ public abstract class InputInformationDomain implements InformationDomain {
             ObservationRequest request, PreparedInformationDomain previous) {
         UUID match = session.matchId().value();
         return beginCapture(session, request).then(inputs -> {
-            if (previous != null && previous.reusable(match, request, inputs)) return ExactWork.once(() -> previous);
+            if (previous != null && previous.reusable(match, request, inputs)) return ExactWork.completed(previous);
+            if (inputs instanceof PlayerListInputs combinations) {
+                return combinations.beginCandidateSet()
+                    .map(candidates -> new PreparedInformationDomain(match, request, inputs, candidates));
+            }
+            if (inputs instanceof CopiedPacketInputs copy) {
+                var packet = copy.beginCandidateSet();
+                if (packet != null) {
+                    if (!request.mechanicalValue().equals(InformationValue.receivedInformation(copy.template()))) {
+                        throw new IllegalStateException("Copied information domain excludes truth");
+                    }
+                    return packet.map(candidates -> new PreparedInformationDomain(match, request, inputs, candidates));
+                }
+            }
+            var store = session.host().informationCandidateStore();
+            if (store != null && !(inputs instanceof LiteralInputs)) {
+                return PreparedCandidatePages.beginPreparation(store, request.mechanicalValue(), visitor -> inputs.beginVisit(store, visitor))
+                    .map(candidates -> new PreparedInformationDomain(match, request, inputs, candidates));
+            }
             return inputs.beginEnumeration().then(values -> PreparedInformationDomain.beginValidation(match, request, inputs, values));
         });
     }

@@ -367,7 +367,7 @@ public final class RuntimeWorldGameTests {
                 host.compileEditorAcoustics(editor, map,
                     net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(editor.runtimeId(), 0, 0))
                     .thenCompose(topology -> {
-                        artifacts.save(map.worldTemplateId(), map.revision(), topology);
+                        artifacts.save(map.worldTemplateId(), map.revision(), topology.topology());
                         host.publishEditorWorld(editor, map);
                         host.release(editor);
                         return host.createMatchWorldAsync(map, MatchId.create());

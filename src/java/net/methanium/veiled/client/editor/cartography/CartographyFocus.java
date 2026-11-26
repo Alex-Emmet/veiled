@@ -2,6 +2,9 @@ package net.methanium.veiled.client.editor.cartography;
 
 import java.util.Objects;
 import java.util.UUID;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.ObjectKind;
+import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.map.cartography.editing.CartographyIssueTarget;
 import net.methanium.veiled.network.view.cartography.MapEditorIssueView;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
@@ -13,7 +16,7 @@ public final class CartographyFocus {
     private Request pending;
 
     public void issue(MapEditorView view, MapEditorIssueView issue) {
-        if (view != null) pending = new Issue(view.sessionId(), net.methanium.veiled.client.editor.ClientMapEditorState.validation().keyFor(view, issue));
+        if (view != null) pending = new Issue(view.sessionId(), ClientMapEditorState.validation().keyFor(view, issue));
     }
     public void direct(MapEditorView view, CartographyIssueTarget target) {
         if (view != null) pending = new Direct(view.sessionId(), target);
@@ -35,26 +38,39 @@ public final class CartographyFocus {
         var request = pending;
         pending = null;
         if (request == null || view == null || !view.sessionId().equals(request.sessionId())) return null;
-        if (request instanceof Direct direct) return present(direct.target()) ? direct.target() : null;
+        var target = resolve(view, request);
+        var book = ClientMapEditorState.cartography();
+        var page = target == null || book == null ? null : book.page(target.pageId());
+        if (page == null) return null;
+
+        ObjectKind kind = switch (target.section()) {
+            case "drawing.elements" -> ObjectKind.LABEL;
+            case "hotspots" -> ObjectKind.HOTSPOT;
+            case "worldRegions" -> ObjectKind.REGION;
+            default -> null;
+        };
+        if (kind != null) {
+            if (!CartographyValidator.validId(target.objectId())) return null;
+            if (!page.id().equals(ClientMapEditorState.cartographyPage())) {
+                pending = request;
+                ClientMapEditorState.cartographyPage(page.id());
+                return null;
+            }
+            var pin = ClientMapEditorState.pinCartographyObject(page.id(), kind, target.objectId());
+            if (pin.status() == ClientEditorOverlays.Status.LOADING) pending = request;
+            return pin.status() == ClientEditorOverlays.Status.FOUND ? target : null;
+        }
+        return target;
+    }
+
+    private static CartographyIssueTarget resolve(MapEditorView view, Request request) {
+        if (request instanceof Direct direct) return direct.target();
         var issue = (Issue) request;
-        var worklist = net.methanium.veiled.client.editor.ClientMapEditorState.validation();
+        var worklist = ClientMapEditorState.validation();
         if (issue.key() == null) return null;
         if (Objects.equals(issue.key(), worklist.selectedKey())
                 && worklist.state(view) != net.methanium.veiled.client.editor.validation.EditorValidationWorklist.State.REPORTED) return null;
         var current = worklist.resolve(view, issue.key());
-        return current == null || !present(current.cartography()) ? null : current.cartography();
-    }
-
-    private static boolean present(CartographyIssueTarget target) {
-        var book = net.methanium.veiled.client.editor.ClientMapEditorState.cartography();
-        if (target == null || book == null) return false;
-        var page = book.page(target.pageId());
-        if (page == null) return false;
-        return switch (target.section()) {
-            case "hotspots" -> page.hotspots().stream().anyMatch(value -> value.id().equals(target.objectId()));
-            case "drawing.elements" -> page.drawing().elements().stream().anyMatch(value -> value.id().equals(target.objectId()));
-            case "worldRegions" -> page.worldRegions().stream().anyMatch(value -> value.id().equals(target.objectId()));
-            default -> true;
-        };
+        return current == null ? null : current.cartography();
     }
 }

@@ -106,7 +106,7 @@ public final class PublicationRestartGameTests {
                                 DurableFiles.forceDirectory(root);
                             } catch (java.io.IOException error) { throw new IllegalStateException(error); }
                             Runtime.getRuntime().halt(73);
-                        }).commitPublishedAsync(null, target, topology.withStagedNavigation(stagedNavigation),
+                        }).commitPublishedAsync(null, target, new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology, stagedNavigation),
                             new MapRevisionCommitter.MetadataCommit(
                                 () -> {}, () -> maps.persistDefinition(target, false), receipt -> {
                                     if (!server.isSameThread()) throw new AssertionError("Metadata installation left the server thread");
@@ -132,7 +132,7 @@ public final class PublicationRestartGameTests {
                 throw new AssertionError("Recovered map lost its authored paths");
             var navigation = artifacts.navigationArtifacts().validate(recovered.worldTemplateId(), 2,
                 NavigationValidationInput.from(recovered), () -> {});
-            if (navigation.formatVersion() != PagedNavigationFile.FORMAT_VERSION)
+            if (navigation.formatVersion() != PagedNavigationFile.SHARDED_ROUTED_FORMAT)
                 throw new AssertionError("Recovered wrong navigation format");
         }
         ServerLevel restored = backend.cloneWorld(new WorldSource.Template("recovery_probe", revision), "restored");

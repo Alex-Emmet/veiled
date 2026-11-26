@@ -1,21 +1,21 @@
 package net.methanium.veiled.map.cartography.model;
 
-import java.util.Comparator;
-
 public final class MapPageResolver {
     private MapPageResolver() {}
 
     public static String resolveOnOpen(CartographyDefinition book, String lastPageId,
             double x, double y, double z) {
+        return resolveWithRegionPage(book, lastPageId, x, y, z, null);
+    }
+
+    public static String resolveWithRegionPage(CartographyDefinition book, String lastPageId,
+            double x, double y, double z, MapPage replacement) {
+        if (replacement != null && book.page(replacement.id()) == null) {
+            throw new IllegalArgumentException("Unknown cartography page for region preview");
+        }
         if (book.automaticPageSelection()) {
-            var matching = book.pages().stream().filter(page -> page.worldRegions().stream()
-                .anyMatch(region -> region.contains(x, y, z))).min(Comparator
-                    .<MapPage>comparingInt(page -> page.worldRegions().stream()
-                        .filter(region -> region.contains(x, y, z))
-                        .mapToInt(MapWorldRegion::priority).max().orElse(Integer.MIN_VALUE)).reversed()
-                    .thenComparing(page -> !page.id().equals(lastPageId))
-                    .thenComparing(MapPage::id));
-            if (matching.isPresent()) return matching.get().id();
+            String matching = book.indexedPages().matchingPage(lastPageId, x, y, z, replacement);
+            if (matching != null) return matching;
         }
         return book.fallback() == CartographyDefinition.PageFallback.LAST_OPENED
                 && lastPageId != null && book.page(lastPageId) != null ? lastPageId : book.basePageId();

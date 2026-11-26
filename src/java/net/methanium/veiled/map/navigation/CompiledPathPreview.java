@@ -8,7 +8,7 @@ import net.minecraft.world.phys.Vec3;
 
 public final class CompiledPathPreview {
     public static final int PIECES_PER_PAGE = 24;
-    public static final int MAX_PIECE_BYTES = 320;
+    public static final int MAX_PIECE_BYTES = 336;
 
     private CompiledPathPreview() {}
 
@@ -30,10 +30,19 @@ public final class CompiledPathPreview {
         private static int axis(double coordinate) { return (int) Math.floor(coordinate / SIZE); }
     }
 
-    public record Piece(UUID linkId, UUID fromId, long index, long total, int traversalId,
+    public record Piece(UUID linkId, DestinationKey destination, UUID destinationId, UUID fromId, long index, long total, int traversalId,
             List<Vec3> vertices, List<BlockPos> portals) {
+        public Piece(UUID linkId, UUID fromId, long index, long total, int traversalId, List<Vec3> vertices, List<BlockPos> portals) {
+            this(linkId, null, null, fromId, index, total, traversalId, vertices, portals);
+        }
+
+        public Piece(UUID linkId, DestinationKey destination, UUID fromId, long index, long total, int traversalId,
+                List<Vec3> vertices, List<BlockPos> portals) {
+            this(linkId, destination, null, fromId, index, total, traversalId, vertices, portals);
+        }
+
         public Piece {
-            Objects.requireNonNull(linkId);
+            if ((linkId == null) == (destination == null) || destination == null && destinationId != null) throw new IllegalArgumentException("Invalid preview passage identity");
             Objects.requireNonNull(fromId);
             vertices = List.copyOf(vertices);
             portals = portals.stream().map(BlockPos::immutable).toList();

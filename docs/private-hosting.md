@@ -1,6 +1,6 @@
 # Private hosting
 
-The guest cartography catalogue now uses `published_cartography_catalogue_v2` for family identities, version labels, publication order, and preferences. Deploy matching client and hosted-server builds. Immutable package descriptors and the older HTTP object routes remain unchanged.
+The guest cartography catalogue uses `published_cartography_catalogue_v2` for family identities, version labels, publication order, and preferences. Use matching client and hosted-server builds.
 
 Private games run on the host's managed Minecraft server. The relay forwards game streams and encrypted voice datagrams. It does not decide match outcomes or voice recipients. Guests need verified Minecraft accounts even when connecting through a loopback relay bridge.
 
@@ -50,18 +50,27 @@ Client storage lives under `veiled-hosting/` in the game directory:
 - `packages/` contains immutable payloads indexed by archive SHA-256.
 - `packages-receipts/` contains verified release descriptors. Malformed receipts move to its `quarantine/` directory.
 - `packages-locks/` protects active package sources against removal across registries and processes.
-- `profiles/<owner UUID>/profiles.json` indexes stable room identities. New profiles use UUID directories; migration indexes legacy map-named directories without moving or merging their data. A profile lock covers bootstrap and the server lifetime.
+- `profiles/<owner UUID>/room-profiles.mv.db` indexes stable room identities. The first profile operation imports `profiles.json` and discovers legacy room directories containing `room.json`. It preserves existing IDs and directory names. New rooms use UUID directories. Create and rename report success after the H2 commit with `WRITE_DELAY=0`. A separate room lock covers bootstrap and the server lifetime.
 - `transport-saves/` records ownership of disposable vanilla saves. Cleanup requires a matching save marker and vanilla's exclusive level-storage lock. Locked saves remain for the next startup; profiles and packages are not cleanup targets.
 - `runtime/<owner UUID>/` contains runtime world clones, separate from package sources.
 - `editable/` keeps authoring content separate from installed packages.
 
 Private selection and waiting settings share `room.json` in the profile directory. **Host this version** creates a new profile with the chosen exact release. **Resume room** displays the saved release and resolves that exact source before world creation. An unavailable or incompatible saved source stops resume instead of selecting a different release. Atomic replacement and directory durability are required; there is no non-atomic fallback. `room.json.previous` retains the previous readable snapshot for explicit recovery. An uncertain write disables Start and further writes until reconciliation succeeds or the room reopens.
 
+The server stores advisory participant names and last-seen times in `known-players.mv.db` beside the roster preferences. It imports `known-players.json` on first use. Joins update the server's in-memory directory immediately. A worker commits changed rows in order and retries a failed write without blocking match play. The worker settles its final attempt before shutdown closes the database. Keep the H2 files with their corresponding hidden `.active` markers. Legacy JSON is retained as import input and becomes stale after new commits. Restore the matching database if it goes missing after activation.
+
+To move an H2 profile index whose schema or engine the new build cannot open, stop the host and read the old database with its matching engine. Export the rows in `list_order` order:
+
+- For rooms, read `room_profile` and write `profiles.json` with `schema` set to 1 and a `profiles` array. Map `profile_id`, `directory`, and `display_name` to `id`, `directory`, and `displayName`. Keep each room directory, including its `room.json` and approval data, under the same name.
+- For known players, read `participant_profile` and write `known-players.json` with an `identities` array. Map `player_id`, `last_known_name`, and `last_seen_millis` to `playerId`, `name`, and `lastSeenMillis`.
+
+Use those JSON files as first-use inputs in a separate target installation with no existing database or activation marker for the index. Open the target with the new build, verify the room IDs and directories or the known-player IDs and timestamps, then restart once and check them again before switching the host. Keep the old database and marker together for use with the old build.
+
 Each match captures separate source ownership, template stores, and artifact stores. Artifact cache keys include the archive digest. Runtime cleanup retains that ownership on failure; source-reading jobs hold separate pins while they finish.
 
 Use **Verify or redownload the pinned map** to validate an installed release and redownload it if damaged. In-room repair runs as a server-owned selection operation. Active source leases reject repair, so select another verified release and finish matches using the damaged version first. A durable repair journal records staging and quarantine ownership before promotion. Acquisition reconciles an interrupted repair and validates the promoted content before returning a source lease. Failed selections preserve the previous room source.
 
-Catalogue `/v3/map-families` groups immutable releases by catalogue UUID, operator-assigned publisher, and stable map ID. Import publishes immutable objects before atomically replacing the family index. Reimport preserves publication sequence; operator metadata can choose a preferred version without changing archive bytes. Existing catalogue objects and `/v1/maps` and `/v2/maps` remain available. Reimport legacy releases to include them in the family index. Unmatched local receipts remain separate rows rather than guessing their publisher.
+The host browser reads family recommendations from `/v6/map-families` and opens publication history through `/v6/map-family-versions`. Family identity includes the catalogue UUID, publisher and stable map ID. Both endpoints return at most 16 rows, with `Veiled-Next-Cursor` and `Veiled-Previous-Cursor` where applicable. A generation change returns HTTP 409 for an old cursor. Older HTTP indexes retain their response format and limits. If a listing exceeds a legacy response limit, the relay returns HTTP 406 with `catalogue_response_limit`.
 
 An internet-only host publishes its game and voice listeners on loopback. LAN hosting publishes locally and advertises with multicast group `239.255.86.31`, UDP port `24463`. Network isolation or blocked multicast can prevent discovery.
 
@@ -77,9 +86,15 @@ outputDirectory=/absolute/path/to/published-releases
 
 Run `/veiled map export-package <id>` with administrative permission. The exporter produces a release directory with its descriptor and immutable archive. Import that directory on the catalogue machine using the relay command below. The catalogue never compiles maps.
 
+When a map has a selected H2 source, export reads its committed manifest. The export includes the map definition, both world templates, required compiled files, and any declared preview or panorama. Native publications use the streamed v3 archive with the `veiled-precompiled-match-pinned-v1` readiness profile. It carries the pinned source stream and exact navigation receipt. Use a relay and host that support this profile. A missing or damaged publication prevents export.
+
+Offline navigation source exports use `veiled-path-source-v1`. Use `sourcePackage` to capture and verify a source revision for authoring or migration. Map releases use their versioned playable archive. [Portable navigation source](h2-source-repository.md#portable-navigation-source)
+
+New streamed releases with schema-12 cartography use `veiled-cartography-preview-pages-v1`. The relay serves the release-bound root at `/v1/map-previews/<sha256>` and its authenticated 64 KiB blocks at `/v1/map-preview-pages/<sha256>?page=<index>`. The standalone host browser loads blocks as it reads the viewport. Use a relay and client that support the paged format. Older previews keep their original objects and release identities. To get a paged preview for an existing map, export it again with `archiveFormat=v3` and import the new release.
+
 Panorama metadata is optional in schema-9 map definitions and follows draft copies, history, metadata saves, and journals without changing geometry or artifact revision. Immutable assets live under `media/panoramas/<digest>/` beneath the configured storage root, or the game directory without an override. Saves and exports validate all six canonical PNG faces. No media garbage collection runs, so undo and recovery references remain retained.
 
-A panorama-bearing export uses package and release v2. New catalogue clients use `/v2/maps`; `/v1/maps` excludes v2 releases. `/v2/map-media/<sha256>` serves immutable manifests and faces, which the importer publishes before the release descriptor. V1 reads preserve existing archive identities.
+A panorama-bearing export uses package and release v2 unless the export uses the streamed v3 archive. New catalogue clients use `/v2/maps`; `/v1/maps` excludes v2 releases. `/v2/map-media/<sha256>` serves immutable manifests and faces, which the importer publishes before the release descriptor. V1 reads preserve existing archive identities.
 
 The editor's cartography tab includes **Take panorama here**, **Retake panorama**, preview, and removal. Capture renders six fixed world-axis faces at one camera origin without rotating or teleporting the player. It includes terrain and block entities but omits players, other entities, particles, weather, HUD, and editor markers. Room-border blocks keep their authoring data and targeting shape; their visible outlines come from a loaded-chunk index rather than the terrain mesh. The item still uses a visible cube model. Marker outlines are limited to 64 blocks and 8,192 markers per frame.
 
@@ -144,7 +159,15 @@ java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --rele
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar serve --config /path/to/relay.properties
 ```
 
-Use the filename matching your build version. Import runs as an administrator filesystem operation. The publisher activates a validated catalogue generation after preparing the release objects and indexes. The server keeps serving its last validated generation when a reload fails.
+Use the filename matching your build version. Import runs as an administrator filesystem operation. It prepares immutable package objects and a closed, indexed H2 database, then atomically replaces `active-generation`. The relay verifies the database digest before activation and keeps serving its last validated generation when a reload fails. Each indexed generation has its own `generations/<digest>.mv.db`. The standalone relay packages the same source-pinned H2 engine as the game. Keep the active database with `active-generation` and the original package, preview and media objects. Old database files remain on disk. Remove retired generations only while the relay and publisher are stopped.
+
+For a catalogue created before indexed storage, run the one-time migration before serving it with the new relay:
+
+```sh
+java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue migrate --config /path/to/relay.properties
+```
+
+Migration uses the active legacy generation if present, otherwise it uses `families.json` and the release descriptors. It checks membership against the immutable descriptors and preserves family IDs, publication sequence, version labels and preferences. Run it again safely if interrupted. Releases listed in the legacy catalogue without a family stay available through direct lookup. Reimport their original release directories to add them to a family. A reimport of an already indexed release preserves its sequence, and conflicting bytes for the same release ID fail.
 
 Check `http://127.0.0.1:24463/ready` with the example configuration. The management listener has its own connection limit and reports `catalogueGeneration` and `catalogueReloadFailed`. A failed reload can report ready while the previous generation remains available. Without a validated generation, readiness returns HTTP 503. The loopback-only `/ready` on the catalogue port shares its connection limit with downloads.
 

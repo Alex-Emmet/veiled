@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
@@ -81,13 +82,26 @@ final class PrimaryLobbyCandidates {
         }
         try (var sourcePin = pins.pin(identity.templateId(), identity.artifactRevision())) {
             return releases.withCurrentDocument(document, () -> {
-                String stem = verifyContent(() -> {
-                    releases.verify(document.release(), cancellation);
-                    return releases.runtimeStem(document.release());
-                });
-                requireHost(host, content, document.release(), stem);
-                var acquired = bundles.obtain(owner, document, cancellation);
-                return new Preparation(new Resolved(selected, identity, document.release(), stem, acquired.bundle()), acquired, host, content, false);
+                if (document.release().publicationId() != null) {
+                    try {
+                        return prepareRetained(owner, selected, identity, host, content, false, cancellation);
+                    } catch (CandidateContentRejected invalid) {
+                        if (invalid.reason() == CandidateContentRejected.Reason.HOST_INCOMPATIBLE) throw invalid;
+                    }
+                }
+
+                RetainedLobbyBundleStore.Acquired acquired = null;
+                String stem;
+                try (var assets = verifyContent(() -> releases.openAssets(document.release(), cancellation))) {
+                    stem = verifyContent(() -> releases.verifyAssets(document.release(), assets, cancellation));
+                    requireHost(host, content, document.release(), stem);
+                    acquired = bundles.obtain(owner, document, assets.worldRoot(), cancellation);
+                } catch (IOException | RuntimeException | Error failure) {
+                    if (acquired != null) ResourceCleanup.closeAfterFailure(acquired, failure);
+                    throw failure;
+                }
+                return new Preparation(new Resolved(selected, identity, document.release(), stem, acquired.bundle()),
+                    acquired, host, content, false);
             });
         } catch (LobbyReleaseCodec.InvalidManifest invalid) {
             throw reject(CandidateContentRejected.Reason.MANIFEST_INVALID, invalid);
@@ -98,25 +112,30 @@ final class PrimaryLobbyCandidates {
 
     private Preparation prepareFallback(UUID owner, String selected, PrimaryLobbyReceipt receipt, PrimaryLobbyHostContract host,
             HostContentSnapshot content, IoCancellation cancellation) throws IOException {
-        var acquired = bundles.open(owner, receipt.identity(), cancellation);
+        return prepareRetained(owner, selected, receipt.identity(), host, content, true, cancellation);
+    }
+
+    private Preparation prepareRetained(UUID owner, String selected, LobbyReleaseIdentity identity, PrimaryLobbyHostContract host,
+            HostContentSnapshot content, boolean fallback, IoCancellation cancellation) throws IOException {
+        var acquired = bundles.open(owner, identity, cancellation);
         boolean prepared = false;
         try {
             var bundle = acquired.bundle();
             String stem = verifyContent(() -> bundle.verifyForInstallation(cancellation));
             requireHost(host, content, bundle.release(), stem);
             prepared = true;
-            return new Preparation(new Resolved(selected, receipt.identity(), bundle.release(), stem, bundle), acquired, host, content, true);
+            return new Preparation(new Resolved(selected, identity, bundle.release(), stem, bundle), acquired, host, content, fallback);
         } finally {
             if (!prepared) acquired.close();
         }
     }
 
-    private static String verifyContent(LobbyReleaseStore.IoOperation<String> verify) throws IOException {
+    private static <T> T verifyContent(LobbyReleaseStore.IoOperation<T> verify) throws IOException {
         try {
             return verify.run();
         } catch (NoSuchFileException missing) {
             throw reject(CandidateContentRejected.Reason.ARTIFACT_MISSING, missing);
-        } catch (LobbyArtifactIntegrityException | TemplateManifest.InvalidManifest | InvalidAcousticArtifactException
+        } catch (LobbyReleaseCodec.RepublishingRequired | LobbyArtifactIntegrityException | TemplateManifest.InvalidManifest | InvalidAcousticArtifactException
                 | InvalidNavigationArtifactException invalid) {
             throw reject(CandidateContentRejected.Reason.ARTIFACT_INVALID, invalid);
         }

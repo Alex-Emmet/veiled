@@ -19,10 +19,10 @@ import net.methanium.veiled.network.recap.RecapProtocol;
 import net.methanium.veiled.presentation.recap.model.RecapKey;
 
 record RecapArchiveManifest(RecapKey key, long revision, long sequence, long generation,
-        long terminalFact, long outcomeFact, long committedMillis, Team winner, boolean aborted,
-        FileReceipt audience, FileReceipt legacy, Map<String, RecapArchiveSectionFile.Descriptor> sections) {
+        long terminalFact, long outcomeFact, long evaluatedAfterFact, long committedMillis, Team winner, boolean aborted,
+        FileReceipt audience, FileReceipt legacy, FileReceipt projection, FileReceipt facts, FileReceipt observer, Map<String, RecapArchiveSectionFile.Descriptor> sections) {
     private static final int MAGIC = 0x56524341;
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 3;
     static final String FILE = "manifest.bin";
 
     record FileReceipt(long bytes, String hash) {
@@ -45,7 +45,8 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
 
     RecapArchiveManifest {
         if (key == null || revision < 0 || sequence < 1 || generation < 0 || terminalFact < 0
-                || outcomeFact < 0 || outcomeFact > terminalFact || committedMillis < 0 || winner == null || audience == null
+                || outcomeFact < 0 || outcomeFact > terminalFact || evaluatedAfterFact < 0 || evaluatedAfterFact > terminalFact
+                || committedMillis < 0 || winner == null || audience == null || projection == null
                 || legacy != null && (legacy.bytes() == 0 || legacy.bytes() > RecapProtocol.LIMITS.maxTotalBytes())) {
             throw new IllegalArgumentException("Invalid recap manifest");
         }
@@ -64,12 +65,18 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
             out.writeLong(generation);
             out.writeLong(terminalFact);
             out.writeLong(outcomeFact);
+            out.writeLong(evaluatedAfterFact);
             out.writeLong(committedMillis);
             out.writeByte(winner.ordinal());
             out.writeBoolean(aborted);
             receipt(out, audience);
             out.writeBoolean(legacy != null);
             if (legacy != null) receipt(out, legacy);
+            receipt(out, projection);
+            out.writeBoolean(facts != null);
+            if (facts != null) receipt(out, facts);
+            out.writeBoolean(observer != null);
+            if (observer != null) receipt(out, observer);
             out.writeInt(sections.size());
             for (var entry : new TreeMap<>(sections).entrySet()) {
                 out.writeUTF(entry.getKey());
@@ -85,15 +92,21 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
 
     static RecapArchiveManifest read(Path directory, Set<String> supportedSections) throws IOException {
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(directory.resolve(FILE))))) {
-            if (in.readInt() != MAGIC || in.readInt() != FORMAT) throw new IOException("Unsupported recap archive manifest");
+            if (in.readInt() != MAGIC) throw new IOException("Unsupported recap archive manifest");
+            int format = in.readInt();
+            if (format != 2 && format != FORMAT) throw new IOException("Unsupported recap archive manifest");
             var key = new RecapKey(uuid(in), uuid(in));
             long revision = in.readLong(), sequence = in.readLong(), generation = in.readLong();
-            long terminalFact = in.readLong(), outcomeFact = in.readLong(), committedMillis = in.readLong();
+            long terminalFact = in.readLong(), outcomeFact = in.readLong(), evaluatedAfterFact = in.readLong();
+            long committedMillis = in.readLong();
             int team = in.readUnsignedByte();
             if (team >= Team.values().length) throw new IOException("Invalid recap winning team");
             boolean aborted = in.readBoolean();
             var audience = receipt(in);
             var legacy = in.readBoolean() ? receipt(in) : null;
+            var projection = receipt(in);
+            var facts = format >= 3 && in.readBoolean() ? receipt(in) : null;
+            var observer = format >= 3 && in.readBoolean() ? receipt(in) : null;
             int sectionCount = in.readInt();
             if (sectionCount != supportedSections.size()) throw new IOException("Invalid recap section directory");
             var sections = new TreeMap<String, RecapArchiveSectionFile.Descriptor>();
@@ -105,15 +118,16 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
             }
             if (in.read() != -1) throw new IOException("Trailing recap manifest bytes");
             return new RecapArchiveManifest(key, revision, sequence, generation, terminalFact, outcomeFact,
-                committedMillis, Team.values()[team], aborted, audience, legacy, sections);
+                evaluatedAfterFact, committedMillis, Team.values()[team], aborted, audience, legacy, projection, facts, observer, sections);
         } catch (IllegalArgumentException | ArithmeticException invalid) {
             throw new IOException("Invalid recap archive manifest", invalid);
         }
     }
 
     long totalBytes(Path directory) throws IOException {
-        long bytes = Math.addExact(Files.size(directory.resolve(FILE)), audience.bytes());
+        long bytes = Math.addExact(Files.size(directory.resolve(FILE)), Math.addExact(audience.bytes(), projection.bytes()));
         if (legacy != null) bytes = Math.addExact(bytes, legacy.bytes());
+        if (facts != null) bytes = Math.addExact(bytes, facts.bytes());
         for (var section : sections.values()) {
             bytes = Math.addExact(bytes, section.bytes());
             bytes = Math.addExact(bytes, section.indexBytes());

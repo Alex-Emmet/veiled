@@ -6,22 +6,34 @@ import java.util.*;
 public final class EditorOperationHistory {
     public record Outcome(boolean accepted, long revision) {}
     private static final int RECENT = 4096, BITS = 1 << 20;
-    private final Map<UUID, Outcome> outcomes = new LinkedHashMap<>();
+    private record Receipt(Outcome outcome, String fingerprint) {}
+
+    private final Map<UUID, Receipt> outcomes = new LinkedHashMap<>();
     private final BitSet seen = new BitSet(BITS);
     private long latestRevision;
 
     public Outcome get(UUID id) {
-        var outcome = outcomes.get(id);
-        if (outcome != null) return outcome;
+        var receipt = outcomes.get(id);
+        if (receipt != null) return receipt.outcome();
         for (int bit : bits(id)) if (!seen.get(bit)) return null;
         // A false positive rejects a new edit rather than risking a duplicate mutation.
         return new Outcome(false, latestRevision);
     }
+    public boolean matches(UUID id, String fingerprint) {
+        var receipt = outcomes.get(id);
+        return receipt == null || Objects.equals(receipt.fingerprint(), fingerprint);
+    }
+
     public Outcome complete(UUID id, boolean accepted, long revision) {
+        return complete(id, accepted, revision, null);
+    }
+
+    public Outcome complete(UUID id, boolean accepted, long revision, String fingerprint) {
         var previous = get(id); if (previous != null) return previous;
         latestRevision = Math.max(latestRevision, revision);
         for (int bit : bits(id)) seen.set(bit);
-        var outcome = new Outcome(accepted, revision); outcomes.put(id, outcome);
+        var outcome = new Outcome(accepted, revision);
+        outcomes.put(id, new Receipt(outcome, fingerprint));
         if (outcomes.size() > RECENT) outcomes.remove(outcomes.keySet().iterator().next());
         return outcome;
     }

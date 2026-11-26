@@ -38,15 +38,14 @@ final class CartographyInspectorAdapter {
         void finishPolygon(); boolean paletteVisible(); void setPaletteVisible(boolean visible);
     }
     private final Port port;
-    private final net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace;
     private final CartographyInspectorFormHost formHost;
     private final CartographyGeometryPreviewController geometryPreview;
     private final MapCanvasToolController tools;
     private final CartographyPaintSettings paint;
     private final Minecraft minecraft = Minecraft.getInstance();
-    CartographyInspectorAdapter(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState workspace, Port port, CartographyInspectorFormHost formHost, CartographyGeometryPreviewController geometryPreview,
+    CartographyInspectorAdapter(Port port, CartographyInspectorFormHost formHost, CartographyGeometryPreviewController geometryPreview,
             MapCanvasToolController tools, CartographyPaintSettings paint) {
-        this.workspace = workspace; this.port = port; this.formHost = formHost; this.geometryPreview = geometryPreview; this.tools = tools; this.paint = paint;
+        this.port = port; this.formHost = formHost; this.geometryPreview = geometryPreview; this.tools = tools; this.paint = paint;
     }
     PageInspectorUi pageUi() { return new PageInspectorUi(); }
     ElementInspectorUi elementUi() { return new ElementInspectorUi(); }
@@ -64,10 +63,7 @@ final class CartographyInspectorAdapter {
         @Override public final void confirmAction(String key, MapEditorAction action) { port.confirmAction(key, action); }
         public final MapPage page() { return port.page(); }
         public final CartographyDefinition definition() { return ClientMapEditorState.cartography(); }
-        public final long cartographyRevision() {
-            var revisions = workspace.revisions();
-            return revisions == null ? -1 : revisions.cartography();
-        }
+        public final long cartographyRevision() { return ClientMapEditorState.cartographyContentRevision(); }
         public final net.methanium.veiled.map.cartography.model.WorldXZ playerWorld() {
             return minecraft.player == null ? null
                 : new net.methanium.veiled.map.cartography.model.WorldXZ(minecraft.player.getX(), minecraft.player.getZ());
@@ -227,8 +223,7 @@ final class CartographyInspectorPort implements CartographyInspectorAdapter.Port
         this.refresh = refresh; this.commands = commands;
     }
     private MapPage source() {
-        var book = net.methanium.veiled.client.editor.ClientMapEditorState.cartography();
-        return book == null ? null : book.page(net.methanium.veiled.client.editor.ClientMapEditorState.cartographyPage());
+        return ClientMapEditorState.cartographySelectedPage();
     }
     public void caption(String text) { widgets.caption(text); }
     public void action(String key, Runnable callback) { widgets.action(key, callback); }
@@ -244,7 +239,7 @@ final class CartographyInspectorPort implements CartographyInspectorAdapter.Port
     public boolean creatingPage() { return inspector.get().creatingPage(); }
     public void confirmDiscard(Runnable confirmed) { commands.confirmDiscard().accept(confirmed); }
     public void removePage(MapPage page) { pageRemoval.get().removePage(page); }
-    public boolean hasIncomingLinks(String pageId) { return !pageRemoval.get().incomingLinks(pageId).isEmpty(); }
+    public boolean hasIncomingLinks(String pageId) { return pageRemoval.get().incomingCount(pageId) > 0; }
     public void inspectIncomingLinks(MapPage page) { pageRemoval.get().inspectIncomingLinks(page); }
     public void startRedirect(MapPage page) { inspector.get().beginRedirect(page.id()); refresh.run(); }
     public void startCopy() { inspector.get().startCopy(); refresh.run(); }

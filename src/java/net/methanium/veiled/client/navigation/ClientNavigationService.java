@@ -54,10 +54,15 @@ public final class ClientNavigationService {
     private static Destination destination;
     private static NavigationRoute route = NavigationRoute.EMPTY;
     private static NavigationRoutePlan routePlan;
+    private static long routeGeneration;
     private static int nextWaypoint, tick, retryAt;
     private static boolean accessDirty;
     private ClientNavigationService() {}
     public static boolean noRouteAvailable() { return paged == null ? searchCache.unavailable() : paged.noRouteAvailable(); }
+    public static boolean routePending() {
+        return paged == null ? route.waypoints().isEmpty() && searches.searching() : paged.routePending();
+    }
+    static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdown(); });
@@ -133,7 +138,7 @@ public final class ClientNavigationService {
         tick++;
         var context = net.methanium.veiled.client.session.ClientSpatialState.context();
         var target = net.methanium.veiled.client.session.ClientSpatialState.target();
-        if (graph == null || client.player == null || client.level == null || context == null || target == null
+        if (graph == null || client.player == null || client.level == null || context == null || target == null || target.localOnly()
                 || !context.id().value().equals(match) || net.methanium.veiled.client.session.ClientSpatialState.sequence() != contextSequence
                 || !context.dimension().equals(dimension) || !client.level.dimension().identifier().toString().equals(dimension)) {
             if (destination != null || searches.searching()) invalidate();
@@ -142,7 +147,10 @@ public final class ClientNavigationService {
         if (!access.permitted()) return;
         var position = client.player.position();
         var region = new PositionRegion(target.destination());
-        if (region.target().contains(position.x, position.y, position.z)) { if (destination != null) invalidate(); return; }
+        if (region.target().contains(position.x, position.y, position.z)) {
+            if (destination != null) invalidate();
+            return;
+        }
         var boundary = ClientBoundaryState.collisionPlan(context, dimension);
         var next = new Destination(match, contextSequence, dimension, target, ClientBoundaryState.generation(),
             boundary == null ? null : boundary.contract());
@@ -152,7 +160,7 @@ public final class ClientNavigationService {
         var points = route.waypoints();
         progress.update(route, position);
         nextWaypoint = progress.segmentIndex();
-        NavigationPathRenderer.progress(nextWaypoint);
+        NavigationPathRenderer.progress(nextWaypoint, progress.fraction());
         var feet = client.player.blockPosition();
         boolean climbing = client.player.onClimbable() || NavigationBlockPolicy.climbable(
             client.level.getBlockState(feet), client.level.getBlockState(feet.below()));
@@ -289,8 +297,9 @@ public final class ClientNavigationService {
                 progress.reset();
                 progress.update(route, currentPosition);
                 nextWaypoint = progress.segmentIndex();
-                NavigationPathRenderer.update(new GuidanceRoute(requestDestination.sequence(), requestDestination.dimension(), target, route));
-                NavigationPathRenderer.progress(nextWaypoint);
+                NavigationPathRenderer.update(new GuidanceRoute(requestDestination.sequence(), requestDestination.dimension(), target,
+                    route, nextRouteGeneration(), 0, 0));
+                NavigationPathRenderer.progress(nextWaypoint, progress.fraction());
                 searchCache.remember(key, position, new NavigationSearchResult.Found(plan));
             } else {
                 searchCache.remember(key, position, completed);

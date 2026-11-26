@@ -25,7 +25,8 @@ final class ObservationCopyCommitments {
             session.information().deliverCopy(new Observation(observation.type(), collection.source(), observation.subject(),
                 observation.deliveredValue(), observation.deliveredValue(), InformationRecipientPolicy.ALIVE_ONLY,
                 observation.sourceRound(), observation.sourcePhase(), "collector_copy/" + observation.sourceAbilityId(), false,
-                InformationProvenance.empty(), observation.plausibleValues(), observation.executionId(), observation.generationFactId()));
+                InformationProvenance.empty(), observation.candidates(), observation.executionId(), observation.generationFactId(),
+                new net.methanium.veiled.game.knowledge.information.delivery.InformationValidity.Always()));
             session.ledger().causalFact(session.factContext(), new SelectedRoleState.ObservationCopied(delivery, collection.source(), observation.observer()));
             session.views().publish(collection.source());
         }

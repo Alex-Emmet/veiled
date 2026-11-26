@@ -1,8 +1,11 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
 import net.methanium.veiled.infrastructure.world.WorldHost;
@@ -13,6 +16,8 @@ import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
@@ -44,8 +49,13 @@ final class EditorWorldOwner {
     private final WorldPreparationService preparation;
     private final EditorAcousticInspections inspections;
     private final RuntimeWorldAcquisition acquire;
+    private final java.nio.file.Path publicationStaging;
+    private final WorldIoExecutor artifactIo;
     private final Map<String, UUID> templateEditors = new HashMap<>();
-    EditorWorldOwner(MinecraftServer server, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, WorldPreparationService preparation, EditorAcousticInspections inspections, RuntimeWorldAcquisition acquire) {
+    EditorWorldOwner(MinecraftServer server, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases,
+            VeiledWorldConfig config, RuntimePreparationCoordinator preparations, WorldPreparationService preparation,
+            EditorAcousticInspections inspections, RuntimeWorldAcquisition acquire, java.nio.file.Path publicationStaging,
+            WorldIoExecutor artifactIo) {
         this.server = server;
         this.leases = leases;
         this.config = config;
@@ -53,11 +63,21 @@ final class EditorWorldOwner {
         this.preparation = preparation;
         this.inspections = inspections;
         this.acquire = acquire;
+        this.publicationStaging = publicationStaging;
+        this.artifactIo = artifactIo;
     }
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) { return acquire.acquire(id, purpose, owner, map, source).whenCompleteAsync((runtime, failure) -> { if (failure != null) templateEditors.remove(map.worldTemplateId(), owner); }, server); }
     void released(WorldLease lease) { templateEditors.remove(lease.templateId(), lease.owner()); }
     private static String safeId(String value) { return value.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_"); }
     public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
+        return createEditorFrom(map, editor, null);
+    }
+
+    CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor, PublishedMatchSource source) {
+        return withPublishedTemplate(source, store -> createEditorFrom(map, editor, store));
+    }
+
+    private CompletableFuture<RuntimeMap> createEditorFrom(MapDefinition map, UUID editor, WorldTemplateStore store) {
         UUID previous = templateEditors.putIfAbsent(map.worldTemplateId(), editor);
         if (previous != null) {
             throw new IllegalStateException("Template is already being edited");
@@ -70,7 +90,7 @@ final class EditorWorldOwner {
                 throw new IllegalStateException("Template already has an editor world");
             }
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, map,
-                new WorldSource.Template(map.worldTemplateId(), map.artifactRevision(), true));
+                new WorldSource.Template(map.worldTemplateId(), map.artifactRevision(), store == null, false, store));
         } catch (RuntimeException failure) {
             templateEditors.remove(map.worldTemplateId(), editor);
             throw failure;
@@ -102,9 +122,19 @@ final class EditorWorldOwner {
             if (lease.purpose() == WorldPurpose.EDIT) invalidateEditorAcoustics(lease.id());
     }
 
-    public CompletableFuture<AcousticTopology> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
             AcousticCompilationKey key) {
         return inspections.compile(runtime, definition, key);
+    }
+
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace) {
+        return inspections.compile(runtime, definition, key, trace);
+    }
+
+    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source) {
+        return inspections.compile(runtime, definition, key, trace, source);
     }
 
     public java.util.Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key) {
@@ -112,6 +142,14 @@ final class EditorWorldOwner {
     }
 
     public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition source, String newId, UUID editor) {
+        return createForkFrom(source, newId, editor, null);
+    }
+
+    CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition map, String newId, UUID editor, PublishedMatchSource source) {
+        return withPublishedTemplate(source, store -> createForkFrom(map, newId, editor, store));
+    }
+
+    private CompletableFuture<RuntimeMap> createForkFrom(MapDefinition source, String newId, UUID editor, WorldTemplateStore store) {
         if (templateEditors.putIfAbsent(newId, editor) != null) {
             throw new IllegalStateException("Template is already being edited");
         }
@@ -122,11 +160,32 @@ final class EditorWorldOwner {
                 newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
                 source.gameDefaults(), 0L, source.meetingArea(), source.cartography(), 0L, source.kind(), source.spatial(), source.panorama(), source.paths(), source.boundaryCompilerVersion());
             return acquireAsync(runtimeId, WorldPurpose.EDIT, editor, definition,
-                new WorldSource.Template(source.worldTemplateId(), source.artifactRevision(), true));
+                new WorldSource.Template(source.worldTemplateId(), source.artifactRevision(), store == null, false, store));
         } catch (RuntimeException failure) {
             templateEditors.remove(newId, editor);
             throw failure;
         }
+    }
+
+    private CompletableFuture<RuntimeMap> withPublishedTemplate(PublishedMatchSource source,
+            java.util.function.Function<WorldTemplateStore, CompletableFuture<RuntimeMap>> create) {
+        return artifactIo.supply(() -> source.materialize(publicationStaging, new IoCancellation()))
+            .thenComposeAsync(materialized -> {
+                CompletableFuture<RuntimeMap> opened;
+                try {
+                    opened = create.apply(materialized.templates());
+                } catch (RuntimeException failure) {
+                    opened = CompletableFuture.failedFuture(failure);
+                }
+                return opened.whenCompleteAsync((runtime, failure) -> {
+                    try {
+                        materialized.close();
+                    } catch (RuntimeException cleanup) {
+                        if (failure != null) failure.addSuppressed(cleanup);
+                        else net.methanium.veiled.Veiled.LOGGER.warn("Could not release immutable editor template", cleanup);
+                    }
+                }, Thread::startVirtualThread);
+            }, server);
     }
 
     public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition legacyMap, UUID administrator) {

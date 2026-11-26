@@ -1,9 +1,11 @@
 package net.methanium.veiled.infrastructure.acoustic.compilation;
 
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
@@ -12,7 +14,7 @@ import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeo
 import net.methanium.veiled.infrastructure.navigation.compilation.NavigationGraphCompiler;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.storage.StagedNavigationArtifact;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -28,19 +30,26 @@ public final class AcousticCompilationJob {
     private AcousticSnapshotCapture capture;
     private BlockState[] cells;
     private final BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-    private final CompletableFuture<AcousticTopology> future = new CompletableFuture<>();
+    private final CompletableFuture<MapCompilationResult> future = new CompletableFuture<>();
     private Phase phase = Phase.SCANNING;
     private int scanIndex;
-    private record Compiled(MapCompilationResult result, net.methanium.veiled.debug.performance.PublicationReport report) {}
+    record Compiled(MapCompilationResult result, net.methanium.veiled.debug.performance.PublicationReport report, long finishedAt) {}
     private CompletableFuture<Compiled> roomFuture;
+    private ParallelMapCompilation parallel;
     private final CompletableFuture<Void> workerFinished = new CompletableFuture<>();
     private final java.util.concurrent.atomic.AtomicBoolean workerClaimed = new java.util.concurrent.atomic.AtomicBoolean();
     private java.util.concurrent.Future<?> roomTask;
     private final java.util.concurrent.Executor worker;
+    private PreparationTrace trace = new PreparationTrace(java.util.UUID.randomUUID());
+    private long captureQueued;
+    private long captureOwnerNanos;
     private final long captureStarted = System.nanoTime();
     private net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode = net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED;
     private NavigationArtifactStore navigationStaging;
+    private NavigationCompileSource navigationSource;
     private AcousticArtifactStore acousticStaging;
+    private PartitionWindow partitions;
+    private java.util.concurrent.Executor artifactIo;
 
     public AcousticCompilationJob(ServerLevel level, MapDefinition map) {
         this(level, map, java.util.concurrent.ForkJoinPool.commonPool());
@@ -55,11 +64,17 @@ public final class AcousticCompilationJob {
     }
     public AcousticCompilationJob(ServerLevel level, MapDefinition map, java.util.concurrent.Executor worker,
             net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode) {
+        this(level, map, worker, navigationMode, worker);
+    }
+
+    AcousticCompilationJob(ServerLevel level, MapDefinition map, java.util.concurrent.Executor worker,
+            NavigationPublicationMode navigationMode, java.util.concurrent.Executor captureWriter) {
         this(map, pos -> {
             if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic compilation requires the server thread");
             return level.getBlockState(pos);
         }, level.getMinY(), level.getMaxY(), worker, false);
-        capture = new AcousticSnapshotCapture(level, bounds, map.playArea(), worker);
+        capture = new AcousticSnapshotCapture(level, bounds, map.playArea(), captureWriter);
+        artifactIo = captureWriter;
         this.navigationMode = navigationMode;
         cells = null;
     }
@@ -92,8 +107,25 @@ public final class AcousticCompilationJob {
         validateForPublication = value; return this;
     }
 
-    AcousticCompilationJob stageNavigation(NavigationArtifactStore store) {
+    AcousticCompilationJob captureCredits(net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits credits) {
+        capture.useCredits(credits);
+        return this;
+    }
+
+    AcousticCompilationJob trace(PreparationTrace value) {
+        trace = value;
+        captureQueued = trace.now();
+        return this;
+    }
+
+    AcousticCompilationJob stageNavigation(NavigationArtifactStore store, NavigationCompileSource source) {
         navigationStaging = store;
+        navigationSource = source;
+        return this;
+    }
+
+    AcousticCompilationJob partitions(PartitionWindow window) {
+        partitions = window;
         return this;
     }
 
@@ -102,12 +134,14 @@ public final class AcousticCompilationJob {
         return this;
     }
 
-    public CompletableFuture<AcousticTopology> future() { return future; }
+    public CompletableFuture<MapCompilationResult> future() { return future; }
     public CompletableFuture<Void> workerFinished() { return workerFinished.copy(); }
     public Phase phase() { return phase; }
     public AcousticCompilationProgress progress() { return capture == null
         ? new AcousticCompilationProgress(phase, scanIndex, denseCellCount)
-        : new AcousticCompilationProgress(phase, 0, denseCellCount, capture.processedSections(), capture.copiedSections(), capture.reusedSections(), capture.totalSections()); }
+        : new AcousticCompilationProgress(phase, 0, denseCellCount, capture.processedSections(), capture.copiedSections(), capture.reusedSections(), capture.totalSections(), capture.waiting()); }
+
+    void noteTickPressure() { if (capture != null) capture.noteTickPressure(); }
 
     long capturedWork() { return capture == null ? scanIndex : capture.captureOperations() * 4096L; }
     public record CaptureWork(int copiedSections, long elapsedNanos) {}
@@ -131,19 +165,29 @@ public final class AcousticCompilationJob {
                     if (workerFinished.isDone() && roomFuture.isDone()) {
                         workerFinished.join();
                         var compiled = roomFuture.join();
-                        AcousticTopology topology = compiled.result().topology();
+                        if (capture != null) {
+                            try { capture.requireCurrentRevision(); }
+                            catch (RuntimeException stale) {
+                                discardOnWorker(compiled.result());
+                                throw stale;
+                            }
+                        }
                         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.retainPublication(compiled.report());
-                        if (compiled.result().optionalNavigationFailure() != null)
-                            net.methanium.veiled.Veiled.LOGGER.warn("Optional navigation compilation failed for {}@{}: {}", map.id(), map.revision(), compiled.result().optionalNavigationFailure());
-                        phase = Phase.COMPLETE;
-                        future.complete(topology);
+                        compiled.result().optionalNavigationFailure().ifPresent(failure ->
+                            net.methanium.veiled.Veiled.LOGGER.warn("Optional navigation compilation failed for {}@{}: {}", map.id(), map.revision(), failure));
+                        try (var span = trace.enter(PreparationTrace.Stage.COMPILE_ADOPTION, compiled.finishedAt(),
+                                PreparationTrace.Stage.ACOUSTIC_VALIDATION, PreparationTrace.Stage.NAVIGATION_COMPILE)) {
+                            phase = Phase.COMPLETE;
+                            span.complete(1, 0);
+                        }
+                        future.complete(compiled.result());
                     }
                 }
                 default -> {}
             }
         } catch (RuntimeException failure) {
             phase = Phase.FAILED;
-            if (roomTask == null) settleWorker(capture == null ? null : capture.spool(), workerFinished, false);
+            if (roomTask == null && parallel == null) settleWorker(capture == null ? null : capture.spool(), workerFinished, false);
             future.completeExceptionally(failure);
         }
     }
@@ -152,6 +196,7 @@ public final class AcousticCompilationJob {
         long started = System.nanoTime();
         if (capture != null) {
             boolean complete = capture.step(budget);
+            captureOwnerNanos += System.nanoTime() - started;
             if (complete) startCompiler();
             return;
         }
@@ -178,39 +223,63 @@ public final class AcousticCompilationJob {
         AcousticBounds capturedBounds = bounds;
         var policy = navigationMode;
         var staging = navigationStaging;
+        var source = navigationSource;
         var acoustics = acousticStaging;
         boolean validatePublication = validateForPublication;
+        boolean authoredPaths = source == null ? definition.paths().hasAuthoredIntent() : source.hasAuthoredIntent();
         long captureWall = System.nanoTime() - captureStarted;
         long copied = capture == null ? 0 : capture.copiedSections(), reused = capture == null ? 0 : capture.reusedSections();
+        var preparation = trace;
+        preparation.capture(captureQueued, captureOwnerNanos, capture == null ? scanIndex : capture.captureOperations(),
+            copied, reused, capture == null ? 0 : capture.batchAllowance());
+        if (capture != null) capture.spool().traceEncoding(preparation);
+        long queuedAt = preparation.now();
         long submitted = System.nanoTime();
         var completion = new CompletableFuture<Compiled>();
         roomFuture = completion;
         var capturedSpool = capture == null ? null : capture.spool();
+        if (validatePublication && acoustics != null && staging != null && sections instanceof CapturedAcousticSections captured
+                && (policy != NavigationPublicationMode.DISABLED || partitions != null && !authoredPaths)) {
+            var mode = authoredPaths ? NavigationPublicationMode.REQUIRED : policy;
+            parallel = new ParallelMapCompilation(worker, artifactIo, acoustics, staging, definition, capturedBounds, captured,
+                capturedSpool, mode, preparation, captureWall, copied, reused, partitions, source);
+            roomFuture = parallel.result();
+            var settled = workerFinished;
+            parallel.finished().whenComplete((ignored, failure) -> {
+                if (failure == null) settled.complete(null);
+                else settled.completeExceptionally(failure);
+            });
+            phase = Phase.BUILDING_ROOMS;
+            return;
+        }
         // Capture only detached inputs. The worker must not retain this job or its live-world reader.
         var task = new java.util.concurrent.FutureTask<Void>(() -> {
-            StagedNavigationArtifact staged = null;
+            MapCompilationResult result = null;
             AcousticTopology stagedAcoustics = null;
             try {
                 long workerStarted = System.nanoTime();
                 var completed = java.util.EnumSet.noneOf(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.class);
                 AcousticTopology topology;
-                try {
+                try (var span = preparation.enter(PreparationTrace.Stage.ACOUSTIC_COMPILE, queuedAt,
+                        PreparationTrace.Stage.CAPTURE, PreparationTrace.Stage.CAPTURE_ENCODING)) {
                     if (validatePublication && acoustics != null && sections instanceof CapturedAcousticSections captured) {
                         topology = acoustics.compilePaged(definition, capturedBounds, captured, AcousticCompilationJob::checkCancelled);
                         stagedAcoustics = topology;
                     } else {
                         topology = AcousticTopologyCompiler.compile(definition, capturedBounds, sections, capturedCells);
                     }
+                    span.complete(topology.paged() ? topology.pageCount() : 1, 0);
                 }
                 catch (net.methanium.veiled.map.validation.MapCompilationException failure) {
                     throw failure.withCoverage(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.TOPOLOGY, completed);
                 }
                 completed.add(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.TOPOLOGY);
                 long acousticFinished = System.nanoTime();
-                MapCompilationResult result;
-                try {
+                long navigationQueued = preparation.now();
+                try (var span = preparation.enter(PreparationTrace.Stage.NAVIGATION_COMPILE, navigationQueued,
+                        PreparationTrace.Stage.ACOUSTIC_COMPILE)) {
                     var mode = capturedCells == null ? policy : NavigationPublicationMode.DISABLED;
-                    if (validatePublication && definition.paths().hasAuthoredIntent()) {
+                    if (validatePublication && authoredPaths) {
                         if (mode == NavigationPublicationMode.DISABLED || staging == null) {
                             throw new net.methanium.veiled.map.validation.MapCompilationException(
                                 new net.methanium.veiled.map.validation.ValidationIssue(net.methanium.veiled.map.validation.IssueSeverity.ERROR,
@@ -222,31 +291,34 @@ public final class AcousticCompilationJob {
                         ? MapCompilationResult.compile(topology, mode,
                             () -> NavigationGraphCompiler.compileWithStats(new CapturedMapGeometry(definition, sections)))
                         : MapCompilationResult.compilePaged(topology, mode, staging,
-                            new CapturedMapGeometry(definition, sections), AcousticCompilationJob::checkCancelled);
+                            new CapturedMapGeometry(definition, sections), source, AcousticCompilationJob::checkCancelled);
+                    if (result.optionalNavigationFailure().isEmpty()) span.complete(result.hasNavigationOutput() ? 1 : 0, 0);
                 } catch (net.methanium.veiled.map.validation.MapCompilationException failure) {
                     throw failure.withCoverage(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION, completed);
                 }
-                staged = result.topology().stagedNavigation();
-                if (result.topology().hasNavigationOutput()) completed.add(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION);
-                if (validatePublication) {
+                if (result.hasNavigationOutput()) completed.add(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION);
+                long validationQueued = preparation.now();
+                if (validatePublication) try (var span = preparation.enter(PreparationTrace.Stage.ACOUSTIC_VALIDATION, validationQueued,
+                        PreparationTrace.Stage.ACOUSTIC_COMPILE, PreparationTrace.Stage.NAVIGATION_COMPILE)) {
                     var validation = new AcousticMapValidator().validate(definition, result.topology());
                     if (!validation.valid()) throw new net.methanium.veiled.map.validation.MapCompilationException(validation.issues())
                         .withCoverage(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.ACOUSTIC_VALIDATION, completed);
+                    span.complete(1, 0);
                 }
                 var report = new net.methanium.veiled.debug.performance.PublicationReport(definition.id(), definition.revision(),
                     captureWall, workerStarted - submitted, acousticFinished - workerStarted, System.nanoTime() - acousticFinished,
-                    copied, reused, result.navigation() == null ? null : result.navigation().stats(), 0,
-                    result.optionalNavigationFailure(), 0, false);
+                    copied, reused, result.navigationStats().orElse(null), 0,
+                    result.optionalNavigationFailure().orElse(null), 0, false);
                 if (capturedSpool != null) capturedSpool.retireOnWorker().join();
-                if (completion.complete(new Compiled(result, report))) {
-                    staged = null;
+                if (completion.complete(new Compiled(result, report, preparation.now()))) {
+                    result = null;
                     stagedAcoustics = null;
                 }
             }
             catch (Throwable failure) { completion.completeExceptionally(failure); }
             finally {
-                discard(stagedAcoustics);
-                discard(staged);
+                if (result != null) result.discard();
+                else discard(stagedAcoustics);
             }
             return null;
         });
@@ -277,13 +349,12 @@ public final class AcousticCompilationJob {
         phase = Phase.CANCELLED;
         var compiled = roomFuture;
         if (compiled != null && !compiled.cancel(false) && !compiled.isCompletedExceptionally())
-            workerFinished.thenRun(() -> {
-                var topology = compiled.join().result().topology();
-                discard(topology.stagedNavigation());
-                discard(topology);
-            });
-        if (roomTask != null) roomTask.cancel(true);
-        if (workerClaimed.compareAndSet(false, true)) settleWorker(capture == null ? null : capture.spool(), workerFinished, false);
+            workerFinished.whenComplete((ignored, failure) -> discardOnWorker(compiled.join().result()));
+        if (parallel != null) parallel.cancel();
+        else {
+            if (roomTask != null) roomTask.cancel(true);
+            if (workerClaimed.compareAndSet(false, true)) settleWorker(capture == null ? null : capture.spool(), workerFinished, false);
+        }
         future.completeExceptionally(new CancellationException("Acoustic runtime released"));
     }
 
@@ -303,19 +374,23 @@ public final class AcousticCompilationJob {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException("Map compilation cancelled");
     }
 
+    void discardOnWorker(MapCompilationResult result) {
+        if (artifactIo == null) {
+            result.discard();
+            return;
+        }
+        try {
+            artifactIo.execute(result::discard);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            java.util.concurrent.ForkJoinPool.commonPool().execute(result::discard);
+        }
+    }
+
     private static void discard(AcousticTopology topology) {
         if (topology == null) return;
         try { topology.close(); }
         catch (java.io.IOException failure) {
             net.methanium.veiled.Veiled.LOGGER.warn("Could not remove uncommitted acoustic staging", failure);
-        }
-    }
-
-    private static void discard(StagedNavigationArtifact artifact) {
-        if (artifact == null) return;
-        try { artifact.close(); }
-        catch (java.io.IOException failure) {
-            net.methanium.veiled.Veiled.LOGGER.warn("Could not remove uncommitted navigation staging", failure);
         }
     }
 }

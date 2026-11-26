@@ -21,6 +21,7 @@ public final class RoadAssetKeyCodec {
             case RoadAssetKey.Approach(var point, var destination) -> putDestination(putId(out.put((byte) 4), point), destination);
             case RoadAssetKey.Dependencies(var passage, var ordinal) -> out.put((byte) 5).putLong(passage).putLong(ordinal);
             case RoadAssetKey.Geometry(var passage, var ordinal) -> out.put((byte) 6).putLong(passage).putLong(ordinal);
+            case RoadAssetKey.Interior(var coordinate, var ordinal) -> out.put((byte) 7).putLong(coordinate.value()).putLong(ordinal);
         }
         return out.array();
     }
@@ -36,6 +37,7 @@ public final class RoadAssetKeyCodec {
             case 4 -> new RoadAssetKey.Approach(id(in), destination(in));
             case 5 -> new RoadAssetKey.Dependencies(in.getLong(), in.getLong());
             case 6 -> new RoadAssetKey.Geometry(in.getLong(), in.getLong());
+            case 7 -> new RoadAssetKey.Interior(new NavigationPageId(in.getLong()), in.getLong());
             default -> throw new IllegalArgumentException("Unknown road index type");
         };
         while (in.hasRemaining()) {

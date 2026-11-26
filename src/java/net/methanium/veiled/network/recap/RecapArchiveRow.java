@@ -23,6 +23,7 @@ public sealed interface RecapArchiveRow {
     record Player(RecapPlayer value) implements RecapArchiveRow {}
     record Role(RecapRole value) implements RecapArchiveRow {}
     record Setting(String key, String value) implements RecapArchiveRow {}
+    record Glossary(String id, String nameKey, String descriptionKey) implements RecapArchiveRow {}
     record Title(RecapMessage message) implements RecapArchiveRow {}
     record Subtitle(int index, RecapMessage message) implements RecapArchiveRow {}
     record SubtitleEvidence(int subtitleIndex, long factId) implements RecapArchiveRow {}
@@ -39,7 +40,8 @@ public sealed interface RecapArchiveRow {
     record TitlePlanEndingRule(String ruleId) implements RecapArchiveRow {}
     record TitlePlanEvidence(long factId) implements RecapArchiveRow {}
 
-    record Timeline(long rowId, RecapSectionId section, RecapMessage sentence, OptionalLong nominationId)
+    record Timeline(long rowId, RecapSectionId section, RecapMessage sentence, OptionalLong nominationId,
+            boolean hasDetails, boolean hasEvidence)
         implements RecapArchiveRow {}
 
     record TimelineDetail(long rowId, RecapMessage message) implements RecapArchiveRow {}

@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import static net.methanium.veiled.map.CartographyViewportTestView.*;
+
 import net.methanium.veiled.map.cartography.editing.*;
 import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.map.cartography.raster.*;
@@ -10,18 +12,19 @@ import net.methanium.veiled.client.screen.cartography.viewer.CartographyPanel;
 import net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen;
 import net.methanium.veiled.client.screen.cartography.viewer.MapLoadingScreen;
 import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyBrowser;
 import net.methanium.veiled.client.screen.cartography.editor.MapEditorScreen;
 
 import net.methanium.veiled.client.cartography.*;
 import net.methanium.veiled.client.editor.*;
 import net.methanium.veiled.client.session.*;
 
+import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.map.authoring.MapEditorAction;
-import net.methanium.veiled.map.model.MapDefinition;
-import net.methanium.veiled.map.model.geometry.CircularPlayArea;
-import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
-import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.CartographyViewportTestView;
+import net.methanium.veiled.map.LiveCartographyGameTestFixture;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.spatial.SpatialContextId;
 
 import net.methanium.veiled.client.screen.widgets.UiRect;
 
@@ -49,6 +52,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             int originalGuiScale = context.computeOnClient(client -> client.options.guiScale().get());
             var match = new ObserverTestMatch[1];
             var originalMode = new net.minecraft.world.level.GameType[1];
+            var waitingBook = new CartographyDefinition[1];
             try {
                 world.runOnServer(server -> {
                     var player = server.getPlayerList().getPlayer(self);
@@ -68,48 +72,100 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     var player = server.getPlayerList().getPlayer(self);
                     var spawn = new PositionRegion(player.getX(), player.getY(), player.getZ(), 0, 0, 1);
                     var page = new MapPage("village", "Village", 512, 512, new MapProjection(spawn.x(), spawn.z(), 256, 256, 1, 1),
-                        new MapDrawing(PixelLayer.empty().paint(PixelPainting.rectangle(100, 100, 200, 200, 0xFF493426, false), 512, 512), List.of()), List.of(), List.of());
+                        new MapDrawing(PixelLayer.empty().paint(PixelPainting.rectangle(100, 100, 200, 200, 0xFF493426, true), 512, 512), List.of()), List.of(), List.of());
                     var secondPage = new MapPage("interior", "Interior", 512, 512, page.projection(), new MapDrawing(PixelLayer.empty(), List.of()), List.of(), List.of());
                     var book = new CartographyDefinition("village", true, CartographyDefinition.PageFallback.LAST_OPENED, List.of(page, secondPage));
-                    match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, List.of(self), null, book);
+                    waitingBook[0] = book;
+                    var liveBook = LiveCartographyGameTestFixture.reopen(server, spawn, book);
+                    match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, List.of(self), null, liveBook);
                     match[0].session.views().resynchronize(self);
                 });
                 context.waitFor(client -> ClientGameState.inGame() && ClientSpatialState.context() != null
                     && ClientLiveCartographyState.viewable(client.level.dimension().identifier().toString()));
                 context.runOnClient(client -> {
+                    if (ClientLiveCartographyState.book().pages().stream().anyMatch(page -> !page.drawing().pixels().tiles().isEmpty())) {
+                        throw new AssertionError("The live map root initialized raster data");
+                    }
+                });
+                context.runOnClient(client -> {
                     pressG(client); if (!(client.gui.screen() instanceof MapViewerScreen)) throw new AssertionError("G did not open the map viewer");
                     if (client.gui.screen() instanceof VeiledScreenInputPolicy policy && policy.allowMovement()
                             || client.gui.screen().isPauseScreen()) throw new AssertionError("Map input policy differs");
+                });
+                context.waitFor(client -> liveRasterVisible(viewerPanel(client.gui.screen())));
+                if (Boolean.getBoolean("veiled.captureCartographyViewport")) {
+                    context.runOnClient(client -> client.gui.toastManager().clear());
+                    context.takeScreenshot("cartography-viewport-fit");
+                    context.waitTicks(16);
+                }
+                context.runOnClient(client -> {
                     client.gui.screen().mouseScrolled(120, 120, 0, 2);
                     try { checkViewerSidebar(client.gui.screen()); }
                     catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                 });
-                context.waitTick(); context.takeScreenshot("cartography-viewer");
+                context.waitFor(client -> liveRasterVisible(viewerPanel(client.gui.screen())));
+                context.takeScreenshot("cartography-viewer");
+                if (Boolean.getBoolean("veiled.captureCartographyViewport")) captureViewportPan(context);
                 captureValidation(context, 0, 10);
                 context.runOnClient(client -> click(viewerPanel(client.gui.screen()), "screen.veiled.map.pages"));
                 context.waitFor(client -> validationBadge(viewerPanel(client.gui.screen()), " !"));
                 context.takeScreenshot("cartography-validation");
+                context.runOnClient(client -> openInterior(viewerPanel(client.gui.screen())));
+                context.waitFor(client -> {
+                    var panel = viewerPanel(client.gui.screen());
+                    var interior = ClientLiveCartographyState.book().page("interior");
+                    return liveRasterComplete(panel) && liveViewport(panel).projected(interior).drawing().elements().stream()
+                        .anyMatch(element -> element.id().equals("interior-label"));
+                });
+                context.runOnClient(client -> client.gui.toastManager().clear());
+                context.waitTick();
+                context.takeScreenshot("cartography-viewport-large");
                 captureValidation(context, 10, 24);
                 world.runOnServer(server -> ServerRuntime.get(server).connections().resynchronize(self));
                 context.waitFor(client -> ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
-                var lobbyMap = new MapDefinition[1];
-                world.runOnServer(server -> { lobbyMap[0] = match[0].world.definition(); match[0].session.views().sessionEnded(self); match[0].close(); match[0] = null; });
+                var archived = new CartographyDefinition[1];
+                world.runOnServer(server -> { archived[0] = match[0].world.definition().cartography(); match[0].session.views().sessionEnded(self); match[0].close(); match[0] = null; });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
-                var waiting = new net.methanium.veiled.config.model.WaitingConfig[1];
+                var waiting = new WaitingConfig[1];
+                var previewIds = new String[2];
                 world.runOnServer(server -> {
                     var manager = ServerRuntime.get(server); waiting[0] = manager.configuration().waitingConfig();
-                    var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
-                    String id = "cartography_preview_" + UUID.randomUUID().toString().replace("-", "");
-                    lobbyMap[0] = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, 3), new VerticalPlayBounds(70, 90),
-                        origin, List.of(new PlayerSlot(origin, origin)), List.of(origin), net.methanium.veiled.config.model.GameConfigs.standard(), 1, origin, lobbyMap[0].cartography());
-                    manager.maps().save(lobbyMap[0]);
-                    manager.configuration.replaceWaitingConfigForTest(new net.methanium.veiled.config.model.WaitingConfig(lobbyMap[0].id(), waiting[0].roster(), waiting[0].gameOverrides()));
+                    previewIds[0] = LiveCartographyGameTestFixture.installLegacyPreview(manager, "Waiting preview", waitingBook[0]);
+                    previewIds[1] = LiveCartographyGameTestFixture.installLegacyPreview(manager, "Archive preview", archived[0]);
+                    manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(previewIds[0], waiting[0].roster(), waiting[0].gameOverrides()));
                 });
                 context.waitFor(client -> !ClientGameState.inGame() && ClientCartographyState.preview() && ClientCartographyState.state() == ClientCartographyState.CartographyState.READY);
                 context.runOnClient(client -> { pressG(client); if (!(client.gui.screen() instanceof PublishedCartographyScreen)) throw new AssertionError("G did not open the published waiting-map browser"); });
-                context.waitTick(); context.takeScreenshot("cartography-lobby-preview");
+                context.waitFor(client -> ClientCartographyCatalogueState.entries().stream().anyMatch(entry ->
+                    entry.displayName().equals("Archive preview") && entry.document() != null));
+                context.waitTick();
+                context.runOnClient(client -> clickLiteral(browser(client.gui.screen()), "Archive preview"));
+                context.waitFor(client -> {
+                    var panel = browser(client.gui.screen()).children().stream().filter(CartographyPanel.class::isInstance)
+                        .map(CartographyPanel.class::cast).findFirst().orElse(null);
+                    return panel != null && liveRasterVisible(panel);
+                });
+                context.takeScreenshot("cartography-lobby-preview");
                 context.runOnClient(client -> client.gui.screen().onClose());
-                world.runOnServer(server -> { var manager = ServerRuntime.get(server); manager.configuration.replaceWaitingConfigForTest(waiting[0]); manager.maps().delete(lobbyMap[0].id()); });
+                var lobby = SpatialContextId.create();
+                world.runOnServer(server -> {
+                    var dense = new WaitingConfig(previewIds[1], waiting[0].roster(), waiting[0].gameOverrides());
+                    ServerRuntime.get(server).configuration.replaceWaitingConfigForTest(dense);
+                    CartographyViewportTestView.attach(server, self, lobby, waitingBook[0]);
+                });
+                var upcoming = CartographyViewportTestView.open(context, lobby, CartographyClientGameTest::pressG);
+                world.runOnServer(server -> {
+                    var replacement = new WaitingConfig(previewIds[0], waiting[0].roster(), waiting[0].gameOverrides());
+                    ServerRuntime.get(server).configuration.replaceWaitingConfigForTest(replacement);
+                });
+                CartographyViewportTestView.awaitReplacement(context, lobby, upcoming);
+                world.runOnServer(server -> {
+                    var manager = ServerRuntime.get(server);
+                    manager.spatialContexts().clear(server.getPlayerList().getPlayer(self));
+                    manager.spatialContexts().publish(server);
+                    manager.configuration.replaceWaitingConfigForTest(waiting[0]);
+                    for (String id : previewIds) manager.maps().delete(id);
+                });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
                 context.runOnClient(client -> {
                     var other = new net.minecraft.client.gui.screens.PauseScreen(true); client.gui.setScreen(other); pressG(client);
@@ -159,22 +215,19 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     screen.mouseDragged(mouse(b.x(), b.y(), InputConstants.MOUSE_BUTTON_LEFT), b.x() - a.x(), b.y() - a.y());
                     screen.mouseReleased(mouse(b.x(), b.y(), InputConstants.MOUSE_BUTTON_LEFT));
                 });
-                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !ClientMapEditorState.cartography().pages().getFirst().drawing().pixels().tiles().isEmpty());
-                context.runOnClient(client -> {
-                    var pixels = ClientMapEditorState.cartography().pages().getFirst().drawing().pixels();
+                context.waitFor(client -> ClientMapEditorState.cartographyReady() && editorPixel(client, 220, 220) == 0xFF493426);
+                world.runOnServer(server -> {
+                    var pixels = ServerRuntime.get(server).mapAdmin().status(self).definition().cartography().page("base").drawing().pixels();
                     var expected = PixelLayer.empty().paint(PixelPainting.line(220, 220, 280, 280, 0xFF493426), 512, 512);
-                    if (!pixels.equals(expected)) {
-                        var actual = pixels.tiles().stream().flatMap(tile -> {
-                            int[] cells = tile.decode(); var entries = new java.util.ArrayList<String>();
-                            for (int i = 0; i < cells.length; i++) if (cells[i] != 0)
-                                entries.add((tile.tileX() * 32 + i % 32) + "," + (tile.tileY() * 32 + i / 32) + "=" + Integer.toHexString(cells[i]));
-                            return entries.stream();
-                        }).toList();
-                        throw new AssertionError("Painting mouse coordinates differ after zoom and pan: " + actual);
-                    }
+                    if (!pixels.equals(expected)) throw new AssertionError("Committed paint differs after zoom and pan");
+                });
+                context.runOnClient(client -> {
+                    if (!ClientMapEditorState.cartography().page("base").drawing().pixels().tiles().isEmpty())
+                        throw new AssertionError("Ordinary editor view assembled an authoritative raster");
                 });
                 // Reconcile the published draft before sending the next gesture.
                 context.waitTick();
+                long beforeRightPaint = context.computeOnClient(client -> ClientMapEditorState.view().draftRevision());
                 context.runOnClient(client -> {
                     var screen = (MapCanvasEditorScreen) client.gui.screen();
                     var position = screenPoint(screen, new MapPoint(300.5, 300.5));
@@ -182,7 +235,33 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     screen.mouseReleased(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_RIGHT));
                 });
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().getFirst().drawing().pixels().sample(300, 300) == 0xFF367FA0);
+                    && ClientMapEditorState.view().draftRevision() > beforeRightPaint);
+                world.runOnServer(server -> {
+                    var pixels = ServerRuntime.get(server).mapAdmin().status(self).definition().cartography().page("base").drawing().pixels();
+                    if (pixels.sample(300, 300) != 0xFF367FA0) throw new AssertionError("Right mouse paint differs");
+                });
+                long beforeFill = context.computeOnClient(client -> ClientMapEditorState.view().draftRevision());
+                context.runOnClient(client -> {
+                    var screen = (MapCanvasEditorScreen) client.gui.screen();
+                    click(screen, "screen.veiled.cartography.fill");
+                    var position = screenPoint(screen, new MapPoint(300.5, 300.5));
+                    screen.mouseClicked(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_LEFT), false);
+                });
+                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
+                    && ClientMapEditorState.view().draftRevision() > beforeFill);
+                world.runOnServer(server -> {
+                    var pixels = ServerRuntime.get(server).mapAdmin().status(self).definition().cartography().page("base").drawing().pixels();
+                    if (pixels.sample(300, 300) != 0xFF493426 || pixels.sample(301, 300) != 0)
+                        throw new AssertionError("Fill used incomplete raster data");
+                });
+                context.runOnClient(client -> {
+                    var screen = (MapCanvasEditorScreen) client.gui.screen();
+                    screen.keyPressed(new KeyEvent(InputConstants.KEY_I, 0, 0));
+                    var position = screenPoint(screen, new MapPoint(220.5, 220.5));
+                    screen.mouseClicked(mouse(position.x(), position.y(), InputConstants.MOUSE_BUTTON_RIGHT), false);
+                });
+                context.waitFor(client -> paintColor(client.gui.screen(), "secondary") == 0xFF493426);
+                CartographyViewportTestView.checkEditorPreview(context);
                 context.runOnClient(client -> {
                     click(client.gui.screen(), "screen.veiled.cartography.calibration_tab");
                     field(client.gui.screen(), "blocks_per_pixel").setValue("3.25");
@@ -259,12 +338,12 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     if (oldColor.equals(selectedColor)) throw new AssertionError("Label picker did not update the local form");
                     if (previewLabelColor(editor) != (Integer.parseInt(selectedColor.replace("#", ""), 16) | 0xFF000000))
                         throw new AssertionError("Canvas label preview did not use the form color");
-                    if (!ClientMapEditorState.cartography().pages().getFirst().drawing().elements().isEmpty())
+                    if (!CartographyViewportTestView.editorOverlay("base").drawing().elements().isEmpty())
                         throw new AssertionError("Choosing a label color changed the map before Apply Label");
                     click(editor, "screen.veiled.cartography.apply_label");
                 });
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().getFirst().drawing().elements().stream()
+                    && CartographyViewportTestView.editorOverlay("base").drawing().elements().stream()
                         .anyMatch(element -> element instanceof MapElement.Label label && label.text().equals("Color picker label")));
                 context.waitFor(client -> !CartographyEditClient.pending());
                 // Reconcile the accepted label form before opening another form.
@@ -298,36 +377,38 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                 });
                 context.waitTick(); context.takeScreenshot("cartography-inline-link");
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.apply_link"));
-                context.waitFor(client -> !CartographyEditClient.pending());
-                context.runOnClient(client -> {
-                    var counts = ClientMapEditorState.cartography().pages().stream().map(page -> page.id() + ":" + page.hotspots().size()).toList();
-                    if (counts.size() != 2 || ClientMapEditorState.cartography().pages().stream().anyMatch(page -> page.hotspots().size() != 1))
-                        throw new AssertionError("Reciprocal link was not applied: " + counts);
-                });
+                context.waitFor(client -> !CartographyEditClient.pending() && CartographyViewportTestView.editorLinkCounts(1));
                 context.waitTick();
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.map_editor.undo"));
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().stream().allMatch(page -> page.hotspots().isEmpty()));
+                    && CartographyViewportTestView.editorLinkCounts(0));
                 context.waitTick();
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.map_editor.redo"));
                 context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().stream().allMatch(page -> page.hotspots().size() == 1));
+                    && CartographyViewportTestView.editorLinkCounts(1));
+                CartographyViewportTestView.checkEditorLinks(context);
                 context.waitTick();
                 var workspace = context.computeOnClient(client -> client.gui.screen());
+                var regionPage = context.computeOnClient(client -> ClientMapEditorState.cartographyPage());
+                context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.world_regions"));
+                context.waitFor(client -> ClientMapEditorState.cartographyRegionsReady(regionPage)
+                    && CartographyViewportTestView.regionControl(workspace, "region_name"));
                 context.runOnClient(client -> {
-                    click(client.gui.screen(), "screen.veiled.cartography.world_regions");
                     field(client.gui.screen(), "region_name").setValue("Tower landing");
                     click(client.gui.screen(), "screen.veiled.cartography.capture_first");
                 });
                 context.waitFor(client -> client.gui.screen() == null);
                 context.waitTicks(3);
-                context.runOnClient(client -> {
-                    pressG(client);
-                    if (client.gui.screen() != workspace) throw new AssertionError("G did not resume the persistent workspace");
-                    click(client.gui.screen(), "screen.veiled.cartography.capture_second");
+                context.runOnClient(client -> pressG(client));
+                context.waitFor(client -> client.gui.screen() == workspace && ClientMapEditorState.cartographyRegionsReady(regionPage)
+                    && CartographyViewportTestView.regionControl(workspace, "capture_second"));
+                context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.capture_second"));
+                CartographyViewportTestView.checkRegionEdit(context, regionPage);
+                world.runOnServer(server -> {
+                    var pageData = ServerRuntime.get(server).mapAdmin().status(self).definition().cartography().page(regionPage);
+                    if (pageData.worldRegions().stream().noneMatch(region -> region.name().equals("Tower landing edited")))
+                        throw new AssertionError("The edited region was missing from authoritative cartography");
                 });
-                context.waitFor(client -> ClientMapEditorState.cartographyReady() && !CartographyEditClient.pending()
-                    && ClientMapEditorState.cartography().pages().stream().flatMap(page -> page.worldRegions().stream()).anyMatch(region -> region.name().equals("Tower landing")));
                 context.runOnClient(client -> click(client.gui.screen(), "screen.veiled.cartography.draw"));
                 for (int scale : List.of(1, 2)) {
                     context.runOnClient(client -> {
@@ -370,6 +451,17 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             }
         }
     }
+    private static int editorPixel(Minecraft client, int x, int y) {
+        var demand = ((MapCanvasEditorScreen) client.gui.screen()).cartographyRasterDemand();
+        if (demand == null) return 0;
+        int detail = demand.window().detail();
+        x >>= detail;
+        y >>= detail;
+        var address = new net.methanium.veiled.map.cartography.raster.RasterPageAddress(x / 32, y / 32, detail);
+        var tile = ClientMapEditorState.cartographyTile(demand.page(), address);
+        return tile == null ? 0 : tile.decode()[y % 32 * 32 + x % 32];
+    }
+
     private static void pressG(Minecraft client) {
         KeyMapping.click(InputConstants.getKey(new KeyEvent(InputConstants.KEY_G, 0, 0)));
         ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
@@ -388,9 +480,27 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             if (after.scale() != before.scale() || Math.hypot(next.x() - center.x(), next.y() - center.y()) > 1e-8) throw new AssertionError("Sidebar toggle changed the viewed map position or zoom");
         }
     }
-    private static CartographyPanel viewerPanel(Screen screen) {
-        return screen.children().stream().filter(CartographyPanel.class::isInstance).map(CartographyPanel.class::cast)
-            .findFirst().orElseThrow();
+    private static PublishedCartographyBrowser browser(Screen screen) {
+        return screen.children().stream().filter(PublishedCartographyBrowser.class::isInstance)
+            .map(PublishedCartographyBrowser.class::cast).findFirst().orElseThrow();
+    }
+
+    private static void captureViewportPan(ClientGameTestContext context) {
+        context.waitTicks(16);
+        var point = context.computeOnClient(client -> {
+            var panel = viewerPanel(client.gui.screen());
+            return new MapPoint(panel.width / 2.0, panel.height / 2.0);
+        });
+        context.runOnClient(client -> client.gui.screen().mouseClicked(mouse(point.x(), point.y(), InputConstants.MOUSE_BUTTON_MIDDLE), false));
+        for (int step = 1; step <= 12; step++) {
+            double x = point.x() + step * 2, y = point.y() + step;
+            context.runOnClient(client -> client.gui.screen().mouseDragged(mouse(x, y, InputConstants.MOUSE_BUTTON_MIDDLE), 2, 1));
+            context.waitTick();
+        }
+        context.runOnClient(client -> client.gui.screen().mouseReleased(mouse(point.x() + 24, point.y() + 12, InputConstants.MOUSE_BUTTON_MIDDLE)));
+        context.waitFor(client -> liveRasterVisible(viewerPanel(client.gui.screen())));
+        context.takeScreenshot("cartography-viewport-panned");
+        context.waitTicks(16);
     }
     private static boolean validationBadge(CartographyPanel panel, String badge) {
         return panel.children().stream().anyMatch(child -> child instanceof Button button && button.visible
@@ -450,9 +560,6 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
         }
     }
     private static MouseButtonEvent mouse(double x, double y, int button) { return new MouseButtonEvent(x, y, new MouseButtonInfo(button, 0)); }
-    private static void click(Screen screen, String key) {
-        clickLiteral(screen, Component.translatable(key).getString());
-    }
     private static EditBox field(Screen screen, String key) {
         return screen.children().stream().filter(child -> child instanceof EditBox box && box.getMessage().getString().equals(Component.translatable("screen.veiled.cartography." + key).getString()))
             .map(EditBox.class::cast).findFirst().orElseThrow();
@@ -497,17 +604,5 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
             method.setAccessible(true);
             return ((MapElement.Label) method.invoke(inspector)).color();
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
-    }
-    private static void clickLiteral(Screen screen, String label) {
-        for (int attempt = 0; attempt < 40; attempt++) {
-            var button = screen.children().stream().filter(child -> child instanceof Button value && value.visible && value.getMessage().getString().equals(label))
-                .map(Button.class::cast).findFirst().orElse(null);
-            if (button != null) {
-                if (!button.active) throw new AssertionError("Control is disabled: " + label);
-                screen.mouseClicked(mouse(button.getX() + button.getWidth() / 2.0, button.getY() + 10, InputConstants.MOUSE_BUTTON_LEFT), false); return;
-            }
-            screen.mouseScrolled(screen.width - 20, screen.height / 2.0, 0, -1);
-        }
-        throw new AssertionError("Missing visible control: " + label);
     }
 }

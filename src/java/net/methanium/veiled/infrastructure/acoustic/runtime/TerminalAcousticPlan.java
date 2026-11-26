@@ -6,21 +6,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticPairProjection.Branch;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldKey;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldRequest;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticTraversal;
-import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticDistanceField;
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticTraversal;
 import net.methanium.veiled.server.spatial.VoiceAudience;
 import net.minecraft.server.level.ServerPlayer;
 
 // One union of current source and target requests, with independent traversal and search budgets.
 final class TerminalAcousticPlan {
-    private record Branch(AcousticMode mode, AcousticListeningProfile profile, int budget,
-            AcousticTopology topology, Map<UUID, AcousticLocation> locations, Set<UUID> speakers,
-            Set<UUID> listeners, Map<UUID, AcousticFieldKey> keys) {}
     private record BranchKey(AcousticMode mode, AcousticListeningProfile profile, int budget) {}
 
     private final Map<BranchKey, AcousticPlayerLocator> locators = new HashMap<>();
@@ -37,7 +34,7 @@ final class TerminalAcousticPlan {
         this.farAlpha = farAlpha;
     }
 
-    AcousticVoiceSnapshot update(VoiceAudience audience, AcousticTopology topology, PortalStateTracker portals,
+    AcousticPairPublisher.Capture capture(VoiceAudience audience, AcousticTopology topology, PortalStateTracker portals,
             Set<Long> chunks, IndexedAcousticTraversal traversal, AcousticFieldCache cache, double progress) {
         if (locatedChunks != chunks) {
             locators.clear();
@@ -67,23 +64,9 @@ final class TerminalAcousticPlan {
                 allIds, listeners, cache, requests, usedBranches));
         }
         locators.keySet().retainAll(usedBranches);
-        var fields = cache.plan(requests, portals.revision());
-        var pending = new HashSet<AcousticSourceProfile>();
-        collectPending(source, fields, pending);
-        if (progress > 0) collectPending(target, fields, pending);
-        var audible = new HashMap<UUID, Set<UUID>>();
-        var mixes = new HashMap<UUID, Map<UUID, AcousticVoiceMix>>();
-        for (UUID speaker : allIds) for (UUID listener : allIds) {
-            if (speaker.equals(listener)) continue;
-            var profile = participants.contains(listener) ? AcousticListeningProfile.PARTICIPANT : AcousticListeningProfile.OBSERVER;
-            if (pending.contains(new AcousticSourceProfile(speaker, profile))) continue;
-            int sourceCost = cost(source, fields, speaker, listener);
-            int targetCost = cost(target, fields, speaker, listener);
-            var mix = new AcousticVoiceMix(sourceCost, profile.maxCost(), targetCost, clearCost, outerCost, farAlpha, progress);
-            mixes.computeIfAbsent(speaker, ignored -> new HashMap<>()).put(listener, mix);
-            if (mix.gain() > 0) audible.computeIfAbsent(speaker, ignored -> new HashSet<>()).add(listener);
-        }
-        return new AcousticVoiceSnapshot(participants, audible, pending, mixes);
+        var input = new AcousticPairProjection(participants, allIds, source, target, Map.of(),
+            new AcousticPairProjection.Terminal(clearCost, outerCost, farAlpha, progress));
+        return new AcousticPairPublisher.Capture(input, requests);
     }
 
     private static HashSet<UUID> ids(List<ServerPlayer> players) {
@@ -118,34 +101,7 @@ final class TerminalAcousticPlan {
         var listenerCells = AcousticFieldCache.listenerCells(locations, listeners::contains);
         keys.values().forEach(key -> requests.add(cache.request(key, traversal, listenerCells)));
         locator.retainPlayers(locations.keySet());
-        return new Branch(mode, profile, budget, topology, locations, speakers, listeners, keys);
-    }
-
-    private static void collectPending(List<Branch> branches,
-            Map<AcousticFieldKey, IndexedAcousticDistanceField> fields, Set<AcousticSourceProfile> pending) {
-        for (var branch : branches) {
-            branch.keys().forEach((speaker, key) -> {
-                if (!fields.containsKey(key)) pending.add(new AcousticSourceProfile(speaker, branch.profile()));
-            });
-        }
-    }
-
-    private static int cost(List<Branch> branches, Map<AcousticFieldKey, IndexedAcousticDistanceField> fields,
-            UUID speaker, UUID listener) {
-        for (var branch : branches) {
-            if (!branch.speakers().contains(speaker) || !branch.listeners().contains(listener)) continue;
-            var from = branch.locations().get(speaker);
-            var to = branch.locations().get(listener);
-            var key = branch.keys().get(speaker);
-            var field = key == null ? null : fields.get(key);
-            if (from == null || to == null || field == null || from.medium() != to.medium()) return -1;
-            if (branch.profile().requiresSameNightRoom() && branch.mode() == AcousticMode.NIGHT) {
-                var room = branch.topology().roomAt(from.pos());
-                if (room == null || !room.equals(branch.topology().roomAt(to.pos()))) return -1;
-            }
-            int cost = field.costAt(to.pos());
-            return cost < branch.budget() ? cost : -1;
-        }
-        return -1;
+        boolean sameRoom = mode == AcousticMode.NIGHT && profile.requiresSameNightRoom();
+        return new Branch(profile, budget, sameRoom, AcousticPairProjection.captureEndpoints(topology, locations, sameRoom), listeners, keys);
     }
 }

@@ -151,7 +151,7 @@ public final class HostController implements AutoCloseable {
             try {
                 Path root=PrivateHosting.storageRoot();
                 var profiles=new RoomProfileRepository(root.resolve("profiles").resolve(owner.toString()));
-                var profileEntry=profiles.list().stream().filter(p -> p.id().equals(launch.profileId())).findFirst().orElse(null);
+                var profileEntry=profiles.find(launch.profileId()).orElse(null);
                 if (profileEntry==null) {
                     if (launch.mode()==HostLaunchRequest.LaunchMode.RESUME_PROFILE) throw new IllegalStateException("Saved room profile is missing");
                     profileEntry=profiles.create(launch.profileId(),release.displayName());
@@ -163,12 +163,13 @@ public final class HostController implements AutoCloseable {
                 var saved=roomStore.exists()?roomStore.load():null;
                 if (launch.mode()==HostLaunchRequest.LaunchMode.RESUME_PROFILE) {
                     if(saved==null || saved.selection()==null)throw new IllegalStateException("Saved room has no selected release");
-                    release=PrivateHosting.packages().installed().stream().filter(value -> value.selection().equals(saved.selection())
-                        && value.releaseId().equals(saved.releaseId())).findFirst().orElseThrow(() -> new IllegalStateException("Exact saved release is unavailable"));
+                    var installed = PrivateHosting.packages().installed(saved.selection());
+                    if (installed == null || !installed.releaseId().equals(saved.releaseId())) throw new IllegalStateException("Exact saved release is unavailable");
+                    release = installed;
                 }
                 var expected=HostCompatibility.current(release.compatibility().requiredStemIds());
                 if (!release.compatibility().canLoadOn(expected)) throw new PreparationFailure("hosting.veiled.incompatible",new IllegalStateException("Incompatible map release"));
-                if (PrivateHosting.packages().installed().stream().noneMatch(value -> value.selection().equals(release.selection()))) {
+                if (PrivateHosting.packages().installed(release.selection()) == null) {
                     if (PrivateHosting.configuration().catalogueBaseUri()==null) throw new IllegalStateException("Catalogue is not configured");
                     try (var installer=new net.methanium.veiled.map.packageio.MapPackageInstaller(PrivateHosting.configuration().catalogueBaseUri(),PrivateHosting.packageRoot(),PrivateHosting.packages())) {
                         preparation.own(installer);

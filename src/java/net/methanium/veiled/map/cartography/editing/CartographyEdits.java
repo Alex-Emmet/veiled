@@ -121,19 +121,19 @@ public final class CartographyEdits {
         var projection = new MapProjection(shiftedProjection.originX(), shiftedProjection.originZ(),
             shiftedProjection.offsetX() - window.left(), shiftedProjection.offsetY() - window.top(),
             shiftedProjection.scaleX(), shiftedProjection.scaleY(), shiftedProjection.shearX(), shiftedProjection.shearY());
+        var pixels = old.drawing().pixels().window(window);
+        var resized = new MapPage(old.id(), old.displayName(), window.width(), window.height(), projection,
+            new MapDrawing(pixels, List.of()), List.of(), old.worldRegions());
         List<MapElement> elements = new ArrayList<>();
         for (var element : old.drawing().elements()) {
             var label = (MapElement.Label) element;
             var shifted = new MapElement.Label(label.id(), window.translate(label.position()), label.text(), label.color(), label.style());
-            if (!CartographyValidator.inside(new MapPage(old.id(), old.displayName(), window.width(), window.height(), projection,
-                    new MapDrawing(old.drawing().pixels().window(window), List.of()), List.of(), old.worldRegions()), shifted.position())) {
+            if (!CartographyValidator.inside(resized, shifted.position())) {
                 if (action.discardOutside()) continue;
                 throw CartographyValidator.invalid("drawing");
             }
             elements.add(shifted);
         }
-        MapPage resized = new MapPage(old.id(), old.displayName(), window.width(), window.height(), projection,
-            new MapDrawing(old.drawing().pixels().window(window), elements), List.of(), old.worldRegions());
         var result = new ArrayList<MapPage>();
         for (var page : book.pages()) {
             var hotspots = new ArrayList<MapHotspot>();
@@ -159,8 +159,9 @@ public final class CartographyEdits {
                 hotspots.add(new MapHotspot(hotspot.id(), hotspot.label(), polygon, hotspot.priority(), hotspotAction));
             }
             result.add(page.id().equals(old.id())
-                ? new MapPage(resized.id(), resized.displayName(), resized.width(), resized.height(), resized.projection(), resized.drawing(), hotspots, old.worldRegions())
-                : new MapPage(page.id(), page.displayName(), page.width(), page.height(), page.projection(), page.drawing(), hotspots, page.worldRegions()));
+                ? new MapPage(resized.id(), resized.displayName(), resized.width(), resized.height(), resized.projection(),
+                    new MapDrawing(pixels, elements), hotspots, old.worldRegions())
+                : hotspots.equals(page.hotspots()) ? page : hotspots(page, hotspots));
         }
         return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), result, book.palette());
     }
@@ -185,26 +186,29 @@ public final class CartographyEdits {
         return new MapPage(page.id(), page.displayName(), page.width(), page.height(), page.projection(), page.drawing(), page.hotspots(), regions);
     }
 
-    private static <T> List<T> editById(List<T> source, java.util.function.Function<T, String> idOf,
-            String id, T value, boolean replace) {
-        var changed = new ArrayList<>(source);
-        int index = -1;
-        for (int i = 0; i < changed.size(); i++) {
-            if (idOf.apply(changed.get(i)).equals(id)) index = i;
-        }
+    private static <T> List<T> editById(List<T> source, String id, T value, boolean replace) {
+        var rows = CartographyRows.freeze(source);
+        int index = rows.indexOfId(id);
         if (replace && index < 0 || !replace && index >= 0) throw CartographyValidator.invalid("id");
-        if (value == null) changed.remove(index);
-        else if (replace) changed.set(index, value);
-        else changed.add(value);
-        return changed;
+        return rows.edit(replace ? index : rows.size(), value);
     }
 
     public static MapPage editElement(MapPage page, String id, MapElement value, boolean replace) {
-        return elements(page, editById(page.drawing().elements(), MapElement::id, id, value, replace));
+        return elements(page, editById(page.drawing().elements(), id, value, replace));
     }
 
     public static MapPage editHotspot(MapPage page, String id, MapHotspot value, boolean replace) {
-        return hotspots(page, editById(page.hotspots(), MapHotspot::id, id, value, replace));
+        return hotspots(page, editById(page.hotspots(), id, value, replace));
+    }
+
+    public static MapPage putRegion(MapPage page, MapWorldRegion value) {
+        var rows = CartographyRows.freeze(page.worldRegions());
+        int index = rows.indexOfId(value.id());
+        return regions(page, rows.edit(index < 0 ? rows.size() : index, value));
+    }
+
+    public static MapPage removeRegion(MapPage page, String id) {
+        return regions(page, editById(page.worldRegions(), id, null, true));
     }
 
     public static MapElement move(MapElement element, double dx, double dy) {

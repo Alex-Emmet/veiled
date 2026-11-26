@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.server.runtime.ServerNextTickQueue;
+import net.methanium.veiled.server.runtime.ServerNextTickQueueFixture;
 import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -31,7 +32,7 @@ public final class WorkspacePreparationGameTests {
     @GameTest
     public void nextTickLimitsRetainQueuedWorkAndSettleDiscardedOwnership(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
-        var queue = new ServerNextTickQueue();
+        var queue = ServerNextTickQueueFixture.withFixedClock();
         var executed = new java.util.ArrayList<Integer>();
         var discarded = new AtomicInteger();
         queue.schedule(server, () -> {
@@ -93,7 +94,7 @@ public final class WorkspacePreparationGameTests {
                 case "release" -> { releases.incrementAndGet(); yield null; }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
-        var queue = new ServerNextTickQueue();
+        var queue = ServerNextTickQueueFixture.withFixedClock();
         var controller = new MapEditorWorldController(server, queue, maps, repository, worlds, null, runtimes);
         controller.open(first, id);
         controller.open(second, id);

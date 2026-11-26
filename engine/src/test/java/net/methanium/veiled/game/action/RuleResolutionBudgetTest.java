@@ -11,6 +11,8 @@ import net.methanium.veiled.game.fixtures.TestSessionFactory;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
 import net.methanium.veiled.game.mechanics.ability.policy.ConsumptionTiming;
@@ -21,16 +23,196 @@ import net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep;
 import net.methanium.veiled.game.mechanics.ability.policy.ResolutionTiming;
 import net.methanium.veiled.game.mechanics.ability.policy.UseResetPolicy;
 import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
+import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
+import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
+import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.death.model.AttackKind;
+import net.methanium.veiled.game.mechanics.death.model.DeathCause;
+import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
+import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
+import net.methanium.veiled.game.mechanics.death.model.DeathSource;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.mechanics.resolution.*;
+import net.methanium.veiled.game.content.core.CoreStatuses;
+import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
+import net.methanium.veiled.game.mechanics.status.StatusFlag;
 
 class RuleResolutionBudgetTest {
+
+    @Test
+    void marionettistFinishesTheSelectedRoundScanBeforeEmittingItsAttack() {
+        var session = TestSessionFactory.createConfiguredRoles("marionettist", "chambermaid", "monk", "soldier");
+        var seats = session.playersBySeat();
+        var owner = seats.getFirst();
+        var chosen = seats.get(1);
+        var decision = java.util.UUID.randomUUID();
+        for (int index = 0; index < 20; index++) {
+            session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(chosen.id(), decision, "chambermaid_info",
+                AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerTarget(seats.getLast().id())));
+        }
+        session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(chosen.id(), decision, "chambermaid_info",
+            AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerListTarget(List.of(chosen.id(), seats.get(2).id()))));
+        SessionTestAccess.advanceRound(session);
+        session.ledger().abilityDecision(session.factContext(), new AbilityDecisionRecord(chosen.id(), decision, "chambermaid_info",
+            AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerTarget(owner.id())));
+
+        var ability = session.newAbilityInstance(owner, AbilityRegistry.get("marionettist_kill"));
+        var target = new AbilityTarget.PlayerTarget(chosen.id());
+        var context = new ResolutionContext(session, ability, null, owner.id(), false, session.round() - 1);
+        var intent = new AbilityIntent(owner.id(), ability.instanceId(), target);
+        var output = new ResolutionAccumulator();
+        var work = ability.definition().effect().begin(context, intent, output);
+
+        advanceInSingleOperationSlices(work, 150, () -> assertTrue(output.lethalAttempts().isEmpty()));
+        assertTrue(work.completedValue());
+        assertEquals(seats.get(2).id(), output.lethalAttempts().getFirst().target());
+
+        var cancelledOutput = new ResolutionAccumulator();
+        var cancelled = ability.definition().effect().begin(context, intent, cancelledOutput);
+        assertFalse(cancelled.advance(new ResolutionWorkBudget(3)));
+        cancelled.cancel();
+        assertThrows(IllegalStateException.class, () -> cancelled.advance(new ResolutionWorkBudget(150)));
+        assertTrue(cancelledOutput.lethalAttempts().isEmpty());
+    }
+
+    @Test
+    void lethalPreparationYieldsBeforeCommittingOneDeathBatch() {
+        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var source = session.players().getFirst();
+        var first = session.players().get(1);
+        var second = session.players().get(2);
+        var primary = new DeathSource(source.id(), "first", AttackKind.ABILITY_KILL, Team.BAD, RoleArchetype.INSTIGATOR);
+        var secondary = new DeathSource(source.id(), "second", AttackKind.ABILITY_KILL, Team.BAD, RoleArchetype.INSTIGATOR);
+        var requests = List.of(
+            new DeathRequest(first.id(), DeathCause.ABILITY, List.of(primary), false),
+            new DeathRequest(second.id(), DeathCause.ABILITY, List.of(primary), false),
+            new DeathRequest(first.id(), DeathCause.ABILITY, List.of(secondary), false));
+        var deaths = new ArrayList<DeathRecord>();
+        var work = session.deaths().beginFinalLethal(requests, new ArrayList<>(), (request, fact) -> {
+            assertFalse(first.alive());
+            assertFalse(second.alive());
+        }, deaths::addAll);
+
+        advanceInSingleOperationSlices(work, 100, () -> {
+            assertTrue(first.alive());
+            assertTrue(second.alive());
+        });
+
+        assertEquals(List.of(first.id(), second.id()), deaths.stream().map(death -> death.victim()).toList());
+        assertEquals(List.of(primary, secondary), deaths.getFirst().sources());
+        assertEquals(deaths.getFirst().batchId(), deaths.getLast().batchId());
+        assertEquals(3, deaths.getFirst().livingBeforeBatch());
+        assertEquals(1, deaths.getFirst().livingAfterBatch());
+    }
+
+    private static void advanceInSingleOperationSlices(ExactWork<?> work, int maxSlices, Runnable whilePending) {
+        assertFalse(work.advance(new ResolutionWorkBudget(0)));
+        for (int slice = 0; slice < maxSlices; slice++) {
+            if (work.advance(new ResolutionWorkBudget(1))) return;
+            whilePending.run();
+        }
+        fail("Rule work did not complete within " + maxSlices + " slices");
+    }
+
+    @Test
+    void belovedPoisonKeepsItsTargetAndNextRandomDrawAcrossSeatScanYields() {
+        assertEquals(runBelovedPoison(100_000), runBelovedPoison(1));
+    }
+
+    private List<Integer> runBelovedPoison(long operationsPerTick) {
+        var session = TestSessionFactory.createConfiguredRoles("beloved", "monk", "saint", "imp");
+        var owner = session.players().getFirst();
+        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("beloved_poison")));
+        var death = session.deaths().resolve(owner.id(), DeathCause.ABILITY);
+        var coordinator = new RuleResolutionCoordinator(session,
+            new ResolutionLimits(100, 1_000, 100, operationsPerTick, 1_000_000));
+        coordinator.enqueueBatch(List.of(new GameEvent.PlayerDied(death)));
+        for (int tick = 0; tick < 1_000 && !coordinator.stable(); tick++) coordinator.pumpForTick(tick);
+
+        assertTrue(coordinator.stable(), coordinator.failure());
+        var poisoned = session.playersBySeat().stream()
+            .filter(player -> session.statuses().find(player, CoreStatuses.POISONED, owner.id()).isPresent())
+            .toList();
+        assertEquals(1, poisoned.size());
+        assertTrue(poisoned.getFirst().alive());
+        return List.of(poisoned.getFirst().seatIndex(), session.random().choose(List.of(1, 2, 3, 4, 5)));
+    }
+
+    @Test
+    void laterPoisonImmunityStillPrecedesEarlierPoisonAcrossMechanicalSlices() {
+        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var actor = session.players().getFirst();
+        var target = session.players().getLast();
+        actor.abilities().add(new AbilityInstance(postLethalEvent("a_poison", AbilityTrigger.ON_MORNING,
+            (context, intent, output) -> {
+                output.status(new StatusApplication(actor.id(), target.id(), CoreStatuses.POISONED, 1));
+                return true;
+            })));
+        actor.abilities().add(new AbilityInstance(postLethalEvent("b_immunity", AbilityTrigger.ON_MORNING,
+            (context, intent, output) -> {
+                output.status(new StatusApplication(actor.id(), target.id(), CoreStatuses.POISON_PROTECTION, 1));
+                return true;
+            })));
+        var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(100, 1_000, 100, 1, 1_000));
+        coordinator.enqueueBatch(List.of(new GameEvent.MorningStarted(0)));
+
+        for (int tick = 0; tick < 1_000 && !coordinator.stable(); tick++) {
+            coordinator.pumpForTick(tick);
+            assertFalse(session.statuses().hasFlag(target, StatusFlag.POISONED));
+        }
+        assertTrue(coordinator.stable(), coordinator.failure());
+        assertTrue(session.statuses().hasFlag(target, StatusFlag.POISON_IMMUNE));
+    }
+
+    @Test
+    void slowLegacyCallbackOverrunsOnceAndTheNextCandidateWaitsForAnotherTick() {
+        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var owner = session.players().getFirst();
+        var clock = new AtomicLong();
+        var calls = new ArrayList<String>();
+        var observations = new ArrayList<ResolutionObserver.Observation>();
+        owner.abilities().add(new AbilityInstance(postLethalEvent("a_slow", AbilityTrigger.ON_MORNING,
+            (context, intent, output) -> {
+                calls.add("slow");
+                clock.addAndGet(8);
+                return true;
+            })));
+        owner.abilities().add(new AbilityInstance(postLethalEvent("b_following", AbilityTrigger.ON_MORNING,
+            (context, intent, output) -> {
+                calls.add("following");
+                return true;
+            })));
+        var observer = new ResolutionObserver() {
+            @Override
+            public void observed(Observation observation) {
+                observations.add(observation);
+            }
+        };
+        var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(100, 1_000, 100),
+            observer, 5, clock::get);
+
+        coordinator.enqueueBatch(List.of(new GameEvent.MorningStarted(0)));
+        coordinator.pumpForTick(0);
+        coordinator.pumpForTick(0);
+        assertEquals(List.of("slow"), calls);
+        var overruns = observations.stream().filter(ResolutionObserver.Observation::timeOverrun).toList();
+        assertEquals(1, overruns.size());
+        assertEquals(8, overruns.getFirst().executionNanos());
+
+        coordinator.pumpForTick(1);
+        assertEquals(List.of("slow", "following"), calls);
+        assertTrue(coordinator.stable(), coordinator.failure());
+    }
 
     @Test
     void oneCandidateResumesWithoutRepeatingItsEffectsOrRng() {
@@ -62,8 +244,8 @@ class RuleResolutionBudgetTest {
         };
         var ability = new AbilityInstance(postLethalEvent("exact", AbilityTrigger.ON_MORNING, effect));
         actor.abilities().add(ability);
-        var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(10_000, 100_000, 1_000,
-            operationsPerTick, 100));
+        var limits = new ResolutionLimits(10_000, 100_000, 1_000, operationsPerTick, 100);
+        var coordinator = new RuleResolutionCoordinator(session, limits);
         coordinator.enqueueBatch(List.of(new GameEvent.MorningStarted(0)));
         coordinator.pumpForTick(0);
         if (operationsPerTick == 1) {
@@ -73,7 +255,9 @@ class RuleResolutionBudgetTest {
             assertEquals(1, operations.get());
         }
 
-        for (int tick = 1; tick < 10 && !coordinator.stable(); tick++) coordinator.pumpForTick(tick);
+        for (int tick = 1; tick <= limits.maxOperationsPerCascade() && !coordinator.stable(); tick++) {
+            coordinator.pumpForTick(tick);
+        }
         assertTrue(coordinator.stable(), coordinator.failure());
         assertEquals(PublicResolutionProgress.READY, coordinator.publicProgress());
         assertEquals(1, starts.get());

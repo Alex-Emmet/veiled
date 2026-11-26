@@ -60,17 +60,27 @@ public record MapSaveTransaction(String mapId, String templateId, long targetRev
     }
 
     AcousticValidationReceipt.Binding acousticBinding() {
+        return acousticBinding(targetDefinition, mapId, templateId, publicationId, targetRevision, requirements);
+    }
+
+    static AcousticValidationReceipt.Binding acousticBinding(MapDefinition definition, UUID operation, long sourceOrdinal,
+            PublicationRequirements requirements) {
+        return acousticBinding(definition, definition.id(), definition.worldTemplateId(), operation, sourceOrdinal, requirements);
+    }
+
+    private static AcousticValidationReceipt.Binding acousticBinding(MapDefinition definition, String mapId, String templateId,
+            UUID operation, long sourceOrdinal, PublicationRequirements requirements) {
         var json = MapJson.geometryV1().create();
         var inputs = new com.google.gson.JsonArray();
         inputs.add(mapId);
         inputs.add(templateId);
-        inputs.add(targetDefinition.artifactRevision());
-        inputs.add(targetDefinition.kind().name());
-        inputs.add(json.toJsonTree(targetDefinition.playArea(), PlayArea.class));
-        inputs.add(json.toJsonTree(targetDefinition.verticalBounds()));
-        inputs.add(json.toJsonTree(targetDefinition.playerSlots().stream().map(slot -> slot.house()).toList()));
+        inputs.add(definition.artifactRevision());
+        inputs.add(definition.kind().name());
+        inputs.add(json.toJsonTree(definition.playArea(), PlayArea.class));
+        inputs.add(json.toJsonTree(definition.verticalBounds()));
+        inputs.add(json.toJsonTree(definition.playerSlots().stream().map(slot -> slot.house()).toList()));
         var digest = PackageHashes.sha256(json.toJson(inputs).getBytes(StandardCharsets.UTF_8));
-        return new AcousticValidationReceipt.Binding(publicationId, templateId, targetRevision, targetDefinition.artifactRevision(),
-            digest, requirements.navigationRequired(), requirements.matchTemplateRequired());
+        return new AcousticValidationReceipt.Binding(operation, templateId, sourceOrdinal,
+            definition.artifactRevision(), digest, requirements.navigationRequired(), requirements.matchTemplateRequired());
     }
 }

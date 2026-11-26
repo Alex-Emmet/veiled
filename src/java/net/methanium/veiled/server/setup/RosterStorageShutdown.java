@@ -18,7 +18,7 @@ public final class RosterStorageShutdown {
     }
 
     public void begin() {
-        if (drained == null) drained = CompletableFuture.allOf(knownPlayers.beginClose(), roster.beginClose());
+        if (drained == null) drained = roster.beginClose(knownPlayers.beginClose());
     }
 
     public boolean poll() {

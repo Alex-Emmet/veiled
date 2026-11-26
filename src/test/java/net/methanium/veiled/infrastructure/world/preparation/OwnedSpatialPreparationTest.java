@@ -25,5 +25,12 @@ class OwnedSpatialPreparationTest {
         assertFalse(handle.timedOut(10));
         clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(11));
         assertTrue(handle.timedOut(10));
+
+        handle.progressed(1);
+        assertFalse(handle.timedOut(10));
+        clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(11));
+        handle.progressed(1);
+        handle.advance(LobbyPreparationStage.LOADING_CHUNKS);
+        assertTrue(handle.timedOut(10));
     }
 }

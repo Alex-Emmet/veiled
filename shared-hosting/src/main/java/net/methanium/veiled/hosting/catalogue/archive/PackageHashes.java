@@ -25,6 +25,19 @@ public final class PackageHashes {
         return HexFormat.of().formatHex(sha256Digest().digest(bytes));
     }
 
+    public static byte[] merkleLeaf(byte[] value) {
+        var digest = sha256Digest();
+        digest.update((byte) 0);
+        return digest.digest(value);
+    }
+
+    public static byte[] merkleBranch(byte[] left, byte[] right) {
+        var digest = sha256Digest();
+        digest.update((byte) 1);
+        digest.update(left);
+        return digest.digest(right);
+    }
+
     public record Content(long byteLength, String sha256) {}
 
     @FunctionalInterface

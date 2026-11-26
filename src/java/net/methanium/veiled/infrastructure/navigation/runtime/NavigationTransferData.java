@@ -26,7 +26,7 @@ public final class NavigationTransferData {
 
     public NavigationMetadata metadata() { return source.metadata(); }
     public boolean paged() { return source.pagedFile() != null; }
-    public boolean sharded() { return metadata().formatVersion() == PagedNavigationFile.SHARDED_ROUTED_FORMAT; }
+    public boolean sharded() { return PagedNavigationFile.shardedPaths(metadata().formatVersion()); }
     public String pageHeader() { return java.util.HexFormat.of().formatHex(source.pagedFile().header()); }
     public int length() { return Math.toIntExact(metadata().encodedBytes()); }
     public String hash() { return metadata().contentHash(); }

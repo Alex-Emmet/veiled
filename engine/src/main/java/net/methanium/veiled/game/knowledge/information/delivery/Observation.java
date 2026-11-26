@@ -7,7 +7,7 @@ import net.methanium.veiled.game.session.state.*;
 
 import java.util.UUID;
 import java.util.List;
-import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
+import net.methanium.veiled.game.knowledge.information.domain.InformationCandidateSet;
 import net.methanium.veiled.game.session.state.MatchPhase;
 
 public record Observation(
@@ -23,7 +23,7 @@ public record Observation(
     String sourceAbilityId,
     boolean unreliable,
     InformationProvenance provenance,
-    List<InformationValue> plausibleValues,
+    InformationCandidateSet candidates,
     net.methanium.veiled.game.history.action.ActionExecutionId executionId,
     long generationFactId,
     InformationValidity validity
@@ -31,7 +31,7 @@ public record Observation(
     public Observation {
         java.util.Objects.requireNonNull(subject);
         java.util.Objects.requireNonNull(validity);
-        plausibleValues = SegmentedList.freeze(plausibleValues);
+        java.util.Objects.requireNonNull(candidates);
     }
 
     public Observation(ObservationType type, UUID observer, InformationSubject subject,
@@ -40,7 +40,7 @@ public record Observation(
             InformationProvenance provenance, List<InformationValue> plausibleValues,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId, long generationFactId) {
         this(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound, sourcePhase,
-            sourceAbilityId, unreliable, provenance, plausibleValues, executionId, generationFactId, new InformationValidity.Always());
+            sourceAbilityId, unreliable, provenance, new InformationCandidateSet(plausibleValues), executionId, generationFactId, new InformationValidity.Always());
     }
 
     public Observation(ObservationType type, UUID observer, InformationSubject subject,
@@ -91,28 +91,32 @@ public record Observation(
             !mechanicalValue.equals(deliveredValue));
     }
 
+    public List<InformationValue> plausibleValues() {
+        return candidates.asList();
+    }
+
     public Observation withValidity(InformationValidity value) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, sourceAbilityId, unreliable, provenance, plausibleValues, executionId, generationFactId, value);
+            sourcePhase, sourceAbilityId, unreliable, provenance, candidates, executionId, generationFactId, value);
     }
 
     public Observation withDeliveredValue(InformationValue newValue) {
         return new Observation(type, observer, subject, mechanicalValue, newValue, recipientPolicy, sourceRound, sourcePhase,
-            sourceAbilityId, unreliable, provenance, plausibleValues, executionId, generationFactId, validity);
+            sourceAbilityId, unreliable, provenance, candidates, executionId, generationFactId, validity);
     }
 
     public Observation withSourceAbility(String abilityId, boolean isUnreliable) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, abilityId, isUnreliable, provenance, plausibleValues, executionId, generationFactId, validity);
+            sourcePhase, abilityId, isUnreliable, provenance, candidates, executionId, generationFactId, validity);
     }
 
     public Observation withProvenance(InformationProvenance value) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, sourceAbilityId, unreliable, value, plausibleValues, executionId, generationFactId, validity);
+            sourcePhase, sourceAbilityId, unreliable, value, candidates, executionId, generationFactId, validity);
     }
 
     public Observation withCorrelation(net.methanium.veiled.game.history.action.ActionExecutionId id, long factId) {
         return new Observation(type, observer, subject, mechanicalValue, deliveredValue, recipientPolicy, sourceRound,
-            sourcePhase, sourceAbilityId, unreliable, provenance, plausibleValues, id, factId, validity);
+            sourcePhase, sourceAbilityId, unreliable, provenance, candidates, id, factId, validity);
     }
 }

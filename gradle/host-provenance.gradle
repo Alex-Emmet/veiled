@@ -50,7 +50,7 @@ def rows = providers.provider {
         }
     }
     (files('settings.gradle', 'gradlew', 'gradlew.bat') + fileTree('gradle') {
-        include '**/*.gradle', 'wrapper/**', 'verification-metadata.xml'
+        include '**/*.gradle', 'wrapper/**', 'verification-metadata.xml', 'h2/gradle.lockfile'
     }).files.each { inputs << ['build', relative(it), it] }
     fileTree('buildSrc') { include 'build.gradle', 'settings.gradle', 'gradle.lockfile', 'src/main/**' }.files.each {
         inputs << ['build', relative(it), it]
@@ -98,11 +98,17 @@ def facts = providers.provider {
 }
 
 def artifactInputs = []
+def pinnedH2 = configurations.getByName('includeInternal').incoming.artifactView {
+    componentFilter { it instanceof ProjectComponentIdentifier && it.projectPath == ':h2' }
+}.files
 def generate = tasks.register('generateHostProvenance', GenerateHostProvenance) {
+    dependsOn pinnedH2
     publicFacts.set(facts)
     outputDirectory.set(layout.buildDirectory.dir('generated/host-provenance'))
     manifestFiles.set(providers.provider {
-        (rows.get() + artifactInputs).sort { a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] }.collect { kind, name, path ->
+        def jar = pinnedH2.singleFile
+        def h2 = ['artifact', "nested-jars/com.h2database:h2:veiled-${h2Commit}:${jar.name}", jar]
+        (rows.get() + artifactInputs + [h2]).sort { a, b -> a[0] <=> b[0] ?: a[1] <=> b[1] }.collect { kind, name, path ->
             def input = objects.newInstance(ManifestFileInput)
             input.kind.set(kind)
             input.logicalName.set(name)

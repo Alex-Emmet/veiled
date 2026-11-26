@@ -7,7 +7,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record RequestRecapPagePayload(RecapArchiveWire.Address address) implements CustomPacketPayload {
-    public static final Type<RequestRecapPagePayload> TYPE = new Type<>(Veiled.id("request_recap_page_v1"));
+    public static final Type<RequestRecapPagePayload> TYPE = new Type<>(Veiled.id("request_recap_page_v2"));
 
     public RequestRecapPagePayload {
         Objects.requireNonNull(address);

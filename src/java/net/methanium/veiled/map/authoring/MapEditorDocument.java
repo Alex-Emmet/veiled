@@ -1,8 +1,5 @@
 package net.methanium.veiled.map.authoring;
 
-import net.methanium.veiled.map.cartography.model.*;
-import net.methanium.veiled.map.cartography.validation.*;
-
 import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.Deque;
@@ -10,34 +7,38 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import net.methanium.veiled.map.authoring.HistorySizes.CartographyHistory.CartographyLease;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
-import net.methanium.veiled.map.cartography.validation.CartographySizeBudget;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 
 public final class MapEditorDocument {
     private interface RetainedHistory {
         long bytes();
         long sequence();
+        CartographyLease cartography();
     }
 
     private record HistoryEntry(
         MapDraftState state,
         String author,
         long bytes,
-        long sequence
+        long sequence,
+        CartographyLease cartography
     ) implements RetainedHistory {}
 
     private record CartographySnapshot(
-        CartographyDefinition definition,
-        long bytes,
+        CartographyLease cartography,
         long sequence
-    ) implements RetainedHistory {}
+    ) implements RetainedHistory {
+        @Override public long bytes() { return 64; }
+    }
 
     private final MapDraft draft;
     private final Deque<HistoryEntry> undo = new ArrayDeque<>();
     private final Deque<HistoryEntry> redo = new ArrayDeque<>();
     private final Deque<CartographySnapshot> cartographyUndo = new ArrayDeque<>();
     private final Deque<CartographySnapshot> cartographyRedo = new ArrayDeque<>();
+    private final HistorySizes.CartographyHistory cartographyHistory = new HistorySizes.CartographyHistory();
     private final long historyBudget;
     private long historyBytes;
     private long nextHistorySequence;
@@ -50,7 +51,6 @@ public final class MapEditorDocument {
     private long baseMapRevision;
     private boolean persisted;
     private MapDraftState cleanState;
-    private final CartographySizeBudget cartographySize = new CartographySizeBudget();
 
     public MapEditorDocument(MapDraft draft) {
         this(draft, 0L, false);
@@ -64,6 +64,7 @@ public final class MapEditorDocument {
         if (historyBudget < 0) throw new IllegalArgumentException("Negative history budget");
         this.historyBudget = historyBudget;
         this.draft = draft;
+        draft.resolveLegacyApproaches();
         this.cleanState = draft.snapshot();
         this.baseMapRevision = baseMapRevision;
         this.persisted = persisted;
@@ -98,7 +99,6 @@ public final class MapEditorDocument {
 
     public void validateCartographyMutation(CartographyDefinition replacement) {
         CartographyValidator.requireValidMutation(draft.cartography(), replacement);
-        cartographySize.requireWithinLimit(replacement);
     }
 
     public boolean mutate(Consumer<MapDraft> mutation) {
@@ -106,7 +106,7 @@ public final class MapEditorDocument {
     }
 
     public String undoAuthor() { return undo.isEmpty() ? "" : undo.peek().author(); }
-    public long historyBytes() { return historyBytes; }
+    public long historyBytes() { return Math.addExact(historyBytes, cartographyHistory.bytes()); }
 
     public boolean mutate(Consumer<MapDraft> mutation, String author) {
         Objects.requireNonNull(mutation);
@@ -119,19 +119,18 @@ public final class MapEditorDocument {
         if (next.equals(previous)) return false;
 
         boolean cartographyChanged = !Objects.equals(previous.cartography(), next.cartography());
-        long previousBytes = HistorySizes.fullState(previous);
-        long previousCartographyBytes = cartographyChanged
-            ? HistorySizes.cartography(previous.cartography())
-            : 0L;
+        long bytes = HistorySizes.draft(previous);
+        var previousCartography = cartographyChanged ? retain(previous.cartography()) : null;
+        var previousHistory = retain(previous, author, bytes);
 
         draft.restore(next);
         if (!previous.paths().equals(next.paths())) pathSourceRevision++;
         if (cartographyChanged) {
-            pushCartography(cartographyUndo, previous.cartography(), previousCartographyBytes);
+            push(cartographyUndo, previousCartography);
             clearHistory(cartographyRedo);
             cartographyRevision++;
         }
-        push(undo, previous, author, previousBytes);
+        push(undo, previousHistory);
         clearHistory(redo);
         trimHistory();
         draftRevision++;
@@ -145,12 +144,14 @@ public final class MapEditorDocument {
 
     private boolean moveHistory(Deque<HistoryEntry> from, Deque<HistoryEntry> to) {
         if (from.isEmpty()) return false;
+        var current = draft.snapshot();
+        var replacement = retain(current, from.peek().author(), HistorySizes.draft(current));
         HistoryEntry entry = from.pop();
-        historyBytes -= entry.bytes();
-        push(to, draft.snapshot(), entry.author());
+        push(to, replacement);
         CartographyDefinition previousCartography = draft.cartography();
         var previousPaths = draft.paths();
         draft.restore(entry.state());
+        release(entry);
         if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
         positionalGeneration++;
         if (!Objects.equals(previousCartography, draft.cartography())) {
@@ -174,13 +175,15 @@ public final class MapEditorDocument {
         if (from.isEmpty()) return false;
 
         MapDraftState previous = draft.snapshot();
-        CartographyDefinition current = draft.cartography();
+        long bytes = HistorySizes.draft(previous);
+        var replacementCartography = retain(previous.cartography());
+        var replacementHistory = retain(previous, "", bytes);
         CartographySnapshot entry = from.pop();
-        historyBytes -= entry.bytes();
-        pushCartography(to, current);
-        draft.setCartography(entry.definition());
+        push(to, replacementCartography);
+        draft.setCartography(entry.cartography().definition());
+        release(entry);
 
-        push(undo, previous, "");
+        push(undo, replacementHistory);
         clearHistory(redo);
         trimHistory();
         draftRevision++;
@@ -194,13 +197,17 @@ public final class MapEditorDocument {
         baseMapRevision = revision;
         persisted = true;
         cleanState = draft.snapshot();
+        discardHistory();
+        dirty = false;
+        viewRevision++;
+    }
+
+    void discardHistory() {
         clearHistory(undo);
         clearHistory(redo);
         clearHistory(cartographyUndo);
         clearHistory(cartographyRedo);
         historyBytes = 0;
-        dirty = false;
-        viewRevision++;
     }
 
     public void markSaved(long revision, MapDraftState savedState) {
@@ -219,39 +226,32 @@ public final class MapEditorDocument {
         dirty = !draft.snapshot().equals(cleanState);
     }
 
-    private void push(Deque<HistoryEntry> history, MapDraftState state, String author) {
-        push(history, state, author, HistorySizes.fullState(state));
+    private HistoryEntry retain(MapDraftState state, String author, long bytes) {
+        return new HistoryEntry(state, author, bytes, nextHistorySequence++, cartographyHistory.retain(state.cartography()));
     }
 
-    private void push(Deque<HistoryEntry> history, MapDraftState state, String author, long bytes) {
-        history.push(new HistoryEntry(state, author, bytes, nextHistorySequence++));
-        historyBytes += bytes;
+    private CartographySnapshot retain(CartographyDefinition definition) {
+        return new CartographySnapshot(cartographyHistory.retain(definition), nextHistorySequence++);
     }
 
-    private void pushCartography(
-            Deque<CartographySnapshot> history,
-            CartographyDefinition definition
-    ) {
-        pushCartography(history, definition, HistorySizes.cartography(definition));
+    private <T extends RetainedHistory> void push(Deque<T> history, T entry) {
+        history.push(entry);
+        historyBytes += entry.bytes();
     }
 
-    private void pushCartography(
-            Deque<CartographySnapshot> history,
-            CartographyDefinition definition,
-            long bytes
-    ) {
-        history.push(new CartographySnapshot(definition, bytes, nextHistorySequence++));
-        historyBytes += bytes;
+    private void release(RetainedHistory entry) {
+        historyBytes -= entry.bytes();
+        entry.cartography().close();
     }
 
     private void clearHistory(Deque<? extends RetainedHistory> history) {
         while (!history.isEmpty()) {
-            historyBytes -= history.removeFirst().bytes();
+            release(history.removeFirst());
         }
     }
 
     private void trimHistory() {
-        while (historyBytes > historyBudget) {
+        while (historyBytes() > historyBudget) {
             List<Deque<? extends RetainedHistory>> histories = List.of(
                 undo,
                 redo,
@@ -265,7 +265,7 @@ public final class MapEditorDocument {
                 .orElse(null);
 
             if (oldest == null) break;
-            historyBytes -= oldest.removeLast().bytes();
+            release(oldest.removeLast());
         }
     }
 }

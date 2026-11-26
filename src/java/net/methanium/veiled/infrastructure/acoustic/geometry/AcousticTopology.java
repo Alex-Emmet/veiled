@@ -2,8 +2,6 @@ package net.methanium.veiled.infrastructure.acoustic.geometry;
 
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
 import net.methanium.veiled.infrastructure.acoustic.access.PortalRoomIndex;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.infrastructure.navigation.storage.StagedNavigationArtifact;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,8 +37,6 @@ public final class AcousticTopology implements AcousticGeometryView, AutoCloseab
     private final Map<Long, List<PortalDescriptor>> portalsByChunk;
     private final PublishedAcousticGeometry publishedGeometry;
     private final PortalRoomIndex portalRooms;
-    private final NavigationGraph navigation;
-    private final StagedNavigationArtifact stagedNavigation;
     private final boolean navigationRequired;
     private final boolean matchTemplateRequired;
 
@@ -75,20 +71,15 @@ public final class AcousticTopology implements AcousticGeometryView, AutoCloseab
         portalsByChunk = Map.copyOf(chunks);
         publishedGeometry = new PublishedAcousticGeometry(grid, portals, true, checkpoint);
         portalRooms = new PortalRoomIndex(this, checkpoint);
-        navigation = null;
-        stagedNavigation = null;
         navigationRequired = false;
         matchTemplateRequired = false;
     }
 
-    private AcousticTopology(AcousticTopology source, NavigationGraph navigation, StagedNavigationArtifact stagedNavigation,
-            boolean navigationRequired, boolean matchTemplateRequired) {
+    private AcousticTopology(AcousticTopology source, boolean navigationRequired, boolean matchTemplateRequired) {
         pages = source.pages;
         grid = source.grid; bounds = source.bounds; nightRooms = source.nightRooms; roomBorders = source.roomBorders;
         portals = source.portals; portalsByPos = source.portalsByPos; publishedGeometry = source.publishedGeometry;
         portalsByChunk = source.portalsByChunk; portalRooms = source.portalRooms;
-        this.navigation = navigation;
-        this.stagedNavigation = stagedNavigation;
         this.navigationRequired = navigationRequired;
         this.matchTemplateRequired = matchTemplateRequired;
     }
@@ -100,8 +91,6 @@ public final class AcousticTopology implements AcousticGeometryView, AutoCloseab
         grid = null;
         nightRooms = null;
         publishedGeometry = null;
-        navigation = null;
-        stagedNavigation = null;
         navigationRequired = descriptor.requiresNavigation();
         matchTemplateRequired = descriptor.requiresMatchTemplate();
         roomBorders = List.of();
@@ -130,22 +119,13 @@ public final class AcousticTopology implements AcousticGeometryView, AutoCloseab
     }
 
     public AcousticTopology requiringMatchTemplate() {
-        return new AcousticTopology(this, navigation, stagedNavigation, navigationRequired, true);
+        return new AcousticTopology(this, navigationRequired, true);
     }
     public boolean requiresMatchTemplate() { return matchTemplateRequired; }
-    public AcousticTopology withNavigation(NavigationGraph graph) {
-        return new AcousticTopology(this, Objects.requireNonNull(graph), null, true, matchTemplateRequired);
-    }
-    public AcousticTopology withStagedNavigation(StagedNavigationArtifact artifact) {
-        return new AcousticTopology(this, null, Objects.requireNonNull(artifact), true, matchTemplateRequired);
-    }
-    AcousticTopology requiringNavigation() {
-        return new AcousticTopology(this, navigation, stagedNavigation, true, matchTemplateRequired);
+    public AcousticTopology requiringNavigation() {
+        return new AcousticTopology(this, true, matchTemplateRequired);
     }
     public boolean requiresNavigation() { return navigationRequired; }
-    public boolean hasNavigationOutput() { return navigation != null || stagedNavigation != null; }
-    public NavigationGraph navigation() { return navigation; }
-    public StagedNavigationArtifact stagedNavigation() { return stagedNavigation; }
 
     @Override
     public AcousticBounds bounds() { return bounds; }

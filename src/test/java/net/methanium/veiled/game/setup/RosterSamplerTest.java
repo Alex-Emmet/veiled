@@ -20,9 +20,16 @@ import net.methanium.veiled.game.content.role.definition.RoleRegistry;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
 import net.methanium.veiled.game.content.role.roster.calibration.RosterSampler;
+import net.methanium.veiled.game.content.role.roster.calibration.RosterCalibrationCache;
+import net.methanium.veiled.game.content.role.roster.model.RosterSamplingRules;
+import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
+import net.methanium.veiled.infrastructure.roster.FileExactRosterStore;
 import net.methanium.veiled.game.content.role.definition.RoleSamplingIdentity;
 
 class RosterSamplerTest {
+    private static final RosterConfiguration THREE_VILLAGERS = new RosterConfiguration(new RosterCounts(1, 0, 0, 1),
+            Set.of("imp", "washerwoman", "chef", "monk"));
+
     @BeforeEach
     void initializeRoles() {
         AbilityRegistry.initialize();
@@ -32,20 +39,18 @@ class RosterSamplerTest {
     @Test
     void samplesUniformlyAcrossSmallSetOfLegalRosters() {
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 1),
-            Set.of("imp", "washerwoman", "chef", "monk"));
         var sampler = new RosterSampler(content, new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content));
         var random = new Random(41);
         var observed = new java.util.HashMap<String, Integer>();
         int trials = 6_000;
 
         for (int i = 0; i < trials; i++) {
-            var roster = sampler.sample(configuration, 2, List.of(),
+            var roster = sampler.sample(THREE_VILLAGERS, 2, List.of(),
                 net.methanium.veiled.game.content.role.roster.model.RosterSamplingRules.unrestricted(), random);
             String villager = roster.selectedRoles().stream().map(role -> role.id())
                 .filter(id -> !id.equals("imp")).findFirst().orElseThrow();
             observed.merge(villager, 1, Integer::sum);
-            assertTrue(net.methanium.veiled.game.content.role.roster.search.RosterPreflight.validate(configuration,
+            assertTrue(net.methanium.veiled.game.content.role.roster.search.RosterPreflight.validate(THREE_VILLAGERS,
                 new net.methanium.veiled.game.content.role.roster.model.RoleRoster(java.util.Map.of(), roster.selectedRoles(), roster.actualCounts()),
                 content).isEmpty());
         }
@@ -85,11 +90,9 @@ class RosterSamplerTest {
     @Test
     void calibrationReportsMarginalsForTheEffectiveRosterRules() {
         var content = ContentCatalog.fromRegistries();
-        var configuration = new RosterConfiguration(new RosterCounts(1, 0, 0, 1),
-            Set.of("imp", "washerwoman", "chef", "monk"));
         var planner = new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content);
         var sampler = new RosterSampler(content, planner);
-        var result = sampler.calibrate(configuration, 2, List.of(),
+        var result = sampler.calibrate(THREE_VILLAGERS, 2, List.of(),
             net.methanium.veiled.game.content.role.roster.model.RosterSamplingRules.unrestricted());
 
         assertTrue(Double.isFinite(result.maximumDifference()));
@@ -97,6 +100,31 @@ class RosterSamplerTest {
             assertTrue(Math.abs(result.probabilities().get(role) - 1.0 / 3.0) < 0.12,
                 role + " probability was " + result.probabilities().get(role));
         }
+    }
+
+    @Test
+    void spilledFallbackSelectsTheSameRosterAndDrawsAsResidentFallback() {
+        var content = ContentCatalog.fromRegistries();
+        var resident = new RosterSampler(content, new RosterPlanner(content));
+        var spill = new RosterSampler(content, new RosterPlanner(content), new RosterCalibrationCache(content, 64),
+            () -> {}, () -> new FileExactRosterStore(() -> {}));
+
+        for (int seed = 0; seed < 8; seed++) {
+            var expectedRandom = new Random(seed);
+            var actualRandom = new Random(seed);
+            var expected = resident.sample(THREE_VILLAGERS, 2, List.of(), rejectProposals(), expectedRandom);
+            var actual = spill.sample(THREE_VILLAGERS, 2, List.of(), rejectProposals(), actualRandom);
+
+            assertEquals(expected, actual);
+            assertEquals(expectedRandom.nextLong(), actualRandom.nextLong());
+        }
+        assertEquals(8, resident.diagnostics().exactFallbacks());
+        assertEquals(8, spill.diagnostics().exactFallbacks());
+    }
+
+    private static RosterSamplingRules rejectProposals() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        return new RosterSamplingRules(ignored -> calls.getAndIncrement() >= 10_000, "");
     }
 
     @Test

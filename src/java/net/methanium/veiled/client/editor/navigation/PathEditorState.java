@@ -8,13 +8,13 @@ import net.methanium.veiled.map.navigation.PathLink;
 final class PathEditorState {
     private boolean enabled;
     private PathEditorTool.Mode mode = PathEditorTool.Mode.LINK;
-    private UUID source;
+    private PathEditorHit.Endpoint source;
     private UUID splitLink;
     private PathEditorHit hit;
     private long generation;
 
     boolean enabled() { return enabled; }
-    UUID source() { return source; }
+    PathEditorHit.Endpoint source() { return source; }
     UUID splitLink() { return splitLink; }
     long generation() { return generation; }
     PathEditorHit hit() { return hit; }
@@ -52,18 +52,35 @@ final class PathEditorState {
             return switch (hit) {
                 case PathEditorHit.Point point -> new MapEditorAction.DeletePathPoint(point.id());
                 case PathEditorHit.Link link -> new MapEditorAction.DeletePathLink(link.id());
+                case PathEditorHit.Approach approach when approach.explicit() -> new MapEditorAction.EditPathBinding(
+                    approach.destinationId(), MapEditorAction.EditPathBinding.Mode.REMOVE, approach.pointId());
                 default -> { clearGesture(); yield null; }
             };
         }
-        if (hit instanceof PathEditorHit.Point point) {
-            if (source == null) source = point.id();
-            else if (source.equals(point.id())) clearGesture();
-            else return new MapEditorAction.ConnectPathPoints(UUID.randomUUID(), source, point.id(), PathLink.Direction.BOTH);
+        if (hit instanceof PathEditorHit.Endpoint endpoint) {
+            if (source == null) source = endpoint;
+            else if (source.equals(endpoint)) clearGesture();
+            else if (source instanceof PathEditorHit.Point point && endpoint instanceof PathEditorHit.Point other) {
+                return new MapEditorAction.ConnectPathPoints(UUID.randomUUID(), point.id(), other.id(), PathLink.Direction.BOTH);
+            } else if (source instanceof PathEditorHit.Point point && endpoint instanceof PathEditorHit.Destination destination) {
+                return addApproach(destination, point);
+            } else if (source instanceof PathEditorHit.Destination destination && endpoint instanceof PathEditorHit.Point point) {
+                return addApproach(destination, point);
+            }
         } else if (hit instanceof PathEditorHit.Terrain terrain && terrain.supported()) {
             var feet = terrain.feet();
             return new MapEditorAction.CreatePathPoint(UUID.randomUUID(), feet.x(), feet.y(), feet.z());
         }
         return null;
+    }
+
+    private static MapEditorAction addApproach(PathEditorHit.Destination destination, PathEditorHit.Point point) {
+        return new MapEditorAction.EditPathBinding(destination.id(), MapEditorAction.EditPathBinding.Mode.ADD, point.id());
+    }
+
+    boolean inspects(boolean attack) {
+        return mode == PathEditorTool.Mode.LINK
+            && (attack && hit instanceof PathEditorHit.Approach || !attack && hit instanceof PathEditorHit.Destination);
     }
 
     private MapEditorAction editClick() {
@@ -72,12 +89,12 @@ final class PathEditorState {
 
             var feet = terrain.feet();
             if (mode == PathEditorTool.Mode.MOVE)
-                return new MapEditorAction.MovePathPoint(source, feet.x(), feet.y(), feet.z());
+                return new MapEditorAction.MovePathPoint(source.id(), feet.x(), feet.y(), feet.z());
             return new MapEditorAction.SplitPathLink(splitLink, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), feet.x(), feet.y(), feet.z());
         }
         if (mode == PathEditorTool.Mode.MOVE && hit instanceof PathEditorHit.Point point) {
-            source = point.id();
+            source = point;
             invalidateHover();
         } else if (mode == PathEditorTool.Mode.SPLIT && hit instanceof PathEditorHit.Link link) {
             splitLink = link.id();
@@ -103,12 +120,18 @@ final class PathEditorState {
         if (action instanceof MapEditorAction.MovePathPoint || action instanceof MapEditorAction.SplitPathLink)
             setMode(PathEditorTool.Mode.LINK);
         else if (action instanceof MapEditorAction.ConnectPathPoints
-                || action instanceof MapEditorAction.DeletePathPoint removed && removed.pointId().equals(source)) clearGesture();
+                || action instanceof MapEditorAction.EditPathBinding binding && binding.mode() == MapEditorAction.EditPathBinding.Mode.ADD
+                || action instanceof MapEditorAction.DeletePathPoint removed && new PathEditorHit.Point(removed.pointId()).equals(source)) clearGesture();
     }
 
-    void reconcile(Predicate<UUID> existingPoint, Predicate<UUID> existingLink) {
+    void reconcile(Predicate<UUID> existingPoint, Predicate<UUID> existingLink, Predicate<UUID> existingDestination) {
         invalidateHover();
-        if ((source != null && !existingPoint.test(source)) || (splitLink != null && !existingLink.test(splitLink)))
+        boolean missingSource = switch (source) {
+            case null -> false;
+            case PathEditorHit.Point point -> !existingPoint.test(point.id());
+            case PathEditorHit.Destination destination -> !existingDestination.test(destination.id());
+        };
+        if (missingSource || splitLink != null && !existingLink.test(splitLink))
             setMode(PathEditorTool.Mode.LINK);
     }
 }

@@ -6,9 +6,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.MapEditorDocument;
 import net.methanium.veiled.map.fixtures.MapFixtures;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
@@ -80,6 +84,21 @@ final class PathNetworkDefinitionTest {
         assertEquals(withBinding.destinationBindings(), split.destinationBindings());
         assertThrows(IllegalArgumentException.class, () -> updated.splitLink(IN.id(), inserted, IN.id(), secondLinkId));
         assertThrows(IllegalArgumentException.class, () -> updated.splitLink(IN.id(), inserted, firstLinkId, firstLinkId));
+    }
+
+    @Test void openingAUniqueLegacyBindingRetainsItsApprovalWhenTheObjectMoves() {
+        var initial = new PositionRegion(0, 64, 0, 0, 0, 1);
+        var draft = MapDraft.lobby("paths", "Paths", "paths", new CircularPlayArea(0, 0, 32), initial);
+        draft.setPaths(ROADS.setBinding(DestinationKey.of(initial), List.of(A)));
+        var document = new MapEditorDocument(draft, 1, true);
+        var binding = draft.paths().destinationBindings().getFirst();
+        assertNotNull(binding.objectId());
+
+        var moved = new PositionRegion(4, 64, 0, 0, 0, 1);
+        assertTrue(document.mutate(value -> value.setDaySpawn(moved)));
+        assertEquals(binding.objectId(), draft.daySpawn().objectId());
+        var fork = MapDraft.fork("copy", draft.build(2)).build(1);
+        assertEquals(List.of(A), NavigationValidationInput.from(fork).approvedApproaches().get(DestinationKey.of(moved)));
     }
 
     @Test void installedReadersProjectHistoricalMetadataAndRequireCurrentPaths(@TempDir Path root) throws Exception {

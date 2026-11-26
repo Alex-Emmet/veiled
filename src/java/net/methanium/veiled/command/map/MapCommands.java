@@ -104,8 +104,7 @@ public final class MapCommands {
                 .then(Commands.argument("id", StringArgumentType.word()).suggests((context, builder) -> {
                     var manager = CommandManagers.require(context.getSource());
                     return CommandSuggestions.suggest(builder, manager.maps().editableMaps().stream()
-                        .filter(map -> !map.id().equals(manager.configuration().waitingConfig().mapId()))
-                        .filter(map -> !manager.maps().templateUsedByOtherMap(map.worldTemplateId(), map.id())).map(MapDefinition::id));
+                        .map(MapDefinition::id).filter(manager.mapOperations()::canDeleteMap));
                 })
                     .then(Commands.literal("confirm").executes(context -> CommandRunner.run(context, "Delete map", () -> {
                         var source = context.getSource();

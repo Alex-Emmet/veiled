@@ -1,6 +1,7 @@
 package net.methanium.veiled.map.model;
 
 import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 
 import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
@@ -39,10 +40,12 @@ public record MapDefinition(
 ) {
     public static final int PATH_SOURCE_SCHEMA = 10;
     public static final int CURRENT_SCHEMA = 11;
+    public static final int CARTOGRAPHY_ARCHIVE_SCHEMA = CartographyArchiveRef.MAP_SCHEMA;
     public static final int HISTORICAL_SCHEMA = 9;
 
     public static boolean supportsInstalledSchema(long schema) {
-        return schema == HISTORICAL_SCHEMA || schema == PATH_SOURCE_SCHEMA || schema == CURRENT_SCHEMA;
+        return schema == HISTORICAL_SCHEMA || schema == PATH_SOURCE_SCHEMA
+            || schema == CURRENT_SCHEMA || schema == CARTOGRAPHY_ARCHIVE_SCHEMA;
     }
 
     public MapDefinition(
@@ -131,6 +134,12 @@ public record MapDefinition(
     public MapDefinition withArtifactRevision(long value) {
         return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
             daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, value, kind, spatial, panorama, paths, boundaryCompilerVersion);
+    }
+
+    public MapDefinition withCartography(CartographyDefinition value) {
+        return new MapDefinition(schemaVersion, id, displayName, worldTemplateId, playArea, verticalBounds,
+            daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, value, artifactRevision,
+            kind, spatial, panorama, paths, boundaryCompilerVersion);
     }
 
     public BoundaryGeometryContract boundaryContract() {

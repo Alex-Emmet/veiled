@@ -26,7 +26,7 @@ public final class PathSourceProtocol {
 
     public record Page(UUID session, UUID transfer, long revision, long base, int sequence,
             String completionDigest, byte[] bytes) implements CustomPacketPayload {
-        public static final Type<Page> TYPE = new Type<>(Veiled.id("map_editor_path_source_page_v1"));
+        public static final Type<Page> TYPE = new Type<>(Veiled.id("map_editor_path_source_page_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Page> CODEC = StreamCodec.of((buf, value) -> {
             writeIdentity(buf, value.session(), value.transfer(), value.revision(), value.base(), value.sequence());
             buf.writeUtf(value.completionDigest(), 64);

@@ -22,16 +22,16 @@ class PathEditorStateTest {
         var b = UUID.randomUUID();
 
         assertNull(click(tool, new PathEditorHit.Point(a), true, false));
-        assertEquals(a, tool.source());
+        assertEquals(new PathEditorHit.Point(a), tool.source());
         var create = assertInstanceOf(MapEditorAction.CreatePathPoint.class,
             click(tool, new PathEditorHit.Terrain(new Vec3(1.25, 8.5, -3.75), true), true, false));
         assertEquals(8.5, create.y());
-        assertEquals(a, tool.source());
+        assertEquals(new PathEditorHit.Point(a), tool.source());
         var command = assertInstanceOf(MapEditorAction.ConnectPathPoints.class,
             click(tool, new PathEditorHit.Point(b), true, false));
         assertEquals(a, command.fromId());
         assertEquals(b, command.toId());
-        assertEquals(a, tool.source());
+        assertEquals(new PathEditorHit.Point(a), tool.source());
         assertNull(click(tool, new PathEditorHit.Point(b), false, true));
 
         tool.accepted(command, tool.generation());
@@ -48,13 +48,13 @@ class PathEditorStateTest {
         long previousGeneration = tool.generation();
 
         var connect = click(tool, new PathEditorHit.Point(b), true, false);
-        tool.reconcile(a::equals, id -> false);
-        assertEquals(a, tool.source());
-        tool.reconcile(b::equals, id -> false);
+        tool.reconcile(a::equals, id -> false, id -> false);
+        assertEquals(new PathEditorHit.Point(a), tool.source());
+        tool.reconcile(b::equals, id -> false, id -> false);
         assertNull(tool.source());
         click(tool, new PathEditorHit.Point(b), true, false);
         tool.accepted(connect, previousGeneration);
-        assertEquals(b, tool.source());
+        assertEquals(new PathEditorHit.Point(b), tool.source());
 
         assertEquals(new MapEditorAction.DeletePathPoint(b), click(tool, new PathEditorHit.Point(b), false, false));
         click(tool, new PathEditorHit.Miss(), false, false);
@@ -66,7 +66,7 @@ class PathEditorStateTest {
         var tool = new PathEditorState();
         tool.setEnabled(true);
         tool.renderHit(new PathEditorHit.Point(UUID.randomUUID()));
-        tool.reconcile(point -> false, link -> false);
+        tool.reconcile(point -> false, link -> false, id -> false);
 
         assertNull(tool.click(true, false));
         tool.renderHit(new PathEditorHit.Terrain(new Vec3(2, 7, 3), true));
@@ -95,6 +95,39 @@ class PathEditorStateTest {
         assertEquals(link, split.linkId());
         tool.accepted(split, tool.generation());
         assertNull(tool.editHint());
+    }
+
+    @Test
+    void eitherEndpointOrderApprovesTheSameInboundApproach() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        var point = new PathEditorHit.Point(UUID.randomUUID());
+        var destination = new PathEditorHit.Destination(UUID.randomUUID());
+        var other = new PathEditorHit.Destination(UUID.randomUUID());
+        var expected = new MapEditorAction.EditPathBinding(destination.id(), MapEditorAction.EditPathBinding.Mode.ADD, point.id());
+
+        assertNull(click(tool, destination, true, false));
+        assertNull(click(tool, other, true, false));
+        assertEquals(destination, tool.source());
+        assertEquals(expected, click(tool, point, true, false));
+        tool.accepted(expected, tool.generation());
+        assertNull(tool.source());
+
+        assertNull(click(tool, point, true, false));
+        assertEquals(expected, click(tool, destination, true, false));
+    }
+
+    @Test
+    void onlyAnExplicitApproachCanBeRemovedByRightClick() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        var destination = UUID.randomUUID();
+        var point = UUID.randomUUID();
+
+        assertNull(click(tool, new PathEditorHit.Destination(destination), false, false));
+        assertNull(click(tool, new PathEditorHit.Approach(destination, point, false), false, false));
+        assertEquals(new MapEditorAction.EditPathBinding(destination, MapEditorAction.EditPathBinding.Mode.REMOVE, point),
+            click(tool, new PathEditorHit.Approach(destination, point), false, false));
     }
 
     @Test

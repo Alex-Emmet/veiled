@@ -4,40 +4,29 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
-import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
-import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import java.util.UUID;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.server.lobby.bootstrap.LobbyQuarantineInventory.Entry;
+import net.methanium.veiled.server.lobby.bootstrap.LobbyQuarantineInventory.Seal;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyJournalStore.Phase;
 import net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyTransactionRecord.CleanupState;
 
 final class PrimaryLobbyRetention {
     private static final List<String> PAYLOADS = List.of("backup", "discarded", "staging", "move-probe");
 
-    record Entry(String path, boolean directory, long length, String sha256) {
-        Entry {
-            if (path.isEmpty() || path.startsWith("/") || path.contains("\\")
-                    || List.of(path.split("/", -1)).stream().anyMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."))
-                    || !PAYLOADS.contains(path.split("/", 2)[0])
-                    || (directory ? length != 0 || sha256 != null : length < 0 || !PrimaryLobbyFiles.isDigest(sha256))) {
-                throw new IllegalArgumentException("Invalid primary lobby cleanup inventory entry");
-            }
-        }
-    }
-
-    record CleanupIntent(java.util.UUID owner, java.util.UUID installation, boolean deleting, List<Entry> entries) {
+    record CleanupIntent(UUID owner, UUID installation, boolean deleting, List<Entry> entries, Seal seal) {
         CleanupIntent {
             Objects.requireNonNull(owner);
             Objects.requireNonNull(installation);
-            entries = List.copyOf(entries);
-            if (entries.stream().map(Entry::path).distinct().count() != entries.size()) {
-                throw new IllegalArgumentException("Duplicate cleanup inventory paths");
+            if ((entries == null) == (seal == null)) throw new IllegalArgumentException("Missing or ambiguous cleanup inventory");
+            if (entries != null) {
+                entries = List.copyOf(entries);
+                if (entries.stream().anyMatch(entry -> !PAYLOADS.contains(entry.path().split("/", 2)[0]))
+                        || entries.stream().map(Entry::path).distinct().count() != entries.size()) {
+                    throw new IllegalArgumentException("Invalid legacy cleanup inventory paths");
+                }
             }
         }
     }
@@ -69,6 +58,8 @@ final class PrimaryLobbyRetention {
             if (!record.progress().terminal()) throw invalid("Cannot reclaim nonterminal primary lobby transaction " + id);
             if (record.cleanupState() != CleanupState.CLEANUP_COMPLETE) {
                 record = clean(record, cancellation);
+            } else {
+                retireInventory(record, cancellation);
             }
             if (record.cleanupState() == CleanupState.CLEANUP_COMPLETE && position < stablePosition
                     && (installed == null || !id.equals(installed.installationId()))) {
@@ -85,7 +76,10 @@ final class PrimaryLobbyRetention {
             var record = store.transaction(owner, id);
             if (record.progress().phase() == Phase.ROLLED_BACK) {
                 var cleaned = record.cleanupState() == CleanupState.CLEANUP_COMPLETE ? record : clean(record, cancellation);
-                if (cleaned.cleanupState() == CleanupState.CLEANUP_COMPLETE) store.archive(owner, cleaned);
+                if (cleaned.cleanupState() == CleanupState.CLEANUP_COMPLETE) {
+                    retireInventory(cleaned, cancellation);
+                    store.archive(owner, cleaned);
+                }
             }
         }
     }
@@ -96,7 +90,8 @@ final class PrimaryLobbyRetention {
         Path transaction = store.transactionPath(journal.id()).getParent();
         Path quarantine = transaction.resolve("quarantine");
         Path intentPath = transaction.resolve("cleanup.json");
-        CleanupIntent intent;
+        Path inventory = transaction.resolve(LobbyQuarantineInventory.FILE);
+        CleanupIntent intent = PrimaryLobbyFiles.exists(intentPath) ? readIntent(record, intentPath) : null;
         if (record.cleanupState() == CleanupState.RETAINED) {
             checkpoint.reached("cleanup-stable-backup");
             boolean partial = journal.phase() == Phase.ROLLED_BACK && journal.directories().stream()
@@ -104,78 +99,86 @@ final class PrimaryLobbyRetention {
             if (partial && !verifyInterruptedCopy(record, transaction, cancellation)) return record;
 
             verifyPayloadRoots(transaction, journal, partial, cancellation);
-            var entries = new ArrayList<Entry>();
-            for (String payload : PAYLOADS) entries.addAll(inventory(transaction, payload, cancellation));
-            intent = new CleanupIntent(record.saveOwnerId(), journal.id(), false, entries);
-            if (PrimaryLobbyFiles.exists(intentPath)) {
-                if (!intent.equals(PrimaryLobbyJournalStore.read(intentPath, CleanupIntent.class))) {
-                    throw invalid("Conflicting primary lobby cleanup intent " + transaction);
-                }
-            } else {
+            if (intent == null) {
+                var trees = PAYLOADS.stream().map(transaction::resolve).toList();
+                var seal = LobbyQuarantineInventory.capture(inventory, transaction, trees, cancellation);
+                intent = new CleanupIntent(record.saveOwnerId(), journal.id(), false, null, seal);
                 PrimaryLobbyJournalStore.write(intentPath, CleanupIntent.class, intent);
+            } else if (intent.deleting()) {
+                throw invalid("Primary lobby cleanup started before recording its intent " + transaction);
             }
+        } else if (intent == null) {
+            throw invalid("Missing primary lobby cleanup intent " + transaction);
+        }
+
+        if (intent.entries() != null) {
+            var seal = LobbyQuarantineInventory.migrate(inventory, intent.entries(), cancellation);
+            intent = new CleanupIntent(intent.owner(), intent.installation(), intent.deleting(), null, seal);
+            PrimaryLobbyJournalStore.write(intentPath, CleanupIntent.class, intent);
+        }
+        if (record.cleanupState() == CleanupState.RETAINED) {
             var updated = record.update(journal, CleanupState.CLEANUP_INTENT);
             store.replace(record, updated);
             record = updated;
-        } else {
-            intent = PrimaryLobbyJournalStore.read(intentPath, CleanupIntent.class);
-        }
-        if (!record.saveOwnerId().equals(intent.owner()) || !journal.id().equals(intent.installation())) {
-            throw invalid("Foreign primary lobby cleanup intent " + transaction);
         }
 
         PrimaryLobbyFiles.mkdir(quarantine);
         if (!intent.deleting()) {
             for (String payload : PAYLOADS) {
-                var expected = intent.entries().stream()
-                    .filter(entry -> entry.path().equals(payload) || entry.path().startsWith(payload + "/")).toList();
-                var source = inventory(transaction, payload, cancellation);
-                var target = inventory(quarantine, payload, cancellation);
-                if (expected.isEmpty() && source.isEmpty() && target.isEmpty()) continue;
-                if (source.equals(expected) && !source.isEmpty() && target.isEmpty()) {
-                    PrimaryLobbyFiles.move(transaction.resolve(payload), quarantine.resolve(payload));
+                Path source = transaction.resolve(payload);
+                Path target = quarantine.resolve(payload);
+                if (PrimaryLobbyFiles.exists(source)) {
+                    if (PrimaryLobbyFiles.exists(target)) throw invalid("Duplicate primary lobby quarantine payload " + target);
+                    LobbyQuarantineInventory.verify(inventory, intent.seal(), transaction, payload, true, cancellation);
+                    PrimaryLobbyFiles.move(source, target);
                     checkpoint.reached("after-quarantine-" + payload);
-                } else if (!source.isEmpty() || !target.equals(expected)) {
-                    throw invalid("Primary lobby quarantine contents do not match their intent " + transaction);
                 }
             }
-            verifyDeleting(transaction, quarantine, intent, cancellation);
-            intent = new CleanupIntent(intent.owner(), intent.installation(), true, intent.entries());
+
+            verifyDeleting(transaction, quarantine, inventory, intent, true, cancellation);
+            intent = new CleanupIntent(intent.owner(), intent.installation(), true, null, intent.seal());
             PrimaryLobbyJournalStore.write(intentPath, CleanupIntent.class, intent);
+        } else {
+            verifyDeleting(transaction, quarantine, inventory, intent, false, cancellation);
         }
 
-        verifyDeleting(transaction, quarantine, intent, cancellation);
-        try (var walk = Files.walk(quarantine)) {
-            for (Path entry : walk.sorted(Comparator.reverseOrder()).toList()) {
-                cancellation.check();
-                Files.delete(entry);
-                DurableFiles.forceDirectory(entry.getParent());
-                checkpoint.reached("after-cleanup-delete");
-            }
-        }
+        LobbyQuarantineInventory.deleteVerifiedTree(quarantine, cancellation, checkpoint, "after-cleanup-delete");
         var finished = record.update(journal, CleanupState.CLEANUP_COMPLETE);
         store.replace(record, finished);
+        LobbyQuarantineInventory.retire(inventory);
         return finished;
     }
 
-    private static void verifyDeleting(Path transaction, Path quarantine, CleanupIntent intent,
-            IoCancellation cancellation) throws IOException {
-        Map<String, Entry> expected = new HashMap<>();
-        intent.entries().forEach(entry -> expected.put(entry.path(), entry));
-        try (var paths = Files.list(quarantine)) {
-            for (Path child : paths.toList()) {
-                String payload = child.getFileName().toString();
-                if (!PAYLOADS.contains(payload)) throw invalid("Unknown primary lobby quarantine payload " + child);
-                for (Entry entry : inventory(quarantine, payload, cancellation)) {
-                    if (!entry.equals(expected.get(entry.path()))) throw invalid("Changed primary lobby quarantine entry " + entry.path());
-                }
-            }
+    private static CleanupIntent readIntent(PrimaryLobbyTransactionRecord record, Path path) throws IOException {
+        var intent = PrimaryLobbyJournalStore.read(path, CleanupIntent.class);
+        if (!record.saveOwnerId().equals(intent.owner()) || !record.progress().id().equals(intent.installation())) {
+            throw invalid("Foreign primary lobby cleanup intent " + path);
         }
+        return intent;
+    }
+
+    private void retireInventory(PrimaryLobbyTransactionRecord record, IoCancellation cancellation) throws IOException {
+        Path transaction = store.transactionPath(record.progress().id()).getParent();
+        Path inventory = transaction.resolve(LobbyQuarantineInventory.FILE);
+        if (!PrimaryLobbyFiles.exists(inventory)) return;
+
+        var intent = readIntent(record, transaction.resolve("cleanup.json"));
+        Path quarantine = transaction.resolve("quarantine");
+        if (!intent.deleting() || intent.seal() == null || PrimaryLobbyFiles.exists(quarantine)) {
+            throw invalid("Unclassified primary lobby quarantine inventory " + inventory);
+        }
+        LobbyQuarantineInventory.verify(inventory, intent.seal(), quarantine, null, false, cancellation);
+        LobbyQuarantineInventory.retire(inventory);
+    }
+
+    private static void verifyDeleting(Path transaction, Path quarantine, Path inventory, CleanupIntent intent,
+            boolean complete, IoCancellation cancellation) throws IOException {
         for (String payload : PAYLOADS) {
             if (PrimaryLobbyFiles.exists(transaction.resolve(payload))) {
                 throw invalid("Primary lobby payload reappeared before cleanup " + transaction.resolve(payload));
             }
         }
+        LobbyQuarantineInventory.verify(inventory, intent.seal(), quarantine, null, complete, cancellation);
     }
 
     private boolean verifyInterruptedCopy(PrimaryLobbyTransactionRecord record, Path transaction, IoCancellation cancellation)
@@ -198,10 +201,13 @@ final class PrimaryLobbyRetention {
     private void verifyPayloadRoots(Path transaction, PrimaryLobbyJournalStore.Journal journal, boolean partial,
             IoCancellation cancellation) throws IOException {
         try (var paths = Files.list(transaction)) {
-            for (Path child : paths.toList()) {
+            for (var children = paths.iterator(); children.hasNext();) {
+                Path child = children.next();
+                cancellation.check();
                 String name = child.getFileName().toString();
                 if (!PAYLOADS.contains(name) && !name.equals("transaction.json") && !name.equals("cleanup.json")
-                        && !name.equals("staging-plan.json") && !name.equals("staging-plan-pages")) {
+                        && !name.equals("staging-plan.json") && !name.equals("staging-plan-pages")
+                        && !name.equals(LobbyQuarantineInventory.FILE)) {
                     throw invalid("Unknown primary lobby transaction entry " + child);
                 }
             }
@@ -212,7 +218,9 @@ final class PrimaryLobbyRetention {
             PrimaryLobbyFiles.checkDirectories(path);
             if (!PrimaryLobbyFiles.exists(path)) continue;
             try (var files = Files.list(path)) {
-                for (Path child : files.toList()) {
+                for (var children = files.iterator(); children.hasNext();) {
+                    Path child = children.next();
+                    cancellation.check();
                     var name = child.getFileName().toString();
                     var directory = journal.directories().stream().filter(progress -> progress.name().equals(name)).findFirst();
                     if (payload.equals("move-probe") || directory.isEmpty()) throw invalid("Unknown primary lobby payload " + child);
@@ -231,39 +239,6 @@ final class PrimaryLobbyRetention {
                 }
             }
         }
-    }
-
-    private static List<Entry> inventory(Path root, String payload, IoCancellation cancellation) throws IOException {
-        Path path = root.resolve(payload);
-        PrimaryLobbyFiles.checkDirectories(path);
-        if (!PrimaryLobbyFiles.exists(path)) return List.of();
-
-        var entries = new ArrayList<Entry>();
-        try (var walk = Files.walk(path)) {
-            for (Path file : walk.sorted().toList()) {
-                cancellation.check();
-                String relative = PackagePaths.relative(root, file);
-                if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
-                    entries.add(new Entry(relative, true, 0, null));
-                } else {
-                    PrimaryLobbyFiles.checkFile(file);
-                    entries.add(new Entry(relative, false, Files.size(file), fileDigest(file, cancellation)));
-                }
-            }
-        }
-        return List.copyOf(entries);
-    }
-
-    private static String fileDigest(Path file, IoCancellation cancellation) throws IOException {
-        var digest = PackageHashes.sha256Digest();
-        try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] buffer = new byte[64 * 1024];
-            for (int read; (read = input.read(buffer)) >= 0;) {
-                cancellation.check();
-                digest.update(buffer, 0, read);
-            }
-        }
-        return java.util.HexFormat.of().formatHex(digest.digest());
     }
 
     private static IOException invalid(String message) { return new PrimaryLobbyInstaller.IdentityException(message); }

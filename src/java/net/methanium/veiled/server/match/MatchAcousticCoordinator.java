@@ -15,7 +15,7 @@ public final class MatchAcousticCoordinator {
     public static void publish(UUID room, UUID match, SpatialContextId context, PlayerSpatialContexts contexts,
             SpatialVoiceSnapshot snapshot, long tick) {
         var contribution = snapshot.contributions().get(context);
-        if (contribution == null || !contribution.acoustics().terminal()) return;
+        if (contribution == null || !contribution.availableForVoice() || !contribution.acoustics().terminal()) return;
         var speakers = snapshot.connections().entrySet().stream()
             .filter(entry -> entry.getKey() instanceof ServerPlayer)
             .sorted(java.util.Comparator.comparing(entry -> entry.getValue().playerId())).toList();

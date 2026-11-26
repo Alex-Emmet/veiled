@@ -4,10 +4,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
@@ -17,16 +19,34 @@ import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 
 final class LobbyBundleCollection {
-    enum Phase { QUARANTINE, DELETE, COMPLETE }
+    enum Phase { PREPARE, QUARANTINE, DELETE, COMPLETE }
 
-    record Intent(String treeDigest, LobbyCopyPlan inventory, Phase phase) {
+    record Intent(String treeDigest, LobbyCopyPlan inventory, Phase phase, UUID owner, UUID operation,
+            LobbyReleaseIdentity identity, LobbyQuarantineInventory.Seal seal) {
         Intent {
             PackagePaths.requireHash(treeDigest);
-            java.util.Objects.requireNonNull(inventory);
-            java.util.Objects.requireNonNull(phase);
+            Objects.requireNonNull(phase);
+            if (inventory != null) {
+                if (owner != null || operation != null || identity != null || seal != null || phase == Phase.PREPARE) {
+                    throw new IllegalArgumentException("Ambiguous legacy lobby bundle collection intent");
+                }
+            } else {
+                Objects.requireNonNull(owner);
+                Objects.requireNonNull(operation);
+                Objects.requireNonNull(identity);
+                if ((phase == Phase.PREPARE) != (seal == null)) {
+                    throw new IllegalArgumentException("Missing or unexpected lobby bundle collection seal");
+                }
+            }
         }
 
-        Intent phase(Phase next) { return new Intent(treeDigest, inventory, next); }
+        UUID saveOwner() { return inventory == null ? owner : inventory.saveOwnerId(); }
+        UUID operationId() { return inventory == null ? operation : inventory.operationId(); }
+        LobbyReleaseIdentity release() { return inventory == null ? identity : inventory.identity(); }
+
+        Intent advance(Phase next, LobbyQuarantineInventory.Seal nextSeal) {
+            return new Intent(treeDigest, null, next, saveOwner(), operationId(), release(), nextSeal);
+        }
     }
 
     private final Path bundles, operations;
@@ -49,8 +69,8 @@ final class LobbyBundleCollection {
         PrimaryLobbyFiles.checkDirectories(bundles);
         if (Files.notExists(bundles, LinkOption.NOFOLLOW_LINKS)) return;
 
-        try (var entries = Files.list(bundles)) {
-            for (Path bundle : entries.sorted().toList()) {
+        try (var entries = Files.newDirectoryStream(bundles)) {
+            for (Path bundle : entries) {
                 cancellation.check();
                 String digest = bundle.getFileName().toString();
                 if (PrimaryLobbyFiles.isDigest(digest) && !reachable.contains(digest)) {
@@ -79,39 +99,21 @@ final class LobbyBundleCollection {
         }
         String tree = PrimaryLobbyFiles.treeDigest(bundle, cancellation);
         UUID id = UUID.randomUUID();
-        var directories = new ArrayList<String>();
-        var files = new ArrayList<LobbyCopyPlan.File>();
-        try (var walk = Files.walk(bundle)) {
-            for (var entry : walk.sorted().toList()) {
-                cancellation.check();
-                if (entry.equals(bundle)) continue;
-
-                String path = PackagePaths.relative(bundle, entry);
-                if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
-                    directories.add(path);
-                } else {
-                    PrimaryLobbyFiles.checkFile(entry);
-                    files.add(new LobbyCopyPlan.File(path, Files.size(entry), LobbyCopyPlan.digest(entry, cancellation)));
-                }
-            }
-        }
-        var intent = new Intent(tree, new LobbyCopyPlan(owner, id, document.identity(), directories, files), Phase.QUARANTINE);
-        Path operation = operations.resolve(id.toString());
-        PrimaryLobbyFiles.mkdir(operation);
-        write(operation, intent);
+        var intent = new Intent(tree, null, Phase.PREPARE, owner, id, document.identity(), null);
+        Path operation = LobbyDeploymentOperations.begin(operations, id, Intent.class, intent);
         checkpoint.reached("bundle-collection-intent");
         resume(operation, bundle, intent, cancellation);
     }
 
     private void recover(UUID owner, Set<String> reachable, IoCancellation cancellation) throws IOException {
         LobbyDeploymentOperations.recover(operations, Intent.class, cancellation, (operation, intent) -> {
-            if (!owner.equals(intent.inventory().saveOwnerId())
-                    || !operation.getFileName().toString().equals(intent.inventory().operationId().toString())) {
-                throw conflict(operation);
+            LobbyDeploymentOperations.requireOwner(operation, owner, intent.saveOwner(), intent.operationId());
+            if (intent.phase() == Phase.COMPLETE) {
+                retireInventory(operation, intent, cancellation);
+                return;
             }
-            if (intent.phase() == Phase.COMPLETE) return;
 
-            var digest = intent.inventory().identity().releaseManifestSha256();
+            var digest = intent.release().releaseManifestSha256();
             if (reachable.contains(digest)) throw conflict(operation);
 
             if (!leases.tryMaintenance(owner, digest, () -> resume(operation, bundles.resolve(digest), intent, cancellation))) {
@@ -122,25 +124,63 @@ final class LobbyBundleCollection {
 
     private void resume(Path operation, Path source, Intent intent, IoCancellation cancellation) throws IOException {
         Path archive = operation.resolve("bundle");
-        if (intent.phase() == Phase.QUARANTINE) {
-            String original = PrimaryLobbyFiles.treeDigest(source, cancellation);
-            String quarantined = PrimaryLobbyFiles.treeDigest(archive, cancellation);
-            if (intent.treeDigest().equals(original) && quarantined == null) {
-                PrimaryLobbyFiles.move(source, archive);
-                checkpoint.reached("bundle-collection-quarantined");
-            } else if (original != null || !intent.treeDigest().equals(quarantined)) {
+        Path inventory = operation.resolve(LobbyQuarantineInventory.FILE);
+        if (intent.phase() == Phase.PREPARE) {
+            if (PrimaryLobbyFiles.exists(archive) || !intent.treeDigest().equals(PrimaryLobbyFiles.treeDigest(source, cancellation))) {
                 throw conflict(operation);
             }
-            intent.inventory().requireComplete(archive, cancellation);
-            intent = intent.phase(Phase.DELETE);
+            var seal = LobbyQuarantineInventory.capture(inventory, source, List.of(source), cancellation);
+            intent = intent.advance(Phase.QUARANTINE, seal);
+            write(operation, intent);
+        } else if (intent.inventory() != null) {
+            if (intent.phase() == Phase.QUARANTINE) {
+                Path tree = PrimaryLobbyFiles.exists(source) ? source : archive;
+                if (!intent.treeDigest().equals(PrimaryLobbyFiles.treeDigest(tree, cancellation))) throw conflict(operation);
+            }
+
+            var legacy = intent.inventory();
+            var entries = Stream.concat(
+                legacy.directories().stream().map(path -> new LobbyQuarantineInventory.Entry(path, true, 0, null)),
+                legacy.files().stream().map(file -> new LobbyQuarantineInventory.Entry(file.path(), false, file.length(), file.sha256())))
+                .toList();
+            var seal = LobbyQuarantineInventory.migrate(inventory, entries, cancellation);
+            intent = intent.advance(intent.phase(), seal);
             write(operation, intent);
         }
-        if (PrimaryLobbyFiles.exists(source)) throw conflict(operation);
 
-        intent.inventory().requirePartial(archive, ignored -> null, cancellation, ignored -> false);
-        if (PrimaryLobbyFiles.exists(archive)) RetainedLobbyBundleStore.deleteVerifiedTree(archive, cancellation);
+        if (intent.phase() == Phase.QUARANTINE) {
+            boolean sourcePresent = PrimaryLobbyFiles.exists(source);
+            if (sourcePresent == PrimaryLobbyFiles.exists(archive)) throw conflict(operation);
 
-        write(operation, intent.phase(Phase.COMPLETE));
+            LobbyQuarantineInventory.verify(inventory, intent.seal(), sourcePresent ? source : archive, null, true, cancellation);
+            if (sourcePresent) {
+                PrimaryLobbyFiles.move(source, archive);
+                checkpoint.reached("bundle-collection-quarantined");
+                LobbyQuarantineInventory.verify(inventory, intent.seal(), archive, null, true, cancellation);
+            }
+
+            intent = intent.advance(Phase.DELETE, intent.seal());
+            write(operation, intent);
+        } else {
+            if (PrimaryLobbyFiles.exists(source)) throw conflict(operation);
+            LobbyQuarantineInventory.verify(inventory, intent.seal(), archive, null, false, cancellation);
+        }
+        if (PrimaryLobbyFiles.exists(archive)) {
+            LobbyQuarantineInventory.deleteVerifiedTree(archive, cancellation, checkpoint, "bundle-collection-after-delete");
+        }
+
+        write(operation, intent.advance(Phase.COMPLETE, intent.seal()));
+        LobbyQuarantineInventory.retire(inventory);
+    }
+
+    private static void retireInventory(Path operation, Intent intent, IoCancellation cancellation) throws IOException {
+        Path inventory = operation.resolve(LobbyQuarantineInventory.FILE);
+        if (!PrimaryLobbyFiles.exists(inventory)) return;
+
+        Path archive = operation.resolve("bundle");
+        if (intent.seal() == null || PrimaryLobbyFiles.exists(archive)) throw conflict(operation);
+        LobbyQuarantineInventory.verify(inventory, intent.seal(), archive, null, false, cancellation);
+        LobbyQuarantineInventory.retire(inventory);
     }
 
     private static void write(Path operation, Intent intent) throws IOException {

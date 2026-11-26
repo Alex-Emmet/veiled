@@ -7,11 +7,15 @@ import net.methanium.veiled.game.knowledge.information.value.*;
 
 import net.methanium.veiled.game.session.state.*;
 
-import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.LongStream;
 import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
 import net.methanium.veiled.game.knowledge.information.search.PlayerCombinations;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
@@ -32,15 +36,11 @@ public final class PublicInformationDomains {
     }
 
     record RegisteredRoleInputs(PublicWorldQuery.Inputs world, UUID subject, boolean alive,
-            List<String> roles) implements DomainInputs {
-        RegisteredRoleInputs {
-            roles = List.copyOf(roles);
-        }
-
+            List<String> roles) implements DomainInputs.Streaming {
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(roles.iterator(), id -> new PublicWorldQuery(world)
-                .registration(subject, alive, identity -> identity.roleId().equals(id)).beginWork(), InformationValue::role);
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return DomainSearch.visit(roles.iterator(), id -> new PublicWorldQuery(world)
+                .registration(subject, alive, identity -> identity.roleId().equals(id)).beginWork(), InformationValue::role, visitor);
         }
     }
 
@@ -60,8 +60,7 @@ public final class PublicInformationDomains {
 
         @Override
         public ExactWork<List<InformationValue>> beginEnumeration() {
-            var masks = java.util.stream.LongStream.range(0, 1L << guesses.size()).iterator();
-            return DomainSearch.filter(masks, mask -> {
+            return possibleMaskCounts(guesses.size(), mask -> {
                 var query = new PublicWorldQuery(world);
                 for (int index = 0; index < guesses.size(); index++) {
                     var guess = guesses.get(index);
@@ -69,8 +68,17 @@ public final class PublicInformationDomains {
                     query.registration(guess.player(), identity -> identity.roleId().equals(guess.roleId()) == correct);
                 }
                 return query.beginWork();
-            }, Long::bitCount).map(counts -> counts.stream().distinct().sorted().map(InformationValue::integer).toList());
+            });
         }
+    }
+
+    static ExactWork<List<InformationValue>> possibleMaskCounts(int size, Function<Long, ExactWork<Boolean>> possible) {
+        var masks = LongStream.range(0, 1L << size).iterator();
+        var counts = new TreeSet<Integer>();
+        return DomainSearch.visit(masks, possible, Long::bitCount, count -> {
+            counts.add(count);
+            return ExactWork.completed(null);
+        }).map(ignored -> counts.stream().map(InformationValue::integer).toList());
     }
 
     public static InformationDomain sagePairs(UUID observer) {
@@ -83,20 +91,20 @@ public final class PublicInformationDomains {
     }
 
     record SageInputs(PublicWorldQuery.Inputs world, List<UUID> eligible, Set<UUID> aliveBeforeNight,
-            InformationValue mechanicalValue) implements DomainInputs {
+            InformationValue mechanicalValue) implements DomainInputs.Streaming {
         SageInputs {
             eligible = InformationDomains.requirePlayers(eligible, 2);
             aliveBeforeNight = Set.copyOf(aliveBeforeNight);
         }
 
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(new PlayerCombinations(eligible, 2),
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return DomainSearch.visit(new PlayerCombinations(eligible, 2),
                 pair -> DomainSearch.any(pair.stream().filter(aliveBeforeNight::contains).iterator(),
                     player -> new PublicWorldQuery(world).roleBeforeNight(player, role ->
                         net.methanium.veiled.game.content.role.synergy.RoleCapabilities.has(role, world.content(),
                             net.methanium.veiled.game.content.role.synergy.RoleCapability.INSTIGATOR_NIGHT_KILL)).beginWork()),
-                pair -> InformationDomains.presentPlayers(pair, mechanicalValue));
+                pair -> InformationDomains.presentPlayers(pair, mechanicalValue), visitor);
         }
     }
 
@@ -160,15 +168,11 @@ public final class PublicInformationDomains {
             .map(world -> new StewardInputs(world, others(world, observer))));
     }
 
-    record StewardInputs(PublicWorldQuery.Inputs world, List<UUID> eligible) implements DomainInputs {
-        StewardInputs {
-            eligible = List.copyOf(eligible);
-        }
-
+    record StewardInputs(PublicWorldQuery.Inputs world, List<UUID> eligible) implements DomainInputs.Streaming {
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(eligible.iterator(), player -> new PublicWorldQuery(world)
-                .registration(player, identity -> identity.team() == Team.GOOD).beginWork(), InformationValue::player);
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return visitPossiblePlayers(eligible, player -> new PublicWorldQuery(world).registration(player,
+                identity -> identity.team() == Team.GOOD).beginWork(), visitor);
         }
     }
 
@@ -187,18 +191,18 @@ public final class PublicInformationDomains {
     }
 
     record KnightInputs(PublicWorldQuery.Inputs world, List<UUID> eligible,
-            InformationValue mechanicalValue) implements DomainInputs {
+            InformationValue mechanicalValue) implements DomainInputs.Streaming {
         KnightInputs {
             eligible = InformationDomains.requirePlayers(eligible, 2);
         }
 
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(new PlayerCombinations(eligible, 2), pair -> {
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return DomainSearch.visit(new PlayerCombinations(eligible, 2), pair -> {
                 var query = new PublicWorldQuery(world);
                 pair.forEach(player -> query.registration(player, identity -> identity.archetype() != RoleArchetype.INSTIGATOR));
                 return query.beginWork();
-            }, pair -> InformationDomains.presentPlayers(pair, mechanicalValue));
+            }, pair -> InformationDomains.presentPlayers(pair, mechanicalValue), visitor);
         }
     }
 
@@ -214,16 +218,17 @@ public final class PublicInformationDomains {
         });
     }
 
-    record RoleHolderInputs(PublicWorldQuery.Inputs world, String roleId, List<UUID> eligible) implements DomainInputs {
-        RoleHolderInputs {
-            eligible = List.copyOf(eligible);
-        }
-
+    record RoleHolderInputs(PublicWorldQuery.Inputs world, String roleId, List<UUID> eligible) implements DomainInputs.Streaming {
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(eligible.iterator(), player -> new PublicWorldQuery(world)
-                .role(player, role -> role.id().equals(roleId)).beginWork(), InformationValue::player);
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return visitPossiblePlayers(eligible, player -> new PublicWorldQuery(world).role(player,
+                role -> role.id().equals(roleId)).beginWork(), visitor);
         }
+    }
+
+    private static ExactWork<Void> visitPossiblePlayers(List<UUID> players, Function<UUID, ExactWork<Boolean>> possible,
+            Function<InformationValue, ExactWork<Void>> visitor) {
+        return DomainSearch.visit(players.iterator(), possible, InformationValue::player, visitor);
     }
 
     public static InformationDomain possibleGoodRegistrationClaim(UUID observer) {
@@ -235,76 +240,83 @@ public final class PublicInformationDomains {
         });
     }
 
-    record GoodClaimInputs(PublicWorldQuery.Inputs world, List<UUID> players, List<String> goodRoles) implements DomainInputs {
+    record GoodClaimInputs(PublicWorldQuery.Inputs world, List<UUID> players, List<String> goodRoles) implements DomainInputs.Streaming {
         GoodClaimInputs {
             players = List.copyOf(players);
             goodRoles = List.copyOf(goodRoles);
         }
 
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            var claims = players.stream().flatMap(player -> goodRoles.stream()
-                .map(role -> new PlayerRoleValue(player, role))).iterator();
-            return DomainSearch.filter(claims, claim -> new PublicWorldQuery(world).registration(claim.player(), identity ->
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            var claims = LongStream.range(0, (long) players.size() * goodRoles.size()).mapToObj(index ->
+                new PlayerRoleValue(players.get((int) (index / goodRoles.size())),
+                    goodRoles.get((int) (index % goodRoles.size())))).iterator();
+            return DomainSearch.visit(claims, claim -> new PublicWorldQuery(world).registration(claim.player(), identity ->
                     identity.team() == Team.GOOD && identity.roleId().equals(claim.roleId())).beginWork(),
-                claim -> InformationValue.playerRoles(List.of(claim)));
+                claim -> InformationValue.playerRoles(List.of(claim)), visitor);
         }
     }
 
     public static InformationDomain candidateRole(UUID observer, RoleArchetype archetype) {
         return InputInformationDomain.resumable((session, request) -> {
-            var roles = session.possibleRoleIds().stream().sorted()
+            var rolesOfArchetype = session.possibleRoleIds().stream().sorted()
                 .filter(id -> session.content().role(id).archetype() == archetype).toList();
             return PublicWorldQuery.beginCapture(session, observer, Set.of())
-                .map(world -> new CandidateRoleInputs(world, others(world, observer), archetype, roles));
+                .map(world -> new CandidateRoleInputs(world, others(world, observer), archetype, rolesOfArchetype));
         });
     }
 
     record CandidateRoleInputs(PublicWorldQuery.Inputs world, List<UUID> players, RoleArchetype archetype,
-            List<String> roles) implements DomainInputs {
-        CandidateRoleInputs {
-            players = List.copyOf(players);
-            roles = List.copyOf(roles);
-        }
-
+            List<String> rolesOfArchetype) implements DomainInputs.Streaming {
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
             record Candidate(List<UUID> pair, String role) {}
             var noMatch = new PublicWorldQuery(world);
             players.forEach(player -> noMatch.registration(player, identity -> identity.archetype() != archetype));
-            var candidates = roles.stream().flatMap(role -> {
-                var pairs = new ArrayList<List<UUID>>();
-                new PlayerCombinations(players, 2).forEachRemaining(pairs::add);
-                return pairs.stream().map(pair -> new Candidate(pair, role));
-            }).iterator();
-            return noMatch.beginWork().then(none -> DomainSearch.filter(candidates, candidate -> new PublicWorldQuery(world)
-                    .someRegistration(candidate.pair(), identity -> identity.roleId().equals(candidate.role())).beginWork(),
-                candidate -> InformationValue.candidateRole(candidate.pair(), candidate.role())).map(matches -> {
-                    var values = new ArrayList<InformationValue>();
-                    if (none) values.add(InformationValue.candidateNoMatch());
-                    values.addAll(matches);
-                    return List.copyOf(values);
-                }));
+            return noMatch.beginWork().then(none -> {
+                var first = none ? visitor.apply(InformationValue.candidateNoMatch()) : ExactWork.<Void>completed(null);
+                return first.then(ignored -> {
+                    var candidates = new Iterator<Candidate>() {
+                        private int role;
+                        private Iterator<List<UUID>> pairs = rolesOfArchetype.isEmpty() ? null : new PlayerCombinations(players, 2);
+
+                        @Override
+                        public boolean hasNext() {
+                            return role < rolesOfArchetype.size();
+                        }
+
+                        @Override
+                        public Candidate next() {
+                            if (!hasNext()) throw new NoSuchElementException();
+                            var candidate = new Candidate(pairs.next(), rolesOfArchetype.get(role));
+                            if (!pairs.hasNext() && ++role < rolesOfArchetype.size()) pairs = new PlayerCombinations(players, 2);
+                            return candidate;
+                        }
+                    };
+                    return DomainSearch.visit(candidates, candidate -> new PublicWorldQuery(world)
+                            .someRegistration(candidate.pair(), identity -> identity.roleId().equals(candidate.role())).beginWork(),
+                        candidate -> InformationValue.candidateRole(candidate.pair(), candidate.role()), visitor);
+                });
+            });
         }
     }
 
     public static InformationDomain dreamerPair(UUID observer, UUID target) {
         return InputInformationDomain.resumable((session, request) -> {
-            var pairs = InformationDomains.dreamerPair().candidates(session, request);
+            var ids = CandidateRoles.ids(session);
             return PublicWorldQuery.beginCapture(session, observer, Set.of())
-                .map(world -> new DreamerPairInputs(world, target, pairs));
+                .map(world -> new DreamerPairInputs(world, target, ids));
         });
     }
 
-    record DreamerPairInputs(PublicWorldQuery.Inputs world, UUID target, List<InformationValue> pairs) implements DomainInputs {
-        DreamerPairInputs {
-            pairs = List.copyOf(pairs);
-        }
-
+    record DreamerPairInputs(PublicWorldQuery.Inputs world, UUID target, List<String> roles) implements DomainInputs.Streaming {
         @Override
-        public ExactWork<List<InformationValue>> beginEnumeration() {
-            return DomainSearch.filter(pairs.iterator(), value -> new PublicWorldQuery(world)
-                .registration(target, identity -> value.roleIds().contains(identity.roleId())).beginWork(), value -> value);
+        public ExactWork<Void> beginVisit(Function<InformationValue, ExactWork<Void>> visitor) {
+            return DomainSearch.visit(InformationDomains.dreamerPairs(world.content(), roles), value -> {
+                if (value == null) return ExactWork.completed(false);
+                return new PublicWorldQuery(world)
+                    .registration(target, identity -> value.roleIds().contains(identity.roleId())).beginWork();
+            }, value -> value, visitor);
         }
     }
 

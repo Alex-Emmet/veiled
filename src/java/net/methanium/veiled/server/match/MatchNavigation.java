@@ -4,6 +4,11 @@ import net.methanium.veiled.game.session.state.*;
 
 import java.util.*;
 import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.map.model.position.PositionKind;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -11,6 +16,7 @@ import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.spatial.PlayerSpatialContexts;
 import net.methanium.veiled.server.spatial.SpatialNavigationDelivery;
 import net.methanium.veiled.spatial.*;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,6 +27,7 @@ public final class MatchNavigation {
     private final NavigationTransferData data;
     private final NavigationAccessProjector projector;
     private final SpatialNavigationDelivery delivery;
+    private final Map<UUID, PositionTarget> insideMeeting = new HashMap<>();
     public MatchNavigation(MinecraftMatchHost host, GameSession session, NavigationTransferData data) {
         this.host = host; this.session = session; this.data = data;
         var server = host.runtimeLevel().getServer();
@@ -38,13 +45,66 @@ public final class MatchNavigation {
         delivery.tick(players, ignored -> access);
         var contexts = ServerRuntime.get(host.runtimeLevel().getServer()).spatialContexts();
         for (var player : players) {
-            var assignment = session.positionFor(player.getUUID());
-            boolean guide = assignment != null && !session.positionController().atAssignment(player.getUUID())
-                && NavigationGuidancePolicy.active(assignment.kind(), session.phase());
-            contexts.guidance(player, guide ? session.phase().name() + "." + assignment.kind().name() : "",
-                guide ? assignment.target().target() : null);
+            var id = player.getUUID();
+            var assignment = session.positionFor(id);
+            if (assignment == null || session.positionController().atAssignment(id)
+                    || !NavigationGuidancePolicy.active(assignment.kind(), session.phase())) {
+                clearGuidance(contexts, player);
+                continue;
+            }
+
+            var seat = assignment.target().target();
+            if (assignment.kind() != PositionKind.MEETING_SEAT) {
+                insideMeeting.remove(id);
+                contexts.guidance(player, session.phase().name() + "." + assignment.kind().name(), seat,
+                    false, assignmentId(assignment, id));
+                continue;
+            }
+
+            var meeting = host.runtimeDefinition().meetingArea();
+            var anchor = seat.anchor();
+            if (meeting == null || !meeting.target().contains(anchor.x(), anchor.y(), anchor.z())) {
+                clearGuidance(contexts, player);
+                continue;
+            }
+
+            var position = player.position();
+            if (meeting.target().contains(position.x, position.y, position.z)) insideMeeting.put(id, seat);
+            boolean localOnly = seat.equals(insideMeeting.get(id));
+            if (!localOnly) insideMeeting.remove(id);
+            contexts.guidance(player, localOnly ? "MEETING.MEETING_SEAT" : "MEETING.area",
+                localOnly ? seat : meeting.target(), localOnly, localOnly ? null : destinationId("meeting-area", meeting));
         }
     }
+
+    private void clearGuidance(PlayerSpatialContexts contexts, ServerPlayer player) {
+        insideMeeting.remove(player.getUUID());
+        contexts.guidance(player, "", null);
+    }
+
+    private UUID assignmentId(PositionAssignment assignment, UUID player) {
+        var region = assignment.target();
+        if (region.objectId() != null) return region.objectId();
+
+        if (assignment.kind() == PositionKind.HOUSE) {
+            return destinationId("home/" + session.player(player).seatIndex(), region);
+        }
+        if (assignment.kind() == PositionKind.EXECUTION_SLOT) {
+            var execution = session.map().executionPositions();
+            for (int i = 0; i < execution.size(); i++) {
+                if (execution.get(i) == region) return destinationId("execution/" + i, region);
+            }
+        }
+        return null;
+    }
+
+    private UUID destinationId(String key, PositionRegion region) {
+        return LegacySourceReader.destinationId(host.runtimeDefinition().id(), key, region);
+    }
+
     public void request(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress page) { delivery.request(player, id, sequence, hash, page); }
-    public void forget(UUID player) { delivery.forget(player); }
+    public void forget(UUID player) {
+        insideMeeting.remove(player);
+        delivery.forget(player);
+    }
 }

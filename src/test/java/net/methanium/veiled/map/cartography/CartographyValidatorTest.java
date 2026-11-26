@@ -69,12 +69,27 @@ class CartographyValidatorTest {
         assertTrue(has(withPage(CartographyEdits.hotspots(page, List.of(hotspot))), "focus"));
         assertTrue(has(withPage(CartographyEdits.elements(page, List.of(page.drawing().elements().getFirst(), page.drawing().elements().getFirst()))), "id"));
     }
-    @Test void limitsTotalUncompressedDocumentSize() {
-        var pages = IntStream.range(0, 10).mapToObj(p -> {
-            var elements = IntStream.range(0, CartographyLimits.ELEMENTS).<MapElement>mapToObj(i -> new MapElement.Label("label_" + i,
-                new MapPoint(1, 1), "a".repeat(CartographyLimits.LABEL_LENGTH), 0xFF000000)).toList();
-            return CartographyEdits.elements(CartographyFixtures.page("page_" + p), elements);
-        }).toList();
-        assertTrue(has(new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, pages), "size"));
+    @Test void duplicateLabelIdsAcrossStorageBlocksAreRejected() {
+        var page = CartographyFixtures.page("base");
+        var labels = IntStream.range(0, 72).<MapElement>mapToObj(index ->
+            new MapElement.Label("label_" + index % 71, new MapPoint(1, 1), "Label", 0xFF000000)).toList();
+
+        var issues = validator.validate(withPage(CartographyEdits.elements(page, labels))).issues();
+
+        assertTrue(issues.stream().anyMatch(issue -> issue.code().equals("cartography.id")
+            && issue.path().equals("cartography.pages[0].drawing.elements[71].id")));
+    }
+    @Test void regionOverlapUsesFirstPriorRegionInDocumentOrder() {
+        var first = new MapWorldRegion("first", 8, 0, 0, 12, 4, 4, 0);
+        var second = new MapWorldRegion("second", 0, 0, 0, 4, 4, 4, 0);
+        var otherPage = new MapWorldRegion("other", 2, 0, 0, 10, 4, 4, 0);
+        var base = CartographyEdits.regions(CartographyFixtures.page("base"), List.of(first, second));
+        var bridge = CartographyEdits.regions(CartographyFixtures.page("bridge"), List.of(otherPage));
+        var book = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(base, bridge));
+
+        var overlaps = validator.validate(book).issues().stream().filter(issue -> issue.code().equals("cartography.overlap"))
+            .map(issue -> issue.path()).toList();
+
+        assertEquals(List.of("cartography.pages[0].worldRegions[0]", "cartography.pages[1].worldRegions[0]"), overlaps);
     }
 }

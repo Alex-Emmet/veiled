@@ -8,7 +8,6 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -16,8 +15,6 @@ import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
-import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
-import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 
@@ -67,16 +64,6 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         };
     }
 
-    void requireSpace(Path storage) throws IOException {
-        long bytes = StorageBudget.RESERVE_BYTES;
-        try {
-            for (File file : files) bytes = Math.addExact(bytes, file.length());
-        } catch (ArithmeticException overflow) {
-            throw new IOException("Lobby copy storage budget overflow", overflow);
-        }
-        StorageBudget.require(Files.getFileStore(storage).getUsableSpace(), bytes);
-    }
-
     static void copyFile(Path source, Path destination, IoCancellation cancellation) throws IOException {
         cancellation.check();
         InputStream input;
@@ -90,55 +77,6 @@ record LobbyCopyPlan(UUID saveOwnerId, UUID operationId, LobbyReleaseIdentity id
         try (input; var output = Files.newOutputStream(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
             var checkedInput = new net.methanium.veiled.infrastructure.world.storage.CancellationInputStream(input, cancellation::check);
             checkedInput.transferTo(output);
-        }
-    }
-
-    void requirePartial(Path staging, Path source, IoCancellation cancellation) throws IOException {
-        requirePartial(staging, path -> PackagePaths.resolve(source, path), cancellation, ignored -> true);
-    }
-
-    @FunctionalInterface
-    interface SourceCheck {
-        boolean valid(File file) throws IOException;
-    }
-
-    void requirePartial(Path staging, java.util.function.Function<String, Path> source, IoCancellation cancellation,
-            SourceCheck sourceCheck) throws IOException {
-        verify(staging, source, cancellation, sourceCheck, false);
-    }
-
-    void requireComplete(Path staging, IoCancellation cancellation) throws IOException {
-        verify(staging, ignored -> null, cancellation, ignored -> false, true);
-    }
-
-    private void verify(Path staging, java.util.function.Function<String, Path> source, IoCancellation cancellation,
-            SourceCheck sourceCheck, boolean complete) throws IOException {
-        PrimaryLobbyFiles.checkDirectories(staging);
-        if (Files.notExists(staging, LinkOption.NOFOLLOW_LINKS)) {
-            if (complete) throw new PrimaryLobbyInstaller.IdentityException("Missing lobby copy " + staging);
-            return;
-        }
-
-        var allowedDirectories = new HashSet<>(directories);
-        var allowedFiles = new HashMap<String, File>();
-        for (File file : files) allowedFiles.put(file.path(), file);
-        FileTreeOps.visit(staging, cancellation, path -> {
-            if (path.equals(staging)) return;
-
-            String name = copyPath(staging, path);
-            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) && allowedDirectories.remove(name)) return;
-
-            var file = allowedFiles.remove(name);
-            if (file == null) throw new PrimaryLobbyInstaller.IdentityException("Undeclared lobby copy path " + path);
-            PrimaryLobbyFiles.checkFile(path);
-            long length = Files.size(path);
-            boolean owned = length == file.length()
-                ? file.sha256().equals(digest(path, cancellation))
-                : length < file.length() && sourceCheck.valid(file) && isPrefix(path, source.apply(name), length, cancellation);
-            if (!owned) throw new PrimaryLobbyInstaller.IdentityException("Changed lobby copy path " + path);
-        });
-        if (complete && (!allowedDirectories.isEmpty() || !allowedFiles.isEmpty())) {
-            throw new PrimaryLobbyInstaller.IdentityException("Incomplete lobby copy " + staging);
         }
     }
 

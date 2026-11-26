@@ -22,7 +22,6 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -117,10 +116,38 @@ final class PathEditorClientScenario {
             capture(context, 64, 78);
             context.takeScreenshot("map-editor-path-link");
 
-            openPathBindings(context);
+            context.runOnClient(client -> faceFromFirstPerson(client, handle(a)));
+            waitForHint(context, "select_point");
+            context.runOnClient(client -> mouse(client, InputConstants.MOUSE_BUTTON_LEFT));
+            var destination = context.computeOnClient(client -> {
+                var spawn = ClientMapEditorState.view().daySpawn();
+                return new Vec3(spawn.x(), spawn.y() + .22, spawn.z());
+            });
+            context.runOnClient(client -> lookAt(client, destination));
+            waitForHint(context, "connect_approach");
             capture(context, 78, 88);
-            context.runOnClient(client -> pressEditorButton(client, "replace"));
+            context.runOnClient(client -> mouse(client, InputConstants.MOUSE_BUTTON_LEFT));
             waitForSource(context, paths -> paths.destinationBindings().size() == 1);
+            waitForHint(context, "inspect_explicit_destination");
+            context.runOnClient(client -> mouse(client, InputConstants.MOUSE_BUTTON_RIGHT));
+            context.waitFor(client -> client.gui.screen() != null
+                && client.gui.screen().getTitle().getContents() instanceof TranslatableContents text
+                && text.getKey().equals("screen.veiled.map_editor.path_binding.title"));
+            context.runOnClient(client -> {
+                pressEditorButton(client, "pick_point");
+                lookAt(client, handle(b));
+            });
+            waitForHint(context, "pick_binding_point");
+            context.runOnClient(client -> mouse(client, InputConstants.MOUSE_BUTTON_LEFT));
+            context.waitFor(client -> button(client, "screen.veiled.map_editor.path_binding.add").active);
+            context.runOnClient(client -> pressEditorButton(client, "pick_point"));
+            context.runOnClient(client -> mouse(client, InputConstants.MOUSE_BUTTON_RIGHT));
+            context.waitFor(client -> button(client, "screen.veiled.map_editor.path_binding.add").active);
+            context.runOnClient(client -> pressEditorButton(client, "add"));
+            waitForSource(context, paths -> paths.destinationBindings().getFirst().pointIds().containsAll(List.of(a.id(), b.id())));
+            context.waitTick();
+            context.runOnClient(client -> pressEditorButton(client, "remove"));
+            waitForSource(context, paths -> paths.destinationBindings().getFirst().pointIds().equals(List.of(a.id())));
             var binding = context.computeOnClient(client -> source().destinationBindings().getFirst());
             context.waitTick();
             context.takeScreenshot("map-editor-path-exits");
@@ -140,6 +167,12 @@ final class PathEditorClientScenario {
                 && paths.links().size() == 1
                 && paths.destinationBindings().contains(binding));
             openPathBindings(context);
+            context.runOnClient(client -> pressEditorButton(client, "remove"));
+            waitForSource(context, paths -> paths.destinationBindings().size() == 1
+                && paths.destinationBindings().getFirst().pointIds().isEmpty()
+                && ClientMapEditorState.view().issues().stream().anyMatch(issue -> issue.code().equals("map.paths.binding_empty")));
+            context.waitTick();
+            context.takeScreenshot("map-editor-path-broken-approach");
             context.runOnClient(client -> pressEditorButton(client, "use_automatic"));
             waitForSource(context, paths -> paths.destinationBindings().isEmpty());
             capture(context, 116, 126);

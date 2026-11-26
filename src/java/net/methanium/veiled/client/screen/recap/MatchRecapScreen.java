@@ -8,6 +8,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.methanium.veiled.client.VeiledKeyMappings;
 import net.methanium.veiled.client.VeiledScreenInputPolicy;
 import net.methanium.veiled.client.recap.*;
+import net.methanium.veiled.client.recap.ClientRecapPageSession.ReferenceState;
 import net.methanium.veiled.client.recap.RecapVisitGate.Page;
 import net.methanium.veiled.client.recap.RecapTooltipViewport.Rect;
 import net.methanium.veiled.presentation.recap.BallotMessages;
@@ -50,7 +51,7 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
     @Override public Component getNarrationMessage() {
         var e = entry();
         if (e == null || e.recap == null) return getTitle();
-        var renderer = new RecapTextRenderer(e.recap);
+        var renderer = new RecapTextRenderer(e.recap, e);
         var narration = Component.empty().append(renderer.message(e.recap.story().title()));
         for (var subtitle : e.recap.story().subtitles()) narration.append("\n").append(renderer.message(subtitle.message()));
         return narration;
@@ -67,7 +68,9 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         var entry = entry();
         if (entry != null && entry.page == Page.HISTORY) saveAnchor(entry);
         historyLayout = null;
-        clearTransient(); layoutPage = null;
+        clearTransient();
+        if (entry != null && entry.paged() && entry.page == Page.HISTORY) focusedRow = entry.selectedEvent;
+        layoutPage = null;
     }
     private void clearTransient() { tooltip.clear(); links.clear(); details.clear(); focusedRow = null; focusedLink = null; }
     @Override public void removed() { clearTransient(); }
@@ -114,9 +117,15 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         if (code == InputConstants.KEY_F6 && entry != null && entry.page == Page.HISTORY && entry.historyIndex != null) {
             layout();
             int index = entry.historyIndex.nextDetailRow(focusedRow);
+            if (entry.paged()) {
+                index = focusedRow == null ? 0 : entry.historyIndex.row(focusedRow) + 1;
+                while (index < entry.recap.rows().size() && !entry.hasEventDetails(entry.recap.rows().get(index).rowId())) index++;
+                if (index == entry.recap.rows().size()) index = -1;
+            }
             if (index >= 0) {
                 var row = entry.recap.rows().get(index);
                 focusedRow = row.rowId();
+                entry.selectedEvent = row.rowId();
                 focusedLink = null;
                 setFocused(null);
                 scrollToHistoryRow(entry, index);
@@ -151,8 +160,15 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
             language = currentLanguage; resourceGeneration = ClientMatchRecapStore.resourceGeneration();
             if (laidOut == e.recap && e.page == Page.HISTORY) saveAnchor(e);
             historyLayout = null;
-            text = e.recap == null ? null : new RecapTextRenderer(e.recap);
+            text = e.recap == null ? null : new RecapTextRenderer(e.recap, e);
+            Long selected = focusedRow;
             clearTransient();
+            if (e.paged() && e.page == Page.HISTORY && selected != null && e.historyIndex != null && e.historyIndex.row(selected) >= 0) {
+                focusedRow = selected;
+                var row = e.recap.rows().get(e.historyIndex.row(selected));
+                showRow(row, new Rect(24, 18, Math.max(0, width - 48), font.lineHeight), Math.max(0, width - 260), 18);
+                tooltip.focus(true);
+            }
             layoutPage = null;
         }
         if (layoutPage == e.page && laidOut == e.recap && layoutState == e.loadState) return;
@@ -278,12 +294,19 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         if (!tooltip.retains(mouseX, mouseY) && focusedRow == null) {
             var link = links.at(mouseX, mouseY);
             if (link != null) tooltip.show("link:" + link, text.detail(link), new Rect(mouseX, mouseY, 1, 1), mouseX + 4, mouseY + 4);
-            else if (hovered != null && (!hovered.details().isEmpty() || hovered.ballot().isPresent())) showRow(hovered, rowRect, mouseX + 4, mouseY + 4);
+            else if (hovered != null && (!hovered.details().isEmpty() || hovered.ballot().isPresent() || e.hasEventDetails(hovered.rowId()))) showRow(hovered, rowRect, mouseX + 4, mouseY + 4);
             else tooltip.clear();
         }
         if (text != null) tooltip.draw(graphics, font, width, height, text, focusedLink == null ? tooltip.linkAt(mouseX, mouseY) : focusedLink);
     }
     private void showRow(RecapRow row, Rect bounds, int x, int y) {
+        var entry = entry();
+        var state = entry == null ? ReferenceState.ABSENT : entry.loadEvent(row.rowId());
+        if (state == ReferenceState.LOADING || state == ReferenceState.FAILED) {
+            String key = state == ReferenceState.FAILED ? "result.veiled.reference.failed" : "result.veiled.reference.loading";
+            tooltip.show("row:" + row.rowId(), List.of(Component.translatable(key)), bounds, x, y);
+            return;
+        }
         tooltip.show("row:" + row.rowId(), details.computeIfAbsent(row.rowId(), ignored -> {
             var result = new ArrayList<Component>();
             row.ballot().ifPresent(ballot -> ballot.voters().forEach(voter -> result.add(message(BallotMessages.voter(voter)))));
@@ -319,11 +342,14 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         var e = entry(); if (e == null) return false;
         if (tooltip.contains(x, y) || tooltip.focused()) { tooltip.scroll(vertical, font); return true; }
 
+        layout();
         int delta = (int) (vertical * 24);
         if (e.page == Page.SUMMARY) {
+            if (e.paged() && delta > 0 && e.summaryScroll == 0) e.loadPrevious();
             if (e.paged() && delta < 0 && e.summaryScroll >= contentHeight - Math.max(0, height - 58)) e.loadMore();
             e.summaryScroll = Math.clamp(e.summaryScroll - delta, 0, Math.max(0, contentHeight - Math.max(0, height - 58)));
         } else {
+            if (e.paged() && delta > 0 && e.historyScroll == 0) e.loadPrevious();
             if (e.paged() && delta < 0 && historyLayout != null
                     && e.historyScroll >= historyLayout.position(e.recap.rows().size()) - Math.max(0, height - 58)) e.loadMore();
             moveHistory(e, e.historyScroll - delta);
@@ -338,12 +364,31 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
             if (tooltip.contains(event.x(), event.y())) return true;
         }
         var e = entry();
+        if (e != null && e.paged() && e.page == Page.HISTORY && event.button() == InputConstants.MOUSE_BUTTON_LEFT
+                && event.x() >= 24 && event.x() < width - 24 && event.y() >= 18 && event.y() < height - 40) {
+            layout();
+            if (historyLayout != null) {
+                for (var line : historyWindow(e, height - 58)) {
+                    var row = line.row();
+                    int y = line.y() + 18;
+                    int rowHeight = historyLayout.lineHeight(line.text());
+                    if (row == null || event.y() < y || event.y() >= y + rowHeight || !e.hasEventDetails(row.rowId())) continue;
+                    e.selectedEvent = row.rowId();
+                    focusedRow = row.rowId();
+                    if (e.loadEvent(row.rowId()) == ReferenceState.FAILED) e.retryEvent(row.rowId());
+                    showRow(row, new Rect(24, y, Math.max(0, width - 48), rowHeight), (int) event.x() + 4, (int) event.y() + 4);
+                    tooltip.focus(true);
+                    return true;
+                }
+            }
+        }
         if (e != null && e.page == Page.SUMMARY && !locked() && event.button() == InputConstants.MOUSE_BUTTON_LEFT && event.x() >= 24 && event.x() < width - 24 && event.y() >= 18 && event.y() < height - 40) {
             int y = (int) event.y() - 18 + e.summaryScroll;
             for (var line : lines) {
                 if (line.evidence().isEmpty() || y < line.y() || y >= line.y() + line.text().size() * (font.lineHeight + 2)) continue;
                 int target = e.historyIndex == null ? -1 : e.historyIndex.firstEvidenceRow(line.evidence());
                 change(Page.HISTORY);
+                if (target < 0 && e.paged()) e.seekEvidence(line.evidence());
                 layout();
                 if (target >= 0) scrollToHistoryRow(e, target);
                 return true;

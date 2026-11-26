@@ -56,7 +56,7 @@ final class TemplateRevisionPublisher {
             net.methanium.veiled.map.publication.PublicationProgress progress) {
         return publishTemplateRevisionAsync(targetId, revision, sourceId, templates, progress);
     }
-    private CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination,
+    CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination,
             net.methanium.veiled.map.publication.PublicationProgress progress) {
         RuntimeServerThread.require(server);
         RuntimeLevelRegistry.RuntimeLevel source = runtimes.requireRuntime(sourceId);

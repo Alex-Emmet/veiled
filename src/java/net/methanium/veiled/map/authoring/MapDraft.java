@@ -11,11 +11,15 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.spatial.NamedLocation;
+import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.map.spatial.TriggerVolume;
 
@@ -68,7 +72,11 @@ public final class MapDraft {
     }
 
     public static MapDraft fork(String newId, MapDefinition source) {
-        return copyOf(source, newId, newId);
+        var draft = copyOf(source, newId, newId);
+        if (source.paths().destinationBindings().stream().anyMatch(binding -> binding.objectId() != null)) {
+            draft.identifyForkedDestinations(source.id());
+        }
+        return draft;
     }
 
     private static MapDraft copyOf(MapDefinition source, String id, String templateId) {
@@ -93,6 +101,24 @@ public final class MapDraft {
     public PathNetworkDefinition paths() { return paths; }
     public void setPaths(PathNetworkDefinition value) { paths = java.util.Objects.requireNonNull(value); }
 
+    void resolveLegacyApproaches() {
+        if (paths.destinationBindings().stream().noneMatch(binding -> binding.objectId() == null)) return;
+
+        var definition = build(0);
+        var objects = LegacySourceReader.destinations(definition);
+        var configured = new java.util.HashSet<UUID>();
+        for (var binding : paths.destinationBindings()) {
+            if (binding.objectId() != null) configured.add(binding.objectId());
+        }
+        var bindings = new ArrayList<PathDestinationBinding>();
+        for (var binding : paths.destinationBindings()) {
+            var object = binding.objectId() == null ? SpatialDestinations.resolve(binding, definition, objects) : null;
+            bindings.add(object != null && configured.add(object.id())
+                ? new PathDestinationBinding(binding.destination(), binding.pointIds(), object.id()) : binding);
+        }
+        paths = new PathNetworkDefinition(paths.points(), paths.links(), bindings);
+    }
+
     public static MapDraft lobby(String id, String displayName, String worldTemplateId, PlayArea area,
             PositionRegion spawn) {
         var draft = new MapDraft(id, displayName, worldTemplateId, area, GameConfigs.standard(), MapKind.LOBBY);
@@ -105,7 +131,10 @@ public final class MapDraft {
         var locations = new ArrayList<>(spatial.locations());
         int index = java.util.stream.IntStream.range(0, locations.size())
             .filter(i -> locations.get(i).id().equals(value.id())).findFirst().orElse(-1);
-        if (index < 0) locations.add(value); else locations.set(index, value);
+        var previous = index < 0 ? null : locations.get(index).target();
+        var target = editDestination(previous, value.target(), "location/" + value.id());
+        var replacement = new NamedLocation(value.id(), value.labelKey(), target);
+        if (index < 0) locations.add(replacement); else locations.set(index, replacement);
         spatial = new SpatialMetadata(locations, spatial.triggerVolumes());
     }
 
@@ -180,23 +209,39 @@ public final class MapDraft {
     }
     public void setDisplayName(String value) { displayName = value; }
     public void setPlayArea(PlayArea value) { playArea = value; }
-    public void setDaySpawn(PositionRegion value) { daySpawn = value; }
-    public void setMeetingArea(PositionRegion value) { requireMatch(); meetingArea = value; }
+    public void setDaySpawn(PositionRegion value) {
+        daySpawn = editDestination(daySpawn, value, "day-spawn");
+    }
+    public void setMeetingArea(PositionRegion value) {
+        requireMatch();
+        meetingArea = editDestination(meetingArea, value, "meeting-area");
+    }
     public void addPlayerSlot() { requireMatch(); playerSlots.add(new PlayerSlot(null, null)); }
     public void insertPlayerSlot(int index) {
         requireMatch();
         if (index < 0 || index > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + index);
+        identifyHomes();
         playerSlots.add(index, new PlayerSlot(null, null));
     }
     public void swapPlayerSlots(int first, int second) {
         requireMatch();
-        java.util.Collections.swap(playerSlots, requireIndex(playerSlots, first), requireIndex(playerSlots, second));
+        requireIndex(playerSlots, first);
+        requireIndex(playerSlots, second);
+        if (first == second) return;
+
+        identifyHomes();
+        java.util.Collections.swap(playerSlots, first, second);
     }
-    public void removePlayerSlot(int index) { requireMatch(); playerSlots.remove(requireIndex(playerSlots, index)); }
+    public void removePlayerSlot(int index) {
+        requireMatch();
+        requireIndex(playerSlots, index);
+        identifyHomes();
+        playerSlots.remove(index);
+    }
     public void setSlotHouse(int index, PositionRegion value) {
         requireMatch();
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
-        playerSlots.set(index, new PlayerSlot(value, old.meetingSeat()));
+        playerSlots.set(index, new PlayerSlot(editDestination(old.house(), value, "home/" + index), old.meetingSeat()));
     }
     public void setSlotMeetingSeat(int index, PositionRegion value) {
         requireMatch();
@@ -207,16 +252,69 @@ public final class MapDraft {
         requireMatch();
         requireIndex(playerSlots, from);
         if (to < 0 || to >= playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + to);
+        if (from == to) return;
+
+        identifyHomes();
         PlayerSlot value = playerSlots.remove(from);
         playerSlots.add(to, value);
     }
-    public void addExecutionPosition(PositionRegion value) { requireMatch(); executionPositions.add(value); }
+    public void addExecutionPosition(PositionRegion value) {
+        requireMatch();
+        executionPositions.add(editDestination(null, value, "execution/" + executionPositions.size()));
+    }
     public void setExecutionPosition(int index, PositionRegion value) {
         requireMatch();
-        executionPositions.set(requireIndex(executionPositions, index), value);
+        var previous = executionPositions.get(requireIndex(executionPositions, index));
+        executionPositions.set(index, editDestination(previous, value, "execution/" + index));
     }
-    public void removeExecutionPosition(int index) { requireMatch(); executionPositions.remove(requireIndex(executionPositions, index)); }
+    public void removeExecutionPosition(int index) {
+        requireMatch();
+        requireIndex(executionPositions, index);
+        for (int i = index + 1; i < executionPositions.size(); i++) {
+            var region = executionPositions.get(i);
+            executionPositions.set(i, identifyDestination(region, id, "execution/" + i));
+        }
+        executionPositions.remove(index);
+    }
     public void clearExecutionPositions() { requireMatch(); executionPositions.clear(); }
+
+    private void identifyForkedDestinations(String sourceId) {
+        daySpawn = identifyDestination(daySpawn, sourceId, "day-spawn");
+        meetingArea = identifyDestination(meetingArea, sourceId, "meeting-area");
+        identifyHomes(sourceId);
+        for (int i = 0; i < executionPositions.size(); i++) {
+            executionPositions.set(i, identifyDestination(executionPositions.get(i), sourceId, "execution/" + i));
+        }
+        var locations = spatial.locations().stream().map(location -> {
+            var target = identifyDestination(location.target(), sourceId, "location/" + location.id());
+            return new NamedLocation(location.id(), location.labelKey(), target);
+        }).toList();
+        spatial = new SpatialMetadata(locations, spatial.triggerVolumes());
+    }
+
+    private void identifyHomes() { identifyHomes(id); }
+
+    private void identifyHomes(String mapId) {
+        for (int i = 0; i < playerSlots.size(); i++) {
+            var slot = playerSlots.get(i);
+            var house = identifyDestination(slot.house(), mapId, "home/" + i);
+            if (house != slot.house()) playerSlots.set(i, new PlayerSlot(house, slot.meetingSeat()));
+        }
+    }
+
+    private PositionRegion editDestination(PositionRegion previous, PositionRegion value, String key) {
+        if (value == null) return null;
+
+        UUID objectId = previous == null ? UUID.randomUUID() : identifyDestination(previous, id, key).objectId();
+        return objectId.equals(value.objectId()) ? value : new PositionRegion(value.target(), objectId);
+    }
+
+    private static PositionRegion identifyDestination(PositionRegion region, String mapId, String key) {
+        if (region == null || region.objectId() != null) return region;
+
+        var id = LegacySourceReader.destinationId(mapId, key, region);
+        return new PositionRegion(region.target(), id);
+    }
 
     private static int requireIndex(List<?> values, int index) {
         if (index < 0 || index >= values.size()) throw new IllegalArgumentException("Position index out of range: " + index);

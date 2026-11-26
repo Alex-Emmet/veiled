@@ -46,6 +46,7 @@ public final class VeiledClient
             net.methanium.veiled.network.payload.spatial.GuidancePayload.TYPE,
             (payload, context) -> ClientSpatialState.receive(payload.update()));
         net.methanium.veiled.client.boundary.ClientBoundaryNetworking.register();
+        CapturePurpose.register();
         net.methanium.veiled.client.boundary.BoundaryRenderer.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.spatial.LobbyDestinationsPayload.TYPE,
@@ -74,8 +75,7 @@ public final class VeiledClient
         PauseMenuTweaks.init();
         VeiledHud.register();
         net.methanium.veiled.client.hud.VeiledScreenNotifications.register();
-        PositionMarkerParticles.register();
-        NavigationPathRenderer.register();
+        NavigationSurfaceRenderer.register();
         MapEditorGeometryRenderer.register();
         MapEditorHud.register();
         MapEditorTools.register();
@@ -116,10 +116,6 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(SpyglassZoomState::tick);
         VeiledHandAnimations.register();
         PointingNomination.register();
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            if (!ClientRoomSession.disconnected(handler.getConnection())) return;
-            ClientFeatureLifecycles.connectionClosed(client);
-        });
         net.methanium.veiled.client.diagnostics.ClientDiagnostics.registerTickEnd();
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> net.methanium.veiled.client.diagnostics.ClientTelemetryShutdown.stop());
     }

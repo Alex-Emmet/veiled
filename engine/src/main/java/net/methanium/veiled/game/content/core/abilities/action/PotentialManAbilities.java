@@ -99,23 +99,21 @@ public final class PotentialManAbilities {
                     } else {
                         var chosen = reading;
                         truth = packet(actor.id(), reported, chosen.type(), chosen.subject(), chosen.mechanicalValue());
-                        java.util.function.UnaryOperator<InformationValue> present = value ->
-                            packet(actor.id(), reported, chosen.type(), chosen.subject(), value);
-                        // Forward resumable preparation to the borrowed request and transform its values.
                         domain = new InformationDomain() {
                             @Override
                             public List<InformationValue> candidates(GameSession session,
                                     ObservationRequest request) {
-                                return chosen.domain().validatedCandidates(session, chosen).stream().map(present).toList();
+                                if (request == null) return chosen.domain().validatedCandidates(session, chosen).stream()
+                                    .map(value -> packet(actor.id(), reported, chosen.type(), chosen.subject(), value)).toList();
+                                return prepare(session, request, null).values();
                             }
 
                             @Override
                             public net.methanium.veiled.game.mechanics.resolution.ExactWork<PreparedInformationDomain> beginPreparation(
                                     GameSession session, ObservationRequest request,
                                     PreparedInformationDomain previous) {
-                                return chosen.domain().beginPreparation(session, chosen, null).map(inner ->
-                                    PreparedInformationDomain.fromValidatedLegacy(session.matchId().value(), request,
-                                        PreparedInformationDomain.validateValues(request, inner.values().stream().map(present).toList())));
+                                return chosen.domain().beginPreparation(session, chosen, previous == null ? null : previous.packetInner())
+                                    .then(inner -> inner.beginPacketProjection(request, truth.receivedInformation(), previous));
                             }
 
                             @Override

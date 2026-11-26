@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.mechanics.meeting.HandState;
+import net.methanium.veiled.spatial.SpatialContextKind;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -195,12 +196,15 @@ public final class VeiledKeyMappings {
                 while (OPEN_MAP.consumeClick()) {
                     if (net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) continue;
                     if (client.player == null || client.gui.screen() != null) continue;
+                    var spatial = ClientSpatialState.context();
+                    boolean publicLobby = spatial != null && spatial.kind() == SpatialContextKind.PUBLIC_LOBBY;
+                    boolean viewable = client.level != null && ClientCartographyState.viewable(client.level.dimension().identifier().toString());
                     if (ClientMapEditorState.view() != null) {
                         client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));
+                    } else if (viewable && (publicLobby || ClientGameState.inGame())) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen());
                     } else if (!ClientGameState.inGame()) {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen(null));
-                    } else if (client.level != null && ClientCartographyState.viewable(client.level.dimension().identifier().toString())) {
-                        client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen());
                     } else {
                         client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.MapLoadingScreen());
                     }

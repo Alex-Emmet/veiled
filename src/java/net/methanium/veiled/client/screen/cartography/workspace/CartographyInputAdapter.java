@@ -88,12 +88,10 @@ final class CartographyInputAdapter {
     }
     void openPreview(net.methanium.veiled.client.screen.cartography.viewer.CartographyViewSource.WorldPosition position,
             net.minecraft.client.gui.screens.Screen back) {
-        var book = ClientMapEditorState.cartography();
-        String initialPage = net.methanium.veiled.map.cartography.model.MapPageResolver.resolveOnOpen(
-            book, workspace.page(), position.x(), position.y(), position.z());
+        String page = ClientMapEditorState.cartographyPage();
         selectingPreviewPosition = false;
-        net.minecraft.client.Minecraft.getInstance().gui.setScreen(
-            new net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen(book, initialPage, position, back));
+        ClientMapEditorState.resolveCartographyPosition(page, position.x(), position.y(), position.z(), back,
+            resolved -> ClientMapEditorState.openCartographyPreview(resolved.resolvedPage(), position, back));
     }
 
     boolean keyPressed(KeyEvent event) {
@@ -143,7 +141,8 @@ final class CartographyInputAdapter {
                 && !elementInspector.choosingArrival()) { panning = true; return true; }
         if (!ClientMapEditorState.cartographyReady() || CartographyEditClient.pending() || tools.filling()) return true;
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && pageInspector.beginBounds(page, transform, event.x(), event.y())) return true;
-        if (port.inspector() == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.REGIONS && regionInspector.mouseClicked(port.source(), transform, event)) return true;
+        if (port.inspector() == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.REGIONS
+                && (!ClientMapEditorState.cartographyRegionsReady(port.source().id()) || regionInspector.mouseClicked(port.source(), transform, event))) return true;
         if (!tools.acceptsButton(event.button())) return false;
         var raw = transform.toCanvas(event.x(), event.y());
         if (raw.x() < 0 || raw.y() < 0 || raw.x() >= page.width() || raw.y() >= page.height()) return true;
@@ -161,13 +160,14 @@ final class CartographyInputAdapter {
         if (port.inspector() == net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.PROJECTION && projectionInspector.calibrating()) {
             port.checked(() -> projectionInspector.calibrateAt(point)); return true;
         }
+        if (tools.tool == MapCanvasToolController.Tool.SELECT && !ClientMapEditorState.cartographyOverlaysReady(page.id())) return true;
         boolean labelsEnabled = !settingsInspector.lockLabels() && settingsInspector.showLabels();
         boolean linksEnabled = !settingsInspector.lockLinks() && settingsInspector.showLinks();
         tools.click(page, port.overlayPage(page, labelsEnabled, linksEnabled), point, event.x(), event.y(), transform.scale(),
             doubleClick, event.button(), labelsEnabled, linksEnabled, !settingsInspector.lockPaint() && settingsInspector.showPaint(),
             jobs, port::commit, port::error, port::refresh, port::checked,
             position -> { elementInspector.labelPosition(position); port.setInspector(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.LABEL); },
-            hotspot -> elementInspector.openLink(port.page(), hotspot), () -> port.setInspector(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.LABEL),
+            hotspot -> elementInspector.openLink(port.page(), hotspot, true), () -> port.setInspector(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.LABEL),
             () -> port.setInspector(net.methanium.veiled.client.editor.cartography.CartographyWorkspaceState.Inspector.DRAWING));
         return true;
     }
@@ -304,8 +304,7 @@ final class CartographyEditorInputPort implements CartographyInputAdapter.Port {
         this.brush = brush; this.focus = focus; this.commands = commands;
     }
     public MapPage source() {
-        var book = ClientMapEditorState.cartography();
-        return book == null ? null : book.page(ClientMapEditorState.cartographyPage());
+        return ClientMapEditorState.cartographySelectedPage();
     }
     public MapPage page() { return elements.canvasPage(ClientMapEditorState.cartography(), source()); }
     public MapCanvasTransform transform() { return viewport.transform; }

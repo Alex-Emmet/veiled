@@ -2,6 +2,8 @@
 
 Geometry-changing editor saves compile and validate acoustics and navigation before publishing a revision. New geometry revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
 
+Republish maps with navigation format 6 in the current editor to regenerate their navigation. Formats 8 and 9 index the witnessed intermediate positions of each directed road. At a matching physical witness, guidance starts with the permitted suffix in that direction. Off-road starts use nearby marker batches. Republish older artifacts with seat terminals to compile approaches to the meeting area and keep seat guidance local. Native H2 publication writes format 9. It preserves separate approach policies for distinct map objects that share the same region. A legacy binding that matches several objects needs an explicit destination assignment before publication.
+
 Cartography, display-name, and game-default edits automatically use a metadata-only save when the physical world and gameplay geometry have not changed. The map revision advances, while `artifactRevision` keeps referencing the existing world templates, acoustics, and navigation. No world flush, template copy, or geometry compilation runs. The same optimization applies to draft checkpoints and to publishing a metadata-only draft.
 
 New maps, block changes, play-area or vertical-bound changes, and gameplay-position changes still use full publication. A draft with unpublished geometry also needs compilation before publication. Schema 8 stores the artifact reference separately; older maps default it to their existing revision. Recovery never deletes shared artifacts when a metadata save fails, and history pruning retains referenced artifact revisions.
@@ -32,10 +34,10 @@ The following `config/veiled/world.properties` settings are positive values. The
 
 | Property | Default | Meaning |
 | --- | ---: | --- |
-| `preparationCreateWorldMillis` | 120000 | Wall-clock runtime creation deadline |
-| `preparationChunkLoadMillis` | 120000 | Wall-clock required-chunk deadline |
-| `preparationAcousticMillis` | 600000 | Wall-clock acoustic stage and editor compilation deadline |
-| `preparationSessionMillis` | 60000 | Wall-clock session, participant, and client-readiness stage deadline |
+| `preparationCreateWorldMillis` | 120000 | Match startup runtime creation stall allowance |
+| `preparationChunkLoadMillis` | 120000 | Required-chunk loading stall allowance |
+| `preparationAcousticMillis` | 600000 | Editor section capture stall allowance |
+| `preparationSessionMillis` | 60000 | Match startup stall allowance for participant initialization, client readiness, border cleanup, portal validation, and voice handoff |
 | `acousticScanCellsPerTick` | 10000 | Shared capture allowance per tick, rounded up to whole 4096-cell sections |
 | `acousticScanNanosPerTick` | 10000000 | Shared capture execution-time allowance per tick |
 | `acousticScanMode` | `BUDGETED` | `FAST_BLOCKING` captures without a tick budget for development benchmarks |
@@ -44,7 +46,7 @@ Classification and room construction run on a bounded compilation worker. World 
 
 Memory diagnostics include workspace save stage, document revision, world revision and compilation progress. Logs time section capture, classification, room construction, validation, flushing, copying and metadata commitment separately. Compare the same map at the same tick rate when benchmarking. Real microphone playback and multi-client responsiveness still require live integration checks.
 
-Chunk loading and acoustic capture/compilation have separate stage deadlines. Template copying has a ten-minute wall-clock deadline and checks cancellation between files and before final publication. The snapshot lease and write restriction remain held until the copy worker acknowledges success or failure. Closing containers and rejecting item, entity and command interactions protects block-entity state; block-entity dirty notifications also invalidate revisions conservatively.
+Chunk loading and editor section capture measure stalls from the last completed work. Editor capture pauses its stall clock while waiting for resource admission. Accepted compilation and template copying have no total content deadline. The snapshot lease and write restriction remain held until the copy worker finishes. Closing containers and rejecting item, entity and command interactions protects block-entity state. Block-entity dirty notifications also invalidate revisions conservatively.
 
 ## Editor tools
 

@@ -23,6 +23,8 @@ final class LobbyChunkPreparation implements AutoCloseable {
             PerformanceStage.LOBBY_REQUIRED_CHUNKS, System.nanoTime() - requiredStarted));
     }
 
+    long completedRequiredChunks() { return required.completedChunks(); }
+
     CompletableFuture<Void> requiredReady() { return requiredReady.copy(); }
 
     Active transferToRuntime() {
