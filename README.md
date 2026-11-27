@@ -18,7 +18,7 @@ Dedicated servers advertise a local join route by default. Set `enabled=false` i
 
 ### Low-light shader
 
-`./gradlew runClient` loads Sodium and Iris and installs the Veiled Low Light shader pack in the development client. Select **Veiled Low Light.zip** under **Options → Video Settings → Shader Packs**.
+`./gradlew runClient` loads Sodium and Iris and enables **Veiled Low Light.zip** by default for a new development client. Change the selection under **Options → Video Settings → Shader Packs**.
 
 For a separate Fabric 26.3 client, install Sodium 0.9.2 and Iris 1.11.7 in its `mods` directory. Run `./gradlew veiledShaderpack` and put `build/distributions/Veiled Low Light.zip` in that client's `shaderpacks` directory.
 

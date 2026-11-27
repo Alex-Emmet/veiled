@@ -1,3 +1,7 @@
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+
 import net.fabricmc.loom.configuration.processors.JarProcessor
 import net.fabricmc.loom.util.ZipReprocessorUtil
 
@@ -351,8 +355,23 @@ tasks.named('assemble') {
 }
 
 def installVeiledShaderpack = tasks.register('installVeiledShaderpack', Copy) {
+	def runDirectory = loom.runs.named('client').get().runDirectory
+	def irisConfig = runDirectory.map { it.file('config/iris.properties').asFile.toPath() }
+
 	from veiledShaderpack
-	into loom.runs.named('client').get().runDirectory.map { it.dir('shaderpacks') }
+	into runDirectory.map { it.dir('shaderpacks') }
+	outputs.upToDateWhen { Files.exists(irisConfig.get()) }
+
+	doLast {
+		def config = irisConfig.get()
+		Files.createDirectories(config.parent)
+		try {
+			Files.writeString(config, "enableShaders=true\nshaderPack=${veiledShaderpack.get().archiveFileName.get()}\n",
+				StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+		} catch (FileAlreadyExistsException ignored) {
+			// Iris owns existing shader preferences.
+		}
+	}
 }
 
 tasks.named('runClient') {
