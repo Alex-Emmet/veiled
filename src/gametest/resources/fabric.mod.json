@@ -51,6 +51,7 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.server.item.WavewatcherClientGameTest",
             "net.methanium.veiled.client.hosting.ManagedHostingClientGameTest",
             "net.methanium.veiled.client.diagnostics.ClientCrashTelemetryGameTest",
             "net.methanium.veiled.client.onboarding.OnboardingClientGameTest",

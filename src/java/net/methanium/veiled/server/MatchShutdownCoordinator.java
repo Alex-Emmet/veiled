@@ -220,6 +220,7 @@ public final class MatchShutdownCoordinator {
             }
             case PORTAL_RELEASE -> {
                 var active = pending.active;
+                if (active != null) active.audioDevices().close();
                 if (active != null && active.portalStates() != null) active.portalStates().release();
                 if (active != null && active.portalAccess() != null) active.portalAccess().release();
                 pending.stage = MatchShutdownStage.LOCATOR_RESTORE;

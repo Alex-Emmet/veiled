@@ -32,7 +32,6 @@ clone	0f7481f3b6a2aeaba21a54c70c76e4af34b6c7ec0cb21090f7deb3d0b1453b44	2	Separat
 clone	0f9d00571cc9cf23bba676cf8de3ad529d808fd3f586dab6d035fa1065652a47	3	Legacy role text overloads retain typed vote, death and registration bindings.
 clone	0fa69923e34603087e930286d48efd90bc76b6f72fd0d987b1389822f2566fe2	2	VeiledScreen and its base run separate container ticks for application state and hotbar relayout.
 clone	117ebd2cffb352717c59f4bfa2a246d07fb1da4af02ecd85fd43374d6fd13eed	2	Win evaluation separately enumerates suppression rules and role win rules in ordered stages; merging the loops would alter evaluation and blocker sequencing.
-clone	12122b2d3f74ba4d41ebcad0149c72c5f5c4ca8e79dfc64a87bf022967dd4bff	2	Current economy defaults and legacy map migration use different lens IDs and their own offer policies; the partial matching groups are versioned contracts.
 clone	13c4baeadedc5cee1eada10420f20ce066c496e76df1c2a47818ad8653b6dd20	2	Roster allocator tests already share testConfiguration and compare Baron alone against combined Baron and Godfather effects with distinct pools.
 clone	14d06380d530b87380eb58f4b5793b865eebdc7cb5fdd9877e64376fb5c2407c	2	Full configuration and nullable override builders copy the same grouped fields while preserving their distinct field-presence contracts.
 clone	1666ba8a608f843edc6952e79e60e646e2185ea7a7298c187ef3b16482068194	2	Night selection rejects ON_DEATH_ONLY while executor accepts it for a matching death event; identical alive branches do not make the policies interchangeable.

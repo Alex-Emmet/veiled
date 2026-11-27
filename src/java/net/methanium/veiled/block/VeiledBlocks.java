@@ -21,6 +21,10 @@ public final class VeiledBlocks {
         new Block(BlockBehaviour.Properties.of().noCollision().noOcclusion().instabreak().lightLevel(state -> 15)
             .setId(LANTERN_ID.block())));
 
+    public static final BlockItemId BUG_ID = BlockItemId.create(Veiled.id("bug"), Veiled.id("bug"));
+    public static final Block BUG = Registry.register(BuiltInRegistries.BLOCK, BUG_ID.block(),
+        new BugBlock(BlockBehaviour.Properties.of().noCollision().noOcclusion().setId(BUG_ID.block())));
+
     public static void initialize() {
         Registry.register(BuiltInRegistries.ITEM, ROOM_BORDER_ID.item(), new EditorOnlyBlockItem(ROOM_BORDER,
             new Item.Properties().useBlockDescriptionPrefix().setId(ROOM_BORDER_ID.item())));

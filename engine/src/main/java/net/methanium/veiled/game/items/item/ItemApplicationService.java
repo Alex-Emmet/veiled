@@ -349,9 +349,9 @@ public final class ItemApplicationService {
         return recipient != null && !recipient.equals(actor) && context.livingParticipants().contains(recipient);
     }
 
-    public ItemOperationResult moveLantern(UUID actor, UUID requestId, UUID itemId, ItemLocation source,
+    public ItemOperationResult movePlaced(UUID actor, UUID requestId, UUID itemId, ItemLocation source,
             ItemLocation destination, long expectedRevision, long tick, PreparedItemWorldChange worldChange) {
-        ItemRequest request = new ItemRequest.Lantern(itemId, source, destination, expectedRevision);
+        ItemRequest request = new ItemRequest.Placement(itemId, source, destination, expectedRevision);
         ItemOperationResult cached = cached(actor, requestId, request);
         if (cached != null) return cached;
         boolean placing = source instanceof ItemLocation.Held held && held.playerId().equals(actor)
@@ -365,7 +365,9 @@ public final class ItemApplicationService {
         ItemOperationResult result;
         try {
             MatchItem item = items.require(itemId);
-            if (item.kind() != ItemKind.LANTERN || !item.location().equals(source)) {
+            if (!item.location().equals(source)
+                    || !ItemDefinitionRegistry.standard().require(item.definitionId()).interactions()
+                        .contains(ItemDefinitionRegistry.Interaction.PLACE)) {
                 return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
             }
 

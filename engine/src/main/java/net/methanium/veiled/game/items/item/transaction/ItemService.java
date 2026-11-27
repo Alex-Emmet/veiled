@@ -39,6 +39,7 @@ public final class ItemService {
     private final ItemContainerService containers = new ItemContainerService();
     private final ItemDefinitionRegistry definitions = ItemDefinitionRegistry.standard();
     private final ItemCommitPlanner planner = new ItemCommitPlanner(this);
+    private Runnable beforeDeviceCommit;
     private long itemEpoch;
     private boolean committing;
     private Throwable commitFailure;
@@ -164,8 +165,13 @@ public final class ItemService {
         commit(transaction, tick, NO_COMPANION);
     }
 
+    public void beforeDeviceCommit(Runnable invalidate) {
+        requireOwnerThread.run();
+        beforeDeviceCommit = Objects.requireNonNull(invalidate);
+    }
+
     public void commit(ItemTransaction transaction, long tick, PreparedItemCompanion companion) {
-        commit(transaction, tick, companion, () -> true);
+        commit(transaction, tick, companion, null);
     }
 
     public boolean commitWorldMove(ItemMutation.Move move, long tick, PreparedItemWorldChange worldChange) {
@@ -182,14 +188,17 @@ public final class ItemService {
         committing = true;
         try {
             ItemChanges changes = transaction.freezeFor(this);
-            PreparedItemCommit plan = planner.prepare(changes, tick, Objects.requireNonNull(companion), matchId, custody);
+            PreparedItemCommit plan = planner.prepare(changes, tick, Objects.requireNonNull(companion), matchId,
+                custody, worldChange != null);
             requireEpoch(changes.baseEpoch());
             plan.companion().validateCurrent();
             requireEpoch(changes.baseEpoch());
             long nextEpoch = changes.writes().isEmpty() ? itemEpoch : Math.incrementExact(itemEpoch);
 
             try {
-                if (!worldChange.apply()) return false;
+                if (beforeDeviceCommit != null && changes.writes().values().stream().anyMatch(item ->
+                        audioDevice(item) || audioDevice(items.get(item.id())))) beforeDeviceCommit.run();
+                if (worldChange != null && !worldChange.apply()) return false;
                 runtimeIndexes.changed(items, plan.changes().writes(), tick);
                 items.putAll(plan.changes().writes());
                 plan.indexes().apply(occupancy, byContainer, byHolder, pendingDeliveries);
@@ -207,6 +216,13 @@ public final class ItemService {
         } finally {
             committing = false;
         }
+    }
+
+    private static boolean audioDevice(MatchItem item) {
+        return item != null && switch (item.kind()) {
+            case PUBLIC_BUG, PRIVATE_BUG, WAVEWATCHER, TAPE_RECORDER -> true;
+            default -> false;
+        };
     }
 
     public MatchItem changeKind(UUID actor, UUID itemId, ItemKind kind) {

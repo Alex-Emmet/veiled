@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "facing=up": {"model": "veiled:block/bug"},
+    "facing=down": {"model": "veiled:block/bug", "x": 180},
+    "facing=north": {"model": "veiled:block/bug", "x": 90},
+    "facing=south": {"model": "veiled:block/bug", "x": 90, "y": 180},
+    "facing=east": {"model": "veiled:block/bug", "x": 90, "y": 90},
+    "facing=west": {"model": "veiled:block/bug", "x": 90, "y": 270}
+  }
+}

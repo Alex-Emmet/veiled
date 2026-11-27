@@ -14,6 +14,7 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode;
 
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
@@ -103,6 +104,53 @@ public final class AcousticRuntimeGameTests {
         helper.assertTrue(net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.classify(lantern, air)
             == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMutationImpact.Impact.NONE,
             "Lantern removal must preserve acoustic geometry");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void devicesFollowDoorStateAndDiscardStaleEndpointFields(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var door = helper.absolutePos(new BlockPos(2, 2, 1));
+        var speakerPosition = door.west();
+        var devicePosition = door.east();
+        var topology = openDoorCorridor(level, speakerPosition, door, devicePosition);
+        var open = level.getBlockState(door);
+        var worker = new ArrayDeque<Runnable>();
+        var runtime = new AcousticRuntime(level, topology, AcousticSearchMode.ASYNCHRONOUS_INDEXED, worker::add);
+        var speaker = playerAt(helper, speakerPosition);
+        var observers = List.of(playerAt(helper, devicePosition));
+        var device = UUID.randomUUID();
+        var endpoints = Map.of(device, devicePosition);
+        var invalidations = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            runtime.tick(List.of(speaker), observers, List.of(), AcousticMode.DAY);
+            helper.assertTrue(runtime.deviceAudience(endpoints, invalidations::incrementAndGet).isEmpty(),
+                "A missing field cannot authorize a device");
+            while (!worker.isEmpty()) worker.removeFirst().run();
+            var opened = runtime.deviceAudience(endpoints, invalidations::incrementAndGet).get(device);
+            var expected = Set.of(speaker.getUUID());
+            helper.assertTrue(opened != null && opened.speakers().equals(expected) && opened.listeners().equals(expected),
+                "The open door must carry participant audio in both directions without admitting observers");
+
+            var moved = Map.of(device, speakerPosition);
+            helper.assertTrue(runtime.deviceAudience(moved, invalidations::incrementAndGet).isEmpty(),
+                "Moving the device must request a different field");
+            while (!worker.isEmpty()) worker.removeFirst().run();
+            level.setBlock(door, open.setValue(BlockStateProperties.OPEN, false), 2);
+            helper.assertTrue(invalidations.get() == 1, "Closing the door must immediately revoke the published device routes");
+            helper.assertTrue(runtime.deviceAudience(endpoints, invalidations::incrementAndGet).isEmpty(),
+                "The completed old field must remain unavailable before sampling the new door state");
+
+            runtime.tick(List.of(speaker), observers, List.of(), AcousticMode.DAY);
+            runtime.deviceAudience(endpoints, invalidations::incrementAndGet);
+            while (!worker.isEmpty()) worker.removeFirst().run();
+            var closed = runtime.deviceAudience(endpoints, invalidations::incrementAndGet).get(device);
+            helper.assertTrue(closed != null && closed.speakers().isEmpty() && closed.listeners().isEmpty(),
+                "The closed door must block participant device audio in both directions");
+        } finally {
+            runtime.release();
+            disconnectPlayers(VoiceRoutingRegistry.forServer(level.getServer()), speaker, observers.getFirst());
+        }
         helper.succeed();
     }
 

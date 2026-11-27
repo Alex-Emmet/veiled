@@ -38,7 +38,8 @@ public final class ClientPortalInteraction {
             if (policy.nightLocked()) return deny(player, "message.veiled.portal.night_locked");
             if (policy.administratorBypass()) return InteractionResult.PASS;
             var kind = net.methanium.veiled.item.VeiledItems.kind(player.getItemInHand(hand).getItem());
-            if (kind == ItemKind.CROWBAR || kind == ItemKind.LOCKPICK || kind == ItemKind.LANTERN)
+            if (kind == ItemKind.CROWBAR || kind == ItemKind.LOCKPICK || kind == ItemKind.LANTERN
+                    || kind == ItemKind.DOOR_WEDGE || player.isShiftKeyDown() && player.getItemInHand(hand).isEmpty())
                 return InteractionResult.SUCCESS;
             if (policy.phase() != MatchPhase.FREE_DAY) return InteractionResult.PASS;
             if (!ClientPortalPolicyState.mayUse(player, rule, level.getBlockState(lower)))

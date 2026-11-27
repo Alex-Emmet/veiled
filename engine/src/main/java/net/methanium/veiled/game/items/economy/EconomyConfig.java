@@ -34,6 +34,8 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
         var definitions = ItemDefinitionRegistry.standard();
         var products = new LinkedHashMap<String, ShopProduct>();
         var prices = Map.ofEntries(
+            Map.entry("door_wedge", 50), Map.entry("public_bug", 70), Map.entry("private_bug", 100),
+            Map.entry("wavewatcher", 90), Map.entry("tape_recorder", 120),
             Map.entry("notebook", 25), Map.entry("seal", 10), Map.entry("document_folder", 45),
             Map.entry("camera", 350), Map.entry("camera_case", 120), Map.entry("film_bw", 30),
             Map.entry("film_color", 40), Map.entry("flashbulb", 15), Map.entry("crowbar", 140),
@@ -56,7 +58,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
                 case "camera", "film_bw", "film_color" -> "photography";
                 case "telephoto", "long" -> "lenses";
                 case "camera_case" -> "camera_accessories";
-                case "crowbar", "lockpick" -> "tools";
+                case "crowbar", "lockpick", "door_wedge" -> "tools";
                 case "lantern" -> "lighting";
                 default -> "investigation";
             };
@@ -76,4 +78,16 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
             "lenses", 1, "camera_accessories", 1, "tools", 1, "investigation", 1, "lighting", 1)),
             8, products);
     }
+    public EconomyConfig withDefaultDevices() {
+        var defaultProducts = defaults().products();
+        var previousDefaults = new LinkedHashMap<>(defaultProducts);
+        previousDefaults.values().removeIf(product -> switch (product.kind()) {
+            case DOOR_WEDGE, PUBLIC_BUG, PRIVATE_BUG, WAVEWATCHER, TAPE_RECORDER -> true;
+            default -> false;
+        });
+        if (!products.equals(previousDefaults)) return this;
+
+        return new EconomyConfig(startingCoins, income, catalog, maximumPendingOrders, defaultProducts);
+    }
+
 }

@@ -63,6 +63,8 @@ public final class AcousticRuntime {
         return portals.nearest(pos);
     }
     private final AcousticFieldCache fieldCache;
+    private final AcousticDeviceProjection devices;
+    private Set<UUID> deviceParticipants = Set.of();
     private final AcousticPagePreparation pages;
     private AutoCloseable artifactLease;
     private boolean released;
@@ -89,6 +91,7 @@ public final class AcousticRuntime {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Terminal voice requires server thread");
         if (released || routingRetired) return;
         if (terminalPlan == null) {
+            devices.invalidate();
             terminalPlan = new TerminalAcousticPlan(lastAudibleMode, settings.clearCost(), settings.outerCost(), settings.farLowPassAlpha());
             routingSink.beginTerminal();
             invalidateProjection();
@@ -170,6 +173,7 @@ public final class AcousticRuntime {
         pages = new AcousticPagePreparation(level, topology, worker, () -> routingDirty = true);
         pairPublisher = new AcousticPairPublisher(worker);
         fieldCache = new AcousticFieldCache(topology.paged() ? AcousticSearchMode.ASYNCHRONOUS_INDEXED : searchMode, worker);
+        devices = new AcousticDeviceProjection(topology, worker);
         var bounds = topology.bounds();
         chunkMembership = new AcousticChunkMembership<>(bounds.minX() >> 4, bounds.minZ() >> 4,
             bounds.maxX() >> 4, bounds.maxZ() >> 4,
@@ -211,6 +215,7 @@ public final class AcousticRuntime {
 
     private void invalidateChunkRouting(long chunk) {
         if (released || routingRetired) return;
+        devices.invalidate();
         portals.markChunkDirty(chunk);
         if (admissionChunks.contains(chunk) && chunkMembership.observed(chunk) == null) admissionLost = true;
         topologyRevision++;
@@ -294,7 +299,7 @@ public final class AcousticRuntime {
 
     public CompletableFuture<Void> workersFinished() {
         return CompletableFuture.allOf(fieldCache.workersFinished(), pages.workersFinished(),
-            portals.workersFinished(), pairPublisher.workersFinished());
+            portals.workersFinished(), pairPublisher.workersFinished(), devices.workersFinished());
     }
 
     public void retireRouting() {
@@ -307,6 +312,7 @@ public final class AcousticRuntime {
         voiceSnapshot = AcousticVoiceSnapshot.empty();
         pairPublisher.invalidate();
         fieldCache.release();
+        devices.release();
         var lease = artifactLease;
         artifactLease = null;
         if (lease != null) workersFinished().whenComplete((ignored, failure) -> {
@@ -332,12 +338,14 @@ public final class AcousticRuntime {
     public void tick(net.methanium.veiled.server.spatial.VoiceAudience audience, AcousticMode nextMode) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Acoustic tick requires the server thread");
         if (released || routingRetired) return;
+        deviceParticipants = Set.of();
         var permission = routingSink.permission();
         boolean initialSample = sampledPermission == null;
         boolean permissionChanged = !permission.equals(sampledPermission) || !sampledMembershipEpochs.equals(audience.membershipEpochs());
         sampledPermission = permission;
         sampledMembershipEpochs = audience.membershipEpochs();
         if (permissionChanged) {
+            devices.invalidate();
             invalidateProjection();
             var pending = pendingSnapshot(audience.participants());
             if (initialSample) publishEmpty(pending);
@@ -382,6 +390,7 @@ public final class AcousticRuntime {
 
     private void update(Collection<ServerPlayer> players, Collection<ServerPlayer> receivers, AcousticMode nextMode) {
         if (mode != nextMode) {
+            devices.invalidate();
             topologyRevision++;
             invalidateProjection();
             mode = nextMode;
@@ -411,6 +420,7 @@ public final class AcousticRuntime {
             }
             nextLocations.put(player.getUUID(), location);
         }
+        if (mode == AcousticMode.DAY) deviceParticipants = participants;
         locator.retainPlayers(nextLocations.keySet());
         observerLocator.retainPlayers(nextObserverLocations.keySet());
         routingDirty |= !nextObserverLocations.equals(observerLocations) || !nextLocations.equals(locations);
@@ -509,6 +519,7 @@ public final class AcousticRuntime {
             return true;
         }
 
+        devices.invalidate();
         boolean retain = retainingClassifiedProjection;
         if (!retain) {
             invalidateProjection();
@@ -549,9 +560,23 @@ public final class AcousticRuntime {
         return Math.min(player.getBbHeight() * 0.75, player.getEyeHeight());
     }
     public AcousticTopology topology() { return topology; }
+
+    /** Query after the tick samples current participant positions. */
+    public Map<UUID, AcousticDeviceAudience> deviceAudience(Map<UUID, BlockPos> endpoints, Runnable invalidateRoutes) {
+        requireChunkThread(level);
+        if (released || routingRetired) return Map.of();
+        if (endpoints.size() > AcousticDeviceProjection.MAX_ENDPOINTS)
+            throw new IllegalArgumentException("Too many acoustic device endpoints");
+        pages.requestDevicePages(endpoints.values());
+        var traversal = terminalPlan == null && mode == AcousticMode.DAY && portals.ready()
+                && traversalRevision == portals.revision() ? indexedTraversal : null;
+        return devices.project(endpoints, invalidateRoutes, deviceParticipants, nextLocations, loadedChunks, portals, traversal);
+    }
+
     public void blockChanging(BlockPos position) {
         if (released || routingRetired) return;
         if (!portals.markDirty(position)) return;
+        devices.invalidate();
         topologyRevision++;
         fieldCache.invalidate(false, false);
         var affected = new HashSet<Long>();

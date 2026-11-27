@@ -11,6 +11,7 @@ import de.maxhenkel.voicechat.api.events.LocationalSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.SoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 import de.maxhenkel.voicechat.api.events.VoiceDistanceEvent;
+import de.maxhenkel.voicechat.api.packets.SoundPacket;
 import java.util.UUID;
 
 public final class VeiledVoicechatPlugin implements VoicechatPlugin {
@@ -29,7 +30,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             if (room.epoch() != null && (event.getConnection() != null || event.getGroup() == null
                     || !event.getGroup().getId().equals(room.groupId()) || event.getVoicechat() != room.apiIdentity())) event.cancel();
         });
-        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class, WaitingVoiceBindings::connected);
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerConnectedEvent.class, event -> {
+            DeviceVoiceRouting.voiceConnectionChanged(event.getVoicechat(), event.getConnection().getPlayer().getUuid(), true);
+            WaitingVoiceBindings.connected(event);
+        });
+        registration.registerEvent(de.maxhenkel.voicechat.api.events.PlayerDisconnectedEvent.class,
+            event -> DeviceVoiceRouting.voiceConnectionChanged(event.getVoicechat(), event.getPlayerUuid(), false));
         registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartingEvent.class,
             net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints::starting);
         registration.registerEvent(de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent.class,
@@ -61,9 +67,12 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
     private void onMicrophonePacket(MicrophonePacketEvent event) {
         var sender = event.getSenderConnection();
         Object player = sender == null ? null : sender.getPlayer().getPlayer();
-        var decision = ScopedVoicePolicy.microphone(VeiledVoiceRouting.servers().values(), player);
-        if (decision != VoiceTelemetry.Decision.MICROPHONE_ALLOWED
-                && decision != VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS) event.cancel();
+        var frames = VeiledVoiceRouting.servers();
+        var decision = ScopedVoicePolicy.microphone(frames.values(), player);
+        if (decision == VoiceTelemetry.Decision.MICROPHONE_ALLOWED
+                || decision == VoiceTelemetry.Decision.MICROPHONE_ALLOWED_PENDING_ACOUSTICS)
+            DeviceVoiceRouting.microphone(event, player, frames);
+        else event.cancel();
         VoiceTelemetry.count(decision, true);
     }
 
@@ -96,9 +105,15 @@ public final class VeiledVoicechatPlugin implements VoicechatPlugin {
             case SoundPacketEvent.SOURCE_PLUGIN -> ScopedVoicePolicy.Source.PLUGIN;
             default -> ScopedVoicePolicy.Source.UNKNOWN;
         };
+        Object to = receiver == null ? null : receiver.getPlayer().getPlayer();
+        if (source == ScopedVoicePolicy.Source.PLUGIN && sender == null && packetKind != VoicePacketKind.ENTITY
+                && DeviceVoiceRouting.sendingDevicePacket() && receiver != null && receiver.isConnected()
+                && !receiver.isDisabled() && !receiver.isInGroup() && event.getPacket() instanceof SoundPacket packet
+                && DeviceVoiceRouting.allows(packet, to, event.getVoicechat())) return;
+
         // SVC calls this for each recipient after dequeue and immediately before its send path.
         var result = ScopedVoicePolicy.delivery(VeiledVoiceRouting.servers().values(),
-            sender == null ? null : sender.getPlayer().getPlayer(), receiver == null ? null : receiver.getPlayer().getPlayer(),
+            sender == null ? null : sender.getPlayer().getPlayer(), to,
             source, groupId(sender), groupId(receiver));
         boolean denied = result.decision() == SpatialVoiceSnapshot.Decision.DENY;
         if (denied) event.cancel();

@@ -86,6 +86,7 @@ public final class MatchTickCoordinator {
             .map(player -> server.getPlayerList().getPlayer(player.id())).filter(java.util.Objects::nonNull).toList(),
             observers.players(net.methanium.veiled.audience.ObserverMode.NORMAL),
             observers.players(net.methanium.veiled.audience.ObserverMode.ADMIN), mode);
+        runtime.active().audioDevices().tick();
         MatchAcousticCoordinator.publish(room.get(), active.matchId().value(), runtime.active().runtime().acoustics().contextId(),
             spatial, net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).snapshot(), active.currentTick());
     }

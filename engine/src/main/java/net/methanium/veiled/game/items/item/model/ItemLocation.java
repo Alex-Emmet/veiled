@@ -54,9 +54,17 @@ public sealed interface ItemLocation permits ItemLocation.Held, ItemLocation.Con
         }
     }
 
-    record Placed(String worldId, int x, int y, int z) implements ItemLocation {
+    enum Face { DOWN, UP, NORTH, SOUTH, WEST, EAST }
+
+    record Placed(String worldId, int x, int y, int z, Face face) implements ItemLocation {
+        public Placed(String worldId, int x, int y, int z) {
+            this(worldId, x, y, z, Face.UP);
+        }
+
         public Placed {
-            if (worldId == null || worldId.isBlank()) throw new IllegalArgumentException("Missing placed-item world");
+            if (worldId == null || worldId.isBlank() || face == null) {
+                throw new IllegalArgumentException("Missing placed-item world or face");
+            }
         }
     }
 

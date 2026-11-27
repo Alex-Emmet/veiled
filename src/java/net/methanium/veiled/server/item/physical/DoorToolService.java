@@ -39,6 +39,8 @@ public final class DoorToolService {
                 || item.kind() != kind || item.remainingUses() < 1 || player.isSpectator()
                 || !player.isWithinBlockInteractionRange(hit.getBlockPos(), 0.0)) return InteractionResult.FAIL;
 
+        if (portalStates.isWedged(hit.getBlockPos())) return InteractionResult.FAIL;
+
         boolean consumed = false;
         try {
             if (kind == ItemKind.CROWBAR && portalStates.isBreached(hit.getBlockPos())) return InteractionResult.SUCCESS;

@@ -44,9 +44,9 @@ class LanternTransactionTest {
         var air = Blocks.AIR.defaultBlockState();
         var lantern = Blocks.LANTERN.defaultBlockState();
         var state = new AtomicReference<>(air);
-        var block = new LanternNetworking.BlockChange(air, lantern, state::get, ignored -> false);
+        var block = new PlacedItemNetworking.BlockChange(air, lantern, state::get, ignored -> false);
 
-        var rejected = operations.moveLantern(player, request, item.id(), hand, placed, item.revision(), 2, block);
+        var rejected = operations.movePlaced(player, request, item.id(), hand, placed, item.revision(), 2, block);
 
         assertEquals(ItemOperationResult.Status.REJECTED, rejected.status());
         assertEquals(item, items.require(item.id()));
@@ -54,11 +54,11 @@ class LanternTransactionTest {
         assertNull(items.occupant(placed));
         assertSame(air, state.get());
         assertEquals(0, custody.history(item.id()).size());
-        assertEquals(rejected, operations.moveLantern(player, request, item.id(), hand, placed,
+        assertEquals(rejected, operations.movePlaced(player, request, item.id(), hand, placed,
             item.revision(), 2, () -> fail("A recorded result must replay without changing the block")));
 
-        var accepted = operations.moveLantern(player, UUID.randomUUID(), item.id(), hand, placed,
-            item.revision(), 3, new LanternNetworking.BlockChange(air, lantern, state::get, next -> {
+        var accepted = operations.movePlaced(player, UUID.randomUUID(), item.id(), hand, placed,
+            item.revision(), 3, new PlacedItemNetworking.BlockChange(air, lantern, state::get, next -> {
                 state.set(next);
                 return true;
             }));
@@ -75,13 +75,13 @@ class LanternTransactionTest {
         var air = Blocks.AIR.defaultBlockState();
         var lantern = Blocks.LANTERN.defaultBlockState();
         var state = new AtomicReference<>(lantern);
-        var block = new LanternNetworking.BlockChange(lantern, air, state::get, next -> {
+        var block = new PlacedItemNetworking.BlockChange(lantern, air, state::get, next -> {
             state.set(next);
             if (next == air) throw new IllegalStateException("Injected removal failure after block write");
             return true;
         });
 
-        var rejected = operations.moveLantern(player, UUID.randomUUID(), item.id(), placed, hand, item.revision(), 2, block);
+        var rejected = operations.movePlaced(player, UUID.randomUUID(), item.id(), placed, hand, item.revision(), 2, block);
 
         assertEquals(ItemOperationResult.Status.REJECTED, rejected.status());
         assertSame(lantern, state.get());
@@ -94,13 +94,28 @@ class LanternTransactionTest {
     void stalePickupNeverStartsTheBlockChange() {
         var item = items.create(ItemKind.LANTERN, placed, 0, 1);
 
-        var rejected = operations.moveLantern(player, UUID.randomUUID(), item.id(), placed, hand, item.revision() + 1, 2,
+        var rejected = operations.movePlaced(player, UUID.randomUUID(), item.id(), placed, hand, item.revision() + 1, 2,
             () -> fail("A failed retrieval must not remove the block"));
 
         assertEquals(ItemOperationResult.ItemError.STALE_REVISION, rejected.error());
         assertEquals(item, items.require(item.id()));
         assertEquals(item.id(), items.occupant(placed));
         assertNull(items.occupant(hand));
+    }
+
+    @Test
+    void wedgeRemovalWithAnOccupiedSlotKeepsThePlacementAndNeverTouchesTheWorld() {
+        var face = new ItemLocation.Placed("minecraft:overworld", 0, 0, 0, ItemLocation.Face.WEST);
+        var wedge = items.create(ItemKind.DOOR_WEDGE, face, 0, 1);
+        items.create(ItemKind.NOTEBOOK, hand, 0, 1);
+        var result = operations.movePlaced(player, UUID.randomUUID(), wedge.id(), face, hand, wedge.revision(), 2,
+            () -> fail("An occupied slot must reject before releasing the wedge"));
+
+        assertEquals(ItemOperationResult.ItemError.SLOT_OCCUPIED, result.error());
+        assertEquals(wedge, items.require(wedge.id()));
+        assertEquals(wedge.id(), items.occupant(face));
+        assertThrows(IllegalArgumentException.class, () -> items.moveFromSystem(wedge.id(),
+            new ItemLocation.Held(player, 1), 2));
     }
 
     @Test
@@ -111,20 +126,20 @@ class LanternTransactionTest {
         var state = new AtomicReference<BlockState>(lantern);
         var failure = new IllegalArgumentException("Injected removal failure after block write");
         var request = UUID.randomUUID();
-        var block = new LanternNetworking.BlockChange(lantern, air, state::get, next -> {
+        var block = new PlacedItemNetworking.BlockChange(lantern, air, state::get, next -> {
             if (next == lantern) return false;
             state.set(next);
             throw failure;
         });
 
         var fault = assertThrows(ItemCommitFailureException.class, () ->
-            operations.moveLantern(player, request, item.id(), placed, hand, item.revision(), 2, block));
+            operations.movePlaced(player, request, item.id(), placed, hand, item.revision(), 2, block));
 
         assertSame(failure, fault.getCause().getCause());
         assertSame(air, state.get());
         assertEquals(item, items.snapshot().get(item.id()));
         assertThrows(ItemCommitFailureException.class, () ->
-            operations.moveLantern(player, request, item.id(), placed, hand, item.revision(), 2,
+            operations.movePlaced(player, request, item.id(), placed, hand, item.revision(), 2,
                 () -> fail("The faulted store must block another attempt")));
     }
 }

@@ -29,13 +29,10 @@ final class AcousticPagePreparation {
 
     void requestPortalGeometry(BlockPos base) {
         var needed = new HashSet<AcousticPageKey>();
-        var bounds = topology.bounds();
         for (int y = 0; y <= 1; y++) {
             var door = base.above(y);
             for (var pos : java.util.List.of(door, door.north(), door.south(), door.east(), door.west())) {
-                if (!bounds.contains(pos.getX(), pos.getY(), pos.getZ())) continue;
-                var key = AcousticPageKey.containing(pos);
-                if (!topology.pageResident(key)) needed.add(key);
+                addPendingPage(needed, pos);
             }
         }
         requestPages(needed);
@@ -68,6 +65,20 @@ final class AcousticPagePreparation {
         if (needed.isEmpty()) return true;
         requestPages(needed);
         return false;
+    }
+
+    void requestDevicePages(Collection<BlockPos> positions) {
+        if (!topology.paged() || positions.isEmpty()) return;
+
+        var needed = new HashSet<AcousticPageKey>();
+        positions.forEach(pos -> addPendingPage(needed, pos));
+        requestPages(needed);
+    }
+
+    private void addPendingPage(Set<AcousticPageKey> needed, BlockPos pos) {
+        if (!topology.bounds().contains(pos.getX(), pos.getY(), pos.getZ())) return;
+        var key = AcousticPageKey.containing(pos);
+        if (!topology.pageResident(key)) needed.add(key);
     }
 
     private void requestPages(Set<AcousticPageKey> needed) {

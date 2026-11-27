@@ -25,6 +25,12 @@ public abstract class LevelMixin {
                 ci.setReturnValue(false);
                 return;
             }
+            if (owner != null && owner.isActiveMatchLevel(level)
+                    && !net.methanium.veiled.network.receiver.inventory.PlacedItemNetworking.permitsBlockChange(
+                        level, pos, level.getBlockState(pos), state)) {
+                ci.setReturnValue(false);
+                return;
+            }
             if (!net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController.permitsChange(level, pos, state)) {
                 ci.setReturnValue(false);
                 return;
