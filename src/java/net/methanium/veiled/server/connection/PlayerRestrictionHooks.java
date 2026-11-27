@@ -18,6 +18,9 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
+import net.methanium.veiled.network.receiver.inventory.PlacedItemNetworking;
+import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
 import net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload;
 import net.methanium.veiled.config.model.VeiledTicks;
 
@@ -27,7 +30,7 @@ public final class PlayerRestrictionHooks {
     public static void register() {
         PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) -> {
             if (!(player instanceof ServerPlayer serverPlayer)) return true;
-            if (state.is(net.methanium.veiled.block.VeiledBlocks.LANTERN)) return false;
+            if (PlacedItemNetworking.isPlacedBlock(state)) return false;
             return ServerRuntime.get(serverPlayer.level().getServer()).worldAccess().canModifyWorld(serverPlayer);
         });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
@@ -47,8 +50,8 @@ public final class PlayerRestrictionHooks {
             var state = level.getBlockState(pos);
             var expected = manager.session();
             try {
-                InteractionResult lanternResult = net.methanium.veiled.network.receiver.inventory.LanternNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
-                if (lanternResult != InteractionResult.PASS) return lanternResult;
+                InteractionResult placedItemResult = PlacedItemNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
+                if (placedItemResult != InteractionResult.PASS) return placedItemResult;
                 InteractionResult toolResult = manager.matchPortals().useMatchDoorTool(serverPlayer, serverLevel, hand, hit);
                 if (toolResult != InteractionResult.PASS) return toolResult;
             } catch (ItemCommitFailureException failure) {
@@ -60,10 +63,12 @@ public final class PlayerRestrictionHooks {
             if (decision == net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.ALLOW
                     || decision == net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.UNRESTRICTED)
                 return manager.matchPortals().operateMatchPortal(serverPlayer, serverLevel, hit);
+            var portals = MatchPortalStateController.in(serverLevel);
+            String message = decision == net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED
+                ? "message.veiled.portal.night_locked"
+                : portals != null && portals.isWedged(pos) ? "message.veiled.device.wedge_held" : "message.veiled.portal.access_denied";
             ServerPlayNetworking.send(serverPlayer, new InteractionFeedbackPayload(
-                manager.session() == null ? null : manager.session().matchId().value(),
-                decision == net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED
-                ? "message.veiled.portal.night_locked" : "message.veiled.portal.access_denied", VeiledTicks.seconds(3)));
+                manager.session() == null ? null : manager.session().matchId().value(), message, VeiledTicks.seconds(3)));
             return InteractionResult.FAIL;
         });
         net.fabricmc.fabric.api.event.player.UseItemCallback.EVENT.register((player, level, hand) -> {
@@ -71,6 +76,15 @@ public final class PlayerRestrictionHooks {
             var manager = ServerRuntime.find(serverPlayer.level().getServer());
             if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ITEM)) return InteractionResult.FAIL;
             if (interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
+            if (manager != null && MatchPhysicalAccess.duringFreeDay(manager, manager.session(), serverPlayer)) {
+                var devices = manager.audioDevices();
+                try {
+                    if (devices != null && devices.use(serverPlayer, hand)) return InteractionResult.SUCCESS;
+                } catch (ItemCommitFailureException failure) {
+                    manager.recordItemCommitFault(manager.session(), failure);
+                    return InteractionResult.FAIL;
+                }
+            }
             return InteractionResult.PASS;
         });
         net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {

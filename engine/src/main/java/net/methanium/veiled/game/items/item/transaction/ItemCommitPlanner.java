@@ -2,7 +2,7 @@ package net.methanium.veiled.game.items.item.transaction;
 
 import net.methanium.veiled.game.items.item.definitions.ItemContainerService;
 import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry;
-import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry.Interaction;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 
@@ -36,7 +36,7 @@ final class ItemCommitPlanner {
     }
 
     PreparedItemCommit prepare(ItemChanges changes, long tick, PreparedItemCompanion companion,
-            UUID matchId, ItemCustodyService custody) {
+            UUID matchId, ItemCustodyService custody, boolean worldChange) {
         Map<UUID, MatchItem> writes = changes.writes();
         ItemLookup before = id -> {
             count.accept(Work.RECORD_READ);
@@ -62,6 +62,13 @@ final class ItemCommitPlanner {
 
             ItemLocation oldLocation = previous == null ? null : previous.location();
             ItemLocation location = next.location();
+            if (oldLocation instanceof ItemLocation.Placed && !previous.definitionId().equals(next.definitionId())) {
+                throw new IllegalArgumentException("A placed item's definition cannot change");
+            }
+            if (previous != null && (oldLocation instanceof ItemLocation.Placed || location instanceof ItemLocation.Placed)
+                    && !oldLocation.equals(location) && !worldChange) {
+                throw new IllegalArgumentException("Placement custody requires a prepared world change");
+            }
             if (oldLocation != null && exclusive(oldLocation)) vacated.add(oldLocation);
             if (exclusive(location)) claim(id, location, writes, claims);
 
@@ -139,8 +146,9 @@ final class ItemCommitPlanner {
     }
 
     static void validateDestination(MatchItem item, ItemLookup lookup, ItemContainerService containers) {
-        if (item.location() instanceof ItemLocation.Placed && item.kind() != ItemKind.LANTERN) {
-            throw new IllegalArgumentException("Only lanterns can be placed in the world");
+        if (item.location() instanceof ItemLocation.Placed
+                && !ItemDefinitionRegistry.standard().require(item.definitionId()).interactions().contains(Interaction.PLACE)) {
+            throw new IllegalArgumentException("Item definition does not support placement");
         }
         if (item.location() instanceof ItemLocation.Contained contained) {
             MatchItem parent = lookup.find(contained.parentItemId());

@@ -354,6 +354,10 @@ public final class GameManager {
     public VoicePolicyService voice() { return voice; }
     public GameState state() { return session() == null ? GameState.WAITING : GameState.PLAYING; }
     public GameSession session() { return matchAccess.session(); }
+    public net.methanium.veiled.server.item.audio.MatchAudioDevices audioDevices() {
+        var active = matchRuntime.active();
+        return active == null ? null : active.audioDevices();
+    }
 
     public void recordItemCommitFault(GameSession expected, ItemCommitFailureException failure) {
         if (expected == null || session() != expected) return;
@@ -552,8 +556,10 @@ public final class GameManager {
         else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
         if (!retained.isEmpty()) return CompletableFuture.failedFuture(
             new IllegalStateException("Server shutdown still requires its owner thread: " + retained));
-        if (finalPass && matchRuntime.active() != null && matchRuntime.active().portalStates() != null)
-            matchRuntime.active().portalStates().release();
+        if (finalPass && matchRuntime.active() != null) {
+            matchRuntime.active().audioDevices().close();
+            if (matchRuntime.active().portalStates() != null) matchRuntime.active().portalStates().release();
+        }
         var dependencies = new java.util.ArrayList<CompletableFuture<Void>>();
         dependencies.add(detachedApprovals.settled());
         if (detachedLobby != null) dependencies.add(detachedLobby.settled());

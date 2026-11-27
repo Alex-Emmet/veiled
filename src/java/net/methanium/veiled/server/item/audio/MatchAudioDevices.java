@@ -1,0 +1,270 @@
+package net.methanium.veiled.server.item.audio;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.methanium.veiled.block.VeiledBlocks;
+import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.MatchItem;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.voice.DeviceVoiceRouting;
+import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot;
+import net.methanium.veiled.item.VeiledItems;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.item.ItemStackAdapter;
+import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
+import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+public final class MatchAudioDevices {
+    public static final int MAX_ENDPOINTS = 16;
+    private static final int MAX_BUGS = MAX_ENDPOINTS - MatchTapeRecorders.MAX_ACTIVE;
+    private static final int CHANNELS = 8;
+    private static final double RANGE = 32;
+    private static final double MIN_AIM = Math.cos(Math.toRadians(30));
+    private static final double MAX_WHISPER_CAPTURE_RANGE = 6;
+
+    private record Bug(UUID owner, ItemKind kind, ItemLocation.Placed location, int channel, long revision, boolean active) {
+        BlockPos position() {
+            return new BlockPos(location.x(), location.y(), location.z());
+        }
+
+        boolean allows(UUID player) {
+            return kind == ItemKind.PUBLIC_BUG || owner.equals(player);
+        }
+    }
+
+    private record Signal(UUID bug, int strength) {}
+    private record Display(int channel, int strength) {}
+
+    private final GameSession session;
+    private final ServerLevel level;
+    private final AcousticRuntime acoustics;
+    private final UUID serverId;
+    private final Map<UUID, Integer> channels = new HashMap<>();
+    private final Map<UUID, Bug> bugs = new HashMap<>();
+    private final Map<UUID, Display> showingSignal = new HashMap<>();
+    private final MatchTapeRecorders recorders;
+    private long revision;
+    private boolean closed;
+
+    public MatchAudioDevices(GameSession session, ServerLevel level, AcousticRuntime acoustics) {
+        this.session = session;
+        this.level = level;
+        this.acoustics = acoustics;
+        serverId = VoiceRoutingRegistry.forServer(level.getServer()).snapshot().serverId();
+        recorders = new MatchTapeRecorders(serverId, session.matchId().value());
+        session.items().beforeDeviceCommit(this::invalidateRoutes);
+    }
+
+    public boolean canPlant() {
+        return !closed && bugs.size() < MAX_BUGS;
+    }
+
+    public void plant(MatchItem item, UUID owner, ItemLocation.Placed location) {
+        bugs.put(item.id(), new Bug(owner, item.kind(), location, channel(item.id()), ++revision, true));
+    }
+
+    public void remove(UUID item) {
+        bugs.remove(item);
+        DeviceVoiceRouting.revoke(serverId, item);
+    }
+
+    public boolean toggle(ServerPlayer player, UUID item) {
+        var bug = bugs.get(item);
+        if (bug == null || !bug.owner().equals(player.getUUID())) return false;
+
+        boolean active = !bug.active();
+        bugs.put(item, new Bug(bug.owner(), bug.kind(), bug.location(), bug.channel(), ++revision, active));
+        DeviceVoiceRouting.revoke(serverId, item);
+        if (active) feedback(player, "message.veiled.device.bug_active", bug.channel());
+        else feedback(player, "message.veiled.device.bug_inactive");
+        return true;
+    }
+
+    public boolean use(ServerPlayer player, InteractionHand hand) {
+        var kind = VeiledItems.kind(player.getItemInHand(hand).getItem());
+        if (kind == ItemKind.TAPE_RECORDER) {
+            var recorder = held(player, hand, session, kind);
+            return recorder != null && recorders.use(player, recorder, player.isShiftKeyDown());
+        }
+        if (kind != ItemKind.WAVEWATCHER && !isBug(kind)) return false;
+
+        var item = held(player, hand, session, kind);
+        if (item == null) return false;
+        int next = channel(item.id()) % CHANNELS + 1;
+        channels.put(item.id(), next);
+        if (kind == ItemKind.WAVEWATCHER) invalidateRoutes();
+        feedback(player, "message.veiled.device.channel", next);
+        return true;
+    }
+
+    public void tick() {
+        if (closed) return;
+        var manager = ServerRuntime.get(level.getServer());
+        var voice = VoiceRoutingRegistry.forServer(level.getServer()).snapshot();
+        var players = new HashMap<UUID, ServerPlayer>();
+        var epochs = new HashMap<UUID, Long>();
+        var positions = new HashMap<UUID, Vec3>();
+        for (var entry : voice.connections().entrySet()) {
+            var member = entry.getValue();
+            if (entry.getKey() instanceof ServerPlayer player && member.status() == SpatialVoiceSnapshot.Status.ACTIVE
+                    && member.role() == SpatialVoiceSnapshot.Role.PARTICIPANT
+                    && acoustics.contextId().equals(member.contextId())
+                    && MatchPhysicalAccess.duringFreeDay(manager, session, player)) {
+                players.put(member.playerId(), player);
+                epochs.put(member.playerId(), member.epoch());
+                positions.put(member.playerId(), player.position());
+            }
+        }
+
+        var endpoints = new HashMap<UUID, BlockPos>();
+        for (var entry : bugs.entrySet()) {
+            var bug = entry.getValue();
+            var pos = bug.position();
+            if (!bug.active() || bug.kind() == ItemKind.PRIVATE_BUG && !players.containsKey(bug.owner())
+                    || level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) == null
+                    || !level.getBlockState(pos).is(VeiledBlocks.BUG)
+                    || !entry.getKey().equals(session.items().occupant(bug.location()))) continue;
+            endpoints.put(entry.getKey(), pos);
+        }
+
+        recorders.endpoints(players, session, endpoints);
+        var audiences = acoustics.deviceAudience(endpoints, this::invalidateRoutes);
+        var listeners = new HashMap<UUID, Set<UUID>>();
+        var receiving = new HashMap<UUID, Display>();
+        for (var player : players.values()) {
+            var item = held(player, InteractionHand.MAIN_HAND, session, ItemKind.WAVEWATCHER);
+            if (item == null) item = held(player, InteractionHand.OFF_HAND, session, ItemKind.WAVEWATCHER);
+            if (item == null) continue;
+
+            int channel = channel(item.id());
+            var signal = bestSignal(player, channel, endpoints);
+            if (signal != null) {
+                listeners.computeIfAbsent(signal.bug(), ignored -> new HashSet<>()).add(player.getUUID());
+            }
+            var display = new Display(channel, signal == null ? 0 : signal.strength());
+            var previous = showingSignal.get(player.getUUID());
+            if (previous == null || previous.channel() != channel || (previous.strength() == 0) != (display.strength() == 0)
+                    || session.currentTick() % 10 == 0) {
+                feedback(player, "message.veiled.device.signal", channel, display.strength());
+            }
+            receiving.put(player.getUUID(), display);
+        }
+        for (UUID previous : showingSignal.keySet()) {
+            if (receiving.containsKey(previous)) continue;
+            var player = level.getServer().getPlayerList().getPlayer(previous);
+            if (player != null) player.connection.send(new ClientboundSetActionBarTextPacket(Component.empty()));
+        }
+        showingSignal.clear();
+        showingSignal.putAll(receiving);
+
+        var routes = new HashMap<UUID, DeviceVoiceRouting.Route>();
+        listeners.forEach((id, recipients) -> {
+            var audience = audiences.get(id);
+            if (audience == null || audience.speakers().isEmpty()) return;
+
+            var bug = bugs.get(id);
+            routes.put(id, new DeviceVoiceRouting.Route(bug.revision(), bug.channel(), audience.speakers(),
+                whispers(bug.position(), audience.speakers(), players), recipients));
+        });
+        recorders.routes(audiences, (pos, speakers) -> whispers(pos, speakers, players), routes);
+        if (routes.isEmpty()) invalidateRoutes();
+        else DeviceVoiceRouting.publish(serverId,
+            new DeviceVoiceRouting.Snapshot(session.matchId().value(), acoustics.contextId(), epochs, routes, positions));
+    }
+
+    private Signal bestSignal(ServerPlayer player, int channel, Map<UUID, BlockPos> endpoints) {
+        Signal best = null;
+        double bestPower = 0;
+        var eye = player.getEyePosition();
+        var facing = player.getViewVector(1);
+        for (var entry : endpoints.entrySet()) {
+            var bug = bugs.get(entry.getKey());
+            if (bug == null || bug.channel() != channel || !bug.allows(player.getUUID())) continue;
+
+            double power = signalPower(eye, facing, Vec3.atCenterOf(entry.getValue()));
+            if (power == 0) continue;
+            if (power > bestPower || best != null && power == bestPower && entry.getKey().compareTo(best.bug()) < 0) {
+                best = new Signal(entry.getKey(), Math.max(1, (int) Math.round(power * 100)));
+                bestPower = power;
+            }
+        }
+        return best;
+    }
+
+    static double signalPower(Vec3 eye, Vec3 facing, Vec3 target) {
+        var delta = target.subtract(eye);
+        double distance = delta.length();
+        if (distance >= RANGE) return 0;
+        if (distance == 0) return 1;
+
+        double aim = facing.dot(delta.scale(1 / distance));
+        return aim < MIN_AIM ? 0 : (1 - distance / RANGE) * aim;
+    }
+
+    private Set<UUID> whispers(BlockPos pos, Set<UUID> speakers, Map<UUID, ServerPlayer> players) {
+        var result = new HashSet<UUID>();
+        var target = Vec3.atCenterOf(pos);
+        double distance = Math.min(MAX_WHISPER_CAPTURE_RANGE, DeviceVoiceRouting.whisperDistance(serverId));
+        if (!(distance > 0)) return Set.of();
+
+        for (UUID speaker : speakers) {
+            var player = players.get(speaker);
+            if (player == null || player.getEyePosition().distanceToSqr(target) > distance * distance) continue;
+
+            var hit = level.clip(new ClipContext(player.getEyePosition(), target, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player));
+            if (hit.getType() == HitResult.Type.MISS) result.add(speaker);
+        }
+        return result;
+    }
+
+    public void invalidateRoutes() {
+        DeviceVoiceRouting.invalidate(serverId);
+    }
+
+    public void close() {
+        if (!closed) {
+            closed = true;
+            DeviceVoiceRouting.clear(serverId);
+            recorders.close();
+            bugs.clear();
+            channels.clear();
+            showingSignal.clear();
+        }
+    }
+
+    private int channel(UUID item) {
+        return channels.getOrDefault(item, 1);
+    }
+
+    public static boolean isBug(ItemKind kind) {
+        return kind == ItemKind.PUBLIC_BUG || kind == ItemKind.PRIVATE_BUG;
+    }
+
+    public static MatchItem held(ServerPlayer player, InteractionHand hand, GameSession session, ItemKind kind) {
+        var stack = player.getItemInHand(hand);
+        if (VeiledItems.kind(stack.getItem()) != kind) return null;
+        int slot = hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
+        var item = new ItemStackAdapter().validate(stack, session.matchId().value(), session.items());
+        return item != null && item.location().equals(new ItemLocation.Held(player.getUUID(), slot)) ? item : null;
+    }
+
+    public static void feedback(ServerPlayer player, String key, Object... args) {
+        player.connection.send(new ClientboundSetActionBarTextPacket(Component.translatable(key, args)));
+    }
+}

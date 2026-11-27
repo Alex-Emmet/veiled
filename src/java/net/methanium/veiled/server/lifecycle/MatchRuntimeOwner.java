@@ -58,6 +58,7 @@ public final class MatchRuntimeOwner {
         requireServerThread();
         requireAttempt(token);
         var owned = active;
+        if (owned != null) owned.audioDevices().close();
         active = null;
         attempt = null;
         cancellationRequested = false;

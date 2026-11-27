@@ -123,7 +123,7 @@ public final class ObserverTestMatch implements AutoCloseable {
         manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared));
     }
 
-    static ServerPlayer player(GameManager manager, String name) {
+    public static ServerPlayer player(GameManager manager, String name) {
         var cookie = CommonListenerCookie.createInitial(new com.mojang.authlib.GameProfile(UUID.randomUUID(), name), false);
         var player = new ServerPlayer(manager.server, manager.server.overworld(), cookie.gameProfile(), cookie.clientInformation());
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);

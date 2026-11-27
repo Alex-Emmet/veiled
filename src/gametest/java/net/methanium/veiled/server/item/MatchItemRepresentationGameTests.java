@@ -53,7 +53,7 @@ public final class MatchItemRepresentationGameTests {
         var stacks = new ItemStackAdapter();
         var heldStack = stacks.create(item);
 
-        var result = operations.moveLantern(player, UUID.randomUUID(), item.id(), hand, placed, item.revision(), 2,
+        var result = operations.movePlaced(player, UUID.randomUUID(), item.id(), hand, placed, item.revision(), 2,
             () -> false);
 
         helper.assertTrue(result.status() == ItemOperationResult.Status.REJECTED, "Rejected block changes cannot transfer custody");

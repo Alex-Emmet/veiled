@@ -22,5 +22,10 @@ public enum ItemKind {
     FINGERPRINT_POWDER,
     LANTERN,
     CAMERA_CASE,
-    GRIMOIRE
+    GRIMOIRE,
+    DOOR_WEDGE,
+    PUBLIC_BUG,
+    PRIVATE_BUG,
+    WAVEWATCHER,
+    TAPE_RECORDER
 }

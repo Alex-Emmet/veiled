@@ -11,6 +11,7 @@ public final class VeiledVoiceRouting {
         SERVERS.updateAndGet(previous -> { var next = new java.util.HashMap<>(previous); next.put(server, snapshot); return java.util.Map.copyOf(next); });
     }
     public static void remove(java.util.UUID server) {
+        DeviceVoiceRouting.clear(server);
         SERVERS.updateAndGet(previous -> { var next = new java.util.HashMap<>(previous); next.remove(server); return java.util.Map.copyOf(next); });
     }
     public static java.util.Map<java.util.UUID, SpatialVoiceSnapshot> servers() { return SERVERS.get(); }
@@ -50,6 +51,7 @@ public final class VeiledVoiceRouting {
     }
 
     public static void clear() {
+        DeviceVoiceRouting.clear();
         SERVERS.set(java.util.Map.of());
         ENTITY_PROXIMITY.set(0);
         LOCATIONAL_PROXIMITY.set(0);

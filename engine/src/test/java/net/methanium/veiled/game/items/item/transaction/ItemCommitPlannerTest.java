@@ -152,7 +152,7 @@ class ItemCommitPlannerTest {
         var transaction = items.beginTransaction();
         transaction.move(id, new ItemLocation.Held(bob, 0));
         var planner = new ItemCommitPlanner(items, work -> counts.merge(work, 1, Integer::sum));
-        planner.prepare(transaction.freezeFor(items), 3, null, match, custody);
+        planner.prepare(transaction.freezeFor(items), 3, null, match, custody, false);
         return counts;
     }
 

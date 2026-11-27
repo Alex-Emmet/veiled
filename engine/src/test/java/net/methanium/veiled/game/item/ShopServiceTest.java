@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +32,22 @@ import net.methanium.veiled.game.items.item.model.ItemKind;
 import org.junit.jupiter.api.Test;
 
 class ShopServiceTest {
+    @Test
+    void oldDefaultCatalogueGetsDevicesWithoutChangingCustomCatalogues() {
+        var defaults = EconomyConfig.defaults();
+        var products = new HashMap<>(defaults.products());
+        List.of("door_wedge", "public_bug", "private_bug", "wavewatcher", "tape_recorder").forEach(products::remove);
+        var old = new EconomyConfig(defaults.startingCoins(), defaults.income(), defaults.catalog(), 3, products);
+
+        var upgraded = old.withDefaultDevices();
+        assertEquals(defaults.products(), upgraded.products());
+        assertEquals(3, upgraded.maximumPendingOrders());
+
+        products.remove("lantern");
+        var custom = new EconomyConfig(defaults.startingCoins(), defaults.income(), defaults.catalog(), 3, products);
+        assertEquals(custom, custom.withDefaultDevices());
+    }
+
     @Test
     void purchaseAndCancellationRefundExactlyOnceAndReleaseReservedStock() {
         var product = configured("camera", new StockPolicy(1, 0, 1, 1, 0, 0, 3));

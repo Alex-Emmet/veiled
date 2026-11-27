@@ -24,9 +24,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.server.match.MinecraftNavigationWorld;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 public final class PortalStateGameTests {
     @GameTest public void pendingPortalPreparationGuardsWritesAndAdoptsCapturedState(GameTestHelper helper) {
@@ -173,6 +178,77 @@ public final class PortalStateGameTests {
             }
         }
         helper.succeed();
+    }
+
+    @GameTest public void wedgePreservesBothHalvesExceptDuringNightClosure(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var player = helper.makeMockServerPlayerInLevel();
+        try {
+            for (var facing : List.of(Direction.EAST, Direction.WEST)) {
+                var open = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing)
+                    .setValue(DoorBlock.OPEN, true);
+                var fixture = doorFixture(level, pos, open, "wedged-door", "Wedged door");
+                var descriptor = fixture.topology().portalAt(pos);
+                var inside = descriptor.referenceFace().getOpposite();
+                var interior = Vec3.atBottomCenterOf(pos.relative(inside));
+                var exterior = Vec3.atBottomCenterOf(pos.relative(descriptor.referenceFace()));
+                var panel = DoorGeometry.currentPanelFace(open);
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos), panel, pos, false);
+                var upper = new BlockHitResult(Vec3.atCenterOf(pos.above()), panel, pos.above(), false);
+                var top = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+                var ownership = new RoomOwnership(Map.of(fixture.houseRoom(), player.getUUID()));
+                var controller = new MatchPortalStateController(level, fixture.topology(), ownership);
+                try {
+                    controller.synchronize(MatchPhase.FREE_DAY);
+                    UUID wedge = UUID.randomUUID();
+                    player.setPos(exterior.x, exterior.y, exterior.z);
+                    helper.assertFalse(controller.installWedge(player, hit, wedge), "Exterior placement must fail");
+                    player.setPos(interior.x, interior.y, interior.z);
+                    helper.assertFalse(controller.installWedge(player, upper, wedge), "The upper door half has no mount");
+                    helper.assertFalse(controller.installWedge(player, top, wedge), "The top face has no mount");
+                    helper.assertTrue(controller.installWedge(player, hit, wedge), "The inside lower panel accepts one wedge");
+                    helper.assertFalse(controller.installWedge(player, hit, UUID.randomUUID()), "Second placement must fail");
+                    helper.assertFalse(controller.breach(pos.above()), "A crowbar cannot breach the other half");
+                    helper.assertFalse(controller.openOnceWithBypass(player, pos, null), "A lockpick cannot bypass the wedge");
+                    helper.assertFalse(level.setBlock(pos.above(), fixture.originalUpper().setValue(DoorBlock.OPEN, false), 2),
+                        "An external write cannot close the wedged door");
+
+                    controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    helper.assertTrue(controller.isWedged(pos), "The wedge stays installed at night");
+                    helper.assertFalse(controller.removeWedge(pos, wedge), "The wedge cannot be removed during night");
+                    helper.assertFalse(level.getBlockState(pos).getValue(DoorBlock.OPEN)
+                        || level.getBlockState(pos.above()).getValue(DoorBlock.OPEN), "Night closes both halves");
+                    controller.synchronize(MatchPhase.FREE_DAY);
+                    controller.reconcilePhysicalStates();
+                    helper.assertTrue(level.getBlockState(pos) == fixture.originalLower()
+                        && level.getBlockState(pos.above()) == fixture.originalUpper(), "Day restores the captured pair");
+
+                    helper.assertFalse(controller.removeWedge(pos, UUID.randomUUID()), "Removal must name the installed wedge");
+                    helper.assertTrue(controller.removeWedge(pos, wedge), "The installed wedge can be removed once");
+                    helper.assertFalse(controller.removeWedge(pos, wedge), "Repeated removal cannot recover another wedge");
+                    helper.assertTrue(controller.breach(pos), "Breach works after removal");
+                    helper.assertFalse(controller.installWedge(player, hit, wedge), "A breached door cannot be wedged");
+
+                    controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    controller.synchronize(MatchPhase.FREE_DAY);
+                    var closedHit = new BlockHitResult(Vec3.atCenterOf(pos), inside, pos, false);
+                    helper.assertTrue(controller.installWedge(player, closedHit, wedge), "The wedge also holds a closed door");
+                    var panelCenter = DoorGeometry.panelGeometry(level.getBlockState(pos), true).bounds().move(pos).getCenter();
+                    var navigation = new MinecraftNavigationWorld(level, player, (cell, approach) -> true);
+                    var crossing = new AABB(panelCenter, panelCenter).inflate(0.05);
+                    helper.assertFalse(navigation.collisions(crossing).isEmpty(),
+                        "Navigation must use the real closed panel for a landing candidate");
+                    helper.assertFalse(navigation.collisions(crossing, interior, exterior).isEmpty(),
+                        "Navigation must not plan an opening through a wedged door");
+                } finally {
+                    controller.release();
+                }
+            }
+            helper.succeed();
+        } finally {
+            player.discard();
+        }
     }
 
     @GameTest public void incompatibleRuntimeDoorFailsValidationWithoutMutation(GameTestHelper helper) {

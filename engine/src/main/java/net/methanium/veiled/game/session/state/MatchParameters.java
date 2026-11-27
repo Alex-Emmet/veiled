@@ -18,6 +18,7 @@ public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules,
     }
     public MatchParameters {
         if (generalDeadlineDay <= 0) throw new IllegalArgumentException("General deadline day must be positive");
+        if (economy != null) economy = economy.withDefaultDevices();
     }
 
     public static MatchParameters snapshot(GameConfig config, RosterConfiguration roster) {
