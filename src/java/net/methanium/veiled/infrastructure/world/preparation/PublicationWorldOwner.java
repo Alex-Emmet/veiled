@@ -57,10 +57,9 @@ final class PublicationWorldOwner {
     private final net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts;
     private final RuntimeArtifactResidency artifactResidency;
     private final RuntimeWorldAcquisition acquire;
-    private final java.util.function.Consumer<RuntimeMap> release;
+    private final Function<RuntimeMap, CompletableFuture<Void>> retire;
     private final RuntimeArtifactResidency.Submitter io;
-    private final Map<String, RuntimeMap> templateCleanup = new HashMap<>();
-    PublicationWorldOwner(MinecraftServer server, DynamicDimensionBackend backend, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, SpatialArtifactPins artifactPins, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts, RuntimeArtifactResidency artifactResidency, RuntimeWorldAcquisition acquire, java.util.function.Consumer<RuntimeMap> release, RuntimeArtifactResidency.Submitter io) {
+    PublicationWorldOwner(MinecraftServer server, DynamicDimensionBackend backend, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, SpatialArtifactPins artifactPins, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts, RuntimeArtifactResidency artifactResidency, RuntimeWorldAcquisition acquire, Function<RuntimeMap, CompletableFuture<Void>> retire, RuntimeArtifactResidency.Submitter io) {
         this.server = server;
         this.backend = backend;
         this.leases = leases;
@@ -70,13 +69,11 @@ final class PublicationWorldOwner {
         this.acousticArtifacts = acousticArtifacts;
         this.artifactResidency = artifactResidency;
         this.acquire = acquire;
-        this.release = release;
+        this.retire = retire;
         this.io = io;
     }
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) { return acquire.acquire(id,purpose,owner,map,source); }
-    private void release(RuntimeMap runtime) { release.accept(runtime); }
     private void invalidatePublishedAcoustics(String id, long revision) { artifactResidency.invalidate(id, revision); }
-    void tick() { if (server.getTickCount() % 20 == 0) for (var runtime : java.util.List.copyOf(templateCleanup.values())) { try { release(runtime); templateCleanup.remove(runtime.runtimeId()); } catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Match template runtime cleanup will retry", failure); } } }
     public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
         requirePublicationLease(editorWorld, definition);
         backend.publishTemplateRevision(definition.worldTemplateId(), definition.artifactRevision(), editorWorld.runtimeId());
@@ -123,17 +120,8 @@ final class PublicationWorldOwner {
             } catch (RuntimeException failure) {
                 workflow = CompletableFuture.failedFuture(failure);
             }
-            return workflow.handle((ignored, failure) -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
-                FileTreeOps.deleteTree(staging);
-                return null;
-            }).handle((deleted, cleanup) -> {
-                if (failure != null) {
-                    if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
-                    throw new CompletionException(failure);
-                }
-                if (cleanup != null) throw new CompletionException(cleanup);
-                return (Void) null;
-            })).thenCompose(Function.identity());
+            return workflow.whenComplete((ignored, failure) ->
+                artifactResidency.retireCleanup(() -> FileTreeOps.deleteTree(staging)));
         }, server).copy();
     }
 
@@ -146,10 +134,14 @@ final class PublicationWorldOwner {
                 try {
                     ready = preparations.prepareTemplate(runtime, definition, topology, () -> publish.apply(runtime));
                 } catch (RuntimeException failure) { ready = CompletableFuture.failedFuture(failure); }
-                return ready.whenCompleteAsync((ignored, failure) -> {
-                    try { release(runtime); }
-                    catch (RuntimeException cleanup) { templateCleanup.put(runtime.runtimeId(), runtime); throw cleanup; }
-                }, server);
+                return ready.handleAsync((ignored, failure) -> retire.apply(runtime).handle((released, cleanup) -> {
+                    if (failure != null) {
+                        if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
+                        throw new CompletionException(failure);
+                    }
+                    if (cleanup != null) throw new CompletionException(cleanup);
+                    return (Void) null;
+                }), server).thenCompose(Function.identity());
             }, server);
     }
 

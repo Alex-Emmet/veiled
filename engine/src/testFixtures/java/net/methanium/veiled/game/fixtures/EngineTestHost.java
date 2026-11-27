@@ -14,6 +14,7 @@ import net.methanium.veiled.game.session.ending.MatchEndPresentation;
 
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.PlayerMovementPort;
+import net.methanium.veiled.position.PreparedPositionChange;
 
 public class EngineTestHost implements MatchHost {
     private final net.methanium.veiled.game.items.photography.PhotographRepository photographs =
@@ -37,7 +38,12 @@ public class EngineTestHost implements MatchHost {
     private final PlayerMovementPort movement = new PlayerMovementPort() {
         public boolean online(UUID player) { return false; }
         public boolean readyForContainment(UUID player) { return false; }
-        public void installPositionState(UUID player, net.methanium.veiled.position.PositionState state) {}
+        public PreparedPositionChange preparePositionState(UUID player, net.methanium.veiled.position.PositionState state) {
+            return PreparedPositionChange.once(() -> {}, () -> clearValidPosition(player), installed -> {});
+        }
+        public PreparedPositionChange preparePositionRelease(UUID player) {
+            return preparePositionState(player, null);
+        }
         public void validatePlacement(UUID player, net.methanium.veiled.position.PositionAssignment assignment) {}
         public boolean inside(UUID player, net.methanium.veiled.position.PositionConstraint constraint) { return false; }
         public void rememberValidPosition(UUID player) {}

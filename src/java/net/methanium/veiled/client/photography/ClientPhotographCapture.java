@@ -168,10 +168,11 @@ public final class ClientPhotographCapture {
         if (FRAMES.size() >= 4 && !FRAMES.containsKey(request.requestId())) discard(FRAMES.pollFirstEntry().getValue());
         var replaced = FRAMES.put(request.requestId(), frame);
         if (replaced != null) discard(replaced);
-        net.methanium.veiled.client.network.ClientParticipantRequests.send(
+        var submission = net.methanium.veiled.client.network.ClientParticipantRequests.send(
             net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAMERA_CAPTURE,
             request.matchId(), request.requestId(), request);
-        encodeGranted(request.requestId());
+        if (submission.submitted()) encodeGranted(request.requestId());
+        else failShutter(request.requestId(), frame.owner().generation());
     }
 
     public static void exposureGranted(CameraExposurePayload payload) {

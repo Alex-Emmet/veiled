@@ -22,14 +22,16 @@ public final class MapOperationsCoordinator {
 
     boolean hasUsableMapWorld(MapDefinition map) {
         return !net.methanium.veiled.map.persistence.MapDefinitionMigration.isLegacyWorldReference(map)
-            && ports.storage().worlds().templateState(map) == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE;
+            && (net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(ports.storage().maps(), map).isPresent()
+                || ports.storage().worlds().templateState(map) == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE);
     }
 
     public boolean canOpenMapEditor(MapDefinition map) {
         return !ports.context().hosted() && map != null
             && !net.methanium.veiled.map.persistence.MapDefinitionMigration.isLegacyWorldReference(map)
-            && ports.storage().worlds().templateState(map, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT)
-                == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE;
+            && (net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(ports.storage().maps(), map).isPresent()
+                || ports.storage().worlds().templateState(map, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT)
+                    == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE);
     }
 
     boolean hasDeferredMapCleanup() {
@@ -66,6 +68,36 @@ public final class MapOperationsCoordinator {
         ports.context().requireEditable();
         requireNoMapPreview(editor);
         ports.editing().worlds().open(editor, mapId);
+    }
+
+    public java.util.concurrent.CompletableFuture<Void> migrateEditorBoundaryV2(ServerPlayer admin) {
+        ports.context().requireEditable();
+        var editor = ports.editing().maps();
+        var candidate = editor.prepareBoundaryMigration(admin);
+        var status = editor.status(admin.getUUID());
+        var repository = ports.storage().maps();
+        var source = repository.pathSourceHead(candidate.id());
+        if (source.isEmpty()) throw new IllegalArgumentException("Boundary migration requires an immutable source revision");
+        var publication = repository.sourcePublication(candidate.id());
+        var reservation = ports.storage().operations().reserve(candidate.id(), candidate.worldTemplateId());
+        try {
+            return ports.storage().operations().submit(reservation, () -> {
+                try (var pinned = repository.pinPathSource(source.orElseThrow());
+                        var published = publication.isPresent() ? repository.publications().orElseThrow()
+                            .leasePublication(publication.orElseThrow().operationId()) : null) {
+                    var report = new net.methanium.veiled.map.publication.MapValidationService().validateDefinition(candidate);
+                    if (!report.valid()) throw VeiledOperationException.validation("error.veiled.map.publish_blocked", report.issues());
+                    return candidate;
+                }
+            }).thenAcceptAsync(validated -> {
+                if (!repository.pathSourceHead(candidate.id()).equals(source) || !repository.sourcePublication(candidate.id()).equals(publication))
+                    throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
+                editor.applyBoundaryMigration(admin, status.sessionId(), status.draftRevision());
+            }, ports.context().server()).whenCompleteAsync((ignored, failure) -> reservation.close(), ports.context().server()).copy();
+        } catch (RuntimeException | Error failure) {
+            reservation.close();
+            throw failure;
+        }
     }
 
     public void migrateLegacyMap(ServerPlayer administrator, String mapId) {

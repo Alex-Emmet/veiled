@@ -149,7 +149,7 @@ class PublicBooleanDomainTest {
             ability(session.players().getFirst(), "coroner_info").setExecutionMode(mode);
             session.selectAbility(headsman.id(), ability(headsman, "headsman_kill").instanceId(), target(session, 2));
             session.forceCloseNightSelection();
-            for (int tick = 1; tick < 40 && session.phase() == MatchPhase.NIGHT_RESOLUTION; tick++) session.tick(tick);
+            for (int tick = 1; tick < 80 && !coronerDelivered(session); tick++) session.tick(tick);
 
             assertFalse(session.players().get(2).alive());
             assertEquals(MatchPhase.MORNING, session.phase());
@@ -187,7 +187,7 @@ class PublicBooleanDomainTest {
 
         SessionTestAccess.beginLaterNight(session, 1);
         session.forceCloseNightSelection();
-        for (int tick = 2; tick < 40 && session.phase() == MatchPhase.NIGHT_RESOLUTION; tick++) session.tick(tick);
+        for (int tick = 2; tick < 80 && !coronerDelivered(session); tick++) session.tick(tick);
 
         assertEquals(MatchPhase.MORNING, session.phase());
         assertFalse(session.players().get(2).alive());
@@ -209,7 +209,7 @@ class PublicBooleanDomainTest {
         assertEquals("lunatic", former.role().definition().id());
         var prompt = session.prompts().pending().stream().filter(value -> value.player().equals(charmer.id())).findFirst().orElseThrow();
         session.answerPrompt(charmer.id(), prompt.promptId(), target(session, 2));
-        while (tick < 80 && session.phase() == MatchPhase.NIGHT_RESOLUTION) session.tick(tick++);
+        while (tick < 80 && !coronerDelivered(session)) session.tick(tick++);
 
         assertEquals(MatchPhase.MORNING, session.phase());
         var death = session.ledger().latestDeath(session.players().get(2).id()).orElseThrow();
@@ -247,6 +247,11 @@ class PublicBooleanDomainTest {
         var reading = resolve(session, 0, "coroner_info", new AbilityTarget.NoTarget());
         assertTrue(reading.successful());
         return reading.effects().observations().getFirst();
+    }
+
+    private static boolean coronerDelivered(GameSession session) {
+        return session.resolution().stable() && session.ledger().observations().stream()
+            .anyMatch(record -> record.observation().sourceAbilityId().equals("coroner_info"));
     }
 
     private static InformationValue deliveredCoroner(GameSession session) {

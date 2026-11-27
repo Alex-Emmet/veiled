@@ -137,7 +137,8 @@ public final class DocumentNetworking {
             catch (RuntimeException failure) { net.methanium.veiled.Veiled.LOGGER.warn("Notebook inventory reconciliation failed", failure); }
             try {
                 ServerPlayNetworking.send(player, new DocumentViewPayload(payload.matchId(), payload.requestId(),
-                    payload.notebookId(), committed.pageId(), payload.page(), 0, "", false, true, committed.itemId(), DocumentViewPayload.Failure.NONE));
+                    payload.notebookId(), committed.pageId(), payload.page(), committed.revision(),
+                    "", false, true, committed.itemId(), DocumentViewPayload.Failure.NONE));
             } catch (RuntimeException failure) {
                 net.methanium.veiled.Veiled.LOGGER.warn("Notebook tear-out result delivery failed", failure);
             }

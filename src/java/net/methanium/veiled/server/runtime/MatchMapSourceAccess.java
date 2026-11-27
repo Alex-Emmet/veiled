@@ -53,12 +53,10 @@ public final class MatchMapSourceAccess {
 
     public PublishedMatchSource publishedMatchSource(MapDefinition map) {
         if (installedSources) return null;
-        return maps.pathSourceHead(map.id()).map(revision -> {
-            var publication = maps.sourcePublication(map.id()).filter(value -> map.equals(value.definition()))
-                .orElseThrow(() -> new IllegalStateException("Selected match publication changed"));
-            return new PublishedMatchSource(map, revision.mapId(), publication.operationId(), maps.publications().orElseThrow(),
-                maps::pinPathSource);
-        }).orElse(null);
+        if (maps.pathSourceHead(map.id()).isEmpty()) return null;
+        return net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(maps, map)
+            .filter(publication -> map.equals(publication.definition()))
+            .orElseThrow(() -> new IllegalStateException("Selected match publication changed"));
     }
 
     public boolean usesPublishedMatchSource(MapDefinition map) {

@@ -55,7 +55,7 @@ public final class ShopFulfillmentService {
         }
 
         UUID primaryId = record.createdItems().getFirst();
-        if (items.snapshot().get(primaryId) == null) {
+        if (!items.contains(primaryId)) {
             ItemDefinitionRegistry.ItemDefinition definition = definitions.require(order.definitionId());
             ItemKind kind = definition.kind();
             int uses = definition.initialUses();
@@ -73,6 +73,26 @@ public final class ShopFulfillmentService {
         initializeProduct(order.item(), order.definitionId(), record.createdItems());
         return items.require(primaryId);
     }
+
+    private final java.util.LinkedHashSet<UUID> materializationObligations = new java.util.LinkedHashSet<>();
+
+    public void retainMaterialization(UUID itemId) {
+        items.require(itemId);
+        materializationObligations.add(itemId);
+    }
+
+    public UUID pollMaterialization() {
+        var iterator = materializationObligations.iterator();
+        if (!iterator.hasNext()) return null;
+        UUID itemId = iterator.next();
+        iterator.remove();
+        materializationObligations.add(itemId);
+        return itemId;
+    }
+
+    public void completeMaterialization(UUID itemId) { materializationObligations.remove(itemId); }
+
+    public void clearMaterializations() { materializationObligations.clear(); }
 
     public void markMaterialized(UUID orderId) {
         FulfillmentRecord record = byOrderId.get(orderId);

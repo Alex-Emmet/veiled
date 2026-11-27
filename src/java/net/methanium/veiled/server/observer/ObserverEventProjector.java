@@ -57,7 +57,7 @@ public final class ObserverEventProjector {
                 }
             } else if (value instanceof ActionResolutionRecord action) {
                 append(event(fact, new ObserverEvent.ActionResolution(action.executionId().value(), action.actor(),
-                    action.abilityId(), action.status())));
+                    action.abilityId(), action.status(), action.interruption() != null && action.interruption().effectsApplied())));
                 changed = true;
             }
         }

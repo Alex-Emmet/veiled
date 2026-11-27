@@ -149,7 +149,11 @@ public final class VeiledSpatialVoice implements ClientVoiceEventBridge.Listener
         requestReset();
     }
 
-    @Override public void onSourceClosed(int source) { openAL.sourceClosed(source); observerFilter.clear(); terminalFilter.clear(); }
+    @Override public void onSourceClosed(int source, UUID channel) {
+        openAL.sourceClosed(source);
+        observerFilter.forget(channel);
+        terminalFilter.forget(channel);
+    }
 
     private void requestReset() {
         playbackEpoch.incrementAndGet();

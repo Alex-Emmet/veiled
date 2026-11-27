@@ -25,6 +25,7 @@ public final class HostAccessModel {
         if (!host.relayReady()) return null;
         return switch (host.relayOperationHealth()) {
             case HEALTHY -> null;
+            case RECONCILING -> "hosting.veiled.relay.reconciling";
             case REFRESH_REQUIRED, REFRESHING -> "hosting.veiled.relay.refreshing";
             case FAILED -> "hosting.veiled.relay.refresh_failed";
         };

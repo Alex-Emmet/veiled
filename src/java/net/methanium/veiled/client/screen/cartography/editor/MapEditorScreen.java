@@ -235,10 +235,15 @@ public final class MapEditorScreen extends Screen {
             MapEditorTools.send(new MapEditorAction.Undo())).bounds(x + 145, y, 75, 20).build());
         undo.active = view.canUndo() && !view.saving();
         undo.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
-            Component.translatable("tooltip.veiled.map_editor.undo_author", view.undoAuthor())));
+            Component.translatable(view.pathSource().windowed() ? "tooltip.veiled.map_editor.undo_draft_author"
+                : "tooltip.veiled.map_editor.undo_author", view.undoAuthor())));
         Button redo = addRenderableWidget(Button.builder(Component.translatable("screen.veiled.map_editor.redo"), button ->
             MapEditorTools.send(new MapEditorAction.Redo())).bounds(x + 225, y, 75, 20).build());
         redo.active = view.canRedo() && !view.saving();
+        if (view.pathSource().windowed()) {
+            redo.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                Component.translatable("tooltip.veiled.map_editor.redo_draft")));
+        }
     }
 
     private void showPendingField(String key) {

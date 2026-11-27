@@ -81,7 +81,8 @@ public final class ObserverEventPresenter {
                     Component.translatable("hud.veiled.observe.events.interrupted", interrupted.nominationId()));
                 case net.methanium.veiled.network.view.observer.ObserverEvent.ActionResolution action -> result.add(
                     Component.translatable("hud.veiled.observe.events.action", name(view, action.actor()), action.abilityId(),
-                        Component.translatable("hud.veiled.observe.events.action_status." + action.status().name().toLowerCase(java.util.Locale.ROOT))));
+                        Component.translatable("hud.veiled.observe.events.action_status." + (action.interruptedAfterEffects()
+                            ? "interrupted_after_effects" : action.status().name().toLowerCase(java.util.Locale.ROOT)))));
             }
         }
         recentRendered = List.copyOf(result);

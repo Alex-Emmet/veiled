@@ -2,11 +2,12 @@ package net.methanium.veiled.map.authoring;
 
 import java.util.IdentityHashMap;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
-import net.methanium.veiled.map.cartography.model.MapElement;
-import net.methanium.veiled.map.cartography.model.MapHotspot;
+import net.methanium.veiled.map.cartography.model.CartographyPageSection;
 import net.methanium.veiled.map.cartography.model.MapPage;
 
 final class HistorySizes {
+    private static final long ROOT_BYTES = 512;
+
     private HistorySizes() {}
 
     static long fullState(MapDraftState state) {
@@ -37,39 +38,13 @@ final class HistorySizes {
             return 0L;
         }
 
-        long bytes = 512L;
-
-        for (MapPage page : definition.pages()) bytes = Math.addExact(bytes, page(page));
-        return bytes;
-    }
-
-    private static long page(MapPage page) {
-        var pixels = page.drawing().pixels();
-        long bytes = 1024L
-            + page.displayName().length() * 2L
-            + page.worldRegions().size() * 512L
-            + pixels.tiles().size() * 96L
-            + pixels.encodedBytes();
-
-        for (MapElement element : page.drawing().elements()) {
-            if (element instanceof MapElement.Label label) {
-                bytes += 256L + label.text().length() * 2L;
-            }
-        }
-
-        for (MapHotspot hotspot : page.hotspots()) {
-            bytes += 512L
-                + hotspot.label().length() * 2L
-                + hotspot.polygon().size() * 64L;
-        }
-
-        return bytes;
+        var section = definition.indexedPages().section();
+        return section == null ? ROOT_BYTES : Math.addExact(ROOT_BYTES, section.admissionBytes());
     }
 
     static final class CartographyHistory {
-        private static final long ROOT_BYTES = 512;
-
         private final IdentityHashMap<CartographyDefinition, Integer> roots = new IdentityHashMap<>();
+        private final IdentityHashMap<CartographyPageSection, Integer> sections = new IdentityHashMap<>();
         private final IdentityHashMap<MapPage, PageRetention> pages = new IdentityHashMap<>();
         private long bytes;
 
@@ -81,19 +56,55 @@ final class HistorySizes {
             if (definition == null) return new CartographyLease(null);
             Integer references = roots.get(definition);
             if (references == null) {
-                var newPages = new IdentityHashMap<MapPage, PageRetention>();
-                for (MapPage page : definition.pages()) {
-                    if (!pages.containsKey(page)) newPages.computeIfAbsent(page, value -> new PageRetention(page(value)));
-                }
-                newPages.forEach((page, retention) -> {
-                    bytes += retention.bytes;
-                    pages.put(page, retention);
-                });
-                for (MapPage page : definition.pages()) pages.get(page).roots++;
+                var section = definition.indexedPages().section();
+                Math.addExact(bytes, cartography(definition));
+                retainSection(section);
                 bytes += ROOT_BYTES;
             }
             roots.put(definition, references == null ? 1 : references + 1);
             return new CartographyLease(definition);
+        }
+
+        private void retainSection(CartographyPageSection section) {
+            if (section == null || sections.merge(section, 1, Math::addExact) > 1) return;
+            switch (section) {
+                case CartographyPageSection.Branch branch -> {
+                    retainSection(branch.left());
+                    retainSection(branch.right());
+                }
+                case CartographyPageSection.Page leaf -> {
+                    var retention = pages.computeIfAbsent(leaf.value(), page -> {
+                        long weight = leaf.admissionBytes();
+                        bytes += weight;
+                        return new PageRetention(weight);
+                    });
+                    retention.roots++;
+                }
+            }
+        }
+
+        private void releaseSection(CartographyPageSection section) {
+            if (section == null) return;
+            int sectionReferences = sections.get(section);
+            if (sectionReferences > 1) {
+                sections.put(section, sectionReferences - 1);
+                return;
+            }
+            sections.remove(section);
+            switch (section) {
+                case CartographyPageSection.Branch branch -> {
+                    releaseSection(branch.left());
+                    releaseSection(branch.right());
+                }
+                case CartographyPageSection.Page leaf -> {
+                    var page = leaf.value();
+                    var retention = pages.get(page);
+                    if (--retention.roots == 0) {
+                        pages.remove(page);
+                        bytes -= retention.bytes;
+                    }
+                }
+            }
         }
 
         private static final class PageRetention {
@@ -122,13 +133,7 @@ final class HistorySizes {
                 if (references == 1) {
                     roots.remove(definition);
                     bytes -= ROOT_BYTES;
-                    for (MapPage page : definition.pages()) {
-                        PageRetention retention = pages.get(page);
-                        if (--retention.roots == 0) {
-                            pages.remove(page);
-                            bytes -= retention.bytes;
-                        }
-                    }
+                    releaseSection(definition.indexedPages().section());
                 } else {
                     roots.put(definition, references - 1);
                 }

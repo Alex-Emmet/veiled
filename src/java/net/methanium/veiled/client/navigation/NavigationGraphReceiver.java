@@ -95,6 +95,11 @@ public final class NavigationGraphReceiver {
     private static NavigationAccessPayload pendingAccess;
     private static ClientNavigationAccessParts pagedAccess;
     private static long connectionEpoch;
+    private static boolean stopping;
+    private static java.util.concurrent.CompletableFuture<Void> shutdown;
+    private static ClientNavigationPages shutdownPages;
+    private record PageRetirement(ClientNavigationPages owner, java.util.concurrent.CompletableFuture<Void> settled) {}
+    private static final java.util.concurrent.ConcurrentLinkedQueue<PageRetirement> retiredPages = new java.util.concurrent.ConcurrentLinkedQueue<>();
     public static NavigationAccounting.Usage usage() { return accounting.usage(); }
 
     private NavigationGraphReceiver() {}
@@ -137,13 +142,8 @@ public final class NavigationGraphReceiver {
                 pendingAccess = payload;
                 if (manifest != null && ready && decoded == null) applyAccess(ClientNavigationService.portalCount());
             }));
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            clear();
-            completions.stop();
-            cache.close();
-            worker.terminate();
-        });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (stopping) return;
             ticks++;
             drainCompletions();
 
@@ -153,6 +153,7 @@ public final class NavigationGraphReceiver {
         });
     }
     private static void receive(NavigationManifestPayload next) {
+        if (stopping) return;
         if (!attached(next.matchId(), next.contextSequence())) return;
         var context = net.methanium.veiled.client.session.ClientSpatialState.context();
         if (!context.dimension().equals(next.dimension()) || context.artifactRevision() != next.revision()) return;
@@ -317,12 +318,41 @@ public final class NavigationGraphReceiver {
         else ClientNavigationService.access(pagedAccess.snapshot());
     }
     private static boolean attached(java.util.UUID id, long sequence) {
-        return net.methanium.veiled.client.session.ClientSpatialState.matches(new net.methanium.veiled.spatial.SpatialContextId(id), sequence);
+        return !stopping && net.methanium.veiled.client.session.ClientSpatialState.matches(new net.methanium.veiled.spatial.SpatialContextId(id), sequence);
     }
     private static boolean current(NavigationManifestPayload value) {
         return attached(value.matchId(), value.contextSequence())
             && connectionEpoch == net.methanium.veiled.client.session.ClientSpatialState.connectionEpoch();
     }
+    static java.util.concurrent.CompletableFuture<Void> shutdown(java.util.concurrent.CompletableFuture<Void> planners) {
+        if (shutdown != null) return shutdown.copy();
+        stopping = true;
+        completions.stop();
+        if (activeDecode != null) activeDecode.cancel();
+        activeDecode = null;
+        if (transfer != null) transfer.close();
+        if (decoded != null) decoded.close();
+        shutdownPages = pageTransfers;
+        pageTransfers = null;
+        manifest = null;
+        transfer = null;
+        decoded = null;
+        ready = false;
+        pendingAccess = null;
+        pagedAccess = null;
+        var decoding = planners.handle((ignored, failure) -> null).thenCompose(ignored -> worker.drain());
+        var priorPages = java.util.concurrent.CompletableFuture.allOf(retiredPages.stream().map(PageRetirement::settled)
+            .toArray(java.util.concurrent.CompletableFuture[]::new));
+        shutdown = java.util.concurrent.CompletableFuture.allOf(planners, decoding, priorPages).thenRun(() -> {
+            if (shutdownPages != null) {
+                shutdownPages.close();
+                shutdownPages = null;
+            }
+            cache.close();
+        });
+        return shutdown.copy();
+    }
+
     public static void clear() {
         completions.invalidate();
         var oldDecode = activeDecode;
@@ -334,8 +364,21 @@ public final class NavigationGraphReceiver {
         pagedAccess = null;
         ClientNavigationService.clear();
         if (pageTransfers != null) {
-            pageTransfers.close();
+            var pages = pageTransfers;
             pageTransfers = null;
+            var retirement = new PageRetirement(pages, new java.util.concurrent.CompletableFuture<>());
+            retiredPages.add(retirement);
+            ClientNavigationService.retiredPlanners().whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    retirement.settled().completeExceptionally(failure);
+                    return;
+                }
+                try {
+                    pages.close();
+                    retiredPages.remove(retirement);
+                    retirement.settled().complete(null);
+                } catch (RuntimeException | Error cleanup) { retirement.settled().completeExceptionally(cleanup); }
+            });
         }
     }
 }

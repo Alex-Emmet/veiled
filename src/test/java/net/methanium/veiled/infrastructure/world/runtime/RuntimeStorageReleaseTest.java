@@ -21,6 +21,22 @@ class RuntimeStorageReleaseTest {
     @TempDir Path directory;
 
     @Test
+    void recoversDurableQuarantineAfterInterruptedDeletion() throws Exception {
+        var runtimeRoot = Files.createDirectory(directory.resolve("runtime"));
+        var trashRoot = Files.createDirectory(directory.resolve("trash"));
+        var operation = java.util.UUID.randomUUID();
+        var target = Files.createDirectory(trashRoot.resolve("match_" + "-" + operation));
+        Files.writeString(target.resolve("level.dat"), "unremoved runtime");
+        var receipt = Files.writeString(trashRoot.resolve("release-" + operation + ".receipt"),
+            "runtime-release-v1\nstorage-closed\nmatch_");
+
+        RuntimeStorageRelease.recover(runtimeRoot, trashRoot);
+
+        assertFalse(Files.exists(target));
+        assertFalse(Files.exists(receipt));
+    }
+
+    @Test
     void retryAfterQuarantineFailureKeepsCompletedStorageClose() throws Exception {
         Path source = Files.createDirectory(directory.resolve("runtime"));
         Files.writeString(source.resolve("level.dat"), "test");

@@ -35,18 +35,19 @@ final class LocalConnectorSearchTest {
         var start = point(0, ORIGIN);
         var other = point(1, ORIGIN.add(1, 0, 0));
         var graph = new Pages(start, other);
-        var search = search(graph, Set.of());
-        var candidates = List.of(start, other);
-        var pending = assertInstanceOf(LocalConnectorSearch.Step.AwaitingPage.class, untilSettled(search, candidates));
-        assertEquals(PAGE, pending.page().coordinate());
+        try (var search = search(graph, Set.of())) {
+            var candidates = List.of(start, other);
+            var pending = assertInstanceOf(LocalConnectorSearch.Step.AwaitingPage.class, untilSettled(search, candidates));
+            assertEquals(PAGE, pending.page().coordinate());
 
-        graph.available = true;
-        var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, candidates));
-        assertEquals(List.of(new LocalConnectorSearch.Attachment(start, 0),
-            new LocalConnectorSearch.Attachment(other, 1)), complete.attachments());
-        var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(other.binding(), new PathWork(4)));
-        assertEquals(List.of(ORIGIN, other.position()), found.route().waypoints());
-        assertEquals(0, graph.accounting.usage().graphUnits());
+            graph.available = true;
+            var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, candidates));
+            assertEquals(List.of(new LocalConnectorSearch.Attachment(start, 0),
+                new LocalConnectorSearch.Attachment(other, 1)), complete.attachments());
+            var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(other.binding(), new PathWork(4)));
+            assertEquals(List.of(ORIGIN, other.position()), found.route().waypoints());
+            assertEquals(0, graph.accounting.usage().graphUnits());
+        }
     }
 
     @Test
@@ -55,11 +56,12 @@ final class LocalConnectorSearchTest {
         var later = point(1, ORIGIN.add(2, 0, 0));
         var graph = new Pages(first, later);
         graph.available = true;
-        var search = search(graph, Set.of());
-        var current = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(first)));
-        assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0)), current.attachments());
-        var widened = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(later)));
-        assertEquals(List.of(new LocalConnectorSearch.Attachment(later, 2)), widened.attachments());
+        try (var search = search(graph, Set.of())) {
+            var current = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(first)));
+            assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0)), current.attachments());
+            var widened = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(later)));
+            assertEquals(List.of(new LocalConnectorSearch.Attachment(later, 2)), widened.attachments());
+        }
     }
 
     @Test
@@ -68,9 +70,10 @@ final class LocalConnectorSearchTest {
         var other = point(1, ORIGIN.add(1, 0, 0));
         var graph = new Pages(first, other);
         graph.available = true;
-        var search = search(graph, Set.of(new BlockPos(1, 1, 0)));
-        var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(other)));
-        assertEquals(List.of(), complete.attachments());
+        try (var search = search(graph, Set.of(new BlockPos(1, 1, 0)))) {
+            var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(other)));
+            assertEquals(List.of(), complete.attachments());
+        }
     }
 
     private static LocalConnectorSearch search(Pages graph, Set<BlockPos> blocked) {

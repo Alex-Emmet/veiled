@@ -97,6 +97,42 @@ final class AcousticPairPublisherTest {
         assertNull(constrained.adopt(dependencies));
     }
 
+    @Test void classifiedChangesRetainOnlyPairsWithCompleteUnaffectedReceipts() {
+        var cache = new AcousticFieldCache(AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
+        publisher.capture(capture(cache, 0, 1), dependencies, publisher.captureTime());
+        publisher.advance(dependencies, cache);
+        drain();
+        assertTrue(publisher.adopt(dependencies).acoustics().canHear(speaker, listener));
+
+        var changed = new Dependencies(dependencies.context(), 2, 0, dependencies.permission());
+        var retained = publisher.restrict(changed,
+            field -> field.unaffectedByChunk(net.minecraft.world.level.ChunkPos.pack(10, 0)));
+        assertTrue(retained.acoustics().canHear(speaker, listener));
+        assertEquals(0, retained.sample().capturedAtNanos());
+        assertTrue(publisher.hasFreshProjection(changed));
+
+        var affected = publisher.restrict(changed, field -> field.unaffectedByChunk(0));
+        assertFalse(affected.acoustics().canHear(speaker, listener));
+        assertTrue(affected.acoustics().pending(speaker, PROFILE));
+    }
+
+    @Test void permissionRevocationDuringProjectionPreventsLateCompletionAndRetention() {
+        var cache = new AcousticFieldCache(AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
+        publisher.capture(capture(cache, 0, 1), dependencies, publisher.captureTime());
+        publisher.advance(dependencies, cache);
+        var revoked = new Dependencies(dependencies.context(), dependencies.topology(), dependencies.portals(),
+            new Permission(2, 4, false));
+        drain();
+        assertNull(publisher.adopt(revoked));
+
+        publisher.capture(capture(cache, 0, 1), dependencies, publisher.captureTime());
+        publisher.advance(dependencies, cache);
+        drain();
+        assertNotNull(publisher.adopt(dependencies));
+        assertNull(publisher.restrict(revoked, field -> true));
+        assertFalse(publisher.hasFreshProjection(revoked));
+    }
+
     @Test void invalidationSettlesQueuedWorkAndPreventsLatePublication() {
         var cache = new AcousticFieldCache(AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
         publisher.capture(capture(cache, 0, 1), dependencies, publisher.captureTime());

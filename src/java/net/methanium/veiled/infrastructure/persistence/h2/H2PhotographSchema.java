@@ -28,15 +28,33 @@ final class H2PhotographSchema {
         ON photograph_storage.photograph(ready, match_id, photo_id)
         """;
 
-    static void configure(Connection connection, Driver driver) throws SQLException {
+    static void configure(Connection connection, Driver driver, boolean create) throws SQLException {
         String unknown = Jdbc.one(connection, """
             SELECT schema_name FROM information_schema.schemata
-            WHERE schema_name NOT IN ('PUBLIC', 'INFORMATION_SCHEMA', 'PHOTOGRAPH_STORAGE', 'MAP_STORAGE')
+            WHERE schema_name NOT IN ('PUBLIC', 'INFORMATION_SCHEMA', 'PHOTOGRAPH_STORAGE', 'MAP_STORAGE', 'VEILED_NATIVE')
             FETCH FIRST ROW ONLY
             """, row -> row.getString(1));
         if (unknown != null) throw new SQLException("Unexpected H2 source schema " + unknown);
-        H2SourceDatabase.configureSchema(connection, driver, "PHOTOGRAPH_STORAGE", "H2 photograph schema differs",
-            H2PhotographSchema::install, "CREATE TABLE publication_blob (digest BINARY(32) PRIMARY KEY)");
+        var scope = H2SchemaFingerprint.Scope.PHOTOGRAPH_STORAGE;
+        try (var reference = H2SourceDatabase.schemaReference(driver, "CREATE TABLE publication_blob (digest BINARY(32) PRIMARY KEY)")) {
+            install(reference);
+            if (create || canMigrateLegacy(connection)) install(connection);
+            if (!H2SchemaFingerprint.read(connection, scope).matches(H2SchemaFingerprint.read(reference, scope))) {
+                throw new SQLException("H2 photograph schema differs");
+            }
+        }
+    }
+
+    private static boolean canMigrateLegacy(Connection connection) throws SQLException {
+        if (Jdbc.one(connection, """
+                SELECT schema_name FROM information_schema.schemata WHERE schema_name = 'PHOTOGRAPH_STORAGE'
+                """, row -> row.getString(1)) != null) return false;
+        if (Jdbc.one(connection, """
+                SELECT digest FROM publication_blob WHERE media_kind = ? FETCH FIRST ROW ONLY
+                """, row -> row.getBytes(1), H2PhotographRepository.MEDIA) != null) {
+            throw new SQLException("H2 photograph schema is missing for existing photograph data");
+        }
+        return true;
     }
 
     private static void install(Connection connection) throws SQLException {

@@ -55,6 +55,7 @@ import net.methanium.veiled.network.payload.photography.OpenCameraPayload;
 import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
 import net.methanium.veiled.network.payload.photography.PhotographOutcome;
 import net.methanium.veiled.network.payload.photography.PhotographViewPayload;
+import net.methanium.veiled.network.payload.photography.RequestPhotographViewPayload;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.network.photography.PhotographOpenFailure;
@@ -68,6 +69,7 @@ public final class PhotographyNetworking {
         PayloadTypeRegistry.serverboundPlay().register(CancelCameraCaptureRequestPayload.TYPE,
             CancelCameraCaptureRequestPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(UploadPhotographPayload.TYPE, UploadPhotographPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RequestPhotographViewPayload.TYPE, RequestPhotographViewPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(
             net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload.TYPE,
             net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload.CODEC);
@@ -79,6 +81,13 @@ public final class PhotographyNetworking {
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(RequestPhotographViewPayload.TYPE, (payload, context) -> {
+            var manager = ServerRuntime.get(context.server());
+            if (manager.participantNetwork().admit(context.server(), context.player(),
+                    net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic.READ)) {
+                openHeldPhotograph(context.player(), payload);
+            }
+        });
         ParticipantRequestRoute.PHOTO_STATUS.register((payload, context) -> {
                 var player = context.player();
                 try {
@@ -341,14 +350,16 @@ public final class PhotographyNetworking {
             net.methanium.veiled.config.model.VeiledTicks.seconds(3)));
     }
 
-    public static boolean openHeldPhotograph(net.minecraft.server.level.ServerPlayer player,
-            net.minecraft.world.InteractionHand hand) {
+    private static void openHeldPhotograph(net.minecraft.server.level.ServerPlayer player,
+            RequestPhotographViewPayload request) {
+        var hand = request.hand();
         var stack = player.getItemInHand(hand);
-        if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.PHOTOGRAPH) return false;
+        if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.PHOTOGRAPH
+                || !stack.isItemEnabled(player.level().enabledFeatures()) || player.getCooldowns().isOnCooldown(stack)) return;
         GameSession session = ServerRuntime.get(player.level().getServer()).session();
         if (session == null) {
             rejectPhotograph(player, null, PhotographOpenFailure.NO_MATCH);
-            return true;
+            return;
         }
         var represented = new net.methanium.veiled.server.item.ItemStackAdapter()
             .validate(stack, session.matchId().value(), session.items());
@@ -362,7 +373,7 @@ public final class PhotographyNetworking {
             }
             var item = requireEquippedPhotograph(player, session, hand);
             var photo = session.photography().developedPhoto(player.getUUID(), item.id());
-            readPhotograph(player, session, item.id(), photo, hand);
+            readPhotograph(player, session, item.id(), photo, request);
         } catch (PhotographOpenException rejected) {
             rejectPhotograph(player, session, rejected.failure());
         } catch (RuntimeException failure) {
@@ -370,7 +381,6 @@ public final class PhotographyNetworking {
                 player.getUUID(), session.matchId().value(), itemId, hand, failure);
             rejectPhotograph(player, session, PhotographOpenFailure.INTERNAL_ERROR);
         }
-        return true;
     }
 
     private static net.methanium.veiled.game.items.item.model.MatchItem requireEquippedPhotograph(
@@ -407,19 +417,9 @@ public final class PhotographyNetworking {
         private PhotographOpenFailure failure() { return failure; }
     }
 
-    public static void openPhotograph(net.minecraft.server.level.ServerPlayer player,
-            GameSession session, java.util.UUID itemId) {
-        var item = session.items().require(itemId);
-        if (item.kind() != ItemKind.PHOTOGRAPH || !session.items().controls(player.getUUID(), itemId)) {
-            throw new IllegalArgumentException("Photograph is not controlled by this player");
-        }
-        var photo = session.photography().developedPhoto(player.getUUID(), itemId);
-        readPhotograph(player, session, itemId, photo, null);
-    }
-
     private static void readPhotograph(net.minecraft.server.level.ServerPlayer player, GameSession session,
             java.util.UUID itemId, net.methanium.veiled.game.items.photography.PhotoRecord photo,
-            net.minecraft.world.InteractionHand hand) {
+            RequestPhotographViewPayload request) {
         var server = player.level().getServer();
         var manager = ServerRuntime.get(server);
         var spatial = manager.spatialContexts().current(player);
@@ -431,13 +431,13 @@ public final class PhotographyNetworking {
                     || session.findPlayer(player.getUUID()) == null) return;
             try {
                 if (!net.methanium.veiled.server.item.physical.MatchPhysicalAccess.participant(manager, session, player)) return;
-                if (hand != null && !requireEquippedPhotograph(player, session, hand).id().equals(itemId)) return;
+                if (!requireEquippedPhotograph(player, session, request.hand()).id().equals(itemId)) return;
                 if (!session.photography().developedPhoto(player.getUUID(), itemId).equals(photo)) return;
                 if (failure != null) {
                     rejectPhotograph(player, session, PhotographOpenFailure.IMAGE_UNAVAILABLE);
                     return;
                 }
-                ServerPlayNetworking.send(player, new PhotographViewPayload(session.matchId().value(), itemId, image,
+                ServerPlayNetworking.send(player, new PhotographViewPayload(session.matchId().value(), request.requestId(), itemId, image,
                     photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(), photo.phase(),
                     photo.targetEntityId()));
             } catch (RuntimeException stale) {

@@ -9,6 +9,8 @@ import net.methanium.veiled.game.content.core.roles.policies.FoolInterception;
 import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
 
 import java.util.List;
+import java.util.Set;
+import net.methanium.veiled.game.content.role.definition.PublicRoleExpansion;
 
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
@@ -33,11 +35,16 @@ public final class IdentityRoleDefinitions {
     }
 
     public static void registerGoon() {
-        SimpleRoleDefinition.register("goon", Team.NEUTRAL, RoleArchetype.NEUTRAL);
+        RoleRegistry.register(RoleDefinitions.unmodified("goon", RoleTextKeys.veiled("goon", "role.veiled.goon.timing"),
+            Team.NEUTRAL, RoleArchetype.NEUTRAL, List.of(), RoleScores.UNSCORED));
     }
 
     public static void registerGoonBurdener() {
-        SimpleRoleDefinition.register("goon_burdener", Team.NEUTRAL, RoleArchetype.NEUTRAL);
+        RoleRegistry.register(RoleDefinitions.unmodified("goon_burdener", RoleTextKeys.veiled("goon_burdener", "role.veiled.goon_burdener.timing"),
+            Team.NEUTRAL, RoleArchetype.NEUTRAL, List.of(), RoleScores.UNSCORED)
+            .withPublicExpansions(new PublicRoleExpansion(
+                PublicRoleExpansion.PrerequisiteScope.CONFIGURED,
+                Set.of("goon"), Set.of(), Set.of())));
     }
 
     public static void registerGoodTwin() {

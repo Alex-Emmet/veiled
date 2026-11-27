@@ -50,4 +50,9 @@ public record MapDraftState(
         playerSlots = List.copyOf(playerSlots);
         executionPositions = List.copyOf(executionPositions);
     }
+
+    MapDraftState withCartography(CartographyDefinition replacement) {
+        return new MapDraftState(displayName, playArea, verticalBounds, daySpawn, playerSlots, executionPositions,
+            gameDefaults, meetingArea, replacement, kind, spatial, panorama, paths, boundaryCompilerVersion);
+    }
 }

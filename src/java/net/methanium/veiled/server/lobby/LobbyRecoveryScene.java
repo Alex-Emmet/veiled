@@ -1,11 +1,9 @@
 package net.methanium.veiled.server.lobby;
 
-import java.util.List;
 import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.validation.MapWorldValidator;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
-import net.methanium.veiled.position.boundary.BoundarySnapshot;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
@@ -38,7 +36,7 @@ public final class LobbyRecoveryScene {
         MapWorldValidator.requireSafeStanding(level, destination.position());
         var context = new SpatialContextView(SpatialContextId.create(), SpatialContextKind.LOBBY_RECOVERY,
             level.dimension().identifier().toString(), map.id(), map.revision(), map.artifactRevision());
-        var movement = new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0);
+        var movement = PlayerMovementPlan.mapOnly(map);
         return new LobbyRecoveryScene(new SpatialBoundaryService.Projection(context, level, movement),
             BoundaryCompiler.compileSnapshot(movement.snapshot()));
     }

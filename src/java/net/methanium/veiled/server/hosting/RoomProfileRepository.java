@@ -4,8 +4,10 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
@@ -19,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.persistence.h2.H2ProfileDatabase;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -46,23 +49,30 @@ public final class RoomProfileRepository {
 
     private record Index(int schema, List<Profile> profiles) {}
 
+    @FunctionalInterface
+    private interface DatabaseOperation<T> {
+        T run(H2ProfileDatabase database) throws IOException;
+    }
+
     private final Path root;
+    private final Path pendingCommit;
 
     public RoomProfileRepository(Path root) {
         this.root = root.toAbsolutePath().normalize();
+        pendingCommit = this.root.resolve(".room-profile-commit");
     }
 
     public List<Profile> list() throws IOException {
-        return run(RoomProfileRepository::list);
+        return run(database -> database.run(RoomProfileRepository::list));
     }
 
     public Optional<Profile> find(UUID id) throws IOException {
-        return run(connection -> Optional.ofNullable(find(connection, id)));
+        return run(database -> database.run(connection -> Optional.ofNullable(find(connection, id))));
     }
 
     public Profile create(UUID id, String name) throws IOException {
         var profile = new Profile(id, id.toString(), name);
-        return run(connection -> {
+        return mutate(id, name, connection -> {
             if (find(connection, id) != null) throw new IOException("Profile already exists");
             int order;
             try (var statement = connection.createStatement();
@@ -86,7 +96,7 @@ public final class RoomProfileRepository {
     }
 
     public Profile rename(UUID id, String name) throws IOException {
-        return run(connection -> {
+        return mutate(id, name, connection -> {
             var old = find(connection, id);
             if (old == null) throw new IOException("Room profile not found");
             var renamed = new Profile(old.id(), old.directory(), name);
@@ -111,13 +121,75 @@ public final class RoomProfileRepository {
         return lock(path(profile).resolve(".profile.lock"));
     }
 
-    private <T> T run(H2ProfileDatabase.Task<T> operation) throws IOException {
+    private Profile mutate(UUID id, String name, H2ProfileDatabase.Task<Profile> operation) throws IOException {
+        return run(database -> {
+            reconcilePendingCommit(database);
+            Profile result;
+            try {
+                result = database.run(connection -> {
+                    Profile changed = operation.run(connection);
+                    DurableFiles.writeUtf8(pendingCommit, id.toString());
+                    return changed;
+                });
+            } catch (H2ProfileDatabase.UnknownCommitException failure) {
+                try {
+                    result = database.run(connection -> find(connection, id));
+                } catch (IOException | RuntimeException readFailure) {
+                    failure.addSuppressed(readFailure);
+                    throw failure;
+                }
+                if (result == null || !result.displayName().equals(name)) {
+                    try {
+                        clearPendingCommit();
+                    } catch (IOException cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                    throw new IOException("Room profile change was not found after reconciliation: " + id, failure);
+                }
+                Veiled.LOGGER.warn("Reconciled room profile {} after an uncertain commit", id, failure);
+            }
+            try {
+                clearPendingCommit();
+            } catch (IOException cleanupFailure) {
+                Veiled.LOGGER.warn("Room profile {} committed, but its commit marker could not be removed", id, cleanupFailure);
+            }
+            return result;
+        });
+    }
+
+    private void reconcilePendingCommit(H2ProfileDatabase database) throws IOException {
+        UUID id;
+        try (var input = Files.newInputStream(pendingCommit, LinkOption.NOFOLLOW_LINKS)) {
+            String identity = new String(input.readNBytes(37), StandardCharsets.US_ASCII);
+            id = UUID.fromString(identity);
+            if (!id.toString().equals(identity)) throw new IOException("Invalid room profile commit marker");
+        } catch (NoSuchFileException absent) {
+            return;
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid room profile commit marker", invalid);
+        }
+        database.run(connection -> find(connection, id));
+        clearPendingCommit();
+    }
+
+    private void clearPendingCommit() throws IOException {
+        if (Files.deleteIfExists(pendingCommit)) DurableFiles.forceDirectory(root);
+    }
+
+    private <T> T run(DatabaseOperation<T> operation) throws IOException {
         if (Files.isSymbolicLink(root)) throw new IOException("Unsafe profile path");
         DurableFiles.createDirectories(root);
+        boolean completed = false;
+        T result = null;
         try (var lock = lock(root.resolve(".index.lock"));
                 var database = new H2ProfileDatabase(root, "room-profiles", SCHEMA, this::importLegacy)) {
-            return database.run(operation);
+            result = operation.run(database);
+            completed = true;
+        } catch (IOException | RuntimeException failure) {
+            if (!completed) throw failure;
+            Veiled.LOGGER.warn("Room profile database operation completed, but resource release failed", failure);
         }
+        return result;
     }
 
     private Void importLegacy(Connection connection) throws IOException, SQLException {

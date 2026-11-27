@@ -28,7 +28,6 @@ public final class PositionController {
     public void assign(UUID id, PositionAssignment assignment) {
         if (assignment.containmentMode() == ContainmentMode.AFTER_ARRIVAL)
             throw new IllegalArgumentException("Use an explicit arrival transition");
-        movement.clearValidPosition(id);
         PositionState state = commit(id, assignment, null, assignment.containmentMode() == ContainmentMode.IMMEDIATE);
         compliance.put(id, atAssignment(id));
         if (!movement.readyForContainment(id)) return;
@@ -39,8 +38,7 @@ public final class PositionController {
     public void assignAndTransition(UUID id, PositionAssignment assignment, long tick, PositionTiming timing) {
         if (assignment.containmentMode() == ContainmentMode.IMMEDIATE)
             throw new IllegalArgumentException("Immediate containment cannot require travel");
-        movement.clearValidPosition(id);
-        boolean arrived = movement.readyForContainment(id) && movement.inside(id, assignment.constraint());
+        boolean arrived = movement.readyForContainment(id) && movement.insideForPreparation(id, assignment.constraint());
         PositionTransition transition = arrived ? null : new PositionTransition(TickMath.deadline(tick, timing.arrivalTicks()));
         PositionState state = commit(id, assignment, transition,
             arrived && assignment.containmentMode() == ContainmentMode.AFTER_ARRIVAL);
@@ -166,28 +164,43 @@ public final class PositionController {
     public void clearLocks() {
         for (UUID id : List.copyOf(states.keySet())) {
             PositionAssignment assignment = states.get(id).assignment();
-            movement.clearValidPosition(id);
             commit(id, new PositionAssignment(assignment.kind(), assignment.target(), assignment.constraint(),
                 ContainmentMode.NONE), null, false);
         }
     }
 
     public void clear() {
-        List<UUID> ids = List.copyOf(states.keySet());
-        states.clear();
-        compliance.clear();
-        revision++;
-        for (UUID id : ids) {
-            movement.clearValidPosition(id);
-            movement.installPositionState(id, null);
-            assignmentChanged.accept(id);
+        var before = new HashMap<>(states);
+        long beforeRevision = revision;
+        long nextRevision = Math.incrementExact(revision);
+        var prepared = new java.util.ArrayList<PreparedPositionChange>();
+        try {
+            for (UUID id : before.keySet()) prepared.add(movement.preparePositionRelease(id));
+            prepared.forEach(PreparedPositionChange::requireCurrent);
+            if (revision != beforeRevision || !states.equals(before))
+                throw new IllegalStateException("Positions changed during release preparation");
+            prepared.forEach(PreparedPositionChange::install);
+            states.clear();
+            compliance.clear();
+            revision = nextRevision;
+        } finally {
+            prepared.forEach(PreparedPositionChange::close);
         }
+        before.keySet().forEach(assignmentChanged);
     }
 
     private PositionState commit(UUID id, PositionAssignment assignment, PositionTransition transition, boolean active) {
-        PositionState state = new PositionState(++revision, assignment, transition, active);
-        states.put(id, state);
-        movement.installPositionState(id, state);
+        long beforeRevision = revision;
+        var beforeState = states.get(id);
+        var state = new PositionState(Math.incrementExact(beforeRevision), assignment, transition, active);
+        try (var prepared = movement.preparePositionState(id, state)) {
+            prepared.requireCurrent();
+            if (revision != beforeRevision || states.get(id) != beforeState)
+                throw new IllegalStateException("Position changed during preparation");
+            prepared.install();
+            states.put(id, state);
+            revision = state.revision();
+        }
         assignmentChanged.accept(id);
         return state;
     }
@@ -206,6 +219,11 @@ public final class PositionController {
     // Recovery and forced placement settle without creating a new travel grace period.
     private void placeAtAssignment(UUID id, CorrectionReason reason) {
         PositionState state = states.get(id);
+        var placed = new PositionState(Math.incrementExact(revision), state.assignment(), null,
+            state.assignment().containmentMode() != ContainmentMode.NONE);
+        try (var prepared = movement.preparePositionState(id, placed)) {
+            prepared.requireCurrent();
+        }
         movement.clearValidPosition(id);
         movement.teleport(id, state.assignment().target(), reason);
         if (movement.online(id)) movement.validatePlacement(id, state.assignment());

@@ -123,7 +123,7 @@ public final class MatchRuntimeOwner {
                 && active.resolution().status() != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED;
         }
         public boolean inputsAllowed(net.methanium.veiled.game.session.state.GameSession active) {
-            return healthy(active) && !active.paused();
+            return runtime.pending() == null && healthy(active) && !active.paused();
         }
         public boolean terminating() { var active = session(); return active != null && terminating.test(active); }
         public boolean activeLevel(net.minecraft.world.level.Level level) {

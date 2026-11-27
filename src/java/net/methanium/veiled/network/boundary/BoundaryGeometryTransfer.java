@@ -15,6 +15,7 @@ import net.minecraft.network.FriendlyByteBuf;
 public record BoundaryGeometryTransfer(BoundaryManifestPayload manifest, List<BoundaryPagePayload> pages) {
     public static final int PAGE_BYTES = 12 * 1024;
     public static final int MAX_BYTES = 8 * 1024 * 1024;
+    public static final int MAX_AUTHORED_POLYGON_VERTICES = (MAX_BYTES - 1024) / (2 * Double.BYTES);
 
     public static BoundaryGeometryTransfer encode(BoundaryUpdate update) {
         if (!BoundaryGeometryContract.V2.equals(update.snapshot().contract()))

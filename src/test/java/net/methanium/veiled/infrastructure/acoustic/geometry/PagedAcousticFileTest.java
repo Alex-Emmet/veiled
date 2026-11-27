@@ -95,6 +95,27 @@ class PagedAcousticFileTest {
     }
 
     @Test
+    void wrapperCopiesShareCloseBeforeDeleteProgress() throws IOException {
+        var file = directory.resolve("topology");
+        PagedAcousticFile.write(file, descriptor(), connectedPages().iterator(), () -> {});
+        var staging = Files.createDirectory(directory.resolve("staging"));
+        var blocker = Files.writeString(staging.resolve("blocker"), "busy");
+        var source = PagedAcousticFile.open(file, "map", 7, () -> {});
+        var topology = new AcousticTopology(source, staging);
+        var attached = topology.requiringNavigation();
+        assertThrows(IOException.class, topology::close);
+        assertThrows(IOException.class, () -> source.readPage(0));
+        assertTrue(Files.exists(staging));
+        Files.delete(blocker);
+        attached.close();
+        assertFalse(Files.exists(staging));
+        Files.writeString(staging, "replacement");
+        topology.close();
+        assertEquals("replacement", Files.readString(staging));
+        Files.delete(staging);
+    }
+
+    @Test
     void bindsIdentityAndRejectsChangedPayloadBytes() throws IOException {
         var file = directory.resolve("topology");
         var pages = connectedPages();

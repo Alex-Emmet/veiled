@@ -150,6 +150,7 @@ class NamedDraftCartographyTest {
                 });
                 Jdbc.update(connection, "DROP TABLE map_storage.cartography_slot");
                 Jdbc.update(connection, "DROP TABLE map_storage.cartography_block");
+                Jdbc.update(connection, "DROP CONSTANT map_storage.cartography_layout_version");
                 return null;
             });
         }
@@ -169,6 +170,18 @@ class NamedDraftCartographyTest {
                 """, new byte[] {1, 1})).intValue());
         }
         assertThrows(SQLException.class, () -> PathSourceStorage.open(storage, 1, 4));
+    }
+
+    @Test
+    void refusesIncompleteMarkedLayoutWithoutInstallingTheMissingTable() throws Exception {
+        var directory = Files.createDirectory(root.resolve("damaged-layout"));
+        try (var database = H2SourceDatabase.create(directory, 1)) {
+            database.read(connection -> Jdbc.update(connection, "DROP TABLE map_storage.cartography_slot"));
+        }
+
+        var failure = assertThrows(SQLException.class, () -> H2SourceDatabase.open(directory, 1));
+        assertEquals("H2 named map schema differs", failure.getMessage());
+        assertThrows(SQLException.class, () -> H2SourceDatabase.open(directory, 1));
     }
 
     @Test

@@ -37,6 +37,7 @@ public final class ObserverEventCodec {
             case ObserverEvent.ActionResolution action -> {
                 buffer.writeVarInt(4); buffer.writeUUID(action.executionId()); buffer.writeUUID(action.actor());
                 buffer.writeUtf(action.abilityId()); buffer.writeEnum(action.status());
+                buffer.writeBoolean(action.interruptedAfterEffects());
             }
         }
     }
@@ -52,7 +53,8 @@ public final class ObserverEventCodec {
             case 2 -> new ObserverEvent.Outcome(buffer.readVarLong(), buffer.readUUID(), buffer.readVarInt(), buffer.readVarInt(),
                 buffer.readBoolean(), buffer.readVarInt(), buffer.readEnum(ObserverEvent.BoardDisposition.class));
             case 3 -> new ObserverEvent.Interrupted(buffer.readVarLong());
-            case 4 -> new ObserverEvent.ActionResolution(buffer.readUUID(), buffer.readUUID(), buffer.readUtf(), buffer.readEnum(ActionResolutionStatus.class));
+            case 4 -> new ObserverEvent.ActionResolution(buffer.readUUID(), buffer.readUUID(), buffer.readUtf(),
+                buffer.readEnum(ActionResolutionStatus.class), buffer.readBoolean());
             default -> throw new IllegalArgumentException("Invalid observer event kind");
         };
         return new ObserverEvent(id, round, phase, detail);

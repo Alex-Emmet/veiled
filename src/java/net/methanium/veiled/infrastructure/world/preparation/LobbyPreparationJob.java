@@ -28,7 +28,9 @@ final class LobbyPreparationJob {
     private final OwnedSpatialPreparation handle;
     private RuntimeArtifactResidency.LoadedArtifacts retained;
     private LobbyChunkPreparation chunks;
+    private CompletableFuture<Void> chunkRetirement = CompletableFuture.completedFuture(null);
     private AcousticRuntime acoustic;
+    private java.util.Iterator<Long> requiredMembership;
 
     LobbyPreparationJob(RuntimeMap runtime, InstalledLobby installed, SpatialContextId context,
             VoiceContributionSink sink, IoCancellation cancellation,
@@ -70,11 +72,12 @@ final class LobbyPreparationJob {
     private void attach(AcousticSearchMode searchMode, ExecutorService acousticWorkers,
             java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes) {
         if (acoustic == null) {
+            requiredMembership = chunks.requiredMembership();
             acoustic = AcousticRuntime.forLobby(runtime.level(), retained.topology(), searchMode, acousticWorkers, context, sink);
             if (retained.topology().paged()) acoustic.retainArtifact(retained.retain().get());
         }
 
-        if (!acoustic.prepareLobbyPortals()) return;
+        if (!acoustic.prepareMembership(requiredMembership)) return;
         var archive = retained.cartography();
         var cartography = archive == null ? null : new PreparedSpatialRuntime.Cartography(archive.document(), retained.retain());
         var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial(), cartography);
@@ -126,9 +129,14 @@ final class LobbyPreparationJob {
             acoustic = null;
         }
         if (chunks != null) {
+            chunkRetirement = chunks.settlement();
             chunks.close();
             chunks = null;
         }
         retained = null;
+    }
+
+    CompletableFuture<Void> chunkSettlement() {
+        return chunks == null ? chunkRetirement : chunks.settlement();
     }
 }

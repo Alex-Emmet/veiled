@@ -198,7 +198,7 @@ public final class PublicWorldQuery {
 
     public PublicWorldQuery(GameSession session, UUID observer) {
         this(beginCapture(session, observer, Set.of(),
-            java.util.stream.IntStream.rangeClosed(0, session.round()).boxed().collect(java.util.stream.Collectors.toSet())).finish(), session);
+            java.util.stream.IntStream.rangeClosed(0, session.round()).boxed().collect(java.util.stream.Collectors.toSet())).finishBlocking(), session);
     }
 
     public PublicWorldQuery(Inputs inputs) {

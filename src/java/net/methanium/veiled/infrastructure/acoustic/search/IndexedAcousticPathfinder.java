@@ -30,11 +30,12 @@ public final class IndexedAcousticPathfinder {
         var key = request.key();
         var traversal = request.traversal();
         var listeners = request.listenerCells();
+        var dependencies = new AcousticDependencyReceipt.Builder();
         try (var ignored = PerformanceTimer.start(PerformanceStage.ACOUSTIC_RUNTIME_SEARCH)) {
             var distances = costs();
             if (!traversal.contains(key.source())
-                    || traversal.policy(key.source(), key.mode(), key.profile(), workerReads).medium() != key.medium())
-                return new IndexedAcousticDistanceField(distances);
+                    || traversal.policy(key.source(), key.mode(), key.profile(), workerReads, dependencies).medium() != key.medium())
+                return new IndexedAcousticDistanceField(distances, distances.size(), Set.of(), traversal.receipt(dependencies));
 
             var queues = new LongArrayFIFOQueue[key.maxCost() + 1];
             var remaining = new LongOpenHashSet(listeners.size());
@@ -55,18 +56,18 @@ public final class IndexedAcousticPathfinder {
                     settled++;
                     if (remaining.remove(address)) listenerCosts.put(address, cost);
                     if (!listeners.isEmpty() && remaining.isEmpty()) {
-                        var full = new IndexedAcousticDistanceField(distances);
-                        var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners);
+                        var full = new IndexedAcousticDistanceField(distances, distances.size(), Set.of(), traversal.receipt(dependencies));
+                        var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners, traversal.receipt(dependencies));
                         if (full.estimatedBytes() > request.projectionThreshold() && projected.estimatedBytes() < full.estimatedBytes())
                             return projected;
                     }
-                    expand(traversal, key, BlockPos.of(address), cost, queues, distances, workerReads);
+                    expand(traversal, key, BlockPos.of(address), cost, queues, distances, workerReads, dependencies);
                 }
                 queues[cost] = null;
             }
-            var full = new IndexedAcousticDistanceField(distances);
+            var full = new IndexedAcousticDistanceField(distances, distances.size(), Set.of(), traversal.receipt(dependencies));
             if (listeners.isEmpty() || full.estimatedBytes() <= request.projectionThreshold()) return full;
-            var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners);
+            var projected = new IndexedAcousticDistanceField(listenerCosts, settled, listeners, traversal.receipt(dependencies));
             return projected.estimatedBytes() < full.estimatedBytes() ? projected : full;
         }
     }
@@ -77,15 +78,15 @@ public final class IndexedAcousticPathfinder {
     }
 
     private static void expand(IndexedAcousticTraversal traversal, AcousticFieldKey key, BlockPos from, int cost,
-            LongArrayFIFOQueue[] queues, Long2IntOpenHashMap distances, boolean workerReads) {
+            LongArrayFIFOQueue[] queues, Long2IntOpenHashMap distances, boolean workerReads, AcousticDependencyReceipt.Builder dependencies) {
         if (cost == key.maxCost()) return;
-        var fromPolicy = traversal.policy(from, key.mode(), key.profile(), workerReads);
+        var fromPolicy = traversal.policy(from, key.mode(), key.profile(), workerReads, dependencies);
         for (var direction : DIRECTIONS) {
             var next = from.relative(direction);
             if (!traversal.contains(next)) continue;
             long address = next.asLong();
             if (distances.get(address) <= cost + AcousticConstants.STEP_COST) continue;
-            var toPolicy = traversal.policy(next, key.mode(), key.profile(), workerReads);
+            var toPolicy = traversal.policy(next, key.mode(), key.profile(), workerReads, dependencies);
             int edge = AcousticCellPolicy.edgeCost(fromPolicy, toPolicy, direction, key.medium());
             if (edge == AcousticConstants.IMPASSABLE) continue;
             int total = cost + edge;

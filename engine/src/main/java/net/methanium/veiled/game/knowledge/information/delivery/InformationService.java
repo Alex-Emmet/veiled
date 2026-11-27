@@ -55,7 +55,7 @@ public final class InformationService {
     public InformationGeneration resolve(ObservationRequest request, DeliveryTiming delivery, String sourceAbilityId,
             InformationProvenance provenance, int sourceRound,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
-        return beginResolve(request, delivery, sourceAbilityId, provenance, sourceRound, executionId).finish();
+        return beginResolve(request, delivery, sourceAbilityId, provenance, sourceRound, executionId).finishBlocking();
     }
 
     public ExactWork<InformationGeneration> beginResolve(
@@ -127,7 +127,7 @@ public final class InformationService {
                         lease = prepared.candidates().retain();
                         reservation = session.random().reserveIndex(prepared.candidates().candidateCount());
                         read = lease.beginReadOrdinal(reservation.index());
-                        if (!prepared.candidates().requiresResumableRead()) return commit(read.finish());
+                        if (!prepared.candidates().requiresResumableRead()) return commit(read.finishBlocking());
                     }
                     if (selected == null) {
                         if (!read.advance(budget)) return false;

@@ -263,10 +263,7 @@ public final class NightResolver {
             && result.effects().hasOnlyObservations()).toList();
         for (var result : results) {
             if (safe.contains(result)) continue;
-            session.ledger().actionResolution(session.factContext(), result.history(session,
-                result.effects().invalidated() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.INVALIDATED
-                    : result.successful() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END
-                    : net.methanium.veiled.game.history.action.ActionResolutionStatus.NO_EFFECT, List.of()));
+            session.actionExecutions().recordExcluded(session.factContext(), result);
         }
         afterSettlement = this::completeTerminalInformation;
         session.resolution().commitExternalEvaluation(work.token, safe, DeathCause.ABILITY);
@@ -336,6 +333,7 @@ public final class NightResolver {
     }
 
     public void recordUnexecuted(LockedNightAction action, net.methanium.veiled.game.history.action.ActionResolutionStatus status) {
+        if (!session.actionExecutions().canRecordCancellation(action.executionId())) return;
         session.ledger().actionResolution(session.factContext(), new net.methanium.veiled.game.history.action.ActionResolutionRecord(
             action.executionId(), action.actor(), action.ability().instanceId(), action.ability().definition().id(),
             action.selectedRound(), net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION, status, List.of()));
@@ -343,25 +341,22 @@ public final class NightResolver {
 
     public void recordTerminalCancellations() {
         afterSettlement = null;
-        if (pending != null) {
-            var results = new ArrayList<>(pending.results);
-            if (pending.automatic != null) results.addAll(pending.automatic.evaluatedResults());
-            for (var result : results) session.ledger().actionResolution(session.factContext(),
-                new net.methanium.veiled.game.history.action.ActionResolutionRecord(result.executionId(), result.intent().actorId(),
-                    result.selectedAbilityInstanceId(), result.selectedAbilityId(), result.selectedRound() == null ? session.round() : result.selectedRound(),
-                    result.selectedPhase() == null ? session.phase() : result.selectedPhase(),
-                    net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
-            cancelPendingEvaluation();
-        }
+        cancelPendingEvaluation();
         for (var action : lockedActions) recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
         for (var action : session.nightDeferrals().pending()) recordUnexecuted(action, net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END);
     }
 
     private void cancelPendingEvaluation() {
-        if (pending == null) return;
-        pending.cancel();
-        session.resolution().cancelExternalEvaluation(pending.token);
+        var work = pending;
+        if (work == null) return;
         pending = null;
+        session.resolution().cancelExternalEvaluation(work.token);
+        session.resolution().cancelTerminalWork(work::cancel);
+    }
+
+    public void cancelFaultedEvaluation() {
+        if (session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED)
+            cancelPendingEvaluation();
     }
 
 }

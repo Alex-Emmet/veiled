@@ -134,6 +134,17 @@ public final class WaitingRoomCoordinator {
         if (online != null) online.setNoGravity(false);
         ports.delivery().voice().refresh();
     }
+
+    void notifyStartCancelled(UUID initiator, String stage) {
+        if (initiator == null) return;
+        var player = ports.match().server().getPlayerList().getPlayer(initiator);
+        if (player == null) return;
+        var reopen = net.minecraft.network.chat.Component.translatable("screen.veiled.setup.reopen")
+            .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA).withUnderlined(true)
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/veiled match setup")));
+        player.sendSystemMessage(net.minecraft.network.chat.Component.translatable("command.veiled.match.preparation_cancelled", stage)
+            .append(" ").append(reopen));
+    }
     boolean active(UUID player) {
         var session = ports.match().session();
         var connection = activePlayers.get(player);

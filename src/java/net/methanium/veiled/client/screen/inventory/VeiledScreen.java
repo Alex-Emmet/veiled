@@ -437,12 +437,9 @@ public final class VeiledScreen
         ClientPhysicalDocumentSession.cancelOpening(this);
         if (actionId.equals("read_document")
                 && !ClientPhysicalDocumentSession.opening(requestId, menu.popupSourceItemId(), this)) return;
-        if (actionId.equals("open_notebook") && menu.popupSourceItemId() != null) {
-            net.methanium.veiled.client.notebook.ClientNotebookSession.opening(requestId, menu.popupSourceItemId(), this);
-        }
         UUID popupSession = menu.popupSessionId();
         long generation = menu.popupGeneration();
-        sendMenuRequest(Family.POPUP_ACTION, requestId, (nonce, key) -> new PopupActionPayload(nonce, key, popupSession,
+        var submission = sendMenuRequest(Family.POPUP_ACTION, requestId, (nonce, key) -> new PopupActionPayload(nonce, key, popupSession,
             generation, requestId, action, recipient, targetItemId, targetRevision), result -> {
                 // The result completes transport state; it is shown only while this screen still owns the menu.
                 if (result.messageKey() == null || result.status() == InventoryOperationResultPayload.Status.COMPLETED
@@ -450,17 +447,23 @@ public final class VeiledScreen
                 if (menu.matchesPopup(popupSession, generation)) popup.reject(result.messageKey());
                 else net.methanium.veiled.client.hud.ClientUiState.showPopup(Component.translatable(result.messageKey()), 60);
             });
+        if (!submission.submitted()) {
+            ClientPhysicalDocumentSession.cancelOpening(this);
+        } else if (actionId.equals("open_notebook") && menu.popupSourceItemId() != null) {
+            net.methanium.veiled.client.notebook.ClientNotebookSession.opening(requestId, menu.popupSourceItemId(), this);
+        }
         selectedPopupAction = null;
     }
 
-    private void sendMenuRequest(Family family, UUID operation,
+    private net.methanium.veiled.client.network.ClientParticipantRequests.Submission sendMenuRequest(Family family, UUID operation,
             java.util.function.BiFunction<UUID, InventoryMenuKey, net.minecraft.network.protocol.common.custom.CustomPacketPayload> payload,
             java.util.function.Consumer<InventoryOperationResultPayload> completed) {
         var view = ClientGameState.view();
         UUID nonce = net.methanium.veiled.client.network.ClientGameplayOutbox.nonce();
         var key = view == null ? null : menu.menuKey(view.matchId());
-        if (nonce == null || key == null) return;
-        net.methanium.veiled.client.network.ClientParticipantRequests.send(family, new RequestDeferredPayload.Context.Menu(key),
+        if (nonce == null || key == null)
+            return net.methanium.veiled.client.network.ClientParticipantRequests.Submission.UNAVAILABLE;
+        return net.methanium.veiled.client.network.ClientParticipantRequests.send(family, new RequestDeferredPayload.Context.Menu(key),
             operation, payload.apply(nonce, key), completed, () -> {});
     }
 

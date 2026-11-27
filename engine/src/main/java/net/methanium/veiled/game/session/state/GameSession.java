@@ -1,8 +1,6 @@
 package net.methanium.veiled.game.session.state;
 
 import net.methanium.veiled.game.items.item.model.*;
-import net.methanium.veiled.game.items.item.transaction.*;
-
 
 import net.methanium.veiled.game.mechanics.death.life.*;
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -15,7 +13,6 @@ import net.methanium.veiled.game.content.*;
 import net.methanium.veiled.game.session.contract.*;
 import net.methanium.veiled.game.session.lifecycle.*;
 import net.methanium.veiled.game.session.random.*;
-
 
 import java.util.List;
 import java.util.Map;
@@ -82,6 +79,7 @@ public final class GameSession {
     }
     public net.methanium.veiled.game.participant.admin.AdminResult setPaused(boolean paused, long tick,
             net.methanium.veiled.game.participant.admin.AdminActor actor) {
+        host.requireOwnerThread();
         if (paused == paused()) {
             initializeClock(tick);
             return net.methanium.veiled.game.participant.admin.AdminResult.unchanged("pause_unchanged");
@@ -103,6 +101,7 @@ public final class GameSession {
         }
     }
     public void requirePlayerInputs() {
+        host.requireOwnerThread();
         if (paused()) throw new GameRuleException("MATCH_PAUSED");
         if (resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED)
@@ -138,6 +137,8 @@ public final class GameSession {
     private final MatchAuditOutput auditStore;
     private MatchHistoryOutput journal;
     private final MatchLedger ledger = new MatchLedger();
+    private final net.methanium.veiled.game.mechanics.action.resolution.ActionExecutionTracker actionExecutions =
+        new net.methanium.veiled.game.mechanics.action.resolution.ActionExecutionTracker(ledger);
     private final net.methanium.veiled.game.participant.admin.AdminDecisionProvenance adminDecisionProvenance;
     private final net.methanium.veiled.game.participant.admin.AdminDecisionService adminDecisions;
     public net.methanium.veiled.game.participant.admin.AdminDecisionProvenance adminDecisionProvenance() { return adminDecisionProvenance; }
@@ -362,6 +363,8 @@ public final class GameSession {
         return participantsInJoinOrder;
     }
 
+    public List<GamePlayer.View> participantViews() { return participants.views(); }
+
     public List<GamePlayer> playersBySeat() {
         return seatOrder.current();
     }
@@ -397,6 +400,7 @@ public final class GameSession {
     public InformationService information() { return information; }
 
     public MatchLedger ledger() { return ledger; }
+    public net.methanium.veiled.game.mechanics.action.resolution.ActionExecutionTracker actionExecutions() { return actionExecutions; }
     public net.methanium.veiled.game.mechanics.action.night.NightDeferralService nightDeferrals() { return nightDeferrals; }
     public net.methanium.veiled.game.content.role.transition.AbsentGoodRoleReservations absentGoodRoles() { return roleSystems.absentGoodRoles; }
     public net.methanium.veiled.game.mechanics.schedule.MatchSchedule schedule() { return schedule; }
@@ -471,25 +475,28 @@ public final class GameSession {
     }
 
     public void tick(long currentTick) {
+        host.requireOwnerThread();
         if (participants.awaitingActivation()) return;
+        advanceTerminalPreparation(currentTick);
         if (phase() == MatchPhase.GAME_END) { advanceGameEndClock(currentTick); return; }
         initializeClock(currentTick);
         long matchTick = clock.now();
         if (paused()) return;
-        photography().commitStoredExposures(matchTick);
-        photography().expireExposures(matchTick);
-        photography().acknowledgeExposureCompletions(
-            host.deliverExposureCompletions(this, photography().pendingExposureCompletions()));
+        itemSystems.settleExposures(this, matchTick);
         views.mutate(() -> {
             lifecycle.tick(matchTick);
             host.tickNavigation(this);
             resolution().publishProgress();
         });
+        photography().advanceDevelopment(matchTick, itemSystems.allowanceForTick(matchTick));
         photography().acknowledgeChangedPhotographItems(
             host.synchronizeTransformedItems(this, photography().changedPhotographItems()));
     }
 
     public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(clock, currentTick, participants.awaitingActivation()); }
+    public void advanceTerminalPreparation(long tick) { lifecycle.advanceTerminalPreparation(tick); }
+    public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) { lifecycle.prepareTerminalForShutdown(mayStart); }
+    public long sampledServerTick() { return sampledServerTick; }
 
     public MeetingController meeting() {
         return meeting;

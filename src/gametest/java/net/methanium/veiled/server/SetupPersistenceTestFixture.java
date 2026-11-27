@@ -48,7 +48,7 @@ final class SetupPersistenceTestFixture {
                     || confirmed.outcome().state() != PublicationRepository.State.COMMITTED) {
                 throw new AssertionError("Map fixture publication failed: " + attempt);
             }
-            maps.installPersisted(new MapRepository.PersistedDefinition(map, false, intent.id()));
+            maps.installPersisted(new MapRepository.PersistedDefinition(map, false, intent.id(), source));
             await(manager, () -> {
                 manager.configuration.publishPendingConfiguration(manager.server.getTickCount());
                 return manager.configuration.mapWorldState(map) != WorldState.PENDING;

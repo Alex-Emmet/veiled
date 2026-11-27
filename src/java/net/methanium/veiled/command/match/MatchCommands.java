@@ -134,7 +134,7 @@ public final class MatchCommands {
         var failedStart = manager.shutdownCoordinator().failedStartCleanupStatus();
         CommandOutput.sendTranslated(source, "command.veiled.match.failed_cleanup", failedStart.isPresent()
             ? failedStart.get().runtimeId() : net.minecraft.network.chat.Component.translatable("command.veiled.none"));
-        CommandOutput.sendTranslated(source, "command.veiled.match.pending_cleanup", manager.shutdownCoordinator().ancillaryCleanupStatuses().size());
+        CommandOutput.sendTranslated(source, "command.veiled.match.pending_cleanup", manager.shutdownCoordinator().pendingDetachedCleanupCount());
         CommandOutput.sendTranslated(source, "command.veiled.roster.source", manager.configuration().waitingConfig().roster().sourcePresetId() == null
             ? net.minecraft.network.chat.Component.translatable("screen.veiled.roster_setup.custom") : manager.configuration().waitingConfig().roster().sourcePresetId());
         var counts = manager.configuration().waitingConfig().roster().configuration().publicCounts();

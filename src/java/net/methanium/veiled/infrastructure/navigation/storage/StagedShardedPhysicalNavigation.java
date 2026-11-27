@@ -45,8 +45,14 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
 
     static CompletableFuture<StagedShardedPhysicalNavigation> prepareAsync(Path staging, CapturedMapGeometry geometry,
             PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint) throws IOException {
+        return prepareAsync(staging, geometry, anchors, cpu, io, checkpoint, null);
+    }
+
+    static CompletableFuture<StagedShardedPhysicalNavigation> prepareAsync(Path staging, CapturedMapGeometry geometry,
+            PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission) throws IOException {
         var directory = Files.createTempDirectory(staging, "physical-navigation-");
-        return ShardedPhysicalCompiler.compileAsync(geometry, directory.resolve("physical.bin"), anchors, cpu, io, checkpoint)
+        return ShardedPhysicalCompiler.compileAsync(geometry, directory.resolve("physical.bin"), anchors, cpu, io, checkpoint, cleanupAdmission)
             .thenApply(identity -> {
                 try {
                     return validated(directory, geometry.definition(), identity, checkpoint);
@@ -56,7 +62,13 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
             }).whenComplete((prepared, failure) -> {
                 if (failure != null) {
                     var cause = failure instanceof CompletionException wrapped ? wrapped.getCause() : failure;
-                    ResourceCleanup.closeAfterFailure(() -> FileTreeOps.deleteTree(directory), cause);
+                    var disposal = new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(
+                        java.util.List.of(() -> FileTreeOps.deleteTree(directory)));
+                    try { disposal.close(); }
+                    catch (IOException cleanup) {
+                        cause.addSuppressed(cleanup);
+                        disposal.retainAfterFailure(cause, cleanupAdmission);
+                    }
                 }
             });
     }
@@ -98,8 +110,13 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
 
     CompletableFuture<RoadWitnessSpool> compileWitnesses(View pinned, boolean stableDestinations, Executor cpu, Executor io,
             Runnable checkpoint) {
+        return compileWitnesses(pinned, stableDestinations, cpu, io, checkpoint, null);
+    }
+
+    CompletableFuture<RoadWitnessSpool> compileWitnesses(View pinned, boolean stableDestinations, Executor cpu, Executor io,
+            Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
         return PathNetworkCompiler.compileWitnesses(definition, pinned, directory.resolve("physical.bin"), identity,
-            stableDestinations, cpu, io, checkpoint);
+            stableDestinations, cpu, io, checkpoint, cleanupAdmission);
     }
 
     StagedNavigationArtifact seal(Path target, View pinned, PinnedNavigationIdentity identity, RoadWitnessSpool witnesses,

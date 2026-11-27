@@ -30,6 +30,14 @@ final class MapCommandFormatting {
         CommandOutput.sendTranslated(source, "command.veiled.maps.template", draft.worldTemplateId());
         CommandOutput.sendTranslated(source, "command.veiled.maps.revisions", status.draftRevision(), status.viewRevision());
         CommandOutput.sendTranslated(source, "command.veiled.maps.edit_state", status.dirty(), status.canUndo(), status.canRedo());
+        if (status.nativeSource() != null) {
+            if (status.publishedSource() != null && status.nativeSource().mapId().equals(status.publishedSource().mapId())) {
+                CommandOutput.sendTranslated(source, "hud.veiled.map_editor.source_revisions",
+                    status.nativeSource().ordinal(), status.publishedSource().ordinal());
+            } else {
+                CommandOutput.sendTranslated(source, "hud.veiled.map_editor.unpublished_source_revision", status.nativeSource().ordinal());
+            }
+        }
         CommandOutput.sendTranslated(source, "command.veiled.maps.play_area", draft.playArea() == null
             ? Component.translatable("command.veiled.maps.missing") : draft.playArea().radius());
         CommandOutput.sendTranslated(source, "command.veiled.maps.day_position", regionState(draft.daySpawn()));

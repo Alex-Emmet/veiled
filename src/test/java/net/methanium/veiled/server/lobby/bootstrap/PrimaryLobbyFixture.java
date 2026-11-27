@@ -63,6 +63,8 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
                 GameConfigs.standard(), revision, null, null, revision, MapKind.LOBBY, SpatialMetadata.EMPTY);
             var snapshot = releases.previewSnapshot(release, map);
             var manifest = net.methanium.veiled.map.persistence.MapJson.create().toJsonTree(snapshot).getAsJsonObject();
+            manifest.remove("inventory");
+            manifest.add("artifacts", net.methanium.veiled.hosting.catalogue.json.StrictJson.GSON.toJsonTree(snapshot.artifacts()));
             var legacyDefinition = manifest.getAsJsonObject("definition");
             legacyDefinition.addProperty("schemaVersion", 9);
             legacyDefinition.remove("paths");

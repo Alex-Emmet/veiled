@@ -26,6 +26,8 @@ public final class H2PublicationRepository implements PublicationRepository {
     private final H2PhotographRepository photographs;
     private final Map<UUID, Integer> installing = new HashMap<>();
     private final Set<UUID> settling = new HashSet<>();
+    // Retirement must use this monitor before detaching payloads or source roots; it is currently disabled.
+    private final Map<UUID, Integer> publicationLeases = new HashMap<>();
 
     H2PublicationRepository(H2SourceDatabase database, PublicationFiles files) {
         this.database = database;
@@ -73,6 +75,37 @@ public final class H2PublicationRepository implements PublicationRepository {
         } finally {
             synchronized (this) {
                 installing.compute(intent.id(), (id, count) -> count == 1 ? null : count - 1);
+            }
+        }
+    }
+
+    @Override
+    public Map<ArtifactKind, Receipt> reuse(Intent target, Set<ArtifactKind> kinds, UUID publicationId)
+            throws IOException, SQLException {
+        if (kinds.contains(ArtifactKind.MAP_DEFINITION)) throw new IllegalArgumentException("Definition artifacts must be rebuilt");
+        synchronized (this) {
+            if (settling.contains(target.id())) throw new SQLException("Publication settlement is in progress");
+            installing.merge(target.id(), 1, Math::addExact);
+        }
+        try (var publication = leasePublication(publicationId)) {
+            var previous = publication.checked().manifest();
+            if (!previous.intent().source().equals(target.source())
+                    || !previous.intent().worldSnapshot().equals(target.worldSnapshot())) {
+                throw new IOException("Reused publication source or world snapshot differs");
+            }
+            var receipts = new java.util.EnumMap<ArtifactKind, Receipt>(ArtifactKind.class);
+            for (var kind : kinds) {
+                var verified = previous.artifacts().get(kind);
+                if (verified == null || !verified.compatibility().equals(target.compatibility(kind)))
+                    throw new IOException("Reused artifact dependencies differ " + kind);
+                receipts.put(kind, PublicationReceiptBinding.receipt(target, kind,
+                    new ValidatedArtifact(verified.blob(), verified.compatibility(), verified.validationResult())));
+            }
+            for (var entry : receipts.entrySet()) references.reuseArtifact(target, entry.getKey(), entry.getValue());
+            return Map.copyOf(receipts);
+        } finally {
+            synchronized (this) {
+                installing.compute(target.id(), (id, count) -> count == 1 ? null : count - 1);
             }
         }
     }
@@ -179,6 +212,54 @@ public final class H2PublicationRepository implements PublicationRepository {
         try (var activity = database.fileActivity()) {
             return checkedManifest(id);
         }
+    }
+
+    @Override
+    public PublicationLease leasePublication(UUID id) throws SQLException, IOException {
+        var activity = database.fileActivity();
+        boolean admitted = false;
+        try {
+            synchronized (this) {
+                var committed = database.read(connection -> {
+                    var stored = PublicationRows.stored(connection, id);
+                    return stored != null && stored.outcome().state() == State.COMMITTED;
+                });
+                if (!committed) throw new IOException("Selected publication is unavailable");
+                publicationLeases.merge(id, 1, Math::addExact);
+                admitted = true;
+            }
+            var checked = checkedManifest(id).orElseThrow(() -> new IOException("Selected publication is unavailable"));
+            if (checked.unavailableReason().isPresent())
+                throw new IOException("Selected publication is unavailable: " + checked.unavailableReason().orElseThrow());
+            return new PublicationLease() {
+                private boolean closed;
+
+                @Override public CheckedManifest checked() { return checked; }
+
+                @Override public synchronized InputStream open(ArtifactKind kind) throws IOException, SQLException {
+                    if (closed) throw new IOException("Publication lease is closed");
+                    var receipt = checked.manifest().artifacts().get(kind);
+                    if (receipt == null) throw new IOException("Publication is missing " + kind);
+                    return references.open(receipt.blob());
+                }
+
+                @Override public synchronized void close() {
+                    if (!closed) {
+                        closed = true;
+                        releasePublicationLease(id);
+                        activity.close();
+                    }
+                }
+            };
+        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            if (admitted) releasePublicationLease(id);
+            activity.close();
+            throw failure;
+        }
+    }
+
+    private synchronized void releasePublicationLease(UUID id) {
+        publicationLeases.compute(id, (key, count) -> count == 1 ? null : count - 1);
     }
 
     private Optional<CheckedManifest> checkedManifest(UUID id) throws SQLException, IOException {

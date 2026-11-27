@@ -2,10 +2,10 @@ package net.methanium.veiled.game.knowledge.information.publicmodel;
 
 import java.util.List;
 import java.util.TreeSet;
+import java.util.Set;
 import net.methanium.veiled.game.content.ContentCatalog;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.RoleFamilies;
-import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
@@ -20,19 +20,22 @@ public final class CandidateRoles {
     }
 
     public static List<String> ids(ContentCatalog content, RosterConfiguration configuration) {
-        var ids = new TreeSet<>(configuration.possibleRoleIds());
-        if (ids.contains("snake_charmer") && ids.stream().map(content::role)
-                .anyMatch(role -> role.archetype() == RoleArchetype.INSTIGATOR)) {
-            content.role("lunatic");
-            ids.add("lunatic");
-        }
-
-        if (ids.stream().anyMatch(RoleFamilies.GOON::contains)) {
-            content.role("goon");
-            ids.add("goon");
-        }
-
-        return List.copyOf(ids);
+        var configured = Set.copyOf(configuration.possibleRoleIds());
+        var reachable = new TreeSet<>(configured);
+        reachable.forEach(content::role);
+        boolean changed;
+        do {
+            changed = false;
+            for (String owner : List.copyOf(reachable)) {
+                for (var expansion : content.role(owner).setup().publicExpansions()) {
+                    if (expansion.enabled(content, owner, configured, reachable)) {
+                        expansion.producedRoleIds().forEach(content::role);
+                        changed |= reachable.addAll(expansion.producedRoleIds());
+                    }
+                }
+            }
+        } while (changed);
+        return List.copyOf(reachable);
     }
 
     public static boolean canRegisterAs(RoleDefinition role, Team team) {

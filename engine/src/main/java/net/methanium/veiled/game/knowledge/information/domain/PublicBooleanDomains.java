@@ -9,6 +9,10 @@ import net.methanium.veiled.game.session.state.*;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.game.history.HistoryFact;
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.meeting.VoteLockedRecord;
+import net.methanium.veiled.game.history.meeting.VoteRecord;
 import net.methanium.veiled.game.knowledge.information.search.DomainSearch;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
@@ -23,13 +27,18 @@ public final class PublicBooleanDomains {
         public HistoricalSubject(UUID player, boolean alive) { this(player, alive, Long.MAX_VALUE); }
     }
 
-    public static long eventId(GameSession session, Object event) {
-        return session.ledger().timeline().stream().filter(fact -> fact.value() == event
-                || event instanceof net.methanium.veiled.game.history.meeting.VoteRecord vote
-                    && fact.context().round() == vote.round()
-                    && fact.value() instanceof net.methanium.veiled.game.history.meeting.VoteLockedRecord locked
-                    && locked.nominationId() == vote.nominationId() && locked.voter().equals(vote.voter()))
-            .mapToLong(net.methanium.veiled.game.history.RecordedFact::id).findFirst().orElseThrow();
+    public static long eventId(GameSession session, HistoryFact event) {
+        var ledger = session.ledger();
+        var recorded = ledger.facts(event.getClass()).stream().filter(fact -> fact.value() == event)
+            .mapToLong(RecordedFact::id).findFirst();
+        if (event instanceof VoteRecord vote) {
+            var locked = ledger.facts(VoteLockedRecord.class).stream()
+                .filter(fact -> fact.context().round() == vote.round()
+                    && fact.value().nominationId() == vote.nominationId() && fact.value().voter().equals(vote.voter()))
+                .mapToLong(RecordedFact::id).findFirst();
+            if (locked.isPresent()) return Math.min(locked.getAsLong(), recorded.orElse(Long.MAX_VALUE));
+        }
+        return recorded.orElseThrow();
     }
 
     public static InformationDomain anyRegistration(UUID observer, List<HistoricalSubject> subjects, RoleArchetype archetype) {
@@ -66,13 +75,7 @@ public final class PublicBooleanDomains {
     }
 
     public static boolean aliveBeforeEvent(GameSession session, UUID player, long eventId) {
-        boolean alive = true;
-        for (var fact : session.ledger().timeline()) {
-            if (fact.id() >= eventId) break;
-            if (fact.value() instanceof net.methanium.veiled.game.mechanics.death.model.DeathRecord death && death.victim().equals(player)) alive = false;
-            if (fact.value() instanceof net.methanium.veiled.game.history.life.RevivalRecord revival && revival.target().equals(player)) alive = true;
-        }
-        return alive;
+        return session.ledger().aliveBefore(player, eventId);
     }
 
     public static InformationDomain sameTeam(UUID observer, UUID first, UUID second) {

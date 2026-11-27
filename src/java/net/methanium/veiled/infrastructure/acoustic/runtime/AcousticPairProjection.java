@@ -42,6 +42,43 @@ record AcousticPairProjection(Set<UUID> participants, Set<UUID> audience, List<B
         return new AcousticPairProjection(participants, audience, source, target, available, terminal);
     }
 
+    AcousticVoiceSnapshot retain(AcousticVoiceSnapshot previous,
+            java.util.function.Predicate<IndexedAcousticDistanceField> valid) {
+        var audible = new HashMap<UUID, Set<UUID>>();
+        var mixes = new HashMap<UUID, Map<UUID, AcousticVoiceMix>>();
+        var pending = new HashSet<>(previous.pendingProfiles());
+        previous.audible().forEach((speaker, listeners) -> {
+            var retained = new HashSet<UUID>();
+            for (var listener : listeners) {
+                var profile = participants.contains(listener)
+                    ? AcousticListeningProfile.PARTICIPANT : AcousticListeningProfile.OBSERVER;
+                if (valid(source, speaker, listener, valid)
+                        && (terminal == null || terminal.progress() == 0 || valid(target, speaker, listener, valid))) {
+                    retained.add(listener);
+                } else pending.add(new AcousticSourceProfile(speaker, profile));
+            }
+            if (retained.isEmpty()) return;
+            audible.put(speaker, retained);
+            var row = new HashMap<UUID, AcousticVoiceMix>();
+            previous.mixes().getOrDefault(speaker, Map.of()).forEach((listener, mix) -> {
+                if (retained.contains(listener)) row.put(listener, mix);
+            });
+            if (!row.isEmpty()) mixes.put(speaker, row);
+        });
+        return new AcousticVoiceSnapshot(previous.participants(), audible, pending, mixes, previous.terminalDistance());
+    }
+
+    private boolean valid(List<Branch> branches, UUID speaker, UUID listener,
+            java.util.function.Predicate<IndexedAcousticDistanceField> valid) {
+        for (var branch : branches) {
+            if (!branch.listeners().contains(listener)) continue;
+            var key = branch.keys().get(speaker);
+            var field = key == null ? null : fields.get(key);
+            return field != null && valid.test(field);
+        }
+        return false;
+    }
+
     boolean ready() {
         return ready(source) && (terminal == null || terminal.progress() == 0 || ready(target));
     }

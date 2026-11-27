@@ -134,6 +134,7 @@ public final class MapEditorViewCodec {
         buffer.writeVarLong(paths.links());
         buffer.writeVarLong(paths.bindings());
         buffer.writeVarLong(paths.repositoryRevision());
+        buffer.writeVarLong(paths.publishedRevision());
     }
 
     private static MapEditorView read(RegistryFriendlyByteBuf buffer) {
@@ -208,7 +209,8 @@ public final class MapEditorViewCodec {
             new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(configured, base, pages, cartographyRevision,
                 unpublished, canUndoCartography, canRedoCartography), kind, spatial, panorama, evidence, progress,
             new net.methanium.veiled.network.view.cartography.PathSourceRef(
-                buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong()));
+                buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(),
+                buffer.readVarLong()));
     }
 
     private static void writeRegion(RegistryFriendlyByteBuf buffer, MapEditorRegionView region) {

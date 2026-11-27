@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.lobby;
 
 import java.util.*;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
@@ -10,7 +11,7 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 
 public record LobbyRelease(String releaseId, int format, String movementProfile,
-        MapDefinition definition, List<Artifact> artifacts, MapCompatibility compatibility,
+        MapDefinition definition, LobbyArtifactInventory inventory, MapCompatibility compatibility,
         String primaryAdapterPolicy, LobbyContentRequirements contentRequirements, UUID publicationId,
         CartographyArchiveRef cartographyArchive) {
     public static final int LEGACY_FORMAT = 1;
@@ -20,7 +21,8 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
     public static final int BOUND_PATH_SOURCE_FORMAT = 5;
     public static final int PUBLICATION_FORMAT = 6;
     public static final int CARTOGRAPHY_ARCHIVE_FORMAT = 7;
-    public static final int FORMAT = CARTOGRAPHY_ARCHIVE_FORMAT;
+    public static final int PAGED_INVENTORY_FORMAT = 8;
+    public static final int FORMAT = PAGED_INVENTORY_FORMAT;
 
     public LobbyRelease(String releaseId, int format, String movementProfile,
             MapDefinition definition, List<Artifact> artifacts) {
@@ -34,13 +36,25 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
             contentRequirements, null, null);
     }
 
+    public LobbyRelease(String releaseId, int format, String movementProfile, MapDefinition definition,
+            List<Artifact> artifacts, MapCompatibility compatibility, String primaryAdapterPolicy,
+            LobbyContentRequirements contentRequirements, UUID publicationId, CartographyArchiveRef cartographyArchive) {
+        this(releaseId, format, movementProfile, definition, new LobbyArtifactInventory.Inline(artifacts),
+            compatibility, primaryAdapterPolicy, contentRequirements, publicationId, cartographyArchive);
+    }
+
+    public List<Artifact> artifacts() {
+        if (inventory instanceof LobbyArtifactInventory.Inline inline) return inline.rows();
+        throw new IllegalStateException("Paged lobby inventory requires a cursor");
+    }
+
     public static Artifact cartographyArtifact(CartographyArchiveRef archive) {
         var file = archive.packageFile("release.json");
         return new Artifact(file.path(), file.bytes(), file.sha256());
     }
 
     public boolean hasPinnedNavigation() {
-        return artifacts.stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.PINNED_SOURCE_PATH));
+        return inventory instanceof LobbyArtifactInventory.Paged paged ? paged.pinnedNavigation() : artifacts().stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.PINNED_SOURCE_PATH));
     }
     public static boolean validId(String id) {
         return id != null && id.matches("[a-z0-9][a-z0-9._-]{0,254}");
@@ -54,7 +68,7 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
     }
     private static int sourceSchema(int format) {
         return switch (format) {
-            case CARTOGRAPHY_ARCHIVE_FORMAT, PUBLICATION_FORMAT, BOUND_PATH_SOURCE_FORMAT -> 11;
+            case PAGED_INVENTORY_FORMAT, CARTOGRAPHY_ARCHIVE_FORMAT, PUBLICATION_FORMAT, BOUND_PATH_SOURCE_FORMAT -> 11;
             case PATH_SOURCE_FORMAT -> 10;
             default -> 9;
         };
@@ -74,16 +88,31 @@ public record LobbyRelease(String releaseId, int format, String movementProfile,
                 || (format >= CONTENT_FORMAT) != (contentRequirements != null)) {
             throw new IllegalArgumentException("Invalid lobby release compatibility");
         }
-        artifacts = List.copyOf(artifacts);
-        if (artifacts.isEmpty() || new HashSet<>(artifacts.stream().map(artifact -> artifact.path().toLowerCase(Locale.ROOT)).toList()).size() != artifacts.size())
-            throw new IllegalArgumentException("Invalid lobby inventory");
-        boolean source = artifacts.stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.PINNED_SOURCE_PATH));
-        boolean receipt = artifacts.stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.NAVIGATION_RECEIPT_PATH));
+        Objects.requireNonNull(inventory);
+        if ((format == PAGED_INVENTORY_FORMAT) != (inventory instanceof LobbyArtifactInventory.Paged))
+            throw new IllegalArgumentException("Invalid lobby inventory representation");
+        boolean source;
+        boolean receipt;
+        Artifact archiveArtifact;
+        if (inventory instanceof LobbyArtifactInventory.Inline inline) {
+            var artifacts = inline.rows();
+            if (new HashSet<>(artifacts.stream().map(artifact -> artifact.path().toLowerCase(Locale.ROOT)).toList()).size() != artifacts.size())
+                throw new IllegalArgumentException("Invalid lobby inventory");
+            source = artifacts.stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.PINNED_SOURCE_PATH));
+            receipt = artifacts.stream().anyMatch(artifact -> artifact.path().equals(PackageManifest.NAVIGATION_RECEIPT_PATH));
+            archiveArtifact = cartographyArchive != null && artifacts.contains(cartographyArtifact(cartographyArchive))
+                ? cartographyArtifact(cartographyArchive) : null;
+        } else {
+            var paged = (LobbyArtifactInventory.Paged) inventory;
+            source = receipt = paged.pinnedNavigation();
+            archiveArtifact = paged.cartography();
+        }
         if ((format >= PUBLICATION_FORMAT) != (publicationId != null) || source != receipt || source && publicationId == null)
             throw new IllegalArgumentException("Invalid lobby publication binding");
-        if (format == CARTOGRAPHY_ARCHIVE_FORMAT && definition.hasCartography()
-                || cartographyArchive != null && (format != CARTOGRAPHY_ARCHIVE_FORMAT
-                    || !artifacts.contains(cartographyArtifact(cartographyArchive)))) {
+        if (cartographyArchive == null && archiveArtifact != null
+                || format >= CARTOGRAPHY_ARCHIVE_FORMAT && definition.hasCartography()
+                || cartographyArchive != null && (format < CARTOGRAPHY_ARCHIVE_FORMAT
+                    || !cartographyArtifact(cartographyArchive).equals(archiveArtifact))) {
             throw new IllegalArgumentException("Invalid lobby cartography archive binding");
         }
     }

@@ -249,10 +249,15 @@ public final class NavigationArtifactStore {
 
     public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(IndexedSource indexed, Executor cpu, Executor io,
             Runnable checkpoint) {
+        return preparePhysical(indexed, cpu, io, checkpoint, null);
+    }
+
+    public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(IndexedSource indexed, Executor cpu, Executor io,
+            Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
         try {
             checkpoint.run();
             return StagedShardedPhysicalNavigation.prepareAsync(stagingDirectory(), indexed.geometry,
-                indexed.anchors, cpu, io, checkpoint);
+                indexed.anchors, cpu, io, checkpoint, cleanupAdmission);
         } catch (IOException | RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -265,7 +270,12 @@ public final class NavigationArtifactStore {
 
     public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
             Executor cpu, Executor io, Runnable checkpoint) {
-        return physical.compileWitnesses(indexed.pinned, indexed.identity != null, cpu, io, checkpoint);
+        return compileWitnesses(indexed, physical, cpu, io, checkpoint, null);
+    }
+
+    public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
+            Executor cpu, Executor io, Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        return physical.compileWitnesses(indexed.pinned, indexed.identity != null, cpu, io, checkpoint, cleanupAdmission);
     }
 
     public StagedNavigationArtifact sealIndexed(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
@@ -305,6 +315,7 @@ public final class NavigationArtifactStore {
         private final View pinned;
         private final PinnedSamplingAnchors anchors;
         private final PinnedNavigationIdentity identity;
+        private boolean anchorsClosed, pinClosed;
 
         private IndexedSource(CapturedMapGeometry geometry, View pinned, PinnedSamplingAnchors anchors, PinnedNavigationIdentity identity) {
             this.geometry = geometry;
@@ -313,9 +324,14 @@ public final class NavigationArtifactStore {
             this.identity = identity;
         }
 
-        @Override public void close() throws IOException {
-            try (var source = pinned; var index = anchors) {
-                // Release the index before dropping its revision pin.
+        @Override public synchronized void close() throws IOException {
+            if (!anchorsClosed) {
+                anchors.close();
+                anchorsClosed = true;
+            }
+            if (!pinClosed) {
+                pinned.close();
+                pinClosed = true;
             }
         }
     }

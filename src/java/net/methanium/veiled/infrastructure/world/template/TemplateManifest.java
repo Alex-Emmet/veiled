@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.template;
 
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -120,6 +122,7 @@ public record TemplateManifest(String templateId, long revision, String stemSour
             if (attributes.isDirectory()) return;
             if (!attributes.isRegularFile()) throw new InvalidManifest("Unsafe template file: " + path);
             visitor.visit(path);
+            cancellation.advance("verify inventory", IoProgress.Unit.ENTRIES, 1);
         });
     }
 
@@ -179,6 +182,7 @@ public record TemplateManifest(String templateId, long revision, String stemSour
                 while ((read = input.read(buffer)) != -1) {
                     cancellation.check();
                     digest.update(buffer, 0, read);
+                    cancellation.advance("verify", IoProgress.Unit.BLOCKS, 1);
                 }
             }
             cancellation.check();

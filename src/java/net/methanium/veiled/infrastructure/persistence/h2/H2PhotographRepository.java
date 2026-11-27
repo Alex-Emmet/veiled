@@ -15,7 +15,7 @@ import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 
 public final class H2PhotographRepository {
-    private static final String MEDIA = "image/jpeg";
+    static final String MEDIA = "image/jpeg";
     private static final int CLEANUP_PAGE = 64;
 
     private record Entry(UUID photographer, Blob blob, int width, int height, boolean ready) {}

@@ -49,7 +49,7 @@ final class HistoryTransferState {
         private List<?> complete = List.of();
         private List<?> initial;
         private UUID continuation;
-        private HistoryHead pinned;
+        private HistoryHead target;
         private HistoryRows<Object> publicRows = HistoryRows.empty();
         private HistoryRows<Object> stagedPublicRows;
         private HistoryRows<KnowledgeView> knowledge = HistoryRows.empty();
@@ -85,20 +85,20 @@ final class HistoryTransferState {
             match = matchId;
             observer = observing;
         }
+        boolean repin = checkpointComplete();
         for (var head : heads) {
             if (head == null || observer && head.kind() == Kind.KNOWLEDGE) continue;
             var stream = streams.computeIfAbsent(head.kind(), ignored -> new Stream(clock));
             if (!head.equals(stream.desired)) {
                 if (stream.desired != null && !head.streamId().equals(stream.desired.streamId())) {
-                    discardAttempt(stream);
                     stream.continuation = null;
-                    stream.retry.cancel();
+                    repin = true;
                 }
-                if (stream.retry.state() == HistoryRetrySchedule.State.TERMINAL) stream.retry.cancel();
+                if (stream.retry.state() == HistoryRetrySchedule.State.TERMINAL) repin = true;
                 stream.desired = head;
             }
-            if (stream.retry.state() == HistoryRetrySchedule.State.IDLE && !head.equals(stream.installed)) start(stream);
         }
+        startCheckpoint(repin);
     }
 
     UUID matchId() {
@@ -118,7 +118,8 @@ final class HistoryTransferState {
         if (streams.values().stream().anyMatch(stream -> stream.retry.state() == HistoryRetrySchedule.State.TERMINAL)) {
             return Status.UNAVAILABLE;
         }
-        return readyToInstall() ? Status.CURRENT : Status.LOADING;
+        return checkpointComplete() && streams.values().stream().allMatch(stream -> stream.desired.equals(stream.installed))
+            ? Status.CURRENT : Status.LOADING;
     }
 
     <T> List<T> visible(Kind kind) {
@@ -144,14 +145,24 @@ final class HistoryTransferState {
                 case NONE -> { }
                 case RESEND -> send(stream, false);
                 case DISCARD_ATTEMPT -> discardAttempt(stream);
-                case RESTART -> start(stream);
+                case RESTART -> startCheckpoint(true);
             }
         }
     }
 
+    private void startCheckpoint(boolean repin) {
+        for (var stream : streams.values()) {
+            if ((repin || stream.target == null) && !stream.desired.equals(stream.target)) {
+                discardAttempt(stream);
+                stream.retry.cancel();
+                stream.target = stream.desired;
+            }
+            if (stream.retry.state() == HistoryRetrySchedule.State.IDLE && !stream.target.equals(stream.installed)) start(stream);
+        }
+    }
+
     private void start(Stream stream) {
-        stream.pinned = stream.desired;
-        if (stream.pinned.kind() == Kind.KNOWLEDGE) {
+        if (stream.target.kind() == Kind.KNOWLEDGE) {
             stream.stagedKnowledge = stream.continuation == null ? HistoryRows.empty() : stream.knowledge;
         } else {
             stream.stagedPublicRows = stream.continuation == null ? HistoryRows.empty() : stream.publicRows;
@@ -160,7 +171,7 @@ final class HistoryTransferState {
     }
 
     private void request(Stream stream, UUID cursor) {
-        stream.pending = new HistoryRequestPayload(match, stream.pinned, ++nextRequest, cursor,
+        stream.pending = new HistoryRequestPayload(match, stream.target, ++nextRequest, cursor,
             cursor == null ? stream.continuation : null);
         send(stream, true);
     }
@@ -184,15 +195,16 @@ final class HistoryTransferState {
         if (!page.matchId().equals(match)) return;
         var stream = streams.get(page.head().kind());
         if (stream == null || stream.pending == null || page.requestId() != stream.pending.requestId()
-                || !page.head().equals(stream.pinned)) return;
+                || !page.head().equals(stream.target)) return;
         var completedRequest = stream.pending;
         switch (page.status()) {
             case BUSY -> stream.retry.busy();
             case RESET_REQUIRED -> {
                 stream.continuation = null;
                 discardAttempt(stream);
-                if (!stream.desired.equals(completedRequest.head()) || completedRequest.cursor() != null
-                        || completedRequest.continuation() != null) {
+                if (!stream.desired.equals(stream.target)) {
+                    startCheckpoint(true);
+                } else if (completedRequest.cursor() != null || completedRequest.continuation() != null) {
                     start(stream);
                 } else {
                     stream.retry.cooldown();
@@ -223,7 +235,7 @@ final class HistoryTransferState {
     }
 
     private void finish(Stream stream, UUID continuation) {
-        if (stream.pinned.kind() == Kind.KNOWLEDGE) {
+        if (stream.target.kind() == Kind.KNOWLEDGE) {
             stream.knowledge = stream.stagedKnowledge;
             stream.complete = stream.knowledge;
         } else {
@@ -231,13 +243,12 @@ final class HistoryTransferState {
             stream.complete = stream.publicRows;
         }
         if (!complete && stream.initial == null) stream.initial = stream.complete;
-        stream.installed = stream.pinned;
+        stream.installed = stream.target;
         stream.continuation = continuation;
         discardAttempt(stream);
         stream.retry.cancel();
 
-        if (!stream.desired.equals(stream.installed)) start(stream);
-        if (!readyToInstall()) return;
+        if (!checkpointComplete()) return;
 
         var initial = new EnumMap<Kind, List<?>>(Kind.class);
         streams.forEach((kind, finished) -> {
@@ -247,26 +258,26 @@ final class HistoryTransferState {
         });
         complete = true;
         installed.accept(initial);
+        startCheckpoint(true);
     }
 
-    private boolean readyToInstall() {
+    private boolean checkpointComplete() {
         return streams.size() == (observer ? 2 : 3)
-            && streams.values().stream().allMatch(stream -> stream.desired.equals(stream.installed));
+            && streams.values().stream().allMatch(stream -> stream.target.equals(stream.installed));
     }
 
     private void terminal(Stream stream) {
-        boolean current = stream.pinned.equals(stream.desired);
+        boolean current = stream.target.equals(stream.desired);
         discardAttempt(stream);
         if (current) {
             stream.retry.terminal();
         } else {
-            start(stream);
+            startCheckpoint(true);
         }
     }
 
     private static void discardAttempt(Stream stream) {
         stream.pending = null;
-        stream.pinned = null;
         stream.stagedPublicRows = null;
         stream.stagedKnowledge = null;
         stream.fragment = null;

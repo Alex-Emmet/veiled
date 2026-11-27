@@ -23,6 +23,25 @@ public final class PerformanceCommands {
             var traces = PerformanceRegistry.shared.snapshot().startups();
             CommandOutput.send(context.getSource(), traces.isEmpty() ? "No completed startup." : traces.getLast().toString());
         })));
+        performance.then(Commands.literal("source-retention").executes(context -> CommandRunner.run(context, "Observe source retention", () -> {
+            var source = context.getSource();
+            var work = net.methanium.veiled.server.ServerRuntime.get(source.getServer()).maps().observeSourceRetention();
+            if (!work.admitted()) {
+                CommandOutput.send(source, "Source retention observation was not admitted; cursor unchanged.");
+                return;
+            }
+            work.completion().whenComplete((report, failure) -> source.getServer().execute(() -> {
+                if (failure != null) CommandOutput.send(source, "Source retention observation failed: " + failure.getMessage());
+                else {
+                    var lines = new java.util.ArrayList<String>();
+                    lines.add(report.detail() + "; next=" + report.next() + "; sweep-completed=" + report.sweepCompleted()
+                        + "; deferred=" + report.deferred() + "; elapsed-ns=" + report.elapsedNanos());
+                    report.observations().forEach(row -> lines.add(row.phase() + " " + row.identity()
+                        + "; historical-candidate=" + row.historicalCandidate() + "; blocked=" + row.blockedReasons()));
+                    CommandOutput.sendDiagnostics(source, lines);
+                }
+            }));
+        })));
         performance.then(Commands.literal("reset").executes(context -> CommandRunner.run(context, "Reset performance", () -> {
             PerformanceRegistry.shared.reset();
             CommandOutput.send(context.getSource(), "Performance observations reset.");

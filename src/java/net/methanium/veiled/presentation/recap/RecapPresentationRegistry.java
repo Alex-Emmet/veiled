@@ -178,6 +178,7 @@ public final class RecapPresentationRegistry {
         add(m, "history.nomination", P, P, N, N, M);
         add(m, "history.choice", P, S, M);
         add(m, "history.pass history.choice_without_target history.action.cancelled history.resolution.applied history.resolution.no_effect history.resolution.passed history.resolution.invalidated history.resolution.cancelled_at_match_end history.information.delivered history.information.terminal", P, M);
+        add(m, "history.resolution.interrupted history.resolution.interrupted_after_effects", P, M);
         add(m, "history.information.mechanical", M);
         add(m, "history.outcome", M);
         add(m, "history.status", P, M);

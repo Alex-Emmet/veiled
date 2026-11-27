@@ -8,9 +8,17 @@ Cartography, display-name, and game-default edits automatically use a metadata-o
 
 New maps, block changes, play-area or vertical-bound changes, and gameplay-position changes still use full publication. A draft with unpublished geometry also needs compilation before publication. Schema 8 stores the artifact reference separately; older maps default it to their existing revision. Recovery never deletes shared artifacts when a metadata save fails, and history pruning retains referenced artifact revisions.
 
+New match drafts use boundary compiler V2 and require a client that supports its boundary protocol. Existing drafts keep their saved contract. Owners of persisted V1 match drafts with a native source can run `/veiled map editor migrate-boundary-v2` to validate and change the draft. The next publication rebuilds the affected artifacts.
+
 Administrators editing the same map share one workspace, world runtime, document revision, and undo history. Each administrator has a separate attachment token. Stale actions refresh the sender's view and must be retried. Undo reverses the latest shared edit, whose author appears in its tooltip. The template lease belongs to the workspace and survives individual departures.
 
 `save-draft` checkpoints metadata and world contents and keeps the editor open. `save-draft-exit` checkpoints and detaches only the requester. Published `save` and `save-exit` require complete, valid acoustics. `exit` leaves a clean workspace; leaving with uncommitted changes requires confirmation. Only the final departure releases the runtime. Saved draft and published revisions survive leaving.
+
+When a save completes, its captured draft becomes the editor's clean baseline. Edits made during the save remain unsaved. Undo and redo remain available while the workspace is open, including across the saved baseline.
+
+Publication validates the map wall, meeting envelope and active seat or execution boundary together under the map's declared compiler contract. A seat too small for the player body still uses center containment.
+
+The lobby publication content scan uses the deployment's package file and byte limits. Admission errors include scanned file and record counts and the stored and decoded byte totals.
 
 One save may run per workspace. The server blocks document and block writes and pauses the editor world's simulation throughout capture, compilation, flushing, and copying. Sparse section capture copies prepared Minecraft palettes on the server thread using non-loading lookups. Classification, room construction, and navigation compilation consume detached inputs. Unchanged palettes may be reused, but connected components are rebuilt in full. World flushing runs on the server thread, then template directory copying runs on `Veiled-World-IO`. A disposable clone supplies the marker-free match variant. Source snapshot leases disable saving until copying completes. Editing remains blocked through copying because live region files are not an independent filesystem snapshot. No hard links are used.
 
@@ -29,6 +37,8 @@ Rejected actions and preparation failures stay in the client's error inbox until
 Failed compilation also adds structured issues to the editor's Validation tab. Each issue can include block coordinates. Fix issue selects the Play Area tab and marks the affected block in the world without teleporting the player. Compilation issues belong to the captured document and world revisions and appear for every administrator sharing that workspace. Changing either revision excludes the old issues; successful compilation clears them. Dismissing a personal notice does not change the shared validation report or the published map.
 
 Cancellation releases pending chunk tickets and cancels acoustic work. Cancelling world creation stops copying between files and prevents attaching the cancelled runtime.
+
+Background match markers come from the captured map metadata and are deduplicated on the geometry worker. Sorted runs contain up to 1,024 coordinates and merge two inputs at a time. The resulting disk index excludes marker coordinates from the geometry pass. Cancellation retains the spool until its worker and reader settle.
 
 The following `config/veiled/world.properties` settings are positive values. These defaults are starting allowances. Profile actual maps before tuning a production server.
 
@@ -67,7 +77,15 @@ The publication fault-injection checkpoints are `TRANSACTION_PREPARED`, `TEMPLAT
 
 `RecoveryReport` distinguishes recovered maps, abandoned artifacts and blocked maps. Administrator memory diagnostics include this report, the backend recovery state and rule-resolution counters. A blocked record names the revision or artifact path. Server exceptions provide the detailed cause in the log.
 
-Runtime recovery deletes stale disposable directories and quarantine data before allowing new clones. Failure leaves the readiness future exceptional and rejects allocation. Cancellation also covers clones waiting for readiness. Shutdown prevents new clones, cancels preparation, pumps Minecraft continuations until snapshots settle, then drains world I/O. Emergency executor termination explicitly settles queued futures. Normal shutdown does not interrupt publication workers.
+Runtime retirement unregisters and closes each level on the server thread. A separate I/O worker releases the storage lock, writes a recovery receipt, quarantines the disposable directory and deletes it. The receipt remains until deletion is durable. Startup resumes these receipts before clearing stale disposable storage and allowing new clones. Failed recovery rejects allocation.
+
+Cancelled starts and publication previews queue retirement for server ticks. Publication waits for its temporary runtime to retire before removing staging. Shutdown prevents new clones and continues advancing release while preparation, snapshots and workers settle. Primary lobby retirement releases its Veiled bindings and keeps the server's Overworld mounted.
+
+Newly sealed lobby releases use format 8. Their manifests carry a bounded inventory root, and each inventory page authenticates the next. Sealing, verification and retained copying stream those pages. Older releases keep their original manifest bytes and identities, and existing lists remain readable. Inventory pages are retained with their release and bundle metadata.
+
+Match startup captures protected portal state in bounded steps. The pending match owns the physical pre-write guard and publishes a restrictive projection for the required room boundaries. The client acknowledges the spawn chunk, boundary revision and installed portal pages for its current loading request. Startup then checks the projection against the session's committed phase before admitting gameplay.
+
+During active matches, clients request authenticated geometry, policy and overlay pages around their position. They deny local interaction while a required page is missing and acknowledge installation separately from transport delivery. The server authorizes every interaction.
 
 `artifactRetentionBytes` in the world configuration bounds optional artifact retention. Its default is zero, so operators can measure their maps before enabling retention. Active preparations, runtimes, and queued navigation transfers hold independent leases. Eviction and invalidation do not release another consumer's lease. This is a retention budget, not a hard limit on resident memory or decoding allocations.
 

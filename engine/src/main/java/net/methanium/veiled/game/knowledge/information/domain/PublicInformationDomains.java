@@ -154,11 +154,10 @@ public final class PublicInformationDomains {
 
     public static boolean aliveBeforeNight(net.methanium.veiled.game.session.state.GameSession session, UUID player, int selectedRound) {
         boolean alive = session.player(player).alive();
-        for (var fact : session.ledger().timeline().reversed()) {
+        for (var fact : session.ledger().lifeFactsNewestFirst(player)) {
             if (fact.context().round() < selectedRound || fact.context().round() == selectedRound
                     && fact.context().phase() != net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION) continue;
-            if (fact.value() instanceof net.methanium.veiled.game.mechanics.death.model.DeathRecord death && death.victim().equals(player)) alive = true;
-            if (fact.value() instanceof net.methanium.veiled.game.history.life.RevivalRecord revival && revival.target().equals(player)) alive = false;
+            alive = fact.value() instanceof net.methanium.veiled.game.mechanics.death.model.DeathRecord;
         }
         return alive;
     }

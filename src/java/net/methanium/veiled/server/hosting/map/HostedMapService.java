@@ -13,6 +13,7 @@ import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectHostedMapPayload;
 import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
 import net.methanium.veiled.server.WaitingConfigurationCoordinator;
+import net.methanium.veiled.server.assembly.StorageServices;
 import net.methanium.veiled.server.hosting.HostedRoomStateStore;
 import net.methanium.veiled.server.hosting.HostedServerContext;
 import net.methanium.veiled.server.lifecycle.DrainOutcome;
@@ -59,11 +60,9 @@ public final class HostedMapService implements AutoCloseable {
         preparation = new PackagePreparationService(server, packages, context.storage().installedPackages());
         selection = new HostedMapSelectionService(server, room, preparation, () -> capabilities, () -> closing, this::publishProgress);
         var initial = context.source();
-        var bootstrap = room.storage.submit(() -> HostedBootstrapResolver.resolve(context, legacy));
-        var restore = bootstrap.workerFinished().thenCompose(ignored -> bootstrap.completion());
-        server.managedBlock(restore::isDone);
         try {
-            room.snapshot = restore.join();
+            room.snapshot = StorageServices.loadOnWorker(server, "Veiled-Hosted-Room-Bootstrap",
+                "Unable to open hosted room storage", () -> HostedBootstrapResolver.resolve(context, legacy), null);
             if(!initial.selection().equals(room.snapshot.selection()) || !initial.release().releaseId().equals(room.snapshot.releaseId()))
                 throw new java.util.concurrent.CompletionException(new net.methanium.veiled.server.hosting.HostedBootstrapResolver.IntentMismatchException());
             var retained = initial.retain();
@@ -74,10 +73,6 @@ public final class HostedMapService implements AutoCloseable {
             initial.close();
         } catch (RuntimeException | Error failure) {
             preparation.shutdownNow();
-            var drained = room.storage.drain();
-            server.managedBlock(drained::isDone);
-            try { drained.join(); }
-            catch (RuntimeException cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
             if (room.source != null) {
                 net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(room.source, failure);
             }

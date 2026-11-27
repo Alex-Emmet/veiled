@@ -28,6 +28,7 @@ public final class ItemService {
     };
 
     private final UUID matchId;
+    private final Runnable requireOwnerThread;
     private final Map<UUID, MatchItem> items = new HashMap<>();
     private final Map<ItemLocation, UUID> occupancy = new HashMap<>();
     private final Map<UUID, Set<UUID>> byHolder = new HashMap<>();
@@ -43,8 +44,13 @@ public final class ItemService {
     private Throwable commitFailure;
 
     public ItemService(UUID matchId, ItemCustodyService custody) {
+        this(matchId, custody, () -> {});
+    }
+
+    public ItemService(UUID matchId, ItemCustodyService custody, Runnable requireOwnerThread) {
         this.matchId = matchId;
         this.custody = custody;
+        this.requireOwnerThread = Objects.requireNonNull(requireOwnerThread);
     }
 
     public MatchItem create(ItemKind kind, ItemLocation location, int remainingUses, long tick) {
@@ -129,6 +135,7 @@ public final class ItemService {
     }
 
     public ItemTransaction beginTransaction() {
+        requireOwnerThread.run();
         requireUsable();
         if (committing) throw new IllegalStateException("Reentrant item transaction");
         return new ItemTransaction(this, itemEpoch);
@@ -158,6 +165,18 @@ public final class ItemService {
     }
 
     public void commit(ItemTransaction transaction, long tick, PreparedItemCompanion companion) {
+        commit(transaction, tick, companion, () -> true);
+    }
+
+    public boolean commitWorldMove(ItemMutation.Move move, long tick, PreparedItemWorldChange worldChange) {
+        ItemTransaction transaction = beginTransaction();
+        transaction.apply(move);
+        return commit(transaction, tick, NO_COMPANION, Objects.requireNonNull(worldChange));
+    }
+
+    private boolean commit(ItemTransaction transaction, long tick, PreparedItemCompanion companion,
+            PreparedItemWorldChange worldChange) {
+        requireOwnerThread.run();
         requireUsable();
         if (committing) throw new IllegalStateException("Reentrant item commit");
         committing = true;
@@ -170,12 +189,14 @@ public final class ItemService {
             long nextEpoch = changes.writes().isEmpty() ? itemEpoch : Math.incrementExact(itemEpoch);
 
             try {
+                if (!worldChange.apply()) return false;
                 runtimeIndexes.changed(items, plan.changes().writes(), tick);
                 items.putAll(plan.changes().writes());
                 plan.indexes().apply(occupancy, byContainer, byHolder, pendingDeliveries);
                 plan.custody().apply();
                 plan.companion().applyPrepared();
                 itemEpoch = nextEpoch;
+                return true;
             } catch (RuntimeException failure) {
                 commitFailure = failure;
                 throw new ItemCommitFailureException(failure);
@@ -210,6 +231,11 @@ public final class ItemService {
 
     public Map<UUID, MatchItem> snapshot() {
         return Map.copyOf(items);
+    }
+
+    public boolean contains(UUID itemId) {
+        requireUsable();
+        return items.containsKey(itemId);
     }
 
     public ItemUsageScope usageScope(UUID itemId) { return definitions.require(require(itemId).definitionId()).scope(); }

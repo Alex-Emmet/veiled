@@ -74,7 +74,10 @@ public final class RuntimeSnapshotCancellationGameTests {
             result.set(backend.cloneWorldAsync(new WorldSource.Generated("minecraft:overworld"), id));
             server.managedBlock(() -> result.get().isDone());
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-            server.managedBlock(() -> !failOnce.get() || System.nanoTime() >= deadline);
+            server.managedBlock(() -> {
+                if (failOnce.get()) backend.tick();
+                return !failOnce.get() || System.nanoTime() >= deadline;
+            });
             if (failOnce.get()) throw new AssertionError("Cancelled runtime cleanup was not attempted");
             if (!result.get().isCancelled() || backend.diagnostics().activeRuntimes() != 1)
                 throw new AssertionError("Failed cleanup did not retain the cancelled runtime for retry");

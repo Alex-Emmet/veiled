@@ -6,6 +6,7 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.ContainmentMode;
 import net.methanium.veiled.position.PlayerMovementPort;
+import net.methanium.veiled.position.PreparedPositionChange;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionConstraint;
 import net.methanium.veiled.position.PositionState;
@@ -59,23 +60,34 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
 
     @Override
     public boolean inside(UUID id, PositionConstraint constraint) {
+        return inside(id, constraint, true);
+    }
+
+    @Override
+    public boolean insideForPreparation(UUID id, PositionConstraint constraint) {
+        return inside(id, constraint, false);
+    }
+
+    private boolean inside(UUID id, PositionConstraint constraint, boolean recordRejection) {
         ServerPlayer player = host.player(id);
         if (player == null) return false;
         return switch (constraint) {
             case PositionConstraint.Region region -> {
-                nightRejections.remove(id);
+                if (recordRejection) nightRejections.remove(id);
                 yield player.level() == host.levelFor(region.region())
                     && MatchBoundaryPolicy.insideRegion(region.region(), player.getBoundingBox(), host.runtimeDefinition().boundaryContract());
             }
             case PositionConstraint.Horizontal horizontal -> {
-                nightRejections.remove(id);
+                if (recordRejection) nightRejections.remove(id);
                 yield player.level() == host.runtimeLevel()
                     && MatchBoundaryPolicy.insideHorizontal(horizontal.region(), player.getBoundingBox(), host.runtimeDefinition().boundaryContract());
             }
             case PositionConstraint.Room room -> {
                 NightRejection result = validateNightRoom(id, player, room.room());
-                if (result == NightRejection.NONE) nightRejections.remove(id);
-                else nightRejections.put(id, result);
+                if (recordRejection) {
+                    if (result == NightRejection.NONE) nightRejections.remove(id);
+                    else nightRejections.put(id, result);
+                }
                 yield result == NightRejection.NONE;
             }
         };
@@ -94,10 +106,32 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
     }
 
     @Override
-    public void installPositionState(UUID id, PositionState state) {
+    public PreparedPositionChange preparePositionState(UUID id, PositionState state) {
+        return preparePositionChange(id, SpatialBoundaryService.PositionRequest.proposed(state));
+    }
+
+    @Override
+    public PreparedPositionChange preparePositionRelease(UUID id) {
+        return preparePositionChange(id, SpatialBoundaryService.PositionRequest.released());
+    }
+
+    private PreparedPositionChange preparePositionChange(UUID id, SpatialBoundaryService.PositionRequest request) {
         ServerPlayer player = host.player(id);
         var boundaries = boundaries();
-        if (player != null && boundaries != null) boundaries.refresh(player);
+        var prepared = player == null || boundaries == null ? null : boundaries.prepare(player, request);
+        var checkpoint = checkpoints.get(id);
+        var rejection = nightRejections.get(id);
+        return PreparedPositionChange.once(() -> {
+            if (host.player(id) != player || boundaries() != boundaries
+                    || checkpoints.get(id) != checkpoint || nightRejections.get(id) != rejection)
+                throw new IllegalStateException("Movement state changed during preparation");
+            if (prepared != null) prepared.requireCurrent();
+        }, () -> {
+            if (prepared != null) prepared.install();
+            clearValidPosition(id);
+        }, installed -> {
+            if (prepared != null) prepared.close();
+        });
     }
 
     @Override

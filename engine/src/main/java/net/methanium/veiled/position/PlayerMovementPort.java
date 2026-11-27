@@ -8,8 +8,9 @@ public interface PlayerMovementPort {
     // Stricter than online: live connection, expected runtime and completed placement.
     boolean readyForContainment(UUID player);
     boolean inside(UUID player, PositionConstraint constraint);
-    // Synchronously installs the runtime movement plan; a null state removes it.
-    void installPositionState(UUID player, PositionState state);
+    default boolean insideForPreparation(UUID player, PositionConstraint constraint) { return inside(player, constraint); }
+    PreparedPositionChange preparePositionState(UUID player, PositionState state);
+    PreparedPositionChange preparePositionRelease(UUID player);
     // Saves only a pose that the complete current movement plan accepts.
     void rememberValidPosition(UUID player);
     void clearValidPosition(UUID player);

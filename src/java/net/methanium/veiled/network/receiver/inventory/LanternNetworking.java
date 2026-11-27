@@ -1,124 +1,119 @@
 package net.methanium.veiled.network.receiver.inventory;
 
-import net.methanium.veiled.game.items.item.model.*;
-import net.methanium.veiled.server.item.physical.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
-import net.methanium.veiled.game.session.state.MatchPhase;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.block.VeiledBlocks;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.ItemOperationResult;
+import net.methanium.veiled.game.items.item.model.MatchItem;
+import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
+import net.methanium.veiled.game.items.item.transaction.PreparedItemWorldChange;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.item.ItemStackAdapter;
+import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 
 public final class LanternNetworking {
     private LanternNetworking() {}
 
-    public static InteractionResult useOnBlock(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
-            InteractionHand hand, net.minecraft.world.phys.BlockHitResult hit) {
+    public static InteractionResult useOnBlock(ServerPlayer player, ServerLevel level,
+            InteractionHand hand, BlockHitResult hit) {
         var manager = ServerRuntime.get(level.getServer());
         var session = manager.session();
-        if (session == null || !net.methanium.veiled.server.item.physical.MatchPhysicalAccess.mutation(manager, session, player)) return InteractionResult.PASS;
-        var clicked = hit.getBlockPos();
-        if (level.getBlockState(clicked).is(net.methanium.veiled.block.VeiledBlocks.LANTERN)) {
-            return pickUp(player, level, clicked, session);
+        if (session == null || !MatchPhysicalAccess.mutation(manager, session, player)) return InteractionResult.PASS;
+
+        BlockPos clicked = hit.getBlockPos();
+        BlockState clickedState = level.getBlockState(clicked);
+        if (clickedState.is(VeiledBlocks.LANTERN)) {
+            if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)) return InteractionResult.FAIL;
+
+            ItemLocation.Placed source = placed(level, clicked);
+            UUID itemId = session.items().occupant(source);
+            var item = itemId == null ? null : session.items().require(itemId);
+            if (item == null || item.kind() != ItemKind.LANTERN) return InteractionResult.FAIL;
+
+            int slot = freeSlot(player, session);
+            if (slot < 0) return InteractionResult.FAIL;
+
+            return move(player, session, item, new ItemLocation.Held(player.getUUID(), slot), level, clicked,
+                clickedState, Blocks.AIR.defaultBlockState());
         }
-        ItemStack stack = player.getItemInHand(hand);
-        if (net.methanium.veiled.item.VeiledItems.kind(stack.getItem()) != ItemKind.LANTERN) return InteractionResult.PASS;
-        if (!net.methanium.veiled.server.item.physical.MatchPhysicalAccess.duringFreeDay(manager, session, player)) {
-            return InteractionResult.FAIL;
-        }
-        int slot = hand == InteractionHand.MAIN_HAND
-            ? player.getInventory().getSelectedSlot() : net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;
-        var item = new net.methanium.veiled.server.item.ItemStackAdapter()
-            .validate(stack, session.matchId().value(), session.items());
+
+        var stack = player.getItemInHand(hand);
+        if (VeiledItems.kind(stack.getItem()) != ItemKind.LANTERN) return InteractionResult.PASS;
+        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)) return InteractionResult.FAIL;
+
+        int slot = hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
+        var item = new ItemStackAdapter().validate(stack, session.matchId().value(), session.items());
         if (item == null || item.kind() != ItemKind.LANTERN
                 || !item.location().equals(new ItemLocation.Held(player.getUUID(), slot))) return InteractionResult.FAIL;
-        var destination = hit.getBlockPos().relative(hit.getDirection());
-        if (!player.isWithinBlockInteractionRange(clicked, 0.0)
-                || !level.getBlockState(destination).canBeReplaced()) return InteractionResult.FAIL;
-        var placed = placed(level, destination);
+
+        BlockPos destination = clicked.relative(hit.getDirection());
+        BlockState original = level.getBlockState(destination);
+        if (!player.isWithinBlockInteractionRange(clicked, 0.0) || !original.canBeReplaced()
+                || original.hasBlockEntity()) return InteractionResult.FAIL;
+
+        return move(player, session, item, placed(level, destination), level, destination,
+            original, VeiledBlocks.LANTERN.defaultBlockState());
+    }
+
+    private static InteractionResult move(ServerPlayer player, GameSession session, MatchItem item,
+            ItemLocation destination, ServerLevel level, BlockPos position, BlockState before, BlockState after) {
+        var block = new BlockChange(before, after, () -> level.getBlockState(position),
+            state -> level.setBlock(position, state, Block.UPDATE_ALL));
+        var result = session.itemOperations().moveLantern(player.getUUID(), ItemRequestIds.create(), item.id(),
+            item.location(), destination, item.revision(), session.currentTick(), block);
+        if (result.status() != ItemOperationResult.Status.SUCCEEDED) return InteractionResult.FAIL;
+
         try {
-            var result = session.itemOperations().placeItem(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(), item.id(),
-                (ItemLocation.Placed) placed, session.currentTick());
-            if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) {
-                return InteractionResult.FAIL;
-            }
-        } catch (net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException failure) {
-            throw failure;
+            session.host().reconcileMatchInventory(session, player.getUUID());
         } catch (RuntimeException failure) {
-            return InteractionResult.FAIL;
+            Veiled.LOGGER.warn("Lantern inventory reconciliation failed after commit for {}", item.id(), failure);
         }
-        BlockState lantern = net.methanium.veiled.block.VeiledBlocks.LANTERN.defaultBlockState();
-        if (!level.setBlock(destination, lantern, net.minecraft.world.level.block.Block.UPDATE_ALL)) {
-            session.items().moveFromSystem(item.id(), new ItemLocation.Held(player.getUUID(), slot),
-                session.currentTick());
-            return InteractionResult.FAIL;
-        }
-        session.host().reconcileMatchInventory(session, player.getUUID());
         return InteractionResult.SUCCESS;
     }
 
-    private static InteractionResult pickUp(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
-            net.minecraft.core.BlockPos position, net.methanium.veiled.game.session.state.GameSession session) {
-        if (!net.methanium.veiled.server.item.physical.MatchPhysicalAccess.duringFreeDay(
-                ServerRuntime.get(level.getServer()), session, player)) {
-            return InteractionResult.FAIL;
-        }
-        var itemId = session.items().occupant(placed(level, position));
-        var item = itemId == null ? null : session.items().require(itemId);
-        if (item == null || item.kind() != ItemKind.LANTERN) return InteractionResult.FAIL;
+    record BlockChange(BlockState before, BlockState after, Supplier<BlockState> current,
+            Predicate<BlockState> set) implements PreparedItemWorldChange {
+        @Override
+        public boolean apply() {
+            if (current.get() != before) return false;
 
-        int slot = freeSlot(player, session, player.getUUID());
-        if (slot < 0) return InteractionResult.FAIL;
-        BlockState state = level.getBlockState(position);
-        if (!level.setBlock(position, Blocks.AIR.defaultBlockState(), net.minecraft.world.level.block.Block.UPDATE_ALL)) {
-            return InteractionResult.FAIL;
+            RuntimeException failure = null;
+            try {
+                if (set.test(after) && current.get() == after) return true;
+            } catch (RuntimeException rejected) {
+                failure = rejected;
+            }
+
+            try {
+                if (current.get() != before) set.test(before);
+            } catch (RuntimeException restoration) {
+                if (failure == null) failure = restoration;
+                else if (failure != restoration) failure.addSuppressed(restoration);
+            }
+            if (current.get() != before) throw new IllegalStateException("Could not restore the lantern block", failure);
+            if (failure != null) Veiled.LOGGER.warn("Lantern block change failed and was restored", failure);
+            return false;
         }
-        var result = session.itemOperations().retrievePlacedItem(player.getUUID(), net.methanium.veiled.game.items.item.transaction.ItemRequestIds.create(),
-            item.id(), slot, item.revision(), session.currentTick());
-        if (result.status() != net.methanium.veiled.game.items.item.model.ItemOperationResult.Status.SUCCEEDED) {
-            level.setBlock(position, state, net.minecraft.world.level.block.Block.UPDATE_ALL);
-            return InteractionResult.FAIL;
-        }
-        session.host().reconcileMatchInventory(session, player.getUUID());
-        return InteractionResult.SUCCESS;
     }
 
-    private static int freeSlot(ServerPlayer player, net.methanium.veiled.game.session.state.GameSession session,
-            java.util.UUID playerId) {
+    private static int freeSlot(ServerPlayer player, GameSession session) {
+        UUID playerId = player.getUUID();
         for (int slot = 0; slot < 9; slot++) {
             if (player.getInventory().getItem(slot).isEmpty()
                     && session.items().occupant(new ItemLocation.Held(playerId, slot)) == null) {
@@ -126,12 +121,12 @@ public final class LanternNetworking {
             }
         }
 
-        int offhand = net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;
-        return player.getInventory().getItem(offhand).isEmpty()
-            && session.items().occupant(new ItemLocation.Held(playerId, offhand)) == null ? offhand : -1;
+        return player.getInventory().getItem(Inventory.SLOT_OFFHAND).isEmpty()
+            && session.items().occupant(new ItemLocation.Held(playerId, Inventory.SLOT_OFFHAND)) == null
+            ? Inventory.SLOT_OFFHAND : -1;
     }
 
-    private static ItemLocation.Placed placed(net.minecraft.server.level.ServerLevel level, net.minecraft.core.BlockPos pos) {
+    private static ItemLocation.Placed placed(ServerLevel level, BlockPos pos) {
         return new ItemLocation.Placed(level.dimension().identifier().toString(), pos.getX(), pos.getY(), pos.getZ());
     }
 }

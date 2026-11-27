@@ -121,7 +121,11 @@ class RelayTransportTest {
             var compatibility=HostingProtocol.compatibility("26.3");
             send(owner,HOST,out -> {});
             send(owner,RESERVE,out -> { HostingProtocol.compatibility(out,compatibility); HostingProtocol.text(out,"Host",128); HostingProtocol.text(out,"Map",128); HostingProtocol.text(out,"0".repeat(64),64); });
-            var created=read(owner,CREATED).input(); SessionKey key=HostingProtocol.session(created); JoinCode code=JoinCode.parse(HostingProtocol.text(created,4)); HostingProtocol.end(created);
+            var created = read(owner, CREATED).input();
+            SessionKey key = HostingProtocol.session(created);
+            JoinCode code = JoinCode.parse(HostingProtocol.text(created, 4));
+            assertEquals(8, created.readUnsignedByte());
+            HostingProtocol.end(created);
             send(guest,GUEST,out -> {});
             send(guest,LOOKUP,out -> HostingProtocol.text(out,code.value(),4));
             assertFalse(lookup(read(guest,FOUND)).acceptingPlayers(),"Reserved rooms are not joinable");

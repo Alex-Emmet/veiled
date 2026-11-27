@@ -217,10 +217,10 @@ public final class CameraViewfinderState {
             net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAMERA_CAPTURE);
         var cancel = new net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload(
             match, request, controller.cameraId());
-        boolean sent = net.methanium.veiled.client.network.ClientParticipantRequests.send(
+        var submission = net.methanium.veiled.client.network.ClientParticipantRequests.send(
             net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family.CAPTURE_CANCEL,
             match, request, cancel, () -> cancellationUnresolved(request));
-        if (!sent) cancellationUnresolved(request);
+        if (!submission.submitted()) cancellationUnresolved(request);
     }
 
     private static void cancellationUnresolved(UUID request) {

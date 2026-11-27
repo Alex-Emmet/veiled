@@ -53,6 +53,20 @@ public final class MapRepository {
         reload();
     }
 
+    public boolean reserveFork(PathSourceStorage.ForkRequest request) throws IOException {
+        return requirePathSource().reserveFork(request);
+    }
+
+    public PathSourceStorage.ForkReceipt persistFork(PathSourceStorage.ForkRequest request,
+            net.methanium.veiled.infrastructure.world.PublishedMatchSource source,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) throws IOException {
+        return requirePathSource().persistFork(request, source, cancellation);
+    }
+
+    public void installFork(PathSourceStorage.ForkReceipt receipt) throws IOException {
+        requirePathSource().adoptFork(receipt);
+    }
+
     public Optional<PathSourceRepository.Revision> pathSourceHead(String mapId) {
         return pathSource == null || mapId == null ? Optional.empty() : pathSource.head(mapId);
     }
@@ -97,6 +111,10 @@ public final class MapRepository {
     public WorldIoExecutor.Submission<Optional<PathSourceRepository.Outcome>> pathSourceOutcome(String mapId,
             PathSourceRepository.Operation edit) {
         return requirePathSource().outcome(mapId, edit);
+    }
+
+    public WorldIoExecutor.Submission<net.methanium.veiled.infrastructure.persistence.h2.SourceRetentionService.Report> observeSourceRetention() {
+        return requirePathSource().observeRetention();
     }
 
     public CompletableFuture<Void> closePathSource() {
@@ -324,8 +342,9 @@ public final class MapRepository {
         loadProblems = java.util.stream.Stream.concat(loadProblems.stream().filter(problem -> !problem.id().equals(id)), problems.stream()).toList();
     }
 
-    public record PersistedDefinition(MapDefinition definition, boolean draft, java.util.UUID publicationOperation) {
-        public PersistedDefinition(MapDefinition definition, boolean draft) { this(definition, draft, null); }
+    public record PersistedDefinition(MapDefinition definition, boolean draft, java.util.UUID publicationOperation,
+            PathSourceRepository.Revision publicationSource) {
+        public PersistedDefinition(MapDefinition definition, boolean draft) { this(definition, draft, null, null); }
         public boolean sourcePublication() { return publicationOperation != null; }
     }
     public PersistedDefinition persistDefinition(MapDefinition map, boolean draft) throws IOException {
@@ -348,7 +367,7 @@ public final class MapRepository {
     public void installPersisted(PersistedDefinition receipt) {
         var map = receipt.definition();
         if (receipt.sourcePublication()) {
-            requirePathSource().adoptPublication(map, receipt.publicationOperation());
+            requirePathSource().adoptPublication(map, receipt.publicationOperation(), receipt.publicationSource());
             publishedSnapshot = null;
             return;
         }

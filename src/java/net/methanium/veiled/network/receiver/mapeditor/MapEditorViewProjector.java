@@ -51,11 +51,12 @@ public final class MapEditorViewProjector {
         return project(status, levelId, false);
     }
     public static MapEditorView project(MapEditorStatus status, String levelId, boolean unpublishedCartography) {
-        return project(status, levelId, unpublishedCartography, new PathSourceRef(status.pathSourceRevision(), status.definition().paths()));
-    }
-
-    static MapEditorView project(MapEditorStatus status, String levelId, boolean unpublishedCartography, PathSourceRef paths) {
         MapDefinition map = status.definition();
+        var nativeSource = status.nativeSource();
+        var publishedSource = status.publishedSource();
+        var paths = nativeSource == null ? new PathSourceRef(status.pathSourceRevision(), map.paths())
+            : new PathSourceRef(status.pathSourceRevision(), 0, 0, 0, nativeSource.ordinal(),
+                publishedSource != null && nativeSource.mapId().equals(publishedSource.mapId()) ? publishedSource.ordinal() : -1);
         List<MapEditorSlotView> slots = IntStream.range(0, map.playerSlots().size())
             .mapToObj(index -> {
                 PlayerSlot slot = map.playerSlots().get(index);

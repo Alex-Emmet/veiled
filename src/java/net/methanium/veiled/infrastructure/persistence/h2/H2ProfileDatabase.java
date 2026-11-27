@@ -11,6 +11,7 @@ import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.Properties;
 import java.util.stream.Collectors;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
@@ -20,10 +21,18 @@ public final class H2ProfileDatabase implements AutoCloseable {
         T run(Connection connection) throws SQLException, IOException;
     }
 
+    public static final class UnknownCommitException extends IOException {
+        private UnknownCommitException(Throwable cause) {
+            super("Profile database commit outcome is unknown", cause);
+        }
+    }
+
     private final org.h2.Driver driver = new org.h2.Driver();
     private final String engine;
     private final String url;
     private final Connection keeper;
+    private final String expectedLegacyDigest;
+    private final H2SchemaFingerprint.CanonicalSchema expectedStructure;
 
     public H2ProfileDatabase(Path directory, String name, String schema, Task<Void> importLegacy) throws IOException {
         Path root = directory.toRealPath();
@@ -35,6 +44,17 @@ public final class H2ProfileDatabase implements AutoCloseable {
             engine = new String(resource.readAllBytes(), StandardCharsets.US_ASCII).strip();
         }
         if (!engine.equals(org.h2.engine.Constants.VERSION)) throw new IOException("Profile database requires H2 " + engine);
+
+        try (var reference = connect("jdbc:h2:mem:")) {
+            install(reference, schema);
+            expectedLegacyDigest = digest(H2SchemaFingerprint.script(reference, H2SchemaFingerprint.Scope.PROFILE)
+                .stream().filter(command -> !command.startsWith("--"))
+                .map(command -> command.replaceFirst("^CREATE MEMORY TABLE ", "CREATE CACHED TABLE "))
+                .sorted().collect(Collectors.joining("\n")));
+            expectedStructure = H2SchemaFingerprint.read(reference, H2SchemaFingerprint.Scope.PROFILE);
+        } catch (SQLException failure) {
+            throw new IOException("Could not verify pinned profile schema", failure);
+        }
 
         Path database = root.resolve(name + ".mv.db");
         Path active = root.resolve("." + name + ".active");
@@ -68,19 +88,9 @@ public final class H2ProfileDatabase implements AutoCloseable {
         Path file = staging.resolveSibling(staging.getFileName() + ".mv.db");
         Files.deleteIfExists(file);
         try {
-            try (var connection = connect(url(staging, false)); var statement = connection.createStatement()) {
+            try (var connection = connect(url(staging, false))) {
                 configure(connection);
-                statement.execute("""
-                    CREATE TABLE profile_schema (
-                        version INT PRIMARY KEY CHECK (version = 1),
-                        engine VARCHAR(64) NOT NULL,
-                        migration_digest CHAR(64) NOT NULL,
-                        schema_digest CHAR(64) NOT NULL
-                    )
-                    """);
-                for (String ddl : schema.split(";")) {
-                    if (!ddl.isBlank()) statement.execute(ddl);
-                }
+                install(connection, schema);
                 String schemaDigest = schemaDigest(connection);
                 connection.setAutoCommit(false);
                 importLegacy.run(connection);
@@ -98,20 +108,56 @@ public final class H2ProfileDatabase implements AutoCloseable {
         }
     }
 
+    private static void install(Connection connection, String schema) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute("""
+                CREATE TABLE profile_schema (
+                    version INT PRIMARY KEY CHECK (version = 1),
+                    engine VARCHAR(64) NOT NULL,
+                    migration_digest CHAR(64) NOT NULL,
+                    schema_digest CHAR(64) NOT NULL
+                )
+                """);
+            for (String ddl : schema.split(";")) {
+                if (!ddl.isBlank()) statement.execute(ddl);
+            }
+        }
+    }
+
     public <T> T run(Task<T> task) throws IOException {
+        boolean committed = false;
+        T result = null;
         try (var connection = connect(url)) {
             connection.setAutoCommit(false);
             try {
-                T result = task.run(connection);
-                connection.commit();
-                return result;
+                result = task.run(connection);
             } catch (IOException | SQLException | RuntimeException failure) {
-                try { connection.rollback(); }
-                catch (SQLException rollbackFailure) { failure.addSuppressed(rollbackFailure); }
+                rollback(connection, failure);
                 throw failure;
             }
-        } catch (SQLException failure) {
-            throw new IOException("Profile database operation failed", failure);
+
+            try {
+                connection.commit();
+                committed = true;
+            } catch (SQLException | RuntimeException failure) {
+                rollback(connection, failure);
+                throw new UnknownCommitException(failure);
+            }
+        } catch (SQLException | RuntimeException failure) {
+            if (!committed) {
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IOException("Profile database operation failed", failure);
+            }
+            Veiled.LOGGER.warn("Profile database operation committed, but connection close failed", failure);
+        }
+        return result;
+    }
+
+    private static void rollback(Connection connection, Throwable failure) {
+        try {
+            connection.rollback();
+        } catch (SQLException | RuntimeException rollbackFailure) {
+            failure.addSuppressed(rollbackFailure);
         }
     }
 
@@ -137,15 +183,17 @@ public final class H2ProfileDatabase implements AutoCloseable {
     }
 
     private void verify(Connection connection, String migrationDigest) throws SQLException {
-        String observedSchema = schemaDigest(connection);
         Boolean verified = Jdbc.one(connection, "SELECT * FROM profile_schema WHERE version = 1",
             row -> engine.equals(row.getString("engine")) && migrationDigest.equals(row.getString("migration_digest"))
-                && observedSchema.equals(row.getString("schema_digest")));
-        if (!Boolean.TRUE.equals(verified)) throw new SQLException("H2 profile schema or engine has changed");
+                && expectedLegacyDigest.equals(row.getString("schema_digest")));
+        if (!Boolean.TRUE.equals(verified)
+                || !expectedStructure.matches(H2SchemaFingerprint.read(connection, H2SchemaFingerprint.Scope.PROFILE))) {
+            throw new SQLException("H2 profile schema or engine has changed");
+        }
     }
 
     private static String schemaDigest(Connection connection) throws SQLException {
-        return digest(Jdbc.rows(connection, "SCRIPT NODATA NOPASSWORDS NOSETTINGS", row -> row.getString(1))
+        return digest(H2SchemaFingerprint.script(connection, H2SchemaFingerprint.Scope.PROFILE)
             .stream().filter(command -> !command.startsWith("--")).sorted().collect(Collectors.joining("\n")));
     }
 

@@ -36,4 +36,23 @@ class WorldPreparationServiceTest {
 
         assertTrue(new WorldPreparationService().matchChunks(map).contains(ChunkPos.pack(-3, -3)));
     }
+
+    @Test
+    void aLargeMapDeliversInitialChunksWithoutScanningItsCoverage() throws Exception {
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "large", "Large", "large",
+            new CircularPlayArea(0, 0, 10_000_000), new PositionRegion(-33, 64, -33, 0, 0, 1),
+            List.of(), List.of(), net.methanium.veiled.config.model.GameConfigs.standard(), 1);
+        var identity = new ChunkPlanIdentity("large-runtime", 1);
+        var cancellation = new net.methanium.veiled.infrastructure.world.storage.IoCancellation();
+        try (var reader = new WorldPreparationService().planMatchChunks(map).reader(identity)) {
+            var page = reader.next(1, 1, cancellation);
+            org.junit.jupiter.api.Assertions.assertEquals(1, page.examinedCandidates());
+            org.junit.jupiter.api.Assertions.assertEquals(List.of(new PlannedChunk(ChunkPos.pack(-3, -3),
+                ChunkPriority.INITIAL)), page.entries());
+            org.junit.jupiter.api.Assertions.assertEquals(PlanAvailability.PAGE, page.availability());
+            cancellation.request();
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CancellationException.class,
+                () -> reader.next(1, 1, cancellation));
+        }
+    }
 }

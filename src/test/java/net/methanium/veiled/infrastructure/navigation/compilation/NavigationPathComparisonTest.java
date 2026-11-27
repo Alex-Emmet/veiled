@@ -148,6 +148,7 @@ class NavigationPathComparisonTest {
                     case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> cache.requestPages(pages);
                     case PathJourneyPlanner.Result.AwaitingPaths(var assets) -> cache.requestPaths(assets);
                     case PathJourneyPlanner.Result.Incomplete ignored -> {}
+                    case PathJourneyPlanner.Result.ResourceUnavailable ignored -> throw new AssertionError("Authored journey storage unavailable");
                     case PathJourneyPlanner.Result.NotApplicable(var reason) -> {
                         assertEquals(PathJourneyPlanner.FallbackReason.EMPTY_NETWORK, reason);
                         assertTrue(!hasRoad);

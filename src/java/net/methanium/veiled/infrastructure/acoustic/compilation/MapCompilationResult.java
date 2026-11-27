@@ -22,7 +22,8 @@ import net.methanium.veiled.map.validation.MapCompilationException;
 public final class MapCompilationResult implements AutoCloseable {
     private final AcousticTopology topology;
     private final NavigationProduct navigation;
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private final net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal disposal;
+    private java.util.function.Consumer<AutoCloseable> cleanupAdmission;
 
     public MapCompilationResult(AcousticTopology topology) {
         this(topology, NavigationProduct.absent());
@@ -39,6 +40,15 @@ public final class MapCompilationResult implements AutoCloseable {
     MapCompilationResult(AcousticTopology topology, NavigationProduct navigation) {
         this.topology = Objects.requireNonNull(topology);
         this.navigation = navigation;
+        var resources = new java.util.ArrayList<AutoCloseable>();
+        resources.add(topology);
+        navigation.staged().ifPresent(resources::add);
+        disposal = new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(resources);
+    }
+
+    MapCompilationResult cleanupAdmission(java.util.function.Consumer<AutoCloseable> admission) {
+        cleanupAdmission = admission;
+        return this;
     }
 
     record NavigationProduct(Optional<NavigationGraph> graph, Optional<StagedNavigationArtifact> staged,
@@ -109,15 +119,15 @@ public final class MapCompilationResult implements AutoCloseable {
     public boolean hasNavigationOutput() { return navigation.present(); }
 
     @Override
-    public void close() throws IOException {
-        if (!closed.compareAndSet(false, true)) return;
-        try (var acoustic = topology; var staged = stagedNavigation().orElse(null)) {
-            // Both products must be retired even if one close fails.
-        }
-    }
+    public void close() throws IOException { disposal.close(); }
 
-    public void discard() {
+    public void discard() { discard(cleanupAdmission); }
+
+    void discard(java.util.function.Consumer<AutoCloseable> admission) {
         try { close(); }
-        catch (IOException failure) { Veiled.LOGGER.warn("Could not remove uncommitted map compilation products", failure); }
+        catch (IOException failure) {
+            disposal.retainAfterFailure(failure, admission);
+            Veiled.LOGGER.warn("Could not remove uncommitted map compilation products", failure);
+        }
     }
 }

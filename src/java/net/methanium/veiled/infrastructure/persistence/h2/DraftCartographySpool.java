@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
 import net.methanium.veiled.network.codec.cartography.CartographyFrameStore;
+import net.methanium.veiled.map.cartography.model.CartographyRows;
+import net.methanium.veiled.map.cartography.model.CartographyWeight;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 record DraftCartographySpool(CartographyFrameStore store) {
     record Slice(long offset, int bytes) {}
@@ -16,7 +19,12 @@ record DraftCartographySpool(CartographyFrameStore store) {
     }
 
     <T> List<T> rows(Slice slice, int records, DraftCartographyCodec.Rows<T> codec, Predicate<List<T>> validates) {
-        return new AbstractList<>() {
+        class Rows extends AbstractList<T> implements CartographyRows.WeightedBlock {
+            @Override public CartographyWeight accountingWeight() {
+                return new CartographyWeight(slice.bytes(), records,
+                    Math.multiplyExact(records, (long) CartographyLimits.POLYGON_VERTICES));
+            }
+
             @Override public int size() { return records; }
 
             @Override
@@ -25,7 +33,8 @@ record DraftCartographySpool(CartographyFrameStore store) {
                 return store.cached(slice.offset(), slice.bytes() * 4 + records * 128,
                     () -> decodeRows(slice, records, codec, validates)).get(row);
             }
-        };
+        }
+        return new Rows();
     }
 
     private <T> List<T> decodeRows(Slice slice, int records, DraftCartographyCodec.Rows<T> codec, Predicate<List<T>> validates) {

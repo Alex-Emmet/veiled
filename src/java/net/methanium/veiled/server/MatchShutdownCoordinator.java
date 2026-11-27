@@ -28,10 +28,13 @@ import net.methanium.veiled.server.GameManager.FailedStartCleanupStatus;
 import net.methanium.veiled.server.GameManager.AncillaryCleanupStatus;
 
 public final class MatchShutdownCoordinator {
+    private static final int MAX_RETAINED_JOURNAL_FAILURES = 32;
+
     private MatchShutdownPorts.Ports ports;
     private final LongSupplier clock;
     PendingFailedStartCleanup pendingFailedStartCleanup;
     final Map<MatchId, PendingDetachedCleanup> pendingDetachedCleanups = new java.util.LinkedHashMap<>();
+    private final java.util.SequencedMap<MatchId, AncillaryCleanupStatus> journalFailures = new java.util.LinkedHashMap<>();
     int finishRetryFailures;
     long finishRetryNotBeforeTick;
     private boolean waitingPublicationPending;
@@ -197,6 +200,8 @@ public final class MatchShutdownCoordinator {
                 var session = pending.session;
                 if (session != null) {
                     if (live && !pending.archiveCaptured) {
+                        session.beginGameEnd();
+                        if (!session.historySealed()) return;
                         ports.presentation().capture(session);
                         pending.archiveCaptured = true;
                     }
@@ -265,9 +270,25 @@ public final class MatchShutdownCoordinator {
     }
 
     private void queueOrCompleteDetachedCleanup(DetachedMatchCleanup cleanup, long tick) {
-        if (cleanup.complete()) return;
         PendingDetachedCleanup pending = new PendingDetachedCleanup(cleanup, tick);
+        if (cleanup.settled()) {
+            recordJournalFailure(pending, tick);
+            return;
+        }
         if (pendingDetachedCleanups.putIfAbsent(cleanup.matchId(), pending) == null) cleanup.start();
+    }
+
+    private synchronized boolean recordJournalFailure(PendingDetachedCleanup pending, long tick) {
+        var failure = pending.cleanup.journalFailure();
+        if (failure == null) return false;
+        var status = new AncillaryCleanupStatus(pending.cleanup.matchId(), pending.failures + 1,
+            Math.max(0L, tick - pending.queuedAtTick), 0, List.of(), summarizeFailure(failure),
+            pending.cleanup.journalStatus());
+        journalFailures.put(status.matchId(), status);
+        if (journalFailures.size() > MAX_RETAINED_JOURNAL_FAILURES) journalFailures.pollFirstEntry();
+        net.methanium.veiled.Veiled.LOGGER.error("Journal shutdown failed for match {}: {}",
+            status.matchId(), status.journal(), failure);
+        return true;
     }
 
     FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending) {
@@ -326,17 +347,18 @@ public final class MatchShutdownCoordinator {
         while (iterator.hasNext()) {
             var entry = iterator.next();
             PendingDetachedCleanup retry = entry.getValue();
-            if (!retry.cleanup.inFlight()) {
-                if (tick >= retry.nextAttemptTick) retry.cleanup.start();
-                continue;
-            }
-            if (!retry.cleanup.ready()) continue;
-            RuntimeException failure = retry.cleanup.poll();
-            if (retry.cleanup.complete()) {
+            boolean attemptFinished = retry.cleanup.ready();
+            RuntimeException failure = attemptFinished ? retry.cleanup.poll() : null;
+            if (retry.cleanup.settled()) {
                 iterator.remove();
-                net.methanium.veiled.Veiled.LOGGER.info(
+                if (!recordJournalFailure(retry, tick)) net.methanium.veiled.Veiled.LOGGER.info(
                     "Completed deferred shutdown cleanup for match {} after {} failed attempt(s) and {} ticks",
                     retry.cleanup.matchId(), retry.failures, tick - retry.queuedAtTick);
+                continue;
+            }
+            if (retry.cleanup.inFlight()) continue;
+            if (!attemptFinished) {
+                if (tick >= retry.nextAttemptTick) retry.cleanup.start();
                 continue;
             }
             retry.failures++;
@@ -384,13 +406,17 @@ public final class MatchShutdownCoordinator {
             Math.max(0L, pending.nextAttemptTick - now), pending.lastFailure));
     }
 
-    public List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
+    public synchronized List<AncillaryCleanupStatus> ancillaryCleanupStatuses() {
         long tick = ports.runtime().tick();
-        return pendingDetachedCleanups.values().stream().map(retry -> {
-            return new AncillaryCleanupStatus(retry.cleanup.matchId(), retry.failures,
+        var statuses = new java.util.ArrayList<AncillaryCleanupStatus>(journalFailures.values());
+        for (var retry : pendingDetachedCleanups.values()) {
+            var journalFailure = retry.cleanup.journalFailure();
+            statuses.add(new AncillaryCleanupStatus(retry.cleanup.matchId(), retry.failures,
                 Math.max(0L, tick - retry.queuedAtTick), Math.max(0L, retry.nextAttemptTick - tick),
-                retry.cleanup.pendingSteps(), retry.lastFailure);
-        }).toList();
+                retry.cleanup.pendingSteps(), journalFailure == null ? retry.lastFailure : summarizeFailure(journalFailure),
+                retry.cleanup.journalStatus()));
+        }
+        return List.copyOf(statuses);
     }
 
     public boolean hasPendingCleanup() {
@@ -461,6 +487,7 @@ public final class MatchShutdownCoordinator {
             var active = ports.runtime().session();
             if (active != null) {
                 requestTermination(active);
+                active.prepareTerminalForShutdown(() -> !deadline.expired());
                 while (!deadline.expired() && ports.runtime().session() == active) {
                     var before = pendingTermination.stage;
                     advanceSessionRelease(active, () -> !deadline.expired());
@@ -486,29 +513,30 @@ public final class MatchShutdownCoordinator {
             failure = appendFailure(failure, exception);
         }
         try {
-            ports.worlds().clearPreviews();
-        } catch (RuntimeException exception) {
-            failure = appendFailure(failure, exception);
-        }
-        try {
-            ports.worlds().retryPreviews();
+            editorSettled = ports.worlds().clearPreviews(deadline) && editorSettled;
         } catch (RuntimeException exception) {
             failure = appendFailure(failure, exception);
         }
         var deferred = new java.util.ArrayList<CompletableFuture<Void>>();
+        long shutdownTick = ports.runtime().tick();
         for (var pending : List.copyOf(pendingDetachedCleanups.values())) {
             var completion = pending.cleanup.start();
             if (!ports.runtime().await(completion, deadline)) {
                 deferred.add(completion.thenRun(() -> {
-                    if (!pending.cleanup.complete())
+                    var artifactFailure = pending.cleanup.poll();
+                    if (!pending.cleanup.settled())
                         throw new IllegalStateException("Detached artifacts remain pending for " + pending.cleanup.matchId(),
-                            pending.cleanup.poll());
+                            artifactFailure);
+                    recordJournalFailure(pending, shutdownTick);
                 }));
                 pendingDetachedCleanups.remove(pending.cleanup.matchId());
                 continue;
             }
             var artifactFailure = pending.cleanup.poll();
-            if (pending.cleanup.complete()) pendingDetachedCleanups.remove(pending.cleanup.matchId());
+            if (pending.cleanup.settled()) {
+                pendingDetachedCleanups.remove(pending.cleanup.matchId());
+                recordJournalFailure(pending, shutdownTick);
+            }
             else {
                 net.methanium.veiled.Veiled.LOGGER.error("Shutdown retained incomplete artifacts for match {}: {}",
                     pending.cleanup.matchId(), pending.cleanup.pendingSteps(), artifactFailure);
@@ -525,7 +553,7 @@ public final class MatchShutdownCoordinator {
         if (ports.runtime().session() != null || pendingFailedStartCleanup != null || ports.runtime().pending())
             return DrainOutcome.retained("match and editor storage", "Match world release remains pending");
         if (!editorSettled)
-            return DrainOutcome.retained("match and editor storage", "Editor opening or checkpoints remain pending");
+            return DrainOutcome.retained("match and editor storage", "Editor or preview work remains pending");
         return DrainOutcome.settled("match and editor storage");
     }
 

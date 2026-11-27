@@ -81,7 +81,10 @@ class ParallelMapCompilationTest {
             var failure = assertThrows(java.nio.file.DirectoryNotEmptyException.class, products::close);
             assertEquals(1, failure.getSuppressed().length);
             assertInstanceOf(java.nio.file.DirectoryNotEmptyException.class, failure.getSuppressed()[0]);
+            Files.delete(products.topology().stagedAcoustics().resolve("blocker"));
+            Files.delete(navigation.resolve("blocker"));
         }
+        assertNoStaging(fixture);
     }
 
     @Test void rejectedSiblingRetiresCaptureAndDiscardsSuccessfulStageAfterItReturns() {

@@ -39,11 +39,11 @@ final class RoleStateEffectApplier {
         for (AbilityResolution result : results) {
             boolean unreliableInformation = result.effects().unreliableInformationForced();
             for (RoleMemoryEffect effect : result.effects().roleMemoryEffects()) {
-                result.effects().applied();
                 switch (effect) {
                     case RoleMemoryEffect.Set<?> set -> applyRoleMemorySet(set);
                     case RoleMemoryEffect.Remove remove -> session.player(remove.target()).role().memory().remove(remove.key());
                 }
+                result.effects().applied();
             }
             for (RoleMemorySetEffect effect : result.effects().roleMemorySets()) {
                 if (!unreliableInformation || effect.policy() == RoleMemoryEffectPolicy.ALWAYS) {
@@ -58,12 +58,12 @@ final class RoleStateEffectApplier {
                 }
             }
             for (AbilityMemoryEffect effect : result.effects().abilityMemoryEffects()) {
-                result.effects().applied();
                 var ability = session.findAbility(session.player(effect.owner()), effect.abilityInstanceId());
                 switch (effect) {
                     case AbilityMemoryEffect.Set<?> set -> setAbilityMemory(ability.memory(), set);
                     case AbilityMemoryEffect.Remove remove -> ability.memory().remove(remove.key());
                 }
+                result.effects().applied();
             }
         }
     }
@@ -88,17 +88,25 @@ final class RoleStateEffectApplier {
     void applyTransforms(List<AbilityResolution> results, List<GameEvent> events) {
         for (AbilityResolution result : results) {
             for (RoleTransformEffect transform : result.effects().transformations()) {
-                result.effects().applied();
-                events.add(session.roles().transformWithHistory(transform,
-                    new net.methanium.veiled.game.history.role.SuccessionRecord.Ability(result.ability().definition().id()),
-                    result.ability().instanceId()));
+                var player = session.player(transform.target());
+                int generation = player.roleGeneration();
+                try {
+                    events.add(session.roles().transformWithHistory(transform,
+                        new net.methanium.veiled.game.history.role.SuccessionRecord.Ability(result.ability().definition().id()),
+                        result.ability().instanceId()));
+                } finally {
+                    if (generation != player.roleGeneration()) result.effects().applied();
+                }
             }
             for (var pair : result.effects().pairedTransforms()) {
                 int firstGeneration = session.player(pair.first()).roleGeneration();
                 int secondGeneration = session.player(pair.second()).roleGeneration();
-                session.selectedRoles().transform(pair, events);
-                if (firstGeneration != session.player(pair.first()).roleGeneration()
-                        || secondGeneration != session.player(pair.second()).roleGeneration()) result.effects().applied();
+                try {
+                    session.selectedRoles().transform(pair, events);
+                } finally {
+                    if (firstGeneration != session.player(pair.first()).roleGeneration()
+                            || secondGeneration != session.player(pair.second()).roleGeneration()) result.effects().applied();
+                }
             }
         }
     }

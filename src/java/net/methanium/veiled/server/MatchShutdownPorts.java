@@ -29,7 +29,7 @@ final class MatchShutdownPorts {
         int retryEditors();
         int retryPreviews();
         boolean shutdownEditors(ShutdownDeadline deadline);
-        void clearPreviews();
+        boolean clearPreviews(ShutdownDeadline deadline);
     }
     interface Presentation {
         void releasePause(GameSession session);
@@ -75,7 +75,7 @@ final class MatchShutdownPorts {
             public int retryEditors() { return editor.retryDeferredCleanup(); }
             public int retryPreviews() { return previews.retryDeferredPreviews(); }
             public boolean shutdownEditors(ShutdownDeadline deadline) { return editor.shutdown(deadline); }
-            public void clearPreviews() { previews.clearMapPreviews(); }
+            public boolean clearPreviews(ShutdownDeadline deadline) { return previews.clearMapPreviews(deadline); }
         }, new Presentation() {
             public void releasePause(GameSession session) {
                 if (runtime.active() == null || runtime.active().session() != session) return;

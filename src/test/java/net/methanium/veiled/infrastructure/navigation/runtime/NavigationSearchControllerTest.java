@@ -66,11 +66,36 @@ class NavigationSearchControllerTest {
         assertFalse(rejected.searching());
         assertEquals(1, failures.size());
     }
+    @Test void retirementSettlesWithoutRunningQueuedOwnerPublication() {
+        var worker = new ManualExecutor();
+        var owner = new ManualExecutor();
+        var finished = new java.util.concurrent.atomic.AtomicInteger();
+        var searches = new NavigationSearchController(worker, owner);
+        searches.request(() -> NavigationRoute.EMPTY, route -> fail("Retired search published"), error -> fail(error), finished::incrementAndGet);
+        worker.runNext();
+        assertEquals(1, owner.tasks.size());
+        assertTrue(searches.retire().isDone());
+        assertEquals(1, finished.get());
+        assertThrows(IllegalStateException.class,
+            () -> searches.request(() -> NavigationRoute.EMPTY, route -> {}, error -> {}));
+    }
+
+    @Test void queuedRetirementReleasesTheWorkerOnceEvenIfItsTaskRunsLater() {
+        var worker = new ManualExecutor();
+        var finished = new java.util.concurrent.atomic.AtomicInteger();
+        var searches = new NavigationSearchController(worker, Runnable::run);
+        searches.request(() -> { fail("Retired search ran"); return NavigationRoute.EMPTY; }, route -> {}, error -> fail(error), finished::incrementAndGet);
+        assertTrue(searches.retire().isDone());
+        worker.runNext();
+        assertEquals(1, finished.get());
+    }
+
     @Test void runningCancellationWaitsForWorkerExitAndQueuedRemovalClosesImmediately() throws Exception {
         var admitted = new java.util.concurrent.CountDownLatch(1);
         var exit = new java.util.concurrent.CountDownLatch(1);
         var finished = new java.util.concurrent.CountDownLatch(1);
         var queuedClosed = new java.util.concurrent.atomic.AtomicInteger();
+        var retirement = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<Void>>();
         var owner = new ManualExecutor();
         try (var worker = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0,
                 java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(1))) {
@@ -93,10 +118,13 @@ class NavigationSearchControllerTest {
                 searches.cancel();
                 assertEquals(1, queuedClosed.get());
                 assertTrue(worker.getQueue().isEmpty());
+                retirement.set(searches.retire());
+                assertFalse(retirement.get().isDone());
             } finally {
                 exit.countDown();
             }
             assertTrue(finished.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            retirement.get().get(5, java.util.concurrent.TimeUnit.SECONDS);
             worker.shutdown();
         }
         owner.runNext();

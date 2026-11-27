@@ -42,7 +42,8 @@ final class StatusKnowledgeEffectApplier {
     void applyPoisonImmunity(AbilityResolution result) {
         var provenance = statusProvenance(result);
         for (StatusApplication status : result.effects().statusApplications()) {
-            if (status.status().flags().contains(StatusFlag.POISON_IMMUNE)) session.statuses().apply(status, provenance);
+            if (status.status().flags().contains(StatusFlag.POISON_IMMUNE))
+                session.statuses().apply(status, provenance, result.effects()::applied);
         }
     }
 
@@ -50,7 +51,7 @@ final class StatusKnowledgeEffectApplier {
         var provenance = statusProvenance(result);
         for (StatusApplication status : result.effects().statusApplications()) {
             if (!status.status().flags().contains(StatusFlag.POISON_IMMUNE)
-                    && !session.statuses().apply(status, provenance)) continue;
+                    && !session.statuses().apply(status, provenance, result.effects()::applied)) continue;
             result.effects().statusApplied(status);
             if (session.phase() == MatchPhase.NIGHT_RESOLUTION) {
                 session.ledger().statusApplication(session.factContext(), new NightStatusApplicationRecord(
@@ -58,7 +59,6 @@ final class StatusKnowledgeEffectApplier {
                     provenance.abilityInstanceId(), provenance.abilityId(),
                     status.target(), status.status().id()));
             }
-            result.effects().applied();
         }
     }
 
@@ -70,17 +70,20 @@ final class StatusKnowledgeEffectApplier {
     void applyKnowledge(List<AbilityResolution> results) {
         for (AbilityResolution result : results) {
             for (KnowledgeGrant grant : result.effects().knowledgeGrants()) {
-                result.effects().applied();
                 session.player(grant.recipient()).knowledge().add(grant.entry());
+                result.effects().applied();
                 session.ledger().knowledgeGrant(session.factContext(), new net.methanium.veiled.game.history.information.KnowledgeGrantRecord(
                     grant.recipient(), result.ability().definition().id(), grant.entry()));
             }
         }
     }
 
-    ExactWork<?> beginObservations(List<AbilityResolution> results) {
+    ExactWork<?> beginObservations(List<AbilityResolution> results, java.util.function.Consumer<AbilityResolution> completed) {
         return ExactWork.sequence(results, result -> ExactWork.sequence(result.effects().observationsForDelivery(),
-            request -> beginDelivery(result, request)));
+            request -> beginDelivery(result, request)).map(observations -> {
+                completed.accept(result);
+                return observations;
+            }));
     }
 
     private ExactWork<InformationGeneration> beginDelivery(AbilityResolution result, ObservationRequest request) {

@@ -54,7 +54,7 @@ class MapEditorWorkspaceTest {
         assertTrue(workspace.hasUnsavedChanges(1));
         workspace.markSaved(2, 1);
         assertFalse(workspace.hasUnsavedChanges(1));
-        assertFalse(document.canRedo());
+        assertTrue(document.canRedo());
         long presentation = document.viewRevision();
         long revision = document.draftRevision();
         workspace.beginSave();

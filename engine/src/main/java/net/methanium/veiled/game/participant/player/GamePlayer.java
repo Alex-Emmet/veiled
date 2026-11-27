@@ -10,8 +10,14 @@ import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.knowledge.information.delivery.PlayerKnowledge;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
 import net.methanium.veiled.game.mechanics.status.StatusInstance;
+import net.methanium.veiled.game.mechanics.status.StatusService.PlayerStatuses;
 
 public final class GamePlayer {
+    public interface View {
+        UUID id();
+        int seatIndex();
+    }
+
     private final UUID id;
 
     private LifeState lifeState = LifeState.ALIVE;
@@ -28,22 +34,28 @@ public final class GamePlayer {
 
     private final VotingState votingState;
 
-    private final List<StatusInstance> statuses =
-        new ArrayList<>();
+    private final PlayerStatuses statuses;
 
     private int seatIndex = -1;
     private int roleGeneration;
     private long lifeRevision;
+    private final View view = new View() {
+        @Override public UUID id() { return id; }
+        @Override public int seatIndex() { return seatIndex; }
+    };
     public long lifeRevision() { return lifeRevision; }
 
-    public GamePlayer(
-        UUID id,
-        int deadYesVoteLimit
-    ) {
-        this.id = id;
-        this.votingState =
-            new VotingState(deadYesVoteLimit);
+    public GamePlayer(UUID id, int deadYesVoteLimit) {
+        this(id, deadYesVoteLimit, List.of());
     }
+
+    public GamePlayer(UUID id, int deadYesVoteLimit, List<StatusInstance> statuses) {
+        this.id = id;
+        this.votingState = new VotingState(deadYesVoteLimit);
+        this.statuses = new PlayerStatuses(statuses);
+    }
+
+    public View view() { return view; }
 
     public UUID id() {
         return id;
@@ -94,7 +106,7 @@ public final class GamePlayer {
         return votingState;
     }
 
-    public List<StatusInstance> statuses() {
+    public PlayerStatuses statuses() {
         return statuses;
     }
 

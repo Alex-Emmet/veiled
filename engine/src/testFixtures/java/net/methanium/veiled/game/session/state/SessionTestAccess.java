@@ -12,4 +12,12 @@ public final class SessionTestAccess {
     }
     public static void beginFreeDay(GameSession session, long tick) { session.beginFreeDayForTesting(tick); }
     public static void beginMeeting(GameSession session, long tick) { session.beginMeetingForTesting(tick); }
+
+    public static void finishMorning(GameSession session) {
+        for (int i = 0; i < 200; i++) {
+            if (session.phase() == MatchPhase.FREE_DAY || session.phase() == MatchPhase.GAME_END) return;
+            session.tick(session.sampledServerTick() + 1);
+        }
+        throw new AssertionError("Morning did not finish");
+    }
 }

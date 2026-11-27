@@ -5,6 +5,7 @@ import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 import net.methanium.veiled.game.session.lifecycle.*;
 
 import java.util.UUID;
+import java.util.List;
 
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.session.lifecycle.MatchLifecycleController;
@@ -18,6 +19,7 @@ final class SessionParticipants {
     private final MatchLifecycleController lifecycle;
     private final MatchSetupService setup;
     private final SessionShutdown shutdown;
+    private final List<GamePlayer.View> views;
     private enum StartupState { NEW, PREPARED, ACTIVE }
     private StartupState state = StartupState.NEW;
     private final java.util.Set<UUID> initialized = new java.util.HashSet<>();
@@ -26,8 +28,11 @@ final class SessionParticipants {
         this.session = session;
         this.lifecycle = lifecycle;
         this.shutdown = shutdown;
+        views = session.players().stream().map(GamePlayer::view).toList();
         setup = new MatchSetupService(session);
     }
+
+    List<GamePlayer.View> views() { return views; }
 
     static net.methanium.veiled.map.model.position.PlayerSlot slot(
             net.methanium.veiled.game.session.contract.MatchMap map, GamePlayer player) {

@@ -260,6 +260,13 @@ tasks.register("sourcePackage", JavaExec) {
 	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.PathSourcePackageTool"
 }
 
+tasks.register("prepareNativeMigration", JavaExec) {
+	group = "administration"
+	description = "Inspects, prepares, cancels, or activates an offline native source migration."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.NativeMigrationPreparation"
+}
+
 tasks.register("importLegacyPhotographs", JavaExec) {
 	group = "administration"
 	description = "Imports a stopped server's legacy match JPEG files into the shared blob repository."

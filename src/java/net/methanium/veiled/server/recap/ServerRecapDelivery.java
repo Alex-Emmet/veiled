@@ -63,7 +63,7 @@ public final class ServerRecapDelivery implements AutoCloseable {
             if (!shuttingDown) return;
             session.beginGameEnd();
         }
-        if (!session.historySealed()) session.sealRecapHistory();
+        if (!session.historySealed()) return;
         var presentation = (net.methanium.veiled.server.match.MinecraftPresentation) session.presentation();
         var projection = presentation.projection();
         if (projection == null || !projection.identity().room().equals(roomEpoch.get())) return;

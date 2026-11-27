@@ -48,12 +48,10 @@ import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
-import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
 import net.methanium.veiled.network.view.setup.roster.RosterConfigurationView;
-import net.methanium.veiled.network.view.gameplay.participant.BadTeamMemberView;
 import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
 import net.methanium.veiled.network.view.gameplay.publicview.MeetingPublicView;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
@@ -109,7 +107,7 @@ public final class PlayerViewService {
             publicActionSession = session;
             publicActionRevision = session.ledger().publicActionRevision();
         }
-        List<PlayerPublicView> players = session.players().stream()
+        List<PlayerPublicView> players = session.participantViews().stream()
             .map(player -> new PlayerPublicView(
                 player.id(), session.playerName(player.id()),
                 session.presentation().publiclyAlive(player.id()),
@@ -142,7 +140,7 @@ public final class PlayerViewService {
         UUID currentVoter = session.meeting().currentVoter();
         boolean yourVoteTurn = voting && viewerId.equals(currentVoter);
         int nominationsRemaining = session.meeting().nominationsRemaining(viewerId);
-        List<UUID> blockedTargets = session.players().stream().map(GamePlayer::id)
+        List<UUID> blockedTargets = session.participantViews().stream().map(GamePlayer.View::id)
             .filter(target -> session.meeting().nominationBlockedByHistory(viewerId, target)).toList();
         boolean earlyEndActive = (session.phase() == MatchPhase.MEETING || session.phase() == MatchPhase.FREE_DAY) && viewer.alive()
             && viewer.connected() && session.meeting().earlyEndVoteActive();
@@ -166,7 +164,7 @@ public final class PlayerViewService {
                 session.collectiveNightActions().viewsFor(viewer.id()).stream().map(decision -> collectiveAbility(session, viewer, decision))).toList(),
             prompts(session, viewer),
             knowledgeHead == null ? viewer.knowledge().entries().stream().map(PlayerViewService::knowledgeView).toList() : List.of(),
-            badTeamMembers(session, viewer),
+            PrivateRoleProjector.badTeamMembers(session, viewer),
             position(session, viewerId),
             new net.methanium.veiled.network.view.gameplay.participant.NominationView(
                 session.phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION
@@ -180,41 +178,7 @@ public final class PlayerViewService {
             new PrivateVoteView(yourVoteTurn,
                 yourVoteTurn ? session.meeting().remainingTicks(session.currentTick()) : 0,
                 session.meeting().lockedVoteIntent(viewerId)),
-            new net.methanium.veiled.network.view.gameplay.participant.RolePrivateState(privateHitmanContract(session, viewer), privateHitmanCompleted(session, viewer), apparent(session, viewer) && viewer.role().apparentDefinition().id().equals("hunter")
-                ? session.apparentRoles().state(viewer.id()).hunterTrophies : viewer.role().definition().id().equals("hunter")
-                ? session.memory().getOrDefault(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.HUNTER_TROPHIES, 0) : -1, apparent(session, viewer) && viewer.role().apparentDefinition().id().equals("plaguebearer")
-                ? List.copyOf(session.apparentRoles().state(viewer.id()).infected) : viewer.role().definition().id().equals("plaguebearer")
-                ? session.playersBySeat().stream().filter(player -> session.statuses()
-                    .find(player, net.methanium.veiled.game.content.core.CoreStatuses.PLAGUE_INFECTED).isPresent())
-                    .map(GamePlayer::id).toList() : List.of(), hostessNeighbours(session, viewer), apparent(session, viewer) && viewer.role().apparentDefinition().id().equals("adder")
-                ? session.apparentRoles().state(viewer.id()).poisoned.entrySet().stream()
-                    .filter(entry -> entry.getValue() >= session.round() - 1).map(java.util.Map.Entry::getKey).toList() : viewer.role().definition().id().equals("adder")
-                ? session.playersBySeat().stream().filter(player -> player.alive() && player.statuses().stream()
-                    .anyMatch(status -> status.definition().equals(net.methanium.veiled.game.content.core.CoreStatuses.POISONED)
-                        && status.source().actor().equals(viewerId) && status.source().abilityId().equals("adder_poison")))
-                    .map(GamePlayer::id).toList() : List.of(), apparent(session, viewer) && viewer.role().apparentDefinition().id().equals("adder")
-                ? session.apparentRoles().state(viewer.id()).poisoned.entrySet().stream()
-                    .filter(entry -> entry.getValue() == session.round() - 1).map(java.util.Map.Entry::getKey).toList() : viewer.role().definition().id().equals("adder")
-                ? java.util.stream.Stream.concat(
-                    session.committedEffects().scheduledLethals().stream()
-                        .filter(effect -> effect.source().actor().equals(viewerId)
-                            && effect.source().abilityId().equals("adder_poison") && effect.resolveRound() <= session.round())
-                        .filter(effect -> session.player(effect.target()).alive()).map(effect -> effect.target()),
-                    session.ledger().deathsInRound(session.round()).stream()
-                        .filter(death -> !session.presentation().publiclyAlive(death.victim()))
-                        .filter(death -> death.sources().stream().anyMatch(source -> viewerId.equals(source.actor())
-                            && source.abilityId().equals("adder_poison")))
-                        .map(net.methanium.veiled.game.mechanics.death.model.DeathRecord::victim))
-                    .distinct().toList() : List.of(), LunaticViewProjector.forSession(session).decisionsFor(session, viewerId), session.lunaticObservations().presentedLunaticPlayersFor(viewerId)), knowledgeHead);
-    }
-
-    private List<UUID> hostessNeighbours(GameSession session, GamePlayer viewer) {
-        if (!viewer.alive() || !viewer.role().definition().id().equals("hostess")) return List.of();
-        java.util.function.Predicate<GamePlayer> publiclyAlive = player ->
-            session.presentation().publiclyAlive(player.id());
-        var previous = session.seats().previousMatching(viewer, publiclyAlive);
-        var next = session.seats().nextMatching(viewer, publiclyAlive);
-        return java.util.stream.Stream.of(previous.id(), next.id()).filter(id -> !id.equals(viewer.id())).distinct().toList();
+            PrivateRoleProjector.project(session, viewer), knowledgeHead);
     }
 
     private net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView publicParameters(GameSession session) {
@@ -244,44 +208,6 @@ public final class PlayerViewService {
         cachedPublicTargets = targets;
         return cachedPublicParameters;
     }
-
-    private List<String> privateHitmanContract(GameSession session, GamePlayer viewer) {
-        if (!viewer.role().apparentDefinition().id().equals("hitman")) return List.of();
-        return session.memory().get(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.HITMAN_CONTRACT)
-            .map(net.methanium.veiled.game.content.core.roles.state.HitmanContract::targetRoleIds).orElse(List.of());
-    }
-
-    private List<String> privateHitmanCompleted(GameSession session, GamePlayer viewer) {
-        if (!viewer.role().apparentDefinition().id().equals("hitman")) return List.of();
-        if (!session.matchParameters().roleRules().get(
-                net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_SHOW_PROGRESS)) return List.of();
-        if (apparent(session, viewer)) return List.copyOf(session.apparentRoles().state(viewer.id()).completedContracts);
-        return session.memory().get(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.HITMAN_CONTRACT)
-            .map(contract -> contract.completedRoleIds().stream().sorted().toList()).orElse(List.of());
-    }
-
-    private List<BadTeamMemberView> badTeamMembers(GameSession session, GamePlayer viewer) {
-        if (session.selectedRoles().actual(viewer.id(), "lunatic")) {
-            var team = session.apparentRoles().state(viewer.id()).perceivedTeam;
-            return session.playersBySeat().stream().filter(player -> team.containsKey(player.id()))
-                .map(player -> new BadTeamMemberView(player.id(), team.get(player.id()))).toList();
-        }
-        if (viewer.effectiveTeam() != Team.BAD) {
-            return List.of();
-        }
-
-        return session.playersBySeat().stream()
-            .filter(player -> player.role() != null)
-            .filter(player -> player.effectiveTeam() == Team.BAD)
-            .map(player -> new BadTeamMemberView(
-                player.id(),
-                net.methanium.veiled.game.content.role.definition.RoleFamilies.GOON.contains(player.role().definition().id())
-                    ? net.methanium.veiled.game.content.role.definition.RoleArchetype.ACCOMPLICE : player.role().definition().archetype()
-            ))
-            .toList();
-    }
-
-    private boolean apparent(GameSession session, GamePlayer player) { return session.selectedRoles().actual(player.id(), "lunatic"); }
 
     private GameResultView result(GameSession session, boolean includeHistory) {
         var outcome = session.outcome();

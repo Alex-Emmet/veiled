@@ -24,7 +24,7 @@ public final class RelayControl implements AutoCloseable {
     private record Pending(RelayControlProtocol.Request request, CompletableFuture<RelayControlProtocol.Response> result) {}
     private final ConcurrentMap<UUID, Pending> replies = new ConcurrentHashMap<>();
     private record Retired(UUID operationId, int operation, long epoch) {}
-    public enum OperationHealth { HEALTHY, REFRESH_REQUIRED, REFRESHING, FAILED }
+    public enum OperationHealth { HEALTHY, RECONCILING, REFRESH_REQUIRED, REFRESHING, FAILED }
     private volatile OperationHealth operationHealth = OperationHealth.HEALTHY;
     private long ledgerEpoch;
     private Mutation unresolved;
@@ -137,6 +137,7 @@ public final class RelayControl implements AutoCloseable {
             try {
                 T applied = apply.apply(result);
                 unresolved = null;
+                operationHealth = OperationHealth.HEALTHY;
                 return applied;
             } catch (IOException | RuntimeException mismatch) {
                 operationHealth = OperationHealth.FAILED;
@@ -144,6 +145,7 @@ public final class RelayControl implements AutoCloseable {
             }
         } catch (RelayRejectedException rejected) {
             unresolved = null;
+            if (operationHealth != OperationHealth.FAILED) operationHealth = OperationHealth.HEALTHY;
             throw rejected;
         }
     }
@@ -156,6 +158,7 @@ public final class RelayControl implements AutoCloseable {
                     return exchange(mutation);
                 } catch (java.net.SocketTimeoutException timeout) {
                     if (closed.get()) throw timeout;
+                    if (operationHealth == OperationHealth.HEALTHY) operationHealth = OperationHealth.RECONCILING;
                 } catch (InterruptedException cancelled) {
                     if (closed.get()) throw cancelled;
                     interrupted = true;

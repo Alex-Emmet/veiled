@@ -35,6 +35,10 @@ public final class ClientNavigationService {
         new ThreadPoolExecutor.AbortPolicy());
     private static PreparedNavigationGraph graph;
     private static ClientPagedNavigation paged;
+    private record Retirement(ClientPagedNavigation owner, CompletableFuture<Void> settled) {}
+    private static final java.util.concurrent.ConcurrentLinkedQueue<Retirement> retiredPaged = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static boolean stopping;
+    private static CompletableFuture<Void> shutdown;
     private static LoadedNavigationArtifact graphLease;
     private static ClientNavigationObstacleTracker obstacleTracker;
     private static final NavigationSearchCache searchCache = new NavigationSearchCache();
@@ -65,16 +69,18 @@ public final class ClientNavigationService {
     static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { clear(); worker.shutdown(); });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
     }
     static int portalCount() { return graph == null ? 0 : graph.graph().portals().size(); }
     static void installPaged(NavigationManifestPayload manifest, ClientNavigationPages pages, NavigationAccounting accounting) {
+        if (stopping) return;
         paged = new ClientPagedNavigation(manifest, pages, worker, accounting);
     }
 
     static void suspendPagedAccess() { if (paged != null) paged.suspendAccess(); }
 
     static void install(UUID matchId, long sequence, String level, LoadedNavigationArtifact next) {
+        if (stopping) { next.close(); return; }
         invalidate();
         if (graphLease != null) graphLease.close();
         graphLease = next;
@@ -96,7 +102,13 @@ public final class ClientNavigationService {
         }
     }
     public static void clear() {
-        if (paged != null) paged.close();
+        if (paged != null) {
+            var retired = new Retirement(paged, paged.retire());
+            retiredPaged.add(retired);
+            retired.settled().whenComplete((ignored, failure) -> {
+                if (failure == null) retiredPaged.remove(retired);
+            });
+        }
         paged = null;
         invalidate();
         if (graphLease != null) graphLease.close();
@@ -104,6 +116,31 @@ public final class ClientNavigationService {
         graph = null; obstacleTracker = null; match = null; dimension = null;
         access = new NavigationAccessSnapshot(0, false, Set.of());
     }
+    static CompletableFuture<Void> retiredPlanners() {
+        return CompletableFuture.allOf(retiredPaged.stream().map(Retirement::settled).toArray(CompletableFuture[]::new));
+    }
+
+    public static CompletableFuture<Void> shutdown() {
+        if (shutdown != null) return shutdown.copy();
+        stopping = true;
+        ClientNavigationRetirement.stopAdmission();
+        clear();
+        var searchesSettled = searches.retire();
+        var legacy = searchesSettled.handle((ignored, failure) -> null).thenRunAsync(ClientNavigationService::clearPlanner, worker);
+        var pagedSettled = retiredPlanners();
+        ClientNavigationRetirement.drainAfter(pagedSettled);
+        var planners = CompletableFuture.allOf(searchesSettled, legacy, pagedSettled);
+        var artifacts = NavigationGraphReceiver.shutdown(planners);
+        var surfaces = NavigationSurfaceRenderer.shutdown();
+        shutdown = CompletableFuture.allOf(planners, artifacts, surfaces);
+        CompletableFuture.allOf(searchesSettled.handle((ignored, failure) -> null), legacy.handle((ignored, failure) -> null),
+            pagedSettled.handle((ignored, failure) -> null)).whenComplete((ignored, failure) -> worker.shutdown());
+        shutdown.whenComplete((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Client navigation shutdown has unresolved disposal", failure);
+        });
+        return shutdown.copy();
+    }
+
     public static void boundaryChanged() {
         if (paged != null) paged.invalidate();
         invalidate();
@@ -113,7 +150,7 @@ public final class ClientNavigationService {
         searchCache.clear();
         destination = null; route = NavigationRoute.EMPTY; routePlan = null; nextWaypoint = 0; retryAt = 0;
         plannerEpoch.incrementAndGet();
-        if (graphLease != null && plannerCleanupQueued.compareAndSet(false, true)) {
+        if (!stopping && graphLease != null && plannerCleanupQueued.compareAndSet(false, true)) {
             worker.execute(() -> {
                 plannerCleanupQueued.set(false);
                 if (plannerState != null && plannerState.epoch() != plannerEpoch.get()) clearPlanner();
@@ -131,6 +168,7 @@ public final class ClientNavigationService {
         previous.lease().close();
     }
     private static void tick(Minecraft client) {
+        if (stopping) return;
         if (paged != null) {
             paged.tick(client);
             return;

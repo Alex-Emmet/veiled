@@ -31,6 +31,7 @@ final class ParallelMapCompilation {
     private record Outcome<T>(T value, Throwable failure, long queueNanos, long wallNanos) {}
     private record Acoustics(AcousticTopology topology, MapCompilationException invalid) {}
 
+    private final java.util.function.Consumer<AutoCloseable> cleanupAdmission;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final Task<Acoustics> acoustic;
     private final Task<IndexedSource> sourceIndex;
@@ -42,6 +43,15 @@ final class ParallelMapCompilation {
             MapDefinition definition, AcousticBounds bounds, CapturedAcousticSections sections, AcousticCaptureSpool spool,
             NavigationPublicationMode mode, PreparationTrace trace, long captureWall, long copied, long reused,
             PartitionWindow partitions, NavigationCompileSource source) {
+        this(worker, artifactIo, acousticStore, navigationStore, definition, bounds, sections, spool, mode, trace,
+            captureWall, copied, reused, partitions, source, null);
+    }
+
+    ParallelMapCompilation(Executor worker, Executor artifactIo, AcousticArtifactStore acousticStore, NavigationArtifactStore navigationStore,
+            MapDefinition definition, AcousticBounds bounds, CapturedAcousticSections sections, AcousticCaptureSpool spool,
+            NavigationPublicationMode mode, PreparationTrace trace, long captureWall, long copied, long reused,
+            PartitionWindow partitions, NavigationCompileSource source, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        this.cleanupAdmission = cleanupAdmission;
         long queuedAt = trace.now();
         var geometry = new CapturedMapGeometry(definition, sections);
         acoustic = partitions == null ? new Task<>() : null;
@@ -56,7 +66,7 @@ final class ParallelMapCompilation {
             var input = indexed.value();
             long physicalStarted = System.nanoTime();
             return trace.await(Stage.NAVIGATION_PHYSICAL, Stage.NAVIGATION_SOURCE_INDEX,
-                () -> navigationStore.preparePhysical(input, worker, artifactIo, this::checkpoint))
+                () -> navigationStore.preparePhysical(input, worker, artifactIo, this::checkpoint, cleanupAdmission))
                 .handle((physical, failure) -> {
                     long physicalWall = System.nanoTime() - physicalStarted;
                     if (failure != null) {
@@ -77,7 +87,7 @@ final class ParallelMapCompilation {
                 if (failure == null) failure = retirementFailure;
                 if (cancelled.get() && failure == null) failure = new CancellationException("Map compilation cancelled");
                 if (failure == null) {
-                    var products = new MapCompilationResult(acousticOutput.topology(), navigationOutput);
+                    var products = new MapCompilationResult(acousticOutput.topology(), navigationOutput).cleanupAdmission(cleanupAdmission);
                     var report = new PublicationReport(definition.id(), definition.revision(), captureWall,
                         Math.max(pair.acoustic().queueNanos(), pair.navigation().queueNanos()), pair.acoustic().wallNanos(),
                         pair.navigation().wallNanos(), copied, reused, navigationOutput.stats().orElse(null), 0,
@@ -122,7 +132,7 @@ final class ParallelMapCompilation {
             NavigationPublicationMode mode, CapturedAcousticSections sections, PreparationTrace trace) {
         long started = System.nanoTime();
         return trace.await(Stage.NAVIGATION_COMPILE, Stage.NAVIGATION_PHYSICAL,
-            () -> store.compileWitnesses(source, physical, worker, artifactIo, this::checkpoint))
+            () -> store.compileWitnesses(source, physical, worker, artifactIo, this::checkpoint, cleanupAdmission))
             .handle((prepared, failure) -> {
                 long wall = System.nanoTime() - started;
                 if (failure != null) {
@@ -157,7 +167,12 @@ final class ParallelMapCompilation {
         try {
             return validate(definition, topology, trace, Stage.ACOUSTIC_COMPILE);
         } catch (Throwable failure) {
-            ResourceCleanup.closeAfterFailure(topology, failure);
+            var disposal = new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(java.util.List.of(topology));
+            try { disposal.close(); }
+            catch (IOException cleanup) {
+                if (failure != cleanup) failure.addSuppressed(cleanup);
+                disposal.retainAfterFailure(failure, cleanupAdmission);
+            }
             throw failure;
         }
     }
@@ -178,7 +193,7 @@ final class ParallelMapCompilation {
         }
     }
 
-    private static Outcome<MapCompilationResult.NavigationProduct> release(AutoCloseable resource,
+    private Outcome<MapCompilationResult.NavigationProduct> release(AutoCloseable resource,
             Outcome<MapCompilationResult.NavigationProduct> compiled, long queueNanos, long wallNanos) {
         var failure = compiled.failure();
         try {
@@ -186,6 +201,8 @@ final class ParallelMapCompilation {
         } catch (Throwable cleanup) {
             if (failure == null) failure = cleanup;
             else if (failure != cleanup) failure.addSuppressed(cleanup);
+            new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(java.util.List.of(resource))
+                .retainAfterFailure(failure, cleanupAdmission);
         }
         return new Outcome<>(compiled.value(), failure, queueNanos + compiled.queueNanos(), wallNanos + compiled.wallNanos());
     }
@@ -218,13 +235,16 @@ final class ParallelMapCompilation {
         return invalid == null ? null : invalid.withCoverage(ValidationPass.ACOUSTIC_VALIDATION, completed);
     }
 
-    private static void discard(Acoustics acoustics, MapCompilationResult.NavigationProduct navigation, Throwable failure) {
-        try (var topology = acoustics == null ? null : acoustics.topology();
-                var staged = navigation == null ? null : navigation.staged().orElse(null)) {
-            // Both successful branches may still own staging.
-        } catch (Exception cleanup) {
-            failure.addSuppressed(cleanup);
-            Veiled.LOGGER.warn("Could not remove abandoned map compilation products", cleanup);
+    private void discard(Acoustics acoustics, MapCompilationResult.NavigationProduct navigation, Throwable failure) {
+        var resources = new java.util.ArrayList<AutoCloseable>();
+        if (acoustics != null) resources.add(acoustics.topology());
+        if (navigation != null) navigation.staged().ifPresent(resources::add);
+        var disposal = new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(resources);
+        try {
+            disposal.close();
+        } catch (IOException cleanup) {
+            if (failure != cleanup) failure.addSuppressed(cleanup);
+            disposal.retainAfterFailure(failure, cleanupAdmission);
         }
     }
 

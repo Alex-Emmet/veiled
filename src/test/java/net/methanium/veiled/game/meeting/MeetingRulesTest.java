@@ -62,6 +62,25 @@ class MeetingRulesTest {
     }
 
     @Test
+    void voteHistoryCapturesApprenticeAllegiance() {
+        var apprentice = player(2);
+        ExpandedRoleTestSupport.assign(session, apprentice, session.content().role("apprentice"));
+        var allegiance = net.methanium.veiled.game.content.role.definition.Team.BAD;
+        session.selectedRoles().changeTeam(new net.methanium.veiled.game.mechanics.action.effect.role.TeamChangeEffect(
+            apprentice.id(), apprentice.id(), allegiance, "apprentice"));
+
+        nominateAndFinishVote(0, 3);
+
+        var locked = session.ledger().factValues(net.methanium.veiled.game.history.meeting.VoteLockedRecord.class).stream()
+            .filter(vote -> vote.voter().equals(apprentice.id())).findFirst().orElseThrow();
+        var finalVote = session.ledger().votesInRound(session.round()).stream()
+            .filter(vote -> vote.voter().equals(apprentice.id())).findFirst().orElseThrow();
+        assertEquals("apprentice", locked.role().roleId());
+        assertEquals(allegiance, locked.role().team());
+        assertEquals(locked.role(), finalVote.voterRole());
+    }
+
+    @Test
     void councillorVetoPausesExecutionsAndPreservesTheVoteHistory() {
         ExpandedRoleTestSupport.assign(session, player(0), session.content().role("councillor"));
         session.players().forEach(player -> hands.set(player.id(), HandState.UP));

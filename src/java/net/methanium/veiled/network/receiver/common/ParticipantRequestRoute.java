@@ -25,6 +25,7 @@ import net.methanium.veiled.network.payload.inventory.InventoryOutcomePayload;
 import net.methanium.veiled.network.payload.inventory.PopupActionPayload;
 import net.methanium.veiled.network.payload.inventory.RequestVeiledInventoryPayload;
 import net.methanium.veiled.network.payload.inventory.SetActiveItemPopupPayload;
+import net.methanium.veiled.network.payload.observer.RequestObserverInventoryPayload;
 import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
 import net.methanium.veiled.network.payload.photography.CancelCameraCaptureRequestPayload;
 import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
@@ -70,6 +71,9 @@ public record ParticipantRequestRoute<P extends CustomPacketPayload>(CustomPacke
     public static final ParticipantRequestRoute<RequestVeiledInventoryPayload> INVENTORY_OPEN = match(
         RequestVeiledInventoryPayload.TYPE, Traffic.READ, Family.INVENTORY_OPEN,
         RequestVeiledInventoryPayload::matchId, RequestVeiledInventoryPayload::requestId);
+    public static final ParticipantRequestRoute<RequestObserverInventoryPayload> OBSERVER_INVENTORY_OPEN = match(
+        RequestObserverInventoryPayload.TYPE, Traffic.READ, Family.OBSERVER_INVENTORY_OPEN,
+        RequestObserverInventoryPayload::matchId, RequestObserverInventoryPayload::requestId);
     public static final ParticipantRequestRoute<CancelInventoryOpeningPayload> INVENTORY_CANCEL = menu(
         CancelInventoryOpeningPayload.TYPE, Traffic.CONTROL, Family.INVENTORY_CANCEL,
         CancelInventoryOpeningPayload::menu, CancelInventoryOpeningPayload::operationId);
@@ -99,7 +103,7 @@ public record ParticipantRequestRoute<P extends CustomPacketPayload>(CustomPacke
     public static final List<ParticipantRequestRoute<?>> ROUTES = List.of(DOCUMENT_READ, DOCUMENT_EDIT, DOCUMENT_TEAR,
         SHOP_READ, SHOP_PURCHASE, SHOP_CANCEL, READY, CAMERA_CAPTURE, PHOTO_UPLOAD, PHOTO_STATUS, EXPOSURE_CANCEL, CAPTURE_CANCEL,
         INVENTORY_OPEN, INVENTORY_CANCEL, POPUP_OPEN, POPUP_PAGE, POPUP_CLOSE, POPUP_ACTION, GROUND_INTERACTION,
-        THROW_BEGIN, THROW_FINISH, THROW_CANCEL, INVENTORY_OUTCOME);
+        THROW_BEGIN, THROW_FINISH, THROW_CANCEL, INVENTORY_OUTCOME, OBSERVER_INVENTORY_OPEN);
 
     private static <P extends CustomPacketPayload> ParticipantRequestRoute<P> match(CustomPacketPayload.Type<P> type, Traffic traffic,
             Family family, Function<P, UUID> match, Function<P, UUID> id) {

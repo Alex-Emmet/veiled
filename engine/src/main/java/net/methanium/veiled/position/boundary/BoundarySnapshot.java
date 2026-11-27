@@ -8,7 +8,7 @@ import java.util.Objects;
 
 // The enforced geometric restrictions of one channel. EMPTY is an authoritative unrestricted state.
 public record BoundarySnapshot(List<BoundaryVolume> volumes, BoundaryGeometryContract contract) {
-    public static final BoundarySnapshot EMPTY = new BoundarySnapshot(List.of());
+    public static final BoundarySnapshot EMPTY = new BoundarySnapshot(List.of(), BoundaryGeometryContract.V1);
 
     public BoundarySnapshot(List<BoundaryVolume> volumes) {
         this(volumes, BoundaryGeometryContract.V1);

@@ -270,7 +270,7 @@ final class ExposureCoordinator {
             exposureCompletions.put(exposureId,
                 new ExposureCompletion(playerId, exposureId, cassetteId));
         }
-        development.developIfEligible(cassetteId, tick);
+        development.developIfEligible(cassetteId, photo, tick);
         return cassetteId;
     }
 
@@ -300,7 +300,6 @@ final class ExposureCoordinator {
     }
 
     public void expireExposures(long tick) {
-        development.retryPendingDevelopments(tick);
         commitStoredExposures(tick, true);
         exposures.values().stream().filter(exposure -> exposureRecords.get(exposure.exposureId()).status() == ExposureStatus.RESERVED)
             .filter(exposure -> tick - exposure.requestTick() >= EXPOSURE_TIMEOUT_TICKS)

@@ -24,18 +24,58 @@ public final class PlayerSpatialContexts {
             : new SpatialContextUpdate(state.sequence, Optional.ofNullable(state.view));
     }
     public SpatialContextUpdate attach(ServerPlayer player, SpatialContextView view) {
-        var state = connections.computeIfAbsent(player, ignored -> new Connection());
-        if (!Objects.equals(state.view, view)) {
-            updateContext(state, view);
+        var prepared = prepareAttachment(player, view);
+        prepared.requireCurrent();
+        prepared.install();
+        return prepared.update();
+    }
+    public final class PreparedAttachment {
+        private final ServerPlayer player;
+        private final Connection before;
+        private final Connection next;
+        private final long sequence, guidanceRevision;
+        private final GuidanceTarget target;
+        private final SpatialContextView view;
+        private final boolean contextDirty, guidanceDirty;
+
+        private PreparedAttachment(ServerPlayer player, SpatialContextView proposed) {
+            this.player = player;
+            before = connections.get(player);
+            sequence = before == null ? 0 : before.sequence;
+            guidanceRevision = before == null ? 0 : before.guidanceRevision;
+            target = before == null ? null : before.target;
+            view = before == null ? null : before.view;
+            contextDirty = before != null && before.contextDirty;
+            guidanceDirty = before != null && before.guidanceDirty;
+            next = new Connection();
+            boolean changed = !Objects.equals(view, proposed);
+            next.sequence = changed ? Math.incrementExact(sequence) : sequence;
+            next.view = proposed;
+            next.target = changed ? null : target;
+            next.guidanceRevision = changed ? 0 : guidanceRevision;
+            next.contextDirty = changed || contextDirty;
+            next.guidanceDirty = !changed && guidanceDirty;
         }
-        return current(player);
+        public SpatialContextUpdate update() {
+            return new SpatialContextUpdate(next.sequence, Optional.ofNullable(next.view));
+        }
+        public void requireCurrent() {
+            if (connections.get(player) != before || before != null && (before.sequence != sequence
+                    || before.guidanceRevision != guidanceRevision || before.target != target || before.view != view
+                    || before.contextDirty != contextDirty || before.guidanceDirty != guidanceDirty))
+                throw new IllegalStateException("Spatial attachment changed during preparation");
+        }
+        public void install() { connections.put(player, next); }
+    }
+    public PreparedAttachment prepareAttachment(ServerPlayer player, SpatialContextView view) {
+        return new PreparedAttachment(player, view);
     }
     public void clear(ServerPlayer player) {
         var state = connections.computeIfAbsent(player, ignored -> new Connection());
         updateContext(state, null);
     }
     private static void updateContext(Connection state, SpatialContextView view) {
-        state.sequence++;
+        state.sequence = Math.incrementExact(state.sequence);
         state.view = view;
         state.target = null;
         state.guidanceRevision = 0;

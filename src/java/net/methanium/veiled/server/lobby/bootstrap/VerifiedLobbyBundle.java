@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventoryReader;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -12,7 +14,6 @@ import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStor
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
-import net.methanium.veiled.server.lobby.LobbyArtifactIntegrityException;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.LobbyReleaseCodec;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
@@ -39,6 +40,11 @@ public final class VerifiedLobbyBundle {
         this.owner = owner;
         this.document = document;
         this.pins = pins;
+    }
+
+    public LobbyArtifactInventory.Cursor inventory(IoCancellation cancellation) throws IOException {
+        return LobbyArtifactInventoryReader.open(directory,
+            release().inventory(), retain(), cancellation);
     }
 
     public Path worldRoot() {
@@ -132,24 +138,35 @@ public final class VerifiedLobbyBundle {
 
     private void verify(IoCancellation cancellation) throws IOException {
         try (var entries = Files.list(directory)) {
-            var unexpected = entries.filter(path -> !path.equals(worldRoot) && !path.equals(directory.resolve(MANIFEST))).findFirst();
+            var unexpected = entries.filter(path -> !path.equals(worldRoot) && !path.equals(directory.resolve(MANIFEST))
+                && !(release().inventory() instanceof LobbyArtifactInventory.Paged
+                    && path.equals(directory.resolve("inventory")))).findFirst();
             if (unexpected.isPresent()) {
                 throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
                     "Unexpected retained lobby bundle entry " + unexpected.orElseThrow(), null);
             }
         }
         PrimaryLobbyFiles.checkDirectories(worldRoot);
+        long remaining;
         try {
-            LobbyReleaseStore.verifyFiles(worldRoot, release(), cancellation);
+            if (release().inventory() instanceof LobbyArtifactInventory.Paged paged) {
+                try (var roots = Files.newDirectoryStream(directory.resolve("inventory"))) {
+                    for (var root : roots) if (!root.getFileName().toString().equals(paged.rootSha256()))
+                        throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                            "Undeclared lobby inventory root", null);
+                }
+            }
+            remaining = LobbyReleaseStore.verifyFilesAndCount(worldRoot,
+                LobbyArtifactInventoryReader.open(directory, release().inventory(),
+                    pins.pin(identity().templateId(), identity().artifactRevision()), cancellation), cancellation);
         } catch (NoSuchFileException missing) {
             throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_MISSING,
                 "Retained lobby artifact is missing", missing);
-        } catch (LobbyArtifactIntegrityException invalid) {
+        } catch (IOException invalid) {
             throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
                 invalid.getMessage(), invalid);
         }
 
-        long remaining = release().artifacts().size();
         try (var files = Files.walk(worldRoot)) {
             var entries = files.iterator();
             while (entries.hasNext()) {

@@ -6,23 +6,31 @@ import net.methanium.veiled.game.items.item.transaction.*;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
+import java.util.Comparator;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
 import net.methanium.veiled.game.items.item.model.MatchItem;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.session.random.TickMath;
 
 final class PhotographDevelopmentService {
     private final ItemService items;
     private final PhotographRepository store;
     private final Map<UUID, PhotoRecord> photos = new HashMap<>();
     private final Map<UUID, UUID> cassettePhotos = new HashMap<>();
+    private record Development(UUID cassette, long dueTick) {}
+    private static final Comparator<Development> DEVELOPMENT_ORDER = Comparator.comparingLong(Development::dueTick)
+        .thenComparing(Development::cassette);
+    private final NavigableSet<Development> undeveloped = new TreeSet<>(DEVELOPMENT_ORDER);
+    private final NavigableSet<Development> pendingRetries = new TreeSet<>(DEVELOPMENT_ORDER);
+    private final Map<UUID, Development> retriesByCassette = new HashMap<>();
     private long lastDevelopmentCutoffTick = Long.MIN_VALUE;
     private final Set<UUID> changedPhotographItems = new HashSet<>();
-    private final Set<UUID> pendingDevelopmentRetries = new HashSet<>();
-    private final Map<UUID, Long> developmentRetryAttemptedAt = new HashMap<>();
     private final Map<UUID, String> developmentFailureReasons = new HashMap<>();
 
     PhotographDevelopmentService(ItemService items, PhotographRepository store) {
@@ -30,30 +38,26 @@ final class PhotographDevelopmentService {
         this.store = store;
     }
 
-    public void onNightStarted(long tick) {
+    void openDevelopmentWindow(long tick) {
         lastDevelopmentCutoffTick = Math.max(lastDevelopmentCutoffTick, tick);
-        developEligiblePhotographs(tick);
     }
 
-    public void developEligiblePhotographs(long tick) {
-        if (lastDevelopmentCutoffTick == Long.MIN_VALUE) return;
-        for (UUID cassetteId : List.copyOf(cassettePhotos.keySet())) {
-            UUID photoId = cassettePhotos.get(cassetteId);
-            PhotoRecord photo = photos.get(photoId);
-            if (photo == null) {
-                reportMissingPhotograph(cassetteId, photoId);
-                continue;
+    void advance(long tick, ResolutionWorkBudget budget) {
+        while (true) {
+            var next = undeveloped.isEmpty() ? null : undeveloped.first();
+            var retry = pendingRetries.isEmpty() ? null : pendingRetries.first();
+            if (next != null && next.dueTick() > lastDevelopmentCutoffTick) next = null;
+            if (retry != null && retry.dueTick() != Long.MAX_VALUE && retry.dueTick() <= tick
+                    && (next == null || DEVELOPMENT_ORDER.compare(retry, next) < 0)) {
+                next = retry;
             }
-            if (photo.captureTick() <= lastDevelopmentCutoffTick) {
-                tryDevelop(cassetteId, photo, tick);
-            }
+            if (next == null || !budget.trySpend()) return;
+            tryDevelop(next.cassette(), photos.get(cassettePhotos.get(next.cassette())), tick);
         }
     }
 
-    void developIfEligible(UUID cassetteId, long tick) {
-        UUID photoId = cassettePhotos.get(cassetteId);
-        PhotoRecord photo = photos.get(photoId);
-        if (photo != null && photo.captureTick() <= lastDevelopmentCutoffTick) {
+    void developIfEligible(UUID cassetteId, PhotoRecord photo, long tick) {
+        if (photo.captureTick() <= lastDevelopmentCutoffTick) {
             tryDevelop(cassetteId, photo, tick);
         }
     }
@@ -64,14 +68,17 @@ final class PhotographDevelopmentService {
         } catch (ItemCommitFailureException fatal) {
             throw fatal;
         } catch (RuntimeException failure) {
-            pendingDevelopmentRetries.add(cassetteId);
-            developmentRetryAttemptedAt.put(cassetteId, tick);
+            var retry = new Development(cassetteId, TickMath.deadline(tick, 20));
+            var previous = retriesByCassette.put(cassetteId, retry);
+            if (previous != null) pendingRetries.remove(previous);
+            pendingRetries.add(retry);
             String reason = failure.getClass().getName() + ": " + failure.getMessage();
             if (!reason.equals(developmentFailureReasons.put(cassetteId, reason))) {
                 System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
                     "Could not develop cassette " + cassetteId + " for photograph " + photo.photoId(), failure);
             }
         }
+        undeveloped.remove(new Development(cassetteId, photo.captureTick()));
     }
 
     private void developCassette(UUID cassetteId, PhotoRecord photo, long tick) {
@@ -108,30 +115,9 @@ final class PhotographDevelopmentService {
     }
 
     private void completeDevelopmentRetry(UUID cassetteId) {
-        pendingDevelopmentRetries.remove(cassetteId);
-        developmentRetryAttemptedAt.remove(cassetteId);
+        var retry = retriesByCassette.remove(cassetteId);
+        if (retry != null) pendingRetries.remove(retry);
         developmentFailureReasons.remove(cassetteId);
-    }
-
-    private void reportMissingPhotograph(UUID cassetteId, UUID photoId) {
-        String reason = "missing photograph " + photoId;
-        if (!reason.equals(developmentFailureReasons.put(cassetteId, reason))) {
-            System.getLogger(PhotographyService.class.getName()).log(System.Logger.Level.ERROR,
-                "Cassette {0} refers to missing photograph {1}", cassetteId, photoId);
-        }
-    }
-
-    void retryPendingDevelopments(long tick) {
-        for (UUID cassetteId : List.copyOf(pendingDevelopmentRetries)) {
-            if (tick - developmentRetryAttemptedAt.getOrDefault(cassetteId, tick - 20) < 20) continue;
-            UUID photoId = cassettePhotos.get(cassetteId);
-            PhotoRecord photo = photos.get(photoId);
-            if (photo == null) {
-                pendingDevelopmentRetries.remove(cassetteId);
-                continue;
-            }
-            tryDevelop(cassetteId, photo, tick);
-        }
     }
 
     public Set<UUID> changedPhotographItems() { return Set.copyOf(changedPhotographItems); }
@@ -168,6 +154,7 @@ final class PhotographDevelopmentService {
             @Override public void applyPrepared() {
                 photos.put(photo.photoId(), photo);
                 cassettePhotos.put(cassetteId, photo.photoId());
+                undeveloped.add(new Development(cassetteId, photo.captureTick()));
             }
         };
     }

@@ -37,7 +37,12 @@ class DailyIncomeRoleClassificationTest {
         expectedWallet.initialize(player.id(), 0);
         var expectedIncome = new IncomeService(session.matchParameters().economy().income(), session.seed(), expectedWallet);
         int expectedPayment = expectedIncome.payForDay(player.id(), 1, expectedBonus);
-        session.beginMorningItems(1);
+        boolean prepared = false;
+        for (int tick = 0; tick < 32 && !prepared; tick++) {
+            prepared = session.beginMorningItems(1) != null;
+            if (!prepared) session.tick(session.sampledServerTick() + 1);
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(prepared);
 
         assertEquals(expectedPayment, session.itemSystems().wallets().balance(player.id()) - before,
             startingRole + " transformed into " + transformedRole);

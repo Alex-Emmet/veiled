@@ -25,6 +25,25 @@ class FileTreeOpsTest {
     }
 
     @Test
+    void reportsBytesBeforeFileCompletionAndCountsEmptyEntries() throws Exception {
+        var source = Files.createDirectory(temp.resolve("progress-source"));
+        Files.write(source.resolve("large"), new byte[160_000]);
+        Files.createFile(source.resolve("empty"));
+        var reports = new java.util.ArrayList<IoProgress>();
+        var target = temp.resolve("progress-target");
+        var cancellation = new IoCancellation(() -> false, value -> {
+            reports.add(value);
+            if (value.unit() == IoProgress.Unit.BYTES && value.completed() == 65_536) {
+                org.junit.jupiter.api.Assertions.assertEquals(65_536, target.resolve("large").toFile().length());
+            }
+        });
+        FileTreeOps.copyTree(source, target, cancellation);
+        assertTrue(reports.stream().anyMatch(value -> value.unit() == IoProgress.Unit.BYTES && value.completed() == 65_536));
+        assertTrue(reports.stream().anyMatch(value -> value.unit() == IoProgress.Unit.BYTES && value.completed() == 160_000));
+        assertTrue(reports.stream().anyMatch(value -> value.unit() == IoProgress.Unit.ENTRIES && value.completed() == 3));
+    }
+
+    @Test
     void quarantineMovesTreeAwayAndPreservesData() throws Exception {
         var source = temp.resolve("runtime");
         Files.createDirectories(source);

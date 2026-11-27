@@ -75,7 +75,7 @@ final class EditorRuntimeCleanup {
         if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return false;
         if (!runtime.level().players().isEmpty()) return false;
         try {
-            releaseRuntime(runtime);
+            if (!advanceRuntimeRelease(runtime, false)) return false;
             deferredCleanup.remove(runtime.runtimeId(), runtime);
             return true;
         } catch (RuntimeException failure) {
@@ -98,13 +98,17 @@ final class EditorRuntimeCleanup {
     }
 
     public int retryDeferredCleanup() {
+        return retryDeferredCleanup(false);
+    }
+
+    private int retryDeferredCleanup(boolean shuttingDown) {
         int released = 0;
         RuntimeException failure = null;
         for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
             if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) continue;
             try {
                 evacuateRuntime(runtime);
-                releaseRuntime(runtime);
+                if (!advanceRuntimeRelease(runtime, shuttingDown)) continue;
                 deferredCleanup.remove(runtime.runtimeId(), runtime);
                 released++;
             } catch (RuntimeException exception) {
@@ -116,10 +120,8 @@ final class EditorRuntimeCleanup {
         return released;
     }
 
-    void shutdown() {
+    boolean shutdown(net.methanium.veiled.server.lifecycle.ShutdownDeadline deadline) {
         RuntimeException failure = null;
-        try { retryDeferredCleanup(); }
-        catch (RuntimeException exception) { failure = exception; }
         for (RuntimeMap runtime : java.util.Set.copyOf(runtimes.snapshot().values())) {
             try {
                 evacuateRuntime(runtime);
@@ -128,14 +130,17 @@ final class EditorRuntimeCleanup {
                     runtimes.remove(entry.getKey(), runtime);
                     maps.abandonStaleSession(entry.getKey());
                 }
-                if (!releaseOrDefer(runtime, null, "Editor shutdown"))
-                    throw VeiledOperationException.translated("error.veiled.map.runtime_queued_for_cleanup");
+                defer(runtime);
             } catch (RuntimeException exception) {
                 if (failure == null) failure = exception;
                 else failure.addSuppressed(exception);
             }
         }
         if (failure != null) throw failure;
+        return deadline.await(server, () -> {
+            retryDeferredCleanup(true);
+            return !hasDeferredCleanup();
+        });
     }
     private void evacuateRuntime(RuntimeMap runtime) {
         for (ServerPlayer player : java.util.List.copyOf(runtime.level().players())) {
@@ -156,7 +161,7 @@ final class EditorRuntimeCleanup {
         if (editorId != null) runtimes.remove(editorId, runtime);
         if (runtimes.snapshot().containsValue(runtime) || saving(runtime)) return true;
         try {
-            releaseRuntime(runtime);
+            if (!advanceRuntimeRelease(runtime, false)) defer(runtime);
             return true;
         } catch (RuntimeException failure) {
             deferredCleanup.put(runtime.runtimeId(), runtime);
@@ -185,12 +190,22 @@ final class EditorRuntimeCleanup {
         if (editor.level() == runtime.level()) {
             evacuateEditor(editor);
         }
-        releaseRuntime(runtime);
+        releaseOrDefer(runtime, null, "Discard editor runtime");
     }
 
-    private void releaseRuntime(RuntimeMap runtime) {
-        worlds.release(runtime);
+    private boolean advanceRuntimeRelease(RuntimeMap runtime, boolean shuttingDown) {
+        boolean released = shuttingDown ? worlds.advanceShutdownRelease(runtime) : worlds.advanceRelease(runtime);
+        if (!released) return false;
         runtimes.released(runtime);
+        return true;
+    }
+
+    boolean awaitRetirement(net.methanium.veiled.server.lifecycle.ShutdownDeadline deadline,
+            java.util.function.BooleanSupplier settled) {
+        return deadline.await(server, () -> {
+            worlds.tickRetirementDuringShutdown();
+            return settled.getAsBoolean();
+        });
     }
 
     private void saveLobbyPosition(ServerPlayer player) {

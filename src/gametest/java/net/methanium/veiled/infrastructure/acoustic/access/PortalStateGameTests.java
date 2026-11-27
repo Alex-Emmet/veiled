@@ -7,6 +7,7 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor;
 import net.methanium.veiled.infrastructure.acoustic.runtime.DoorGeometry;
 import net.methanium.veiled.infrastructure.acoustic.runtime.TrapdoorGeometry;
@@ -21,10 +22,61 @@ import net.methanium.veiled.game.session.state.MatchPhase;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.methanium.veiled.spatial.geometry.AcousticRoomId;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public final class PortalStateGameTests {
+    @GameTest public void pendingPortalPreparationGuardsWritesAndAdoptsCapturedState(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(new BlockPos(2, 2, 2));
+        var lower = Blocks.OAK_DOOR.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.DoorBlock.FACING, Direction.EAST)
+            .setValue(BlockStateProperties.POWERED, true);
+        var fixture = doorFixture(level, pos, lower, "pending-door", "Pending door");
+        var originalLower = fixture.originalLower();
+        var originalUpper = fixture.originalUpper();
+        var ownedRooms = Set.of(fixture.houseRoom());
+        var ownership = new RoomOwnership(Map.of(fixture.houseRoom(), UUID.randomUUID()));
+        var controller = MatchPortalStateController.prepare(level, ownership, ownedRooms,
+            MatchPortalGeometryValidator.plan(fixture.topology(), ownedRooms));
+        try {
+            helper.assertTrue(controller.preparationCompleted() == 0, "Preparation must begin without captured cells");
+            helper.assertFalse(level.setBlock(pos, originalLower.setValue(BlockStateProperties.OPEN, true), 2),
+                "Preparation must immediately deny unauthorized opening");
+            helper.assertFalse(controller.prepareStep(1), "One captured half cannot complete a door pair");
+            helper.assertTrue(controller.preparationCompleted() == 1, "A preparation step must capture at most one cell");
+            helper.assertTrue(controller.prepareStep(1), "The second captured half must finish initial preparation");
+            helper.assertTrue(level.getBlockState(pos).equals(originalLower)
+                && level.getBlockState(pos.above()).equals(originalUpper), "Initial preparation must not modify either half");
+
+            controller.synchronize(MatchPhase.NIGHT_SELECTION);
+            helper.assertFalse(controller.readyForAdoption(), "Night preparation requires physical settlement");
+            helper.assertTrue(level.getBlockState(pos).equals(originalLower)
+                && level.getBlockState(pos.above()).equals(originalUpper), "Selecting night must defer physical writes");
+            helper.assertTrue(controller.prepareStep(1), "One repair unit must settle both captured door halves");
+            helper.assertTrue(controller.physicallySettled(pos), "Preparation must verify both door halves");
+            for (var cell : List.of(pos, pos.above())) {
+                helper.assertFalse(level.getBlockState(cell).getValue(BlockStateProperties.OPEN), "Prepared night door must stay closed");
+                helper.assertFalse(level.getBlockState(cell).getValue(BlockStateProperties.POWERED), "Prepared night door must clear power");
+            }
+
+            long completed = controller.preparationCompleted();
+            controller.adoptPrepared();
+            helper.assertTrue(controller.preparationCompleted() == completed && controller.physicallySettled(pos),
+                "Adoption must preserve captured state and physical verification");
+            helper.assertTrue(MatchPortalStateController.isNightLocked(level, pos), "Adoption must retain the registered controller guard");
+        } finally {
+            controller.release();
+        }
+        helper.assertFalse(MatchPortalStateController.isNightLocked(level, pos), "Release must remove the controller guard");
+        helper.assertTrue(level.setBlock(pos, level.getBlockState(pos).setValue(BlockStateProperties.OPEN, true), 2),
+            "Released preparation must leave no stale write guard");
+        helper.succeed();
+    }
+
     @GameTest public void fenceGateNeedsNoExteriorAndDoesNotRegisterLocks(GameTestHelper helper) {
         var level = helper.getLevel();
         var pos = helper.absolutePos(new BlockPos(2, 2, 2));
@@ -53,23 +105,12 @@ public final class PortalStateGameTests {
                 var lower = block.defaultBlockState().setValue(net.minecraft.world.level.block.DoorBlock.FACING, facing)
                     .setValue(net.minecraft.world.level.block.DoorBlock.HINGE, hinge).setValue(BlockStateProperties.OPEN, true)
                     .setValue(BlockStateProperties.POWERED, true);
-                var upper = lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
-                    net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
-                var fixture = portalGrid(pos, 2, 2);
-                var grid = fixture.grid();
-                var cells = fixture.cells();
-                populateDoorCorridor(grid, cells, pos, lower, upper);
-                var inside = pos.west();
-                var house = new net.methanium.veiled.map.model.position.PositionRegion(inside.getX(), inside.getY(), inside.getZ(), 0, 0, 1);
-                var map = portalMap(pos, house, "door-collision", "Door collision");
-                var topology = AcousticTopologyCompiler.compile(map, grid, Map.of(), cells);
-                level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
-                level.setBlock(pos, lower, 2);
-                level.setBlock(pos.above(), upper, 2);
-                var houseRoom = topology.nightRooms().roomAt(inside);
+                var fixture = doorFixture(level, pos, lower, "door-collision", "Door collision");
+                var topology = fixture.topology();
+                var houseRoom = fixture.houseRoom();
                 var ownedRooms = Set.of(houseRoom);
-                var originalLower = level.getBlockState(pos);
-                var originalUpper = level.getBlockState(pos.above());
+                var originalLower = fixture.originalLower();
+                var originalUpper = fixture.originalUpper();
                 new MatchPortalGeometryValidator().validate(level, topology, ownedRooms);
                 helper.assertTrue(level.getBlockState(pos).equals(originalLower), "Preparation changed the lower door");
                 helper.assertTrue(level.getBlockState(pos.above()).equals(originalUpper), "Preparation changed the upper door");
@@ -95,6 +136,18 @@ public final class PortalStateGameTests {
                             == level.getBlockState(pos.above()).getValue(net.minecraft.world.level.block.DoorBlock.FACING), "Door halves share physical facing");
                     }
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    helper.assertTrue(controller.physicallySettled(pos), "Both door halves must verify before settlement");
+                    var closed = level.getBlockState(pos);
+                    helper.assertFalse(level.setBlock(pos, closed.setValue(BlockStateProperties.OPEN, true), 2),
+                        "A denied write must not open the door");
+                    helper.assertTrue(controller.physicallySettled(pos), "A denied write must not dirty a settled unit");
+                    level.getChunkAt(pos.above()).setBlockState(pos.above(),
+                        level.getBlockState(pos.above()).setValue(BlockStateProperties.OPEN, true), 2);
+                    MatchPortalStateController.committedChange(level, pos.above());
+                    helper.assertFalse(controller.physicallySettled(pos), "An upper-half change must dirty the whole door");
+                    controller.reconcilePhysicalStates();
+                    helper.assertTrue(controller.physicallySettled(pos), "Repair must verify the complete door pair");
+                    helper.assertFalse(level.getBlockState(pos.above()).getValue(BlockStateProperties.OPEN), "Repair left the upper half open");
                     controller.synchronize(MatchPhase.MORNING);
                     // Model a recorded maintenance deletion without weakening production lock writes.
                     for (var cell : List.of(pos, pos.above())) {
@@ -203,6 +256,23 @@ public final class PortalStateGameTests {
         }
         helper.succeed();
     }
+    private record DoorFixture(AcousticTopology topology, AcousticRoomId houseRoom, BlockState originalLower,
+            BlockState originalUpper) {}
+
+    private static DoorFixture doorFixture(ServerLevel level, BlockPos pos, BlockState lower, String id, String name) {
+        var upper = lower.setValue(net.minecraft.world.level.block.DoorBlock.HALF,
+            net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        var fixture = portalGrid(pos, 2, 2);
+        populateDoorCorridor(fixture.grid(), fixture.cells(), pos, lower, upper);
+        var inside = pos.west();
+        var house = new net.methanium.veiled.map.model.position.PositionRegion(inside.getX(), inside.getY(), inside.getZ(), 0, 0, 1);
+        var topology = AcousticTopologyCompiler.compile(portalMap(pos, house, id, name), fixture.grid(), Map.of(), fixture.cells());
+        level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
+        level.setBlock(pos, lower, 2);
+        level.setBlock(pos.above(), upper, 2);
+        return new DoorFixture(topology, topology.nightRooms().roomAt(inside), level.getBlockState(pos), level.getBlockState(pos.above()));
+    }
+
     private record PortalGrid(AcousticGrid grid, net.minecraft.world.level.block.state.BlockState[] cells) {}
 
     private static PortalGrid portalGrid(BlockPos pos, int xRadius, int upperY) {

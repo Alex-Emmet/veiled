@@ -7,9 +7,14 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 public abstract class CartographyRows<T> extends AbstractList<T> {
     public static final int ROWS_PER_BLOCK = 32;
+
+    public interface WeightedBlock {
+        CartographyWeight accountingWeight();
+    }
     private final Function<? super T, String> identity;
 
     public record Bounds(double left, double top, double right, double bottom) {
@@ -49,7 +54,35 @@ public abstract class CartographyRows<T> extends AbstractList<T> {
             if (block.isEmpty() || block.size() > ROWS_PER_BLOCK)
                 throw new IllegalArgumentException("Invalid cartography row block size");
         }
-        return new BlockRows<>(blocks, identity);
+        var retained = new ArrayList<List<T>>();
+        for (var block : blocks) retained.add(block instanceof WeightedBlock ? block : new StoredBlock<>(block));
+        return new BlockRows<>(retained, identity);
+    }
+
+    private static final class StoredBlock<T> extends AbstractList<T> implements WeightedBlock {
+        private final List<T> rows;
+        private final CartographyWeight weight;
+
+        StoredBlock(List<T> rows) {
+            this(rows, conservativeWeight(rows.size()));
+        }
+
+        StoredBlock(List<T> rows, CartographyWeight weight) {
+            this.rows = rows;
+            this.weight = weight;
+        }
+
+        @Override public T get(int index) { return rows.get(index); }
+        @Override public int size() { return rows.size(); }
+        @Override public CartographyWeight accountingWeight() { return weight; }
+    }
+
+    public CartographyWeight accountingWeight() {
+        return conservativeWeight(size());
+    }
+
+    private static CartographyWeight conservativeWeight(int rows) {
+        return new CartographyWeight(Math.multiplyExact(rows, (long) CartographyWeight.MAX_ROW_BYTES), rows, Math.multiplyExact(rows, (long) CartographyLimits.POLYGON_VERTICES));
     }
 
     public final int indexOfId(String id) {
@@ -131,13 +164,50 @@ public abstract class CartographyRows<T> extends AbstractList<T> {
     private static final class BlockRows<T> extends CartographyRows<T> {
         private final List<List<T>> blocks;
         private final int[] starts;
+        private final CartographyWeight weight;
 
         BlockRows(List<? extends List<T>> blocks, Function<? super T, String> identity) {
             super(identity);
-            this.blocks = List.copyOf(blocks);
+            var retained = new ArrayList<List<T>>();
+            var summary = CartographyWeight.ZERO;
+            for (var block : blocks) {
+                if (block instanceof WeightedBlock weighted) {
+                    summary = summary.plus(weighted.accountingWeight());
+                    retained.add(block);
+                } else if (block instanceof Range<?>) {
+                    var rangeWeight = conservativeWeight(block.size());
+                    summary = summary.plus(rangeWeight);
+                    retained.add(new StoredBlock<>(block, rangeWeight));
+                } else {
+                    var blockWeight = CartographyWeight.ZERO;
+                    for (var row : block) {
+                        long bytes = 128;
+                        long vertices = 0;
+                        if (row instanceof MapElement.Label label) {
+                            bytes += 4L * (label.id().length() + label.text().length());
+                        } else if (row instanceof MapHotspot hotspot) {
+                            bytes += CartographyWeight.MAX_ROW_BYTES;
+                            vertices = hotspot.polygon().size();
+                        } else if (row instanceof MapWorldRegion region) {
+                            bytes += 4L * (region.id().length() + region.name().length());
+                            vertices = region.footprint().size();
+                            bytes += vertices * 16L;
+                        }
+                        blockWeight = blockWeight.plus(new CartographyWeight(bytes, 1, vertices));
+                    }
+                    summary = summary.plus(blockWeight);
+                    retained.add(new StoredBlock<>(block, blockWeight));
+                }
+            }
+            this.blocks = List.copyOf(retained);
+            weight = summary;
             starts = new int[blocks.size() + 1];
             for (int block = 0; block < blocks.size(); block++)
                 starts[block + 1] = Math.addExact(starts[block], blocks.get(block).size());
+        }
+
+        @Override public CartographyWeight accountingWeight() {
+            return weight;
         }
 
         @Override public int size() {
@@ -160,7 +230,9 @@ public abstract class CartographyRows<T> extends AbstractList<T> {
                 int first = Math.max(start, starts[block]);
                 int last = Math.min(end, starts[block + 1]);
                 if (first >= last) continue;
-                if (blocks.get(block) instanceof Range<?> range) {
+                var rows = blocks.get(block);
+                if (rows instanceof StoredBlock<T> stored) rows = stored.rows;
+                if (rows instanceof Range<?> range) {
                     int index = range.indexOfId(id, first - starts[block], last - starts[block]);
                     if (index >= 0) return starts[block] + index;
                 } else {

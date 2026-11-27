@@ -34,7 +34,7 @@ public interface AbilityEffect {
 
         @Override
         default boolean resolve(ResolutionContext context, AbilityIntent intent, ResolutionAccumulator output) {
-            return begin(context, intent, output).finish();
+            return begin(context, intent, output).finishBlocking();
         }
     }
 }

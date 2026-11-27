@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.archive.StorageBudget;
@@ -14,6 +13,7 @@ import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.hosting.catalogue.archive.SortedPathInventory;
 import net.methanium.veiled.server.lobby.LobbyRelease;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventoryReader;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 
 final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
@@ -22,7 +22,7 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
     private final LobbyReleaseIdentity identity;
     private final Path source;
     private final String prefix;
-    private final List<LobbyRelease.Artifact> manifest;
+    private final VerifiedLobbyBundle bundle;
     private final SortedPathInventory directories;
     private final IoCancellation cancellation;
     private long directoryCount, fileCount, bytes;
@@ -47,21 +47,13 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
         this.source = source;
         this.prefix = PackagePaths.relative(bundle.worldRoot(), source) + "/";
         this.cancellation = cancellation;
-        this.manifest = orderedArtifacts(bundle.release().artifacts(), cancellation);
+        this.bundle = bundle;
         this.directories = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check);
     }
 
-    private static List<LobbyRelease.Artifact> orderedArtifacts(List<LobbyRelease.Artifact> artifacts, IoCancellation cancellation) {
-        for (int i = 1; i < artifacts.size(); i++) {
-            cancellation.check();
-            if (artifacts.get(i - 1).path().compareTo(artifacts.get(i).path()) > 0)
-                return artifacts.stream().sorted(Comparator.comparing(LobbyRelease.Artifact::path)).toList();
-        }
-        return artifacts;
-    }
-
     private void inventorySource() throws IOException {
-        try (var folded = new SortedPathInventory(String.CASE_INSENSITIVE_ORDER, cancellation::check)) {
+        try (var folded = new SortedPathInventory(String.CASE_INSENSITIVE_ORDER, cancellation::check);
+                var observed = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check)) {
             for (String name : PrimaryLobbyJournalStore.DIRECTORIES) {
                 cancellation.check();
                 directories.add(name);
@@ -80,20 +72,27 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
                         return;
                     }
                     PrimaryLobbyFiles.checkFile(path);
-                    var expected = lookup(relative);
-                    if (expected == null || expected.length() != Files.size(path))
-                        throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
-                            "Terrain differs from the sealed inventory: " + path, null);
+                    observed.add(relative);
                     fileCount++;
                 });
             }
-            try (var verified = folded.finish(); var rows = rows()) {
+            try (var verified = folded.finish(); var actual = observed.finish(); var rows = rows()) {
                 long found = 0;
                 bytes = StorageBudget.RESERVE_BYTES;
                 for (LobbyCopyPlan.File file; (file = rows.nextFile()) != null;) {
+                    String name = actual.next();
+                    if (name == null || file.path().compareTo(name) < 0)
+                        throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_MISSING,
+                            "Terrain files are missing from the retained bundle: " + source, null);
+                    if (!file.path().equals(name) || Files.size(PackagePaths.resolve(source, file.path())) != file.length())
+                        throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                            "Terrain differs from the sealed inventory: " + source, null);
                     found++;
                     bytes = Math.addExact(bytes, file.length());
                 }
+                if (actual.next() != null)
+                    throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_INVALID,
+                        "Terrain has undeclared files: " + source, null);
                 if (found != fileCount)
                     throw new CandidateContentRejected(CandidateContentRejected.Reason.ARTIFACT_MISSING,
                         "Terrain files are missing from the retained bundle: " + source, null);
@@ -103,34 +102,18 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
         }
     }
 
-    private LobbyRelease.Artifact lookup(String name) {
-        String key = prefix + name;
-        int low = 0, high = manifest.size();
-        while (low < high) {
-            int middle = low + (high - low) / 2;
-            var row = manifest.get(middle);
-            int order = row.path().compareTo(key);
-            if (order == 0) return row;
-            if (order < 0) low = middle + 1;
-            else high = middle;
-        }
-        return null;
-    }
-
     @Override public UUID saveOwnerId() { return owner; }
     @Override public UUID operationId() { return operation; }
     @Override public LobbyReleaseIdentity identity() { return identity; }
 
     @Override public Rows rows() throws IOException {
         var names = directories.finish();
-        var files = manifest.iterator();
+        var files = bundle.inventory(cancellation);
         return new Rows() {
             @Override public String nextDirectory() throws IOException { return names.next(); }
 
-            @Override public LobbyCopyPlan.File nextFile() {
-                while (files.hasNext()) {
-                    cancellation.check();
-                    var file = files.next();
+            @Override public LobbyCopyPlan.File nextFile() throws IOException {
+                for (LobbyRelease.Artifact file; (file = files.next()) != null;) {
                     if (!file.path().startsWith(prefix)) continue;
                     String relative = file.path().substring(prefix.length());
                     if (terrainPath(relative)) return new LobbyCopyPlan.File(relative, file.length(), file.sha256());
@@ -138,7 +121,7 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
                 return null;
             }
 
-            @Override public void close() throws IOException { names.close(); }
+            @Override public void close() throws IOException { try (files) { names.close(); } }
         };
     }
 
@@ -150,12 +133,34 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
         PrimaryLobbyFiles.checkDirectories(staging);
         if (!complete && Files.notExists(staging, LinkOption.NOFOLLOW_LINKS)) return;
 
-        try (var copiedDirectories = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check)) {
-            var copy = new CopyCheck(staging, complete, copiedDirectories);
-            FileTreeOps.visit(staging, cancellation, copy::visit);
+        try (var copiedDirectories = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check);
+                var copiedFiles = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check)) {
+            FileTreeOps.visit(staging, cancellation, path -> {
+                if (path.equals(staging)) return;
+                String name = LobbyCopyPlan.copyPath(staging, path);
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) copiedDirectories.add(name);
+                else { PrimaryLobbyFiles.checkFile(path); copiedFiles.add(name); }
+            });
             verifyDirectories(staging, copiedDirectories, complete);
-            if (complete && copy.files != fileCount)
-                throw new PrimaryLobbyInstaller.IdentityException("Incomplete lobby copy " + staging);
+            long found = 0;
+            try (var actual = copiedFiles.finish(); var expected = rows()) {
+                var allowed = expected.nextFile();
+                for (String name; (name = actual.next()) != null;) {
+                    while (allowed != null && allowed.path().compareTo(name) < 0) allowed = expected.nextFile();
+                    if (allowed == null || !allowed.path().equals(name))
+                        throw new PrimaryLobbyInstaller.IdentityException("Undeclared lobby copy file " + staging.resolve(name));
+                    var path = PackagePaths.resolve(staging, name);
+                    long length = Files.size(path);
+                    boolean owned = length == allowed.length()
+                        ? allowed.sha256().equals(LobbyCopyPlan.digest(path, cancellation))
+                        : !complete && length < allowed.length()
+                            && LobbyCopyPlan.isPrefix(path, PackagePaths.resolve(source, name), length, cancellation);
+                    if (!owned) throw new PrimaryLobbyInstaller.IdentityException("Changed lobby copy path " + path);
+                    found++;
+                    allowed = expected.nextFile();
+                }
+            }
+            if (complete && found != fileCount) throw new PrimaryLobbyInstaller.IdentityException("Incomplete lobby copy " + staging);
         }
     }
 
@@ -173,39 +178,6 @@ final class LobbyTerrainInventory implements LobbyCopyInventory, AutoCloseable {
             }
             if (complete && found != directoryCount)
                 throw new PrimaryLobbyInstaller.IdentityException("Incomplete lobby copy directories " + staging);
-        }
-    }
-
-    private final class CopyCheck {
-        private final Path staging;
-        private final boolean complete;
-        private final SortedPathInventory copiedDirectories;
-        private long files;
-
-        private CopyCheck(Path staging, boolean complete, SortedPathInventory copiedDirectories) {
-            this.staging = staging;
-            this.complete = complete;
-            this.copiedDirectories = copiedDirectories;
-        }
-
-        private void visit(Path path) throws IOException {
-            if (path.equals(staging)) return;
-
-            String name = LobbyCopyPlan.copyPath(staging, path);
-            if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                copiedDirectories.add(name);
-                return;
-            }
-            var expected = terrainPath(name) ? lookup(name) : null;
-            if (expected == null) throw new PrimaryLobbyInstaller.IdentityException("Undeclared lobby copy file " + path);
-            PrimaryLobbyFiles.checkFile(path);
-            long length = Files.size(path);
-            boolean owned = length == expected.length()
-                ? expected.sha256().equals(LobbyCopyPlan.digest(path, cancellation))
-                : !complete && length < expected.length()
-                    && LobbyCopyPlan.isPrefix(path, PackagePaths.resolve(source, name), length, cancellation);
-            if (!owned) throw new PrimaryLobbyInstaller.IdentityException("Changed lobby copy path " + path);
-            files++;
         }
     }
 

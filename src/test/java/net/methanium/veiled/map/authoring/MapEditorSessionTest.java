@@ -113,7 +113,7 @@ class MapEditorSessionTest {
     }
 
     @Test
-    void generalUndoInvalidatesIndependentCartographyHistoryAndSaveClearsBoth() {
+    void generalUndoInvalidatesIndependentCartographyHistoryAndSaveRetainsIt() {
         var document = new MapEditorDocument(
             new MapDraft("test", "Original", "test", new CircularPlayArea(0, 0, 10))
         );
@@ -127,9 +127,15 @@ class MapEditorSessionTest {
         document.redo();
         document.mutate(draft -> draft.setCartography(null));
         assertTrue(document.canUndoCartography());
+        long historyBytes = document.historyBytes();
         document.markSaved(1);
-        assertFalse(document.canUndoCartography());
-        assertFalse(document.canRedoCartography());
+        assertEquals(historyBytes, document.historyBytes());
+        assertTrue(document.undoCartography());
+        assertTrue(document.dirty());
+        assertTrue(document.redoCartography());
+        assertFalse(document.dirty());
+
+        document.discardHistory();
         assertEquals(0, document.historyBytes());
     }
 
@@ -166,7 +172,8 @@ class MapEditorSessionTest {
         assertTrue(document.undo()); assertTrue(document.undo());
         assertEquals("One", document.draft().displayName());
         assertFalse(document.undo());
-        document.markSaved(1); assertEquals(0, document.historyBytes());
+        document.markSaved(1);
+        assertTrue(document.canRedo());
     }
     @Test
     void mutationUndoAndRedoAdvanceDraftAndViewRevisions() {
@@ -230,10 +237,29 @@ class MapEditorSessionTest {
         session.markSaved(1);
 
         assertFalse(session.dirty());
-        assertFalse(session.canUndo());
-        assertFalse(session.canRedo());
         assertEquals(1, session.baseMapRevision());
         assertTrue(session.persisted());
+        assertTrue(session.undo());
+        assertTrue(session.dirty());
+        assertTrue(session.redo());
+        assertFalse(session.dirty());
+    }
+
+    @Test
+    void acknowledgementUsesCapturedStateAsTheSavedBaseline() {
+        var document = changedDocument();
+        var saved = document.snapshot();
+        document.mutate(draft -> draft.setDisplayName("Later edit"));
+
+        document.markSaved(1, saved);
+
+        assertEquals("Later edit", document.draft().displayName());
+        assertTrue(document.dirty());
+        assertTrue(document.undo());
+        assertEquals(saved, document.snapshot());
+        assertFalse(document.dirty());
+        assertTrue(document.redo());
+        assertTrue(document.dirty());
     }
     private static MapEditorDocument changedDocument() {
         var session = new MapEditorDocument(new MapDraft("test", "Test", "test", new CircularPlayArea(0, 0, 10)));

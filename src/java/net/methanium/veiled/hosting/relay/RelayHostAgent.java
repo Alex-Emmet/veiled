@@ -89,6 +89,8 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     public RelayHostAgent(HostedServerContext context,MinecraftServer server,HostingConfiguration config,InetSocketAddress game,
             InetSocketAddress svc,RelayReservation reservation, RelayEpoch epoch) throws IOException,InterruptedException {
+        if (context.admissionLimits().activeExternalConnections() > reservation.peerCapacity())
+            throw new IOException("Relay capacity is smaller than the hosted room capacity");
         this.epoch=epoch;
         this.context=context; this.server=server; this.config=config; this.game=game; this.svc=svc;
         this.reservation=reservation;
@@ -125,7 +127,20 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     public JoinCode code() { return code; }
     public boolean available() { return activated && !closed.get() && !control.isClosed() && endpointsReady() && RelayBindings.current(server, context, epoch); }
-    public synchronized JoinCode regenerate() throws IOException,InterruptedException {
+    public CompletableFuture<JoinCode> regenerateAsync() {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return regenerate();
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new CompletionException(failure);
+            } catch (IOException failure) {
+                throw new CompletionException(failure);
+            }
+        }, workers);
+    }
+
+    private synchronized JoinCode regenerate() throws IOException,InterruptedException {
         requireCurrent();
         if (regeneration==null) regeneration=UUID.randomUUID();
         try {
@@ -181,7 +196,9 @@ public final class RelayHostAgent implements AutoCloseable {
         try {
             var in=frame.input(); if (!HostingProtocol.session(in).equals(epoch.remoteSession())) throw new IOException("Relay generation mismatch");
             peer=new PeerId(HostingProtocol.uuid(in)); SecretToken ticket=new SecretToken(HostingProtocol.text(in,43)); var grant=VoiceGrant.read(in); HostingProtocol.end(in);
-            if (!grant.session().equals(epoch.remoteSession()) || !grant.peer().equals(peer) || closed.get() || peers.size()>=16 || peers.putIfAbsent(peer,owned)!=null) throw new IOException("Host peer capacity reached");
+            if (!grant.session().equals(epoch.remoteSession()) || !grant.peer().equals(peer) || closed.get()
+                    || peers.size() >= reservation.peerCapacity() || peers.putIfAbsent(peer, owned) != null)
+                throw new IOException("Host peer capacity reached");
             PeerId boundPeer=peer;
             owned.backend=owned.resources.own(new java.net.Socket()); owned.backend.connect(game,10_000);
             owned.binding=owned.resources.own(PeerBindingRegistry.register(server,owned.backend.getLocalSocketAddress(),epoch,peer,stage -> state(boundPeer,stage)));

@@ -48,11 +48,6 @@ public final class H2SourceDatabase implements AutoCloseable {
         T run(Connection connection) throws SQLException, IOException;
     }
 
-    @FunctionalInterface
-    interface SchemaInstaller {
-        void install(Connection connection) throws SQLException;
-    }
-
     private final Driver driver;
     private final String jdbcUrl;
     private final Connection keeper;
@@ -60,25 +55,33 @@ public final class H2SourceDatabase implements AutoCloseable {
     private final Semaphore ordinary;
     private final Semaphore settlement = new Semaphore(1);
     private final H2PathSourceRepository repository;
+    private final SourceRetentionService retention;
     private final H2PublicationRepository publications;
+    private final NativeGenerationSchema.Identity nativeGeneration;
     private boolean closed;
     private boolean backingUp;
     private int active;
     private int fileActivities;
 
     public static H2SourceDatabase create(Path directory, int ordinaryConnections) throws IOException, SQLException {
-        return new H2SourceDatabase(directory, ordinaryConnections, true, false);
+        return new H2SourceDatabase(directory, ordinaryConnections, true, false, null);
     }
 
     public static H2SourceDatabase open(Path directory, int ordinaryConnections) throws IOException, SQLException {
-        return new H2SourceDatabase(directory, ordinaryConnections, false, true);
+        return new H2SourceDatabase(directory, ordinaryConnections, false, true, null);
+    }
+
+    static H2SourceDatabase openSelected(Path directory, int connections, NativeGenerationSchema.Identity expected)
+            throws IOException, SQLException {
+        return new H2SourceDatabase(directory, connections, false, true, identity -> Objects.equals(identity, expected));
     }
 
     static H2SourceDatabase openForRestore(Path directory) throws IOException, SQLException {
-        return new H2SourceDatabase(directory, 1, false, false);
+        return new H2SourceDatabase(directory, 1, false, false, null);
     }
 
-    private H2SourceDatabase(Path directory, int ordinaryConnections, boolean create, boolean recover)
+    private H2SourceDatabase(Path directory, int ordinaryConnections, boolean create, boolean recover,
+            java.util.function.Predicate<NativeGenerationSchema.Identity> selected)
             throws IOException, SQLException {
         if (ordinaryConnections < 1) throw new IllegalArgumentException("At least one ordinary connection is required");
         String engine = engineVersion();
@@ -118,8 +121,11 @@ public final class H2SourceDatabase implements AutoCloseable {
             }
             opened = connect(create ? url : jdbcUrl);
             configure(opened, create, engine);
-            H2PhotographSchema.configure(opened, driver);
-            NamedMapDrafts.configure(opened, driver);
+            nativeGeneration = NativeGenerationSchema.verifyIfPresent(opened, driver);
+            if (selected != null && !selected.test(nativeGeneration))
+                throw new IOException("Database migration identity differs from its selector");
+            H2PhotographSchema.configure(opened, driver, create);
+            NamedMapDrafts.configure(opened, driver, create);
             if (create) {
                 var contents = StandardCharsets.US_ASCII.encode(engine);
                 while (contents.hasRemaining()) owner.write(contents);
@@ -134,6 +140,7 @@ public final class H2SourceDatabase implements AutoCloseable {
 
         keeper = opened;
         repository = new H2PathSourceRepository(this);
+        retention = new SourceRetentionService(this);
         publications = new H2PublicationRepository(this, new PublicationFiles(root.resolve("publication-blobs")));
         try {
             if (recover) publications.photographs().recoverPending();
@@ -144,7 +151,9 @@ public final class H2SourceDatabase implements AutoCloseable {
     }
 
     public H2PathSourceRepository repository() { return repository; }
+    public SourceRetentionService retention() { return retention; }
     public H2PublicationRepository publications() { return publications; }
+    NativeGenerationSchema.Identity nativeGeneration() { return nativeGeneration; }
 
     synchronized FileActivity fileActivity() throws SQLException {
         if (closed) throw new SQLException("Source database is closed");
@@ -270,16 +279,7 @@ public final class H2SourceDatabase implements AutoCloseable {
             throw new SQLException("Unexpected H2 driver or database version");
         }
 
-        var ddl = new ArrayList<String>();
-        ddl.add(METADATA_SQL.strip());
-        for (String schema : new String[]{SOURCE_SCHEMA, PUBLICATION_SCHEMA}) {
-            try (var resource = H2SourceDatabase.class.getResourceAsStream(schema)) {
-                if (resource == null) throw new IOException("Missing schema resource " + schema);
-                Arrays.stream(new String(resource.readAllBytes(), StandardCharsets.UTF_8).split(";"))
-                    .map(String::strip).filter(sql -> !sql.isEmpty()).forEach(ddl::add);
-            }
-        }
-        for (var table : SourceTable.values()) ddl.addAll(table.schema());
+        var ddl = sourceSchema();
         byte[] migrationDigest = hash(String.join(";\n", ddl) + "\nLink coverage tile shifts " + SourceLinkCells.partition());
         try (var statement = connection.createStatement()) {
             statement.execute("SET WRITE_DELAY 0");
@@ -306,30 +306,44 @@ public final class H2SourceDatabase implements AutoCloseable {
         if (invalidHead != null) throw new SQLException("Invalid draft head for map " + invalidHead);
     }
 
-    static void configureSchema(Connection connection, Driver driver, String schema, String mismatch,
-            SchemaInstaller installer, String... dependencies) throws SQLException {
-        installer.install(connection);
-
-        var options = new Properties();
-        options.setProperty("user", "sa");
-        try (var reference = driver.connect("jdbc:h2:mem:", options); var statement = reference.createStatement()) {
-            for (String dependency : dependencies) statement.execute(dependency);
-            installer.install(reference);
-            if (!schemaDefinition(connection, schema).equals(schemaDefinition(reference, schema))) {
-                throw new SQLException(mismatch);
-            }
+    void verifyNativeMigrationSource() throws SQLException, IOException {
+        var scope = H2SchemaFingerprint.Scope.PUBLIC;
+        try (var reference = schemaReference(driver, sourceSchema().toArray(String[]::new))) {
+            var actual = read(connection -> H2SchemaFingerprint.read(connection, scope));
+            if (!actual.matches(H2SchemaFingerprint.read(reference, scope)))
+                throw new SQLException("Native migration predecessor differs from the registered source-v1 structure");
         }
     }
 
-    private static List<String> schemaDefinition(Connection connection, String schema) throws SQLException {
-        return Jdbc.rows(connection, "SCRIPT NODATA NOPASSWORDS NOSETTINGS SCHEMA " + schema, row -> row.getString(1))
-            .stream().filter(command -> !command.startsWith("--"))
-            .map(command -> command.replaceFirst("^CREATE MEMORY TABLE ", "CREATE CACHED TABLE "))
-            .sorted().toList();
+    private static java.util.List<String> sourceSchema() throws IOException {
+        var ddl = new ArrayList<String>();
+        ddl.add(METADATA_SQL.strip());
+        for (String schema : new String[]{SOURCE_SCHEMA, PUBLICATION_SCHEMA}) {
+            try (var resource = H2SourceDatabase.class.getResourceAsStream(schema)) {
+                if (resource == null) throw new IOException("Missing schema resource " + schema);
+                Arrays.stream(new String(resource.readAllBytes(), StandardCharsets.UTF_8).split(";"))
+                    .map(String::strip).filter(sql -> !sql.isEmpty()).forEach(ddl::add);
+            }
+        }
+        for (var table : SourceTable.values()) ddl.addAll(table.schema());
+        return ddl;
+    }
+
+    static Connection schemaReference(Driver driver, String... dependencies) throws SQLException {
+        var options = new Properties();
+        options.setProperty("user", "sa");
+        var reference = driver.connect("jdbc:h2:mem:", options);
+        try (var statement = reference.createStatement()) {
+            for (String dependency : dependencies) statement.execute(dependency);
+            return reference;
+        } catch (SQLException | RuntimeException failure) {
+            closeAfterFailure(reference, failure);
+            throw failure;
+        }
     }
 
     private static byte[] schemaDigest(Connection connection) throws SQLException {
-        var commands = Jdbc.rows(connection, "SCRIPT NODATA NOPASSWORDS NOSETTINGS SCHEMA PUBLIC", row -> row.getString(1));
+        var commands = H2SchemaFingerprint.script(connection, H2SchemaFingerprint.Scope.PUBLIC);
         // H2 includes statistics from automatic ANALYZE in the schema script.
         return hash(commands.stream().filter(command -> !command.startsWith("--"))
             .map(command -> COLUMN_SELECTIVITY.matcher(command).replaceAll("$1")).sorted()

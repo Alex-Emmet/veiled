@@ -29,6 +29,10 @@ public record NavigationRoute(List<Vec3> waypoints, List<TraversalType> segments
         this(waypoints, java.util.Collections.nCopies(Math.max(0, waypoints.size() - 1), TraversalType.WALK));
     }
 
+    public Vec3 segmentVector(int index) {
+        return waypoints.get(index + 1).subtract(waypoints.get(index));
+    }
+
     public double distanceSquared(Vec3 point) {
         double nearest = Double.POSITIVE_INFINITY;
         for (int i = 0; i < waypoints.size(); i++) {

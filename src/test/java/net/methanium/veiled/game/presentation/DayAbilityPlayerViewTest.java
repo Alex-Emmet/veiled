@@ -33,7 +33,7 @@ final class DayAbilityPlayerViewTest {
             session.tick(++tick);
         }
         assertEquals(MatchPhase.MORNING, session.phase());
-        session.tick(++tick);
+        SessionTestAccess.finishMorning(session);
         assertEquals(MatchPhase.FREE_DAY, session.phase());
         assertEquals(1, session.round());
         // The test map has no day spawn, so give projected positions a valid region.

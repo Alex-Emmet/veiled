@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.persistence.DurableWriteResult;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
@@ -27,8 +28,23 @@ final class LobbySealOperations {
 
     LobbyReleaseCodec.Document prepare(String releaseId, MapDefinition definition, PrimaryLobbyHostContract host,
             HostContentSnapshot content) throws IOException {
-        var release = store.snapshot(releaseId, definition, host, content);
-        return LobbyReleaseCodec.decode(releaseId, LobbyReleaseCodec.encode(release));
+        try (var pin = pins.pin(definition.worldTemplateId(), definition.artifactRevision())) {
+            var release = store.snapshot(releaseId, definition, host, content);
+            store.requireCurrentPublication(release);
+            return LobbyReleaseCodec.decode(releaseId, LobbyReleaseCodec.encode(release));
+        }
+    }
+
+    LobbyArtifactInventory.Paged stageInventory(LobbyReleaseCodec.Document document, java.nio.file.Path staging,
+            IoCancellation cancellation) throws IOException {
+        var identity = document.identity();
+        try (var pin = pins.pin(identity.templateId(), identity.artifactRevision())) {
+            store.requireCurrentPublication(document.release());
+            var inventory = store.stageInventoryAssets(document.release(), staging, cancellation);
+            store.requireCurrentPublication(document.release());
+            cancellation.check();
+            return inventory;
+        }
     }
 
     DurableWriteResult<LobbyReleaseCodec.Document> publish(UUID operationId, LobbyReleaseCodec.Document document) throws IOException {

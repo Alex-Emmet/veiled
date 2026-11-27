@@ -3,8 +3,6 @@ package net.methanium.veiled.infrastructure.world.preparation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 
 public final class ArtifactResidency<K, V> {
     public record Weight(long encodedBytes, long estimatedAcousticBytes, long estimatedNavigationBytes, long navigationUnits) {
@@ -28,17 +26,25 @@ public final class ArtifactResidency<K, V> {
     }
     private final long optionalBudget, optionalNavigationBudget;
     private final Map<K, Owner> available = new LinkedHashMap<>(16, .75f, true);
-    private final Set<Owner> owners = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Owner> owners = new java.util.LinkedHashSet<>();
+    private final java.util.concurrent.Executor cleanup;
+    private boolean pumping, pumpRequested, attaching;
+    private final ThreadLocal<Boolean> disposalAttempt = ThreadLocal.withInitial(() -> false);
     private final class Owner {
         final K key;
-        final V value;
+        V value;
         final Weight weight;
         final Runnable dispose;
         boolean retained = true;
         int leases;
-        Owner(K key, V value, Weight weight, java.util.function.BiFunction<V, java.util.function.Supplier<AutoCloseable>, V> attach, Runnable dispose) {
-            this.key = key; this.weight = weight; this.dispose = dispose;
-            this.value = attach.apply(value, () -> retainOwner(this));
+        boolean attached, running;
+        Throwable lastFailure;
+        final java.util.concurrent.CompletableFuture<Void> settled = new java.util.concurrent.CompletableFuture<>();
+        Owner(K key, V value, Weight weight, Runnable dispose) {
+            this.key = java.util.Objects.requireNonNull(key);
+            this.value = java.util.Objects.requireNonNull(value);
+            this.weight = java.util.Objects.requireNonNull(weight);
+            this.dispose = java.util.Objects.requireNonNull(dispose);
         }
     }
     public final class Lease implements AutoCloseable {
@@ -49,9 +55,13 @@ public final class ArtifactResidency<K, V> {
         public Lease retain() { synchronized (ArtifactResidency.this) { if (closed) throw new IllegalStateException("Artifact lease closed"); return new Lease(owner); } }
         @Override public void close() {
             synchronized (ArtifactResidency.this) {
+                checkAttachment();
                 if (closed) return;
-                closed = true; owner.leases--; collect(owner); evict();
+                closed = true;
+                owner.leases--;
+                evict();
             }
+            retryDisposals(16);
         }
     }
     public ArtifactResidency(long optionalBudget) {
@@ -59,59 +69,175 @@ public final class ArtifactResidency<K, V> {
     }
 
     ArtifactResidency(long optionalBudget, long optionalNavigationBudget) {
+        this(optionalBudget, optionalNavigationBudget, Runnable::run);
+    }
+
+    ArtifactResidency(long optionalBudget, long optionalNavigationBudget, java.util.concurrent.Executor cleanup) {
         if (optionalBudget < 0 || optionalNavigationBudget < 0) throw new IllegalArgumentException("optional budget");
+        this.cleanup = java.util.Objects.requireNonNull(cleanup);
         this.optionalBudget = optionalBudget;
         this.optionalNavigationBudget = optionalNavigationBudget;
     }
     public synchronized Lease acquire(K key) {
+        checkAttachment();
         var owner = available.get(key);
         return owner == null ? null : new Lease(owner);
     }
     private synchronized Lease retainOwner(Owner owner) {
-        if (!owners.contains(owner)) throw new IllegalStateException("Artifact owner released");
+        if (!owners.contains(owner) || !owner.attached || owner.running || (!owner.retained && owner.leases == 0)) throw new IllegalStateException("Artifact owner released");
         return new Lease(owner);
     }
     public Lease admit(K key, V value, Weight weight) {
         return admit(key, value, weight, (data, retain) -> data, () -> {});
     }
 
-    public synchronized Lease admit(K key, V value, Weight weight,
+    /** Validated candidates become owned before attachment, including duplicates and attachment failures. */
+    public Lease admit(K key, V value, Weight weight,
             java.util.function.BiFunction<V, java.util.function.Supplier<AutoCloseable>, V> attach, Runnable dispose) {
-        var owner = available.get(key);
-        if (owner == null) {
-            try {
-                owner = new Owner(key, value, weight, attach, dispose);
-            } catch (RuntimeException | Error failure) {
-                dispose.run();
-                throw failure;
+        return admitOwned(key, value, weight, attach, dispose);
+    }
+
+    public Lease admitOwned(K key, V value, Weight weight,
+            java.util.function.BiFunction<V, java.util.function.Supplier<AutoCloseable>, V> attach, Runnable dispose) {
+        java.util.Objects.requireNonNull(attach);
+        var candidate = new Owner(key, value, weight, dispose);
+        try {
+            synchronized (this) {
+                take(candidate);
+                var owner = available.get(key);
+                if (owner == null) {
+                    try {
+                        attaching = true;
+                        candidate.value = java.util.Objects.requireNonNull(attach.apply(value, () -> retainOwner(candidate)));
+                        candidate.attached = true;
+                        available.put(key, candidate);
+                        owner = candidate;
+                    } catch (RuntimeException | Error failure) {
+                        candidate.retained = false;
+                        throw failure;
+                    } finally {
+                        attaching = false;
+                    }
+                } else candidate.retained = false;
+                var lease = new Lease(owner);
+                evict();
+                return lease;
             }
-            available.put(key, owner);
-            owners.add(owner);
-        } else {
-            dispose.run();
-        }
-
-        var lease = new Lease(owner);
-        evict();
-        return lease;
-    }
-
-    public synchronized void invalidate(K key) {
-        var owner = available.remove(key);
-        if (owner != null) { owner.retained = false; collect(owner); }
-    }
-
-    synchronized void invalidateMatching(java.util.function.Predicate<K> matches) {
-        for (K key : java.util.List.copyOf(available.keySet())) {
-            if (matches.test(key)) invalidate(key);
+        } finally {
+            retryDisposals(16);
         }
     }
-    private void collect(Owner owner) {
-        if (!owner.retained && owner.leases == 0 && owners.remove(owner)) {
-            available.remove(owner.key, owner);
-            owner.dispose.run();
+
+    public void discardOwned(K key, V value, Weight weight, Runnable dispose) {
+        var candidate = new Owner(key, value, weight, dispose);
+        candidate.retained = false;
+        synchronized (this) {
+            take(candidate);
+        }
+        retryDisposals(16);
+    }
+
+    private void take(Owner candidate) {
+        checkAttachment();
+        owners.add(candidate);
+    }
+
+    public void invalidate(K key) {
+        synchronized (this) {
+            checkAttachment();
+            var owner = available.remove(key);
+            if (owner != null) owner.retained = false;
+        }
+        retryDisposals(16);
+    }
+
+    void invalidateMatching(java.util.function.Predicate<K> matches) {
+        synchronized (this) {
+            checkAttachment();
+            var selected = available.keySet().stream().filter(matches).toList();
+            for (var key : selected) available.remove(key).retained = false;
+        }
+        retryDisposals(16);
+    }
+
+    public void retryDisposals(int allowance) {
+        pumpDisposals(allowance, true);
+    }
+
+    void pumpDisposals() {
+        pumpDisposals(16, false);
+    }
+
+    private void pumpDisposals(int allowance, boolean retryFailures) {
+        if (disposalAttempt.get()) return;
+        if (allowance < 0) throw new IllegalArgumentException("disposal allowance");
+        synchronized (this) {
+            checkAttachment();
+            if (pumping) {
+                if (!retryFailures) pumpRequested = true;
+                return;
+            }
+            pumping = true;
+        }
+        boolean released = false;
+        try {
+            boolean retry = retryFailures;
+            while (true) {
+                java.util.List<Owner> batch;
+                synchronized (this) {
+                    boolean includeFailures = retry;
+                    batch = owners.stream().filter(owner -> !owner.retained && owner.leases == 0 && !owner.running
+                            && !(owner.lastFailure instanceof Error)
+                            && (includeFailures || owner.lastFailure == null
+                                || owner.lastFailure instanceof java.util.concurrent.RejectedExecutionException))
+                        .limit(allowance).toList();
+                }
+                for (var owner : batch) {
+                    synchronized (this) { owner.running = true; }
+                    try {
+                        cleanup.execute(() -> dispose(owner));
+                    } catch (RuntimeException failure) {
+                        settle(owner, failure);
+                    }
+                }
+                synchronized (this) {
+                    if (!pumpRequested) {
+                        pumping = false;
+                        released = true;
+                        return;
+                    }
+                    pumpRequested = false;
+                }
+                retry = false;
+            }
+        } finally {
+            if (!released) synchronized (this) { pumping = false; }
         }
     }
+
+    private void dispose(Owner owner) {
+        Throwable failure = null;
+        disposalAttempt.set(true);
+        try { owner.dispose.run(); }
+        catch (RuntimeException | Error problem) { failure = problem; }
+        finally {
+            settle(owner, failure);
+            disposalAttempt.remove();
+        }
+        if (failure instanceof Error fatal) throw fatal;
+    }
+
+    private void settle(Owner owner, Throwable failure) {
+        synchronized (this) {
+            owner.running = false;
+            owner.lastFailure = failure;
+            owners.remove(owner);
+            if (failure != null) owners.add(owner);
+            else available.remove(owner.key, owner);
+        }
+        if (failure == null) owner.settled.complete(null);
+    }
+
     private void evict() {
         long optional = 0, navigation = 0;
         for (var owner : available.values()) {
@@ -127,16 +253,54 @@ public final class ArtifactResidency<K, V> {
             optional -= owner.weight.optionalBytes();
             navigation -= owner.weight.navigationUnits();
             owner.retained = false;
-            collect(owner);
+            available.remove(owner.key, owner);
         }
     }
-    public synchronized void evictOptional() {
-        for (var owner : java.util.List.copyOf(available.values())) {
-            if (owner.leases == 0) invalidate(owner.key);
+    public void evictOptional() {
+        synchronized (this) {
+            checkAttachment();
+            for (var owner : java.util.List.copyOf(available.values())) {
+                if (owner.leases == 0) {
+                    owner.retained = false;
+                    available.remove(owner.key, owner);
+                }
+            }
         }
+        retryDisposals(16);
     }
 
-    public synchronized void clear() { for (K key : java.util.List.copyOf(available.keySet())) invalidate(key); }
+    public void clear() {
+        synchronized (this) {
+            for (var owner : available.values()) owner.retained = false;
+            available.clear();
+        }
+        retryDisposals(16);
+    }
+
+    private void checkAttachment() {
+        if (attaching) throw new IllegalStateException("Artifact attachment must not reenter residency");
+    }
+
+    public record DisposalStatus(int pendingOwners, long retainedBytes, Throwable lastFailure) {}
+
+    public synchronized DisposalStatus disposalStatus() {
+        int pending = 0;
+        long bytes = 0;
+        Throwable failure = null;
+        for (var owner : owners) {
+            if (owner.retained) continue;
+            pending++;
+            bytes += owner.weight.estimatedRetainedBytes();
+            if (owner.lastFailure != null) failure = owner.lastFailure;
+        }
+        return new DisposalStatus(pending, bytes, failure);
+    }
+
+    public synchronized java.util.concurrent.CompletableFuture<Void> physicalSettlement() {
+        return java.util.concurrent.CompletableFuture.allOf(owners.stream().filter(owner -> !owner.retained)
+            .map(owner -> owner.settled).toArray(java.util.concurrent.CompletableFuture[]::new));
+    }
+
     public synchronized Status status() {
         long resident = 0, optional = 0, active = 0, encoded = 0, decoded = 0;
         long optionalNavigation = 0, activeNavigation = 0;

@@ -6,7 +6,7 @@ import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
-import net.methanium.veiled.server.lobby.LobbyArtifactIntegrityException;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 import net.methanium.veiled.server.lobby.PrimaryLobbyHostContract;
 

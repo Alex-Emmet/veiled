@@ -2,9 +2,9 @@ package net.methanium.veiled.map.cartography.model;
 
 import java.util.AbstractList;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public abstract class CartographyPages extends AbstractList<MapPage> {
     public record Connection(String pageId, MapPoint focus, boolean outgoing, String label) {}
@@ -15,12 +15,17 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
         }
     }
 
-    private final List<MapPage> pages;
+    private final CartographyPageSection section;
     private final Map<String, Integer> ordinals;
 
     protected CartographyPages(List<MapPage> pages) {
-        this.pages = List.copyOf(pages);
-        ordinals = pageOrdinals(this.pages);
+        section = CartographyPageSection.build(pages, 0, pages.size());
+        ordinals = java.util.Collections.unmodifiableMap(pageOrdinals(pages));
+    }
+
+    CartographyPages(CartographyPageSection section, Map<String, Integer> ordinals) {
+        this.section = section;
+        this.ordinals = ordinals;
     }
 
     protected static Map<String, Integer> pageOrdinals(List<MapPage> pages) {
@@ -33,17 +38,27 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
 
     @Override
     public final MapPage get(int index) {
-        return pages.get(index);
+        return section.page(Objects.checkIndex(index, size()));
     }
 
     @Override
     public final int size() {
-        return pages.size();
+        return section == null ? 0 : section.count();
     }
 
+    public final CartographyPageSection section() { return section; }
+
     @Override
-    public final Iterator<MapPage> iterator() {
-        return pages.iterator();
+    public final boolean equals(Object other) {
+        if (other instanceof CartographyPages pages) return CartographyPageSection.samePages(section, pages.section);
+        return super.equals(other);
+    }
+
+    public final CartographyPages replacePage(MapPage replacement) {
+        int ordinal = pageOrdinal(replacement.id());
+        if (ordinal < 0) throw new IllegalArgumentException("Unknown cartography page");
+        var next = section.replace(ordinal, replacement);
+        return next == section ? this : new CartographyPageIndex(next, ordinals);
     }
 
     public final int pageOrdinal(String id) {

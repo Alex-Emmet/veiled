@@ -331,7 +331,9 @@ public final class MatchRecapProjector {
                 : RecapMessage.of("result.veiled.history.deferred_recovery", new RecapMessage.Nested(message));
         }
         if (value instanceof ActionResolutionRecord resolution && resolution.actor() != null && resolution.abilityId() != null) {
-            var message = RecapMessage.of("result.veiled.history.resolution." + resolution.status().name().toLowerCase(java.util.Locale.ROOT),
+            var suffix = resolution.interruption() != null && resolution.interruption().effectsApplied()
+                ? "interrupted_after_effects" : resolution.status().name().toLowerCase(java.util.Locale.ROOT);
+            var message = RecapMessage.of("result.veiled.history.resolution." + suffix,
                 new RecapMessage.Player(resolution.actor()),
                 ability(index, resolution.abilityId()));
             var administrative = index.adminExecution(resolution.executionId());

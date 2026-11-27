@@ -29,16 +29,46 @@ public final class IncomeService {
         this.wallets = wallets;
     }
 
+    public DayPayments beginDay(int day, Map<UUID, Boolean> bonuses) {
+        return new DayPayments(day, bonuses);
+    }
+
+    public final class DayPayments {
+        private final int day;
+        private final java.util.List<Map.Entry<UUID, Boolean>> recipients;
+        private int index;
+
+        private DayPayments(int day, Map<UUID, Boolean> bonuses) {
+            this.day = day;
+            recipients = bonuses.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .map(entry -> Map.entry(entry.getKey(), entry.getValue()
+                    || compensationDay.getOrDefault(entry.getKey(), Integer.MAX_VALUE) <= day)).toList();
+        }
+
+        public boolean advance(net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget) {
+            while (index < recipients.size()) {
+                if (!budget.trySpend()) return false;
+                var recipient = recipients.get(index);
+                payWithBonus(recipient.getKey(), day, recipient.getValue());
+                index++;
+            }
+            return true;
+        }
+    }
+
     public int payForDay(UUID player, int day) { return payForDay(player, day, false); }
 
     public int payForDay(UUID player, int day, boolean roleBonus) {
+        return payWithBonus(player, day, roleBonus || compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day);
+    }
+
+    private int payWithBonus(UUID player, int day, boolean compensation) {
         if (day < 1) throw new IllegalArgumentException("Day must be positive");
         Integer previous = lastPaidDay.get(player);
         if (previous != null) {
             if (previous == day) return 0;
             if (previous > day) throw new IllegalStateException("Income day moved backwards");
         }
-        boolean compensation = roleBonus || compensationDay.getOrDefault(player, Integer.MAX_VALUE) <= day;
         int payment = Math.addExact(policy.minimumDailyIncome(), selectSupplement(player, day, compensation));
         UUID recipient = java.util.Objects.requireNonNull(destination.apply(player, day));
         wallets.credit(recipient, payment);

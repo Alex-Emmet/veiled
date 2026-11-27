@@ -109,7 +109,7 @@ public final class RoleAcquisitionService {
     }
 
     public Plan prepare(UUID id, RoleDefinition destination, AcquisitionRequest request) {
-        return beginPrepare(id, destination, request).finish();
+        return beginPrepare(id, destination, request).finishBlocking();
     }
 
     // Detaches the identity, abilities and acquisition random now; start effects then evaluate under the caller's budget.
@@ -177,12 +177,11 @@ public final class RoleAcquisitionService {
         }
         var preflight = new PolicyContext(id, administrative, random, identity);
         var preparedPolicy = session.content().acquisitionPolicies().get(functional.id()).policy().bind(preflight);
-        var detached = new GamePlayer(id, 0);
+        var detached = new GamePlayer(id, 0, player.statuses());
         detached.setRole(identity);
         detached.setTeamOverride(policy == TeamPolicy.KEEP_EFFECTIVE ? player.effectiveTeam() : null);
         detached.setSeatIndex(player.seatIndex());
         if (!player.alive()) detached.markDead();
-        detached.statuses().addAll(player.statuses());
         var starts = new ArrayList<AbilityInstance>();
         var facts = new ArrayList<net.methanium.veiled.game.history.HistoryFact>();
         var prompts = new ArrayList<PendingAbilityPrompt>();
@@ -335,7 +334,7 @@ public final class RoleAcquisitionService {
     }
 
     public void deliverInformation(Plan plan) {
-        beginDeliverInformation(plan).finish();
+        beginDeliverInformation(plan).finishBlocking();
     }
 
     // Prepares and delivers each committed observation in the original order under the caller's budget.

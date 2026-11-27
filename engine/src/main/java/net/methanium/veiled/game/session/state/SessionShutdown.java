@@ -50,6 +50,7 @@ final class SessionShutdown {
         RuntimeException worldFailure = null;
         if ((presentationStarted || session.outcome() != null) && !session.historySealed()) {
             session.beginGameEnd();
+            if (!session.historySealed()) return new ShutdownProgress(false, false, null, null);
         }
         if (!journalClosed) {
             try {

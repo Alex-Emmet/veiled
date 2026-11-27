@@ -16,15 +16,18 @@ public final class ClientStateReconciler {
     private final BooleanSupplier failedStartCleanup;
     private final MatchClientLifecyclePublisher lifecycle;
     private final ServerDiagnostics diagnostics;
+    private final ServerOperationalSupervisor.Status recovery;
     private final LongPredicate referenceDue;
     private final Runnable publishReference;
     private final LongConsumer publishWaiting;
 
     public ClientStateReconciler(MatchRuntimeOwner.Access match, Predicate<GameSession> terminating,
             BooleanSupplier failedStartCleanup, MatchClientLifecyclePublisher lifecycle, ServerDiagnostics diagnostics,
+            ServerOperationalSupervisor.Status recovery,
             LongPredicate referenceDue, Runnable publishReference, LongConsumer publishWaiting) {
         this.match = match; this.terminating = terminating; this.failedStartCleanup = failedStartCleanup;
         this.lifecycle = lifecycle; this.diagnostics = diagnostics; this.referenceDue = referenceDue;
+        this.recovery = recovery;
         this.publishReference = publishReference; this.publishWaiting = publishWaiting;
     }
     public void tick(long tick) {
@@ -35,7 +38,7 @@ public final class ClientStateReconciler {
             : active.phase() == MatchPhase.GAME_END ? MatchClientLifecycle.GAME_END : MatchClientLifecycle.ACTIVE;
         lifecycle.publish(state, active == null ? lifecycle.matchId() : active.matchId().value());
         if (active != null) {
-            if (referenceDue.test(tick)) ServerOperationalSupervisor.recover(diagnostics, "active-book-reference", publishReference);
+            if (referenceDue.test(tick)) recovery.recover(diagnostics, "active-book-reference", publishReference);
         } else publishWaiting.accept(tick);
     }
 }

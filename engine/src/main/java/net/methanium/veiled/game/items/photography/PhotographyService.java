@@ -117,9 +117,20 @@ public final class PhotographyService {
 
     public double focalLengthMm(UUID cameraId) { return equipment.focalLengthMm(cameraId); }
 
-    public void onNightStarted(long tick) { development.onNightStarted(tick); }
+    public void onNightStarted(long tick) {
+        openDevelopmentWindow(tick);
+        developEligiblePhotographs(tick);
+    }
 
-    public void developEligiblePhotographs(long tick) { development.developEligiblePhotographs(tick); }
+    public void openDevelopmentWindow(long tick) { development.openDevelopmentWindow(tick); }
+
+    public void developEligiblePhotographs(long tick) {
+        advanceDevelopment(tick, new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(Long.MAX_VALUE));
+    }
+
+    public void advanceDevelopment(long tick, net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget) {
+        development.advance(tick, budget);
+    }
 
     public Set<UUID> changedPhotographItems() { return development.changedPhotographItems(); }
 

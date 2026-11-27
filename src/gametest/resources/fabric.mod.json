@@ -77,6 +77,7 @@
             "net.methanium.veiled.client.screen.EditorPanelClientGameTest",
             "net.methanium.veiled.client.InputForwardingClientGameTest",
             "net.methanium.veiled.client.photography.PhotographOwnershipClientGameTest",
+            "net.methanium.veiled.client.notebook.NotebookClientGameTest",
             "net.methanium.veiled.client.screen.inventory.ItemPopupMenuClientGameTest",
             "net.methanium.veiled.client.screen.MatchSetupClientGameTest",
             "net.methanium.veiled.client.screen.RoomRosterClientGameTest",

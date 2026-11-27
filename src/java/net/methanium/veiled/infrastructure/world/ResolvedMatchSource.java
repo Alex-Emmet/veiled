@@ -33,6 +33,8 @@ public final class ResolvedMatchSource implements AutoCloseable {
 
     private final Files files;
     private boolean closed;
+    private boolean releasePending;
+    private boolean releasing;
 
     public ResolvedMatchSource(InstalledPackageRegistry.Lease lease) {
         this(new Files(Objects.requireNonNull(lease).selection().archiveSha256(), null, lease.definition(),
@@ -73,10 +75,23 @@ public final class ResolvedMatchSource implements AutoCloseable {
 
     @Override public void close() {
         synchronized (files) {
-            if (closed) return;
-            if (files.users == 1) files.release.run();
-            files.users--;
-            closed = true;
+            if (!closed) {
+                closed = true;
+                releasePending = --files.users == 0;
+            }
+            if (!releasePending || releasing) return;
+            releasing = true;
+        }
+
+        boolean settled = false;
+        try {
+            files.release.run();
+            settled = true;
+        } finally {
+            synchronized (files) {
+                if (settled) releasePending = false;
+                releasing = false;
+            }
         }
     }
 }

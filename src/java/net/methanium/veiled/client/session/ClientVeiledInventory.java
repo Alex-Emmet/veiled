@@ -30,16 +30,15 @@ public final class ClientVeiledInventory {
         if (view == null || client.player == null || opening != null || nonce == null
                 || net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) return false;
         UUID request = ClientItemRequestIds.create();
+        var submission = ClientParticipantRequests.send(Family.INVENTORY_OPEN, new Context.Match(view.matchId()), request,
+            new RequestVeiledInventoryPayload(nonce, view.matchId(), request),
+            result -> resolved(client, request, result), () -> resolved(client, request, null));
+        if (!submission.submitted()) return false;
+
         requestId = request;
         matchId = view.matchId();
         opening = new InventoryOpeningScreen(view);
         client.gui.setScreen(opening);
-        if (!ClientParticipantRequests.send(Family.INVENTORY_OPEN, new Context.Match(view.matchId()), request,
-                new RequestVeiledInventoryPayload(nonce, view.matchId(), request),
-                result -> resolved(client, request, result), () -> resolved(client, request, null))) {
-            resolved(client, request, null);
-            return false;
-        }
         return true;
     }
 

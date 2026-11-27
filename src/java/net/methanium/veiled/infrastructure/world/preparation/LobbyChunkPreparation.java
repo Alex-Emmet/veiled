@@ -12,6 +12,7 @@ final class LobbyChunkPreparation implements AutoCloseable {
     private final LobbyChunkPlan plan;
     private final Supplier<ChunkPreparationHandle> prepareBackground;
     private final CompletableFuture<Void> requiredReady;
+    private final CompletableFuture<Void> requiredSettlement;
     private ChunkPreparationHandle required;
 
     LobbyChunkPreparation(LobbyChunkPlan plan, ChunkPreparationHandle required,
@@ -19,11 +20,16 @@ final class LobbyChunkPreparation implements AutoCloseable {
         this.plan = plan;
         this.required = required;
         this.prepareBackground = prepareBackground;
+        this.requiredSettlement = required.settlement();
         requiredReady = required.future().thenAccept(ignored -> PerformanceRegistry.shared.recordWall(
             PerformanceStage.LOBBY_REQUIRED_CHUNKS, System.nanoTime() - requiredStarted));
     }
 
+    java.util.Iterator<Long> requiredMembership() { return plan.beforeAdmission().iterator(); }
+
     long completedRequiredChunks() { return required.completedChunks(); }
+
+    CompletableFuture<Void> settlement() { return requiredSettlement.copy(); }
 
     CompletableFuture<Void> requiredReady() { return requiredReady.copy(); }
 
@@ -58,6 +64,16 @@ final class LobbyChunkPreparation implements AutoCloseable {
 
         CompletableFuture<Void> backgroundSettled() { return backgroundSettled.copy(); }
 
+        CompletableFuture<Void> releaseCompletion() {
+            return CompletableFuture.allOf(residency.releaseCompletion(), background == null
+                ? CompletableFuture.completedFuture(null) : background.releaseCompletion());
+        }
+
+        CompletableFuture<Void> settlement() {
+            return CompletableFuture.allOf(residency.releaseCompletion(), background == null
+                ? CompletableFuture.completedFuture(null) : background.settlement());
+        }
+
         void tick(String runtimeId) {
             if (backgroundSettled.isDone()) return;
 
@@ -72,13 +88,14 @@ final class LobbyChunkPreparation implements AutoCloseable {
 
                 var tickets = background.future().join();
                 tickets.release();
+                if (!background.settlement().isDone()) return;
+                background.settlement().join();
                 background = null;
                 backgroundSettled.complete(null);
             } catch (RuntimeException failure) {
                 if (background != null) {
                     try {
                         background.cancel();
-                        background = null;
                     } catch (RuntimeException cleanup) {
                         failure.addSuppressed(cleanup);
                     }
@@ -97,7 +114,6 @@ final class LobbyChunkPreparation implements AutoCloseable {
             backgroundSettled.completeExceptionally(new CancellationException("Lobby runtime released"));
             if (background != null) {
                 background.cancel();
-                background = null;
             }
         }
 

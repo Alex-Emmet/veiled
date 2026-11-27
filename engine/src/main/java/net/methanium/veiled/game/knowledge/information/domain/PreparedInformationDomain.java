@@ -64,7 +64,7 @@ public final class PreparedInformationDomain {
 
     public static PreparedInformationDomain fromCompletedInputs(UUID matchId, ObservationRequest request,
             DomainInputs inputs, List<InformationValue> values) {
-        return beginValidation(matchId, request, Objects.requireNonNull(inputs), values).finish();
+        return beginValidation(matchId, request, Objects.requireNonNull(inputs), values).finishBlocking();
     }
 
     public PreparedInformationDomain packetInner() {

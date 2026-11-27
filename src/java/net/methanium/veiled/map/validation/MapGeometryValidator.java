@@ -90,12 +90,16 @@ public final class MapGeometryValidator {
 
     private static void warnOverlaps(List<PositionRegion> regions, IntFunction<String> path,
             String code, List<ValidationIssue> issues) {
+        var index = new PositionEnvelopeIndex(regions);
+        var candidates = new java.util.BitSet(regions.size());
         for (int first = 0; first < regions.size(); first++) {
             PositionRegion a = regions.get(first);
             if (a == null) continue;
-            for (int second = first + 1; second < regions.size(); second++) {
+            candidates.clear();
+            index.visit(a, candidates::set);
+            for (int second = candidates.nextSetBit(first + 1); second >= 0; second = candidates.nextSetBit(second + 1)) {
                 PositionRegion b = regions.get(second);
-                if (b != null && overlaps(a, b)) {
+                if (overlaps(a, b)) {
                     List<String> arguments = List.of(Integer.toString(first + 1), Integer.toString(second + 1));
                     issues.add(new ValidationIssue(IssueSeverity.WARNING, code, path.apply(first), arguments));
                     issues.add(new ValidationIssue(IssueSeverity.WARNING, code, path.apply(second), arguments));
@@ -105,12 +109,16 @@ public final class MapGeometryValidator {
     }
 
     private static void warnSeatExecutionOverlaps(MapDefinition map, List<ValidationIssue> issues) {
+        var index = new PositionEnvelopeIndex(map.executionPositions());
+        var candidates = new java.util.BitSet(map.executionPositions().size());
         for (int seatIndex = 0; seatIndex < map.playerSlots().size(); seatIndex++) {
             PlayerSlot slot = map.playerSlots().get(seatIndex);
             if (slot == null || slot.meetingSeat() == null) continue;
-            for (int executionIndex = 0; executionIndex < map.executionPositions().size(); executionIndex++) {
+            candidates.clear();
+            index.visit(slot.meetingSeat(), candidates::set);
+            for (int executionIndex = candidates.nextSetBit(0); executionIndex >= 0; executionIndex = candidates.nextSetBit(executionIndex + 1)) {
                 PositionRegion execution = map.executionPositions().get(executionIndex);
-                if (execution != null && overlaps(slot.meetingSeat(), execution)) {
+                if (overlaps(slot.meetingSeat(), execution)) {
                     List<String> arguments = List.of(Integer.toString(seatIndex + 1), Integer.toString(executionIndex + 1));
                     issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.position.seat_execution_overlap",
                         "playerSlots[" + seatIndex + "].meetingSeat", arguments));

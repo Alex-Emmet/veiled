@@ -22,13 +22,12 @@ public final class AcousticTraversal {
     public AcousticTraversal(AcousticTopology topology, PortalStateTracker portals, java.util.Set<Long> loadedChunks) {
         this.topology = topology;
         this.portals = portals;
-        this.loadedChunks = loadedChunks == null ? null : java.util.Set.copyOf(loadedChunks);
+        this.loadedChunks = loadedChunks == null ? null : net.methanium.veiled.infrastructure.acoustic.runtime.ChunkMembershipSnapshot.retain(loadedChunks);
     }
 
     private net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellPolicy policy(BlockPos pos, AcousticMode mode,
             net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile profile) {
-        if (profile == net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile.OBSERVER
-                && loadedChunks != null && !loadedChunks.contains(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)))
+        if (loadedChunks != null && !loadedChunks.contains(net.minecraft.world.level.ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)))
             return AcousticCellPolicy.BLOCKED;
         if (!(topology.sampleAt(pos) instanceof net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellSource.Ready cell))
             return AcousticCellPolicy.BLOCKED;

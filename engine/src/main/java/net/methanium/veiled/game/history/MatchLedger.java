@@ -20,6 +20,7 @@ import net.methanium.veiled.game.history.life.ExecutionRecord;
 import net.methanium.veiled.game.history.life.NightLethalAttemptRecord;
 import net.methanium.veiled.game.history.life.NightProtectionRecord;
 import net.methanium.veiled.game.history.life.NightStatusApplicationRecord;
+import net.methanium.veiled.game.history.life.RevivalRecord;
 import net.methanium.veiled.game.history.meeting.MeetingRecord;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
 import net.methanium.veiled.game.history.meeting.QualificationBlockRecord;
@@ -45,8 +46,11 @@ import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 public final class MatchLedger implements HistoryView {
     private final SegmentedList.Builder<RecordedFact<?>> timeline = new SegmentedList.Builder<>();
     private final java.util.Map<Class<?>, FactProjection<?>> projections = new java.util.HashMap<>();
+    private final java.util.Map<Class<?>, FactProjection<?>> polymorphicProjections = new java.util.HashMap<>();
     private final java.util.Map<UUID, List<RecordedFact<RoleChangeRecord>>> changesByPlayer = new java.util.HashMap<>();
     private final java.util.Map<Integer, SegmentedList.Builder<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
+    private final java.util.Map<UUID, java.util.NavigableMap<Long, RecordedFact<?>>> lifeByPlayer = new java.util.HashMap<>();
+    private final java.util.Map<UUID, Long> latestDeathTicks = new java.util.HashMap<>();
     private long firstDeath = Long.MAX_VALUE;
     private long firstOutcomeFactId;
 
@@ -55,19 +59,20 @@ public final class MatchLedger implements HistoryView {
         private final SegmentedList.Builder<RecordedFact<T>> entries = new SegmentedList.Builder<>();
         private final SegmentedList.Builder<T> values = new SegmentedList.Builder<>();
         FactProjection(Class<T> type) { this.type = type; }
+        @SuppressWarnings("unchecked")
         void append(RecordedFact<?> fact) {
             if (!type.isInstance(fact.value())) return;
-            var value = type.cast(fact.value());
-            entries.add(new RecordedFact<>(fact.id(), fact.context(), value));
-            values.add(value);
+            entries.add((RecordedFact<T>) fact);
+            values.add(type.cast(fact.value()));
         }
     }
 
     @SuppressWarnings("unchecked")
     private <T> FactProjection<T> projection(Class<T> type) {
-        return (FactProjection<T>) projections.computeIfAbsent(type, ignored -> {
+        var index = type.isRecord() ? projections : polymorphicProjections;
+        return (FactProjection<T>) index.computeIfAbsent(type, ignored -> {
             var projection = new FactProjection<>(type);
-            timeline().forEach(projection::append);
+            if (!type.isRecord()) timeline().forEach(projection::append);
             return projection;
         });
     }
@@ -90,11 +95,11 @@ public final class MatchLedger implements HistoryView {
     }
     public boolean anyDeathBefore(long exclusiveFactId) { return firstDeath < exclusiveFactId; }
     private java.util.function.LongConsumer factCapture;
-    private final java.util.Set<ActionExecutionId> resolvedActions = new java.util.HashSet<>();
+    private final java.util.Map<ActionExecutionId, RecordedFact<?>> resolvedActions = new java.util.HashMap<>();
 
-    public boolean actionResolved(ActionExecutionId id) { return resolvedActions.contains(id); }
+    public boolean actionResolved(ActionExecutionId id) { return resolvedActions.containsKey(id); }
     public void actionResolution(FactContext context, ActionResolutionRecord record) {
-        if (resolvedActions.add(record.executionId())) append(context, record);
+        append(context, record);
     }
 
     public interface FactCapture extends AutoCloseable { @Override void close(); }
@@ -126,17 +131,34 @@ public final class MatchLedger implements HistoryView {
     private final List<AbilityDecisionRecord> abilityDecisions = new ArrayList<>();
     private final List<PlayerInitialState> initialPlayers = new ArrayList<>();
     private MatchOutcomeRecord outcome;
+    @SuppressWarnings("unchecked")
     private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value) {
         java.util.Objects.requireNonNull(value);
         if (!value.getClass().isRecord()) throw new IllegalArgumentException("History facts must be immutable records");
+        if (value instanceof ActionResolutionRecord resolution) {
+            var committed = resolvedActions.get(resolution.executionId());
+            if (committed != null) {
+                if (!committed.value().equals(resolution))
+                    throw new IllegalStateException("Conflicting action resolution: " + resolution.executionId());
+                return (RecordedFact<T>) committed;
+            }
+        }
         RecordedFact<T> fact = new RecordedFact<>(latestFactId() + 1, java.util.Objects.requireNonNull(context), value);
         timeline.add(fact);
-        projections.values().forEach(projection -> projection.append(fact));
+        if (value instanceof ActionResolutionRecord resolution) resolvedActions.put(resolution.executionId(), fact);
+        projection(value.getClass()).append(fact);
+        for (var projection : polymorphicProjections.values()) projection.append(fact);
         if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
             .add(new RecordedFact<>(fact.id(), context, change));
         if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new SegmentedList.Builder<>())
             .add(new RecordedFact<>(fact.id(), context, decision));
-        if (value instanceof DeathRecord) firstDeath = Math.min(firstDeath, fact.id());
+        if (value instanceof DeathRecord death) {
+            firstDeath = Math.min(firstDeath, fact.id());
+            latestDeathTicks.merge(death.victim(), context.tick(), Math::max);
+            recordLifeFact(death.victim(), fact);
+        } else if (value instanceof RevivalRecord revival) {
+            recordLifeFact(revival.target(), fact);
+        }
         if (value instanceof MatchOutcomeRecord && firstOutcomeFactId == 0) firstOutcomeFactId = fact.id();
         if (factCapture != null) factCapture.accept(fact.id());
         return fact;
@@ -159,9 +181,23 @@ public final class MatchLedger implements HistoryView {
     }
 
     public boolean diedAfter(java.util.UUID playerId, long tick) {
-        return timeline().stream().filter(record -> record.context().tick() > tick)
-            .map(RecordedFact::value).filter(DeathRecord.class::isInstance).map(DeathRecord.class::cast)
-            .anyMatch(death -> death.victim().equals(playerId));
+        var latest = latestDeathTicks.get(playerId);
+        return latest != null && latest > tick;
+    }
+
+    private void recordLifeFact(UUID player, RecordedFact<?> fact) {
+        lifeByPlayer.computeIfAbsent(player, ignored -> new java.util.TreeMap<>()).put(fact.id(), fact);
+    }
+
+    public List<RecordedFact<?>> lifeFactsNewestFirst(UUID player) {
+        var facts = lifeByPlayer.get(player);
+        return facts == null ? List.of() : List.copyOf(facts.descendingMap().values());
+    }
+
+    public boolean aliveBefore(UUID player, long eventId) {
+        var facts = lifeByPlayer.get(player);
+        var prior = facts == null ? null : facts.lowerEntry(eventId);
+        return prior == null || prior.getValue().value() instanceof RevivalRecord;
     }
     public long latestFactId() { return timeline.size(); }
     public long firstOutcomeFactId() { return firstOutcomeFactId; }

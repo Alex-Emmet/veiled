@@ -15,10 +15,11 @@ import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGoalCursor;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
@@ -26,7 +27,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class PathJourneyPlanner {
-    public enum FallbackReason { EMPTY_NETWORK, UNMATCHED_DESTINATION, NO_ALLOWED_TAIL, NO_LOCAL_CONNECTOR, RESOURCE_LIMIT }
+    public enum FallbackReason { EMPTY_NETWORK, UNMATCHED_DESTINATION, NO_ALLOWED_TAIL, NO_LOCAL_CONNECTOR }
     public enum Stage { ARTIFACT, ATTACHMENT, ROAD_QUERY, PASSAGE, WINDOW }
 
     public record Progress(Stage stage, NavigationPageId spatialPage, long spatialOrdinal, int spatialOffset,
@@ -34,10 +35,11 @@ public final class PathJourneyPlanner {
             Double journeyCost, Long terminalPassage) {}
 
     public sealed interface Result {
-        record Ready(GuidanceJourney.Window window) implements Result {}
+        record Ready(RouteWindow window) implements Result {}
         record AwaitingPhysical(Set<Key> pages) implements Result {}
         record AwaitingPaths(Set<PathAssetKey> assets) implements Result {}
         record Incomplete() implements Result {}
+        record ResourceUnavailable() implements Result {}
         record NotApplicable(FallbackReason reason) implements Result {}
     }
 
@@ -80,7 +82,8 @@ public final class PathJourneyPlanner {
     private JourneyPassages passages;
     private GuidanceJourney journey;
     private GuidanceJourney.WindowBuilder window;
-    private int validationOffset, examinedMarkers, batchNumber;
+    private long validationOffset;
+    private int examinedMarkers, batchNumber;
     private int totalWork, connectorWork;
     private boolean reachedLocalEntry;
     private Stage stage = Stage.ARTIFACT;
@@ -88,7 +91,7 @@ public final class PathJourneyPlanner {
     private Long terminalPassage;
 
     private final NavigationWorkLeases worker = new NavigationWorkLeases(() -> {
-        try (var catalogue = catalogueLease; var search = query; var output = passages) {
+        try (var catalogue = catalogueLease; var search = query; var connector = local; var output = passages) {
             // The worker has finished using the catalogue and passage file.
         }
     });
@@ -110,11 +113,11 @@ public final class PathJourneyPlanner {
             .thenComparing(CompiledPathNetwork.Point::id));
     }
 
-    public Result advance(int budget, GuidanceJourney.Window previous) throws IOException {
+    public Result advance(int budget, RouteWindow previous) throws IOException {
         int slice = Math.min(budget, SLICE_LIMIT);
         if (journey != null) return advanceWindow(previous, new PathWork(slice));
         slice = Math.min(slice, MAX_JOURNEY_SEARCH_WORK - totalWork);
-        if (slice <= 0) return fallback(FallbackReason.RESOURCE_LIMIT);
+        if (slice <= 0) return new Result.ResourceUnavailable();
 
         var work = new PathWork(slice);
         try {
@@ -168,7 +171,6 @@ public final class PathJourneyPlanner {
             switch (query.advance(work)) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case MISSING -> { return await(query.awaiting()); }
-                case LIMIT_REACHED -> { return fallback(FallbackReason.RESOURCE_LIMIT); }
                 case UNREACHABLE -> {
                     if (anchor != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
                     return widen();
@@ -190,6 +192,7 @@ public final class PathJourneyPlanner {
         return switch (attachment) {
             case LocalConnectorSearch.Step.Found(var route, var ignored) -> {
                 journey = new GuidanceJourney(route, passages);
+                if (local != null) local.close();
                 local = null;
                 nearest = null;
                 batch = null;
@@ -203,7 +206,7 @@ public final class PathJourneyPlanner {
                 catalogueLease = null;
                 yield null;
             }
-            case LocalConnectorSearch.Step.LimitReached ignored -> fallback(FallbackReason.RESOURCE_LIMIT);
+            case LocalConnectorSearch.Step.LimitReached ignored -> new Result.ResourceUnavailable();
             case LocalConnectorSearch.Step.Incomplete ignored -> new Result.Incomplete();
             default -> throw new IllegalStateException("Unexpected local connector reconstruction state");
         };
@@ -222,7 +225,7 @@ public final class PathJourneyPlanner {
                     nearby = catalogue.nearby(origin, policy.horizontal(), policy.vertical());
                 }
                 while (nearby.hasNext() && work.take()) {
-                    if (!addNearby(nearby.next())) return fallback(FallbackReason.RESOURCE_LIMIT);
+                    if (!addNearby(nearby.next())) return new Result.ResourceUnavailable();
                 }
                 if (nearby.hasNext()) return new Result.Incomplete();
                 nearby = null;
@@ -240,7 +243,7 @@ public final class PathJourneyPlanner {
         if (!work.available()) return new Result.Incomplete();
 
         int remaining = policy.cumulativeWork() - connectorWork;
-        if (remaining <= 0) return fallback(FallbackReason.RESOURCE_LIMIT);
+        if (remaining <= 0) return new Result.ResourceUnavailable();
         var localWork = new PathWork(Math.min(remaining, work.remaining()));
         int initial = localWork.remaining();
         var step = local.advance(batch, localWork);
@@ -256,12 +259,13 @@ public final class PathJourneyPlanner {
             }
             case LocalConnectorSearch.Step.AwaitingPage(var page) -> new Result.AwaitingPhysical(Set.of(page));
             case LocalConnectorSearch.Step.Incomplete ignored -> new Result.Incomplete();
-            case LocalConnectorSearch.Step.LimitReached ignored -> fallback(FallbackReason.RESOURCE_LIMIT);
+            case LocalConnectorSearch.Step.LimitReached ignored -> new Result.ResourceUnavailable();
             case LocalConnectorSearch.Step.Found ignored -> throw new IllegalStateException("Unexpected local attachment state");
         };
     }
 
-    private Result widen() {
+    private Result widen() throws IOException {
+        if (query != null) query.close();
         batch = null;
         entries = null;
         query = null;
@@ -314,7 +318,7 @@ public final class PathJourneyPlanner {
             }
             interiorsChecked = true;
             anchorPortals = null;
-            if (retentionLimitReached) return fallback(FallbackReason.RESOURCE_LIMIT);
+            if (retentionLimitReached) return new Result.ResourceUnavailable();
             spatial = new NavigationGoalCursor(
                 NavigationPageId.containing(origin.add(-policy.horizontal(), -policy.vertical(), -policy.horizontal())),
                 NavigationPageId.containing(origin.add(policy.horizontal(), policy.vertical(), policy.horizontal())));
@@ -409,7 +413,7 @@ public final class PathJourneyPlanner {
             case INCOMPLETE -> { return new Result.Incomplete(); }
             case BLOCKED -> {}
             case ALLOWED -> {
-                if (interiorEntries.size() >= ROAD_LABEL_LIMIT) return fallback(FallbackReason.RESOURCE_LIMIT);
+                if (interiorEntries.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
                 interiorEntries.add(new ForwardRoadQuery.InteriorEntry(checkingInterior.exit(), suffix.withCost(gate.cost())));
             }
         }
@@ -439,13 +443,13 @@ public final class PathJourneyPlanner {
                 while (spatialOffset < points.size() && work.available()) {
                     var point = points.get(spatialOffset);
                     if (exact && point.position().equals(context.origin())) {
-                        if (pagedAnchors.size() >= ROAD_LABEL_LIMIT) return fallback(FallbackReason.RESOURCE_LIMIT);
+                        if (pagedAnchors.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
                         var result = loadAnchor(point, pagedAnchors);
                         if (result != null) return result;
                     }
                     work.take();
                     if (!addNearby(point)) {
-                        if (!exact) return fallback(FallbackReason.RESOURCE_LIMIT);
+                        if (!exact) return new Result.ResourceUnavailable();
                         retentionLimitReached = true;
                     }
                     spatialOffset++;
@@ -469,7 +473,7 @@ public final class PathJourneyPlanner {
         if (points.isEmpty() || context.climbing()) return null;
         var seed = new NavigationSeedValidator(origin, false, context.seedGeometry(), context.boundary(), context.blocked()).to(origin);
         if (seed == null) return null;
-        if (points.size() > ROAD_LABEL_LIMIT) return fallback(FallbackReason.RESOURCE_LIMIT);
+        if (points.size() > ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
 
         var anchored = new ArrayList<LocalConnectorSearch.Attachment>(points.size());
         for (var point : points) {
@@ -530,7 +534,7 @@ public final class PathJourneyPlanner {
         return validationOffset == passages.size() ? null : new Result.Incomplete();
     }
 
-    private Result advanceWindow(GuidanceJourney.Window previous, PathWork work) throws IOException {
+    private Result advanceWindow(RouteWindow previous, PathWork work) throws IOException {
         stage = Stage.WINDOW;
         if (window == null) window = journey.new WindowBuilder(previous);
         var ready = window.advance(assets, work);
@@ -565,6 +569,7 @@ public final class PathJourneyPlanner {
     }
 
     public CompletableFuture<Void> retire() { return worker.retire(); }
+    public CompletableFuture<Void> retire(java.util.concurrent.Executor disposal) { return worker.retire(disposal); }
 
     public Runnable retainWork() { return worker.retain(); }
 }

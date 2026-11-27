@@ -46,6 +46,11 @@ final class MapEditorPublicationControls {
             label.add(status, x, y);
             y += font.split(status, 300).size() * font.lineHeight + 5;
         }
+        var sourceRevisions = EditorSavePresentation.sourceRevisions(view.pathSource());
+        if (sourceRevisions != null) {
+            label.add(sourceRevisions, x, y);
+            y += font.split(sourceRevisions, 300).size() * font.lineHeight + 5;
+        }
         for (String key : fields.pendingFieldKeys()) {
             add.apply(Button.builder(Component.translatable("screen.veiled.map_editor.review_field", fieldName.apply(key)),
                 ignored -> showPendingField.accept(key)).bounds(x, y, 194, 20).build());

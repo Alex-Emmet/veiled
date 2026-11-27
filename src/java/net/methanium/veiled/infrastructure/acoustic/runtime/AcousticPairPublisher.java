@@ -23,7 +23,12 @@ final class AcousticPairPublisher {
     private static final long OUTPUT_BYTES = 16L * 1024 * 1024;
 
     record Dependencies(SpatialContextId context, long topology, long portals, Permission permission) {}
-    record Projection(Dependencies dependencies, AcousticEndpointSample sample, AcousticVoiceSnapshot acoustics) {}
+    record Projection(Dependencies dependencies, AcousticEndpointSample sample, AcousticVoiceSnapshot acoustics,
+            AcousticPairProjection lineage) {
+        Projection(Dependencies dependencies, AcousticEndpointSample sample, AcousticVoiceSnapshot acoustics) {
+            this(dependencies, sample, acoustics, null);
+        }
+    }
     record Capture(AcousticPairProjection input, List<AcousticFieldRequest> requests) {
         Capture { requests = List.copyOf(requests); }
     }
@@ -103,7 +108,7 @@ final class AcousticPairPublisher {
         var task = new Work(cancelled -> {
             if (!sample.freshAt(clock.getAsLong())) return null;
             var acoustics = input.project(outputBytes, () -> cancelled.getAsBoolean() || !sample.freshAt(clock.getAsLong()));
-            return acoustics == null ? null : new Projection(dependencies, sample, acoustics);
+            return acoustics == null ? null : new Projection(dependencies, sample, acoustics, input);
         });
         try {
             worker.execute(task);
@@ -135,6 +140,18 @@ final class AcousticPairPublisher {
         return result != null && current.equals(result.dependencies()) && result.sample().freshAt(now)
             && (installed == null || !current.equals(installed.dependencies())
                 || result.sample().ordinal() > installed.sample().ordinal());
+    }
+
+    Projection restrict(Dependencies current,
+            java.util.function.Predicate<IndexedAcousticDistanceField> valid) {
+        var previous = installed;
+        invalidate();
+        if (previous == null || previous.lineage() == null || !previous.sample().freshAt(clock.getAsLong())
+                || !previous.dependencies().context().equals(current.context())
+                || !previous.dependencies().permission().equals(current.permission())) return null;
+        var acoustics = previous.lineage().retain(previous.acoustics(), valid);
+        installed = new Projection(current, previous.sample(), acoustics, previous.lineage());
+        return installed;
     }
 
     void invalidate() {

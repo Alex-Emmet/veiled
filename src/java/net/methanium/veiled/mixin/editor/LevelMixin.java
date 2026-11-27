@@ -37,6 +37,7 @@ public abstract class LevelMixin {
     private void veiled$trackEditorWrite(BlockPos pos, BlockState state, int flags, int limit, CallbackInfoReturnable<Boolean> ci) {
         if (ci.getReturnValueZ() && (Object) this instanceof ServerLevel level) EditorWorldMutationTracker.changed(level, pos);
         if (ci.getReturnValueZ() && (Object) this instanceof ServerLevel level) {
+            net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController.committedChange(level, pos);
             var actor = net.methanium.veiled.server.observer.ObserverMaintenancePolicy.authorizedActor(level);
             var manager = net.methanium.veiled.server.ServerRuntime.find(level.getServer());
             if (actor != null && manager != null && manager.session() != null) {

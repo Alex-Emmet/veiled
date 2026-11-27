@@ -25,6 +25,7 @@ public final class RoleService {
     }
 
     public GameEvent.RoleChanged transform(UUID playerId, RoleDefinition newRole, RoleDefinition selfAppearance) {
+        session.host().requireOwnerThread();
         var player = session.player(playerId);
         var teamPolicy = player.teamOverride() == null ? TeamPolicy.ROLE_DEFAULT : TeamPolicy.KEEP_EFFECTIVE;
         var request = new AcquisitionRequest(selfAppearance == null ? Kind.NATURAL : Kind.APPARENT, teamPolicy, selfAppearance);
@@ -53,12 +54,14 @@ public final class RoleService {
             boolean redirected = source instanceof SuccessionRecord.PotentialManRedirection;
             if (source instanceof SuccessionRecord.PotentialManRedirection redirection && redirection.redirectFactId() > 0)
                 evidence.add(redirection.redirectFactId());
-            for (var fact : session.ledger().timeline()) {
-                if ((transform.triggeringDeath() != null && transform.triggeringDeath().equals(fact.value()))
-                        || (transform.triggeringExecution() != null && transform.triggeringExecution().equals(fact.value()))
-                        || (redirected && fact.id() > beforeChange && fact.value() instanceof RoleChangeRecord change
-                            && change.player().equals(player.id()))) evidence.add(fact.id());
-            }
+            var matchingFacts = new java.util.TreeSet<Long>();
+            if (transform.triggeringDeath() != null) session.ledger().facts(net.methanium.veiled.game.mechanics.death.model.DeathRecord.class)
+                .stream().filter(fact -> transform.triggeringDeath().equals(fact.value())).forEach(fact -> matchingFacts.add(fact.id()));
+            if (transform.triggeringExecution() != null) session.ledger().facts(net.methanium.veiled.game.history.life.ExecutionRecord.class)
+                .stream().filter(fact -> transform.triggeringExecution().equals(fact.value())).forEach(fact -> matchingFacts.add(fact.id()));
+            if (redirected) session.ledger().roleChangesFor(player.id()).stream()
+                .filter(fact -> fact.id() > beforeChange).forEach(fact -> matchingFacts.add(fact.id()));
+            evidence.addAll(matchingFacts);
             if (causeId > 0) evidence.add(causeId);
             session.ledger().causalFact(session.factContext(), new SuccessionRecord(source, transform.predecessor(),
                 before, HistoricalIdentity.from(player), transform.triggeringDeath(), transform.triggeringExecution(), evidence));
@@ -71,6 +74,7 @@ public final class RoleService {
     }
 
     public void installPrepared(PreparedRoleChange plan, Team teamOverride) {
+        session.host().requireOwnerThread();
         var player = session.player(plan.player());
         if (player.roleGeneration() != plan.expectedGeneration()) throw new IllegalStateException("Role generation changed");
         session.lunaticObservations().roleLeaving(player.id(), false);

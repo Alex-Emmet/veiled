@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -78,7 +79,37 @@ final class GuidanceJourneyTest {
         }
     }
 
-    private static void assertFollowingWindow(GuidanceJourney.Window first, GuidanceJourney.Window last) {
+    @Test
+    void splitsOneBentPassageAcrossWindowsWithoutLosingPoints() throws IOException {
+        var pieces = IntStream.range(0, 100).mapToObj(index -> {
+            var exact = IntStream.rangeClosed(index * 3 + 1, index * 3 + 3)
+                .mapToObj(GuidanceJourneyTest::position).toList();
+            return new CompiledPathPiece(position(index * 3), TraversalType.JUMP, 6, exact, List.of());
+        }).toList();
+        PathGraphAccess assets = new PathGraphAccess() {
+            @Override public boolean hasCatalogue() { return true; }
+            @Override public Asset<PathCatalogue> catalogue() { throw new UnsupportedOperationException(); }
+            @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) {
+                return new Asset.Available<>(pieces, () -> {});
+            }
+        };
+        try (var passages = new JourneyPassages()) {
+            passages.append(new PathPassage(false, 0, position(0), position(300), 600, 100, 1));
+            var journey = new GuidanceJourney(new NavigationRoute(List.of(position(0))), passages);
+            var builder = journey.new WindowBuilder(null);
+            RouteWindow first = null;
+            while (first == null) first = builder.advance(assets, new PathWork(1));
+            assertEquals(position(256), first.route().waypoints().getLast());
+            var following = journey.new WindowBuilder(first);
+            RouteWindow last = null;
+            while (last == null) last = following.advance(assets, new PathWork(1));
+            assertFollowingWindow(first, last);
+            assertEquals(position(300), last.route().waypoints().getLast());
+            assertTrue(last.route().segments().stream().allMatch(type -> type == TraversalType.JUMP));
+        }
+    }
+
+    private static void assertFollowingWindow(RouteWindow first, RouteWindow last) {
         assertTrue(last.last());
         assertEquals(252, last.startSegment());
         assertEquals(378, last.startDistance());

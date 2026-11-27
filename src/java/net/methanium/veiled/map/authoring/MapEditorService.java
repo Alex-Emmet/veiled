@@ -57,7 +57,7 @@ public final class MapEditorService {
     public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds,
             MapEditorListener listener) {
         this.maps = maps;
-        this.validationProjection = new MapEditorValidationProjection(this, maps, editorWorlds);
+        this.validationProjection = new MapEditorValidationProjection(maps, editorWorlds);
         this.editorWorlds = editorWorlds;
         this.geometry = new MapEditorGeometryCommands(this);
         this.paths = new MapEditorPathCommands(this);
@@ -162,14 +162,14 @@ public final class MapEditorService {
     public synchronized MapDefinition prepareSave(ServerPlayer admin) {
         MapDefinition map = prepareDraftSave(admin);
         if (map.cartography() == null) {
-            requireValidPublication(admin.getUUID(), session(admin).workspace(), map, new ValidationReport(java.util.List.of()));
+            requireValidPublication(session(admin).workspace(), map, new ValidationReport(java.util.List.of()));
         }
         return map;
     }
 
-    public synchronized void requireValidPublication(UUID administrator, MapEditorWorkspace workspace, MapDefinition map,
+    public synchronized void requireValidPublication(MapEditorWorkspace workspace, MapDefinition map,
             ValidationReport cartographyReport) {
-        var report = validationProjection.recordCartography(map, administrator, workspace, cartographyReport);
+        var report = validationProjection.recordCartography(map, workspace, cartographyReport);
         boolean valid = report.valid();
         if (map.cartography() != null || !valid) {
             workspace.document().refreshPresentation();
@@ -240,14 +240,18 @@ public final class MapEditorService {
         if (session == null) return null;
         var document = session.document();
         MapDefinition definition = document.draft().build();
-        var validation = validationProjection.validation(definition, administrator);
-        var evidence = validationProjection.cached(administrator).evidence();
+        var validation = validationProjection.validation(definition, session.workspace());
+        var evidence = validation.evidence();
+        var source = maps.pathSourceHead(definition.id()).orElse(null);
+        var publishedSource = maps.sourcePublication(definition.id()).map(net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Publication::source)
+            .orElse(null);
         return new MapEditorStatus(administrator, session.sessionId(), document.draftRevision(), document.viewRevision(),
             session.workspace().hasUnsavedChanges(editorWorlds.worldRevision(session.workspace().runtime())),
-            document.canUndo(), document.canRedo(), definition, validation,
+            document.canUndo(), document.canRedo(), definition, validation.report(),
             session.workspace().participants().stream().map(participant -> editorName(session.workspace(), participant.administrator())).toList(),
             session.workspace().state() == MapEditorWorkspace.State.SAVING, document.undoAuthor(), document.cartographyRevision(),
-            document.canUndoCartography(), document.canRedoCartography(), evidence, session.workspace().progress(), document.pathSourceRevision());
+            document.canUndoCartography(), document.canRedoCartography(), evidence, session.workspace().progress(),
+            document.pathSourceRevision(), source, publishedSource);
     }
 
     private String editorName(MapEditorWorkspace workspace, UUID administrator) {
@@ -255,16 +259,56 @@ public final class MapEditorService {
         return player == null ? administrator.toString() : player.getName().getString();
     }
 
-    public synchronized void applyAction(ServerPlayer admin, UUID sessionId,
-            long observedRevision, MapEditorAction action) {
+    private MapEditorSession requireActionSession(ServerPlayer admin, UUID sessionId, long observedRevision) {
         MapEditorSession current = session(admin);
         if (!current.sessionId().equals(sessionId)) {
             throw VeiledOperationException.translated("error.veiled.map.editor_session_inactive");
         }
-        if (!(action instanceof MapEditorAction.Goto) && observedRevision != current.document().draftRevision()) {
+        if (observedRevision != current.document().draftRevision()) {
             notifyChanged(admin.getUUID(), status(admin.getUUID()));
             throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
         }
+        return current;
+    }
+
+    public synchronized java.util.concurrent.CompletableFuture<Long> transformCartography(ServerPlayer admin, UUID sessionId,
+            long observedRevision, MapEditorAction action, net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor worker) {
+        var current = requireActionSession(admin, sessionId, observedRevision);
+        current.workspace().requireEditable();
+        editorWorlds.requireCurrent(admin);
+        var document = current.document();
+        var input = document.captureCartography();
+        var server = admin.level().getServer();
+        var author = admin.getName().getString();
+        var work = worker.submit(() -> MapEditorCartographyCommands.transform(input, action));
+        if (!work.admitted()) throw VeiledOperationException.translated("screen.veiled.cartography.worker_busy");
+        return work.completion().thenApplyAsync(change -> finishCartographyTransform(admin, current, input, change, author), server);
+    }
+
+    private synchronized long finishCartographyTransform(ServerPlayer admin, MapEditorSession session,
+            MapEditorDocument.CartographyInput input, MapEditorDocument.CartographyChange change, String author) {
+        var server = admin.level().getServer();
+        var document = session.document();
+        if (server.getPlayerList().getPlayer(admin.getUUID()) != admin || sessions.get(admin.getUUID()) != session
+                || !VeiledPermissions.canAdminister(admin.createCommandSourceStack()) || !document.owns(input)) {
+            throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
+        }
+        editorWorlds.requireCurrent(admin);
+        session.workspace().requireEditable();
+        if (change != null) {
+            document.commitCartography(input, change, author);
+            try {
+                publishWorkspaceChanged(session.workspace());
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.error("Could not publish committed cartography edit for map {}", session.workspace().mapId(), failure);
+            }
+        }
+        return document.draftRevision();
+    }
+
+    public synchronized void applyAction(ServerPlayer admin, UUID sessionId,
+            long observedRevision, MapEditorAction action) {
+        var current = requireActionSession(admin, sessionId, observedRevision);
         if (maps.pathSourceHead(current.workspace().mapId()).isPresent() && action instanceof MapEditorAction.PathEdit) {
             throw VeiledOperationException.translated("error.veiled.map.path_edit_protocol");
         }
@@ -355,7 +399,7 @@ public final class MapEditorService {
         MapDraft draft = editing(admin.getUUID());
         if (draft == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
         var definition = draft.build();
-        var report = validationProjection.recordCartography(definition, admin.getUUID(), session(admin).workspace(),
+        var report = validationProjection.recordCartography(definition, session(admin).workspace(),
             new CartographyValidator().validate(definition.cartography()));
         publishChanged(admin.getUUID());
         return report;
@@ -435,6 +479,32 @@ public final class MapEditorService {
     public synchronized void setDaySpawn(ServerPlayer admin, double radius) { geometry.setDaySpawn(admin, radius); }
 
     public synchronized void setMeetingArea(ServerPlayer admin, double radius) { geometry.setMeetingArea(admin, radius); }
+
+    public synchronized MapDefinition prepareBoundaryMigration(ServerPlayer admin) {
+        var current = session(admin);
+        current.workspace().requireEditable();
+        if (!current.document().persisted()) throw new IllegalArgumentException("Boundary migration requires a persisted source draft");
+        requireBoundaryMigrationParticipants(admin, current.workspace());
+        var migration = MapDraft.from(current.document().draft().build());
+        migration.migrateBoundaryV2();
+        return migration.build(Math.incrementExact(current.document().baseMapRevision()));
+    }
+
+    public synchronized void applyBoundaryMigration(ServerPlayer admin, UUID attachment, long revision) {
+        var current = session(admin);
+        if (!current.sessionId().equals(attachment) || current.document().draftRevision() != revision)
+            throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
+        requireBoundaryMigrationParticipants(admin, current.workspace());
+        mutate(admin, MapDraft::migrateBoundaryV2);
+    }
+
+    private static void requireBoundaryMigrationParticipants(ServerPlayer admin, MapEditorWorkspace workspace) {
+        for (var participant : workspace.participants()) {
+            var player = admin.level().getServer().getPlayerList().getPlayer(participant.administrator());
+            if (player == null || !net.methanium.veiled.server.spatial.SpatialBoundaryService.supportsV2(player))
+                throw VeiledOperationException.translated("disconnect.veiled.boundary_protocol");
+        }
+    }
 
     public synchronized void setDisplayName(ServerPlayer admin, String name) { geometry.setDisplayName(admin, name); }
 
@@ -521,13 +591,9 @@ public final class MapEditorService {
         for (var entry : sessions.entrySet()) {
             var runtime = editorWorlds.get(entry.getKey());
             if (runtime == null) continue;
-            var cached = validationProjection.cached(entry.getKey());
             long worldRevision = editorWorlds.worldRevision(entry.getKey());
             var document = entry.getValue().document();
-            if (cached != null && cached.runtime() == runtime && cached.draftRevision() == document.draftRevision()
-                    && cached.worldRevision() == worldRevision && runtime.level().getServer().getTickCount() - cached.checkedTick() < 200
-                    && cached.compilationIssues().equals(entry.getValue().workspace().compilationIssues(document.draftRevision(), worldRevision))) continue;
-            var current = validationProjection.validation(entry.getValue().document().draft().build(), entry.getKey());
+            var current = validationProjection.validation(document.draft().build(), entry.getValue().workspace()).report();
             var previous = publishedValidation.get(entry.getKey());
             if (previous == null || !previous.issues().equals(current.issues())
                     || publishedWorldRevisions.getOrDefault(entry.getKey(), -1L) != worldRevision) {
@@ -560,7 +626,6 @@ public final class MapEditorService {
     }
 
     private void notifyClosed(UUID administrator, UUID sessionId) {
-        validationProjection.remove(administrator);
         publishedWorldRevisions.remove(administrator);
         publishedValidation.remove(administrator);
         notifySafely("closed", administrator, () -> listener.closed(administrator, sessionId));

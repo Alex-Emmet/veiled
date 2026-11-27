@@ -131,6 +131,28 @@ final class MapDraftSlotTest {
         assertEquals(changed, draft.gameDefaults());
     }
 
+    @Test
+    void emptySlotIdentitySurvivesCaptureClearReorderAndHistory() {
+        var draft = draft();
+        draft.addPlayerSlot();
+        draft.insertPlayerSlot(1);
+        var identity = draft.playerSlots().getFirst().rowId();
+        var snapshot = draft.snapshot();
+        draft.setSlotHouse(0, region(1));
+        draft.setSlotMeetingSeat(0, region(2));
+        draft.setSlotHouse(0, null);
+        draft.setSlotMeetingSeat(0, null);
+        draft.moveSlot(0, 1);
+        assertEquals(identity, draft.playerSlots().get(1).rowId());
+        draft.swapPlayerSlots(0, 1);
+        assertEquals(identity, draft.playerSlots().getFirst().rowId());
+        draft.restore(snapshot);
+        assertEquals(identity, draft.playerSlots().getFirst().rowId());
+        draft.removePlayerSlot(0);
+        draft.insertPlayerSlot(0);
+        assertNotEquals(identity, draft.playerSlots().getFirst().rowId());
+    }
+
     private static MapDraft draft() {
         return new MapDraft("test", "Test", "minecraft:overworld", new CircularPlayArea(0, 0, 20));
     }

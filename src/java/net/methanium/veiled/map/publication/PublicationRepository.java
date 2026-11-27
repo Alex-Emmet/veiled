@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 
@@ -96,6 +97,12 @@ public interface PublicationRepository {
         public PendingPage { intents = List.copyOf(intents); }
     }
 
+    interface PublicationLease extends AutoCloseable {
+        CheckedManifest checked();
+        InputStream open(ArtifactKind kind) throws IOException, SQLException;
+        @Override void close();
+    }
+
     @FunctionalInterface
     interface Validator {
         ValidatedArtifact verify(Path persistedBytes) throws IOException;
@@ -109,6 +116,11 @@ public interface PublicationRepository {
     Outcome begin(Intent intent) throws SQLException;
     void install(Intent intent, ArtifactKind kind, Path encoded, Validator validator) throws IOException, SQLException;
     void install(Intent intent, ArtifactKind kind, ArtifactWriter writer, Validator validator) throws IOException, SQLException;
+    default Receipt reuse(Intent target, ArtifactKind kind, UUID publicationId) throws IOException, SQLException {
+        return reuse(target, Set.of(kind), publicationId).get(kind);
+    }
+    Map<ArtifactKind, Receipt> reuse(Intent target, Set<ArtifactKind> kinds, UUID publicationId)
+        throws IOException, SQLException;
     Attempt publish(Intent intent) throws IOException, SQLException;
     Optional<Outcome> outcome(Intent intent) throws SQLException;
     PendingPage pending(UUID map, Optional<UUID> after, int max) throws SQLException;
@@ -116,6 +128,7 @@ public interface PublicationRepository {
     Optional<UUID> headId(UUID map) throws SQLException;
     Optional<CheckedManifest> head(UUID map) throws IOException, SQLException;
     Optional<CheckedManifest> manifest(UUID id) throws IOException, SQLException;
+    PublicationLease leasePublication(UUID publicationId) throws IOException, SQLException;
     InputStream open(Blob blob) throws IOException, SQLException;
 
     private static void requireIdentity(String value) {

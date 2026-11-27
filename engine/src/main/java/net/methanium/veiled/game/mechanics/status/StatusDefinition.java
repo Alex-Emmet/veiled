@@ -9,6 +9,10 @@ public record StatusDefinition(
     Set<StatusFlag> flags,
     boolean grimoireVisible
 ) {
+    public StatusDefinition {
+        flags = Set.copyOf(flags);
+    }
+
     public StatusDefinition(String id, String displayTranslationKey, StatusExpiry expiry, Set<StatusFlag> flags) {
         this(id, displayTranslationKey, expiry, flags, false);
     }

@@ -39,7 +39,7 @@ import net.methanium.veiled.debug.client.DiagnosticStage;
 
 public final class HostController implements AutoCloseable {
     public enum State { INSTALLING, OPENING_WORLD, PREPARING, RUNNING, STOPPING, CLOSED, FAILED }
-    public enum CodeState { PREPARING, LAN_ONLY, CONFIRMED, UPDATING, UNCONFIRMED, UNAVAILABLE }
+    public enum CodeState { PREPARING, LAN_ONLY, CONFIRMED, UPDATING, CHECKING, UNCONFIRMED, UNAVAILABLE }
     public record InviteView(JoinCode code, CodeState codeState, boolean lanEnabled,
             boolean relayConnected, boolean locked, boolean mapListingUpdateFailed) {
         public boolean copyable() { return codeState==CodeState.CONFIRMED && code!=null; }
@@ -80,6 +80,7 @@ public final class HostController implements AutoCloseable {
     private boolean publishing;
     private long preparingAt;
     private boolean regenerating;
+    private long regenerationDeadline;
     private boolean regenerationUnconfirmed;
     private long regenerateAfter;
     private net.methanium.veiled.client.session.ClientRoomSession.Token ownerToken;
@@ -122,6 +123,8 @@ public final class HostController implements AutoCloseable {
     public InviteView inviteView() {
         var agent=relay;
         boolean connected=agent!=null && agent.available();
+        if (connected && regenerating && System.nanoTime() - regenerationDeadline >= 0)
+            return new InviteView(null, CodeState.CHECKING, lanReady(), true, locked(), agent.advertisementFailed());
         return inviteView(state,sharing,connected,connected?agent.code():null,regenerating,
             regenerationUnconfirmed,lanReady(),locked(),connected && agent.advertisementFailed());
     }
@@ -193,8 +196,12 @@ public final class HostController implements AutoCloseable {
                 failureKey="hosting.veiled.approval_store_unreadable";
                 try {
                     if (cancelled.get()) throw new java.util.concurrent.CancellationException();
+                    var admissions = PrivateHosting.configuration().admissions();
+                    if (reserved != null && admissions.activeExternalConnections() > reserved.peerCapacity()) {
+                        admissions = new HostingConfiguration.AdmissionLimits(admissions.pendingAuthentications(), reserved.peerCapacity());
+                    }
                     var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,
-                        PrivateHosting.configuration().admissions(),lease,ApprovedPlayersStore.load(profile),
+                        admissions,lease,ApprovedPlayersStore.load(profile),
                         launch,saved==null?null:saved.commitId(),profileLease,new java.util.concurrent.atomic.AtomicReference<>());
                     preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) lease.close(); });
                     if (reserved!=null) preparation.own(reserved);
@@ -393,13 +400,14 @@ public final class HostController implements AutoCloseable {
         var agent=relay;
         boolean wasUnconfirmed=regenerationUnconfirmed;
         regenerating=true;
-        var submission=PrivateHosting.network().submit(agent::regenerate);
-        if (!submission.admitted()) {
-            regenerating=false;
-            error="hosting.veiled.busy";
-            return;
+        regenerationDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(12);
+        try {
+            agent.regenerateAsync().whenComplete((next, failure) -> Minecraft.getInstance().execute(() -> {
+                if (relay == agent) finishRegeneration(wasUnconfirmed, failure);
+            }));
+        } catch (java.util.concurrent.RejectedExecutionException closed) {
+            finishRegeneration(wasUnconfirmed, closed);
         }
-        submission.completion().whenComplete((next,failure) -> Minecraft.getInstance().execute(() -> { if (relay == agent) finishRegeneration(wasUnconfirmed,failure); }));
     }
     void finishRegeneration(boolean wasUnconfirmed,Throwable failure) {
         regenerating=false;

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
 import java.lang.ref.Cleaner;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,15 +18,32 @@ public final class CartographyFrameStore implements AutoCloseable {
     private static final Cleaner CLEANER = Cleaner.create();
     private static final int DECODED_BYTES = 512 * 1024;
 
-    private record FileHandle(Path path, RandomAccessFile file) implements Runnable {
+    private static final class FileHandle implements Runnable {
+        private final Path path;
+        private final RandomAccessFile file;
+        private boolean fileClosed;
+        private boolean deleted;
+
+        FileHandle(Path path, RandomAccessFile file) {
+            this.path = path;
+            this.file = file;
+        }
+
+        synchronized void close() throws IOException {
+            if (!fileClosed) {
+                file.close();
+                fileClosed = true;
+            }
+            if (path != null && !deleted) {
+                Files.deleteIfExists(path);
+                deleted = true;
+            }
+        }
+
         @Override
         public void run() {
             try {
-                try {
-                    file.close();
-                } finally {
-                    if (path != null) Files.deleteIfExists(path);
-                }
+                close();
             } catch (IOException failure) {
                 System.getLogger(CartographyFrameStore.class.getName())
                     .log(System.Logger.Level.WARNING, "Could not remove cartography spool", failure);
@@ -38,16 +56,19 @@ public final class CartographyFrameStore implements AutoCloseable {
     private final RandomAccessFile file;
     private final CartographyArchive.Source remote;
     private final long remoteLength;
+    private final FileHandle handle;
     private final Cleaner.Cleanable cleanup;
     private final LinkedHashMap<Long, Frame> cache = new LinkedHashMap<>(16, 0.75f, true);
     private int decodedBytes;
     private boolean closed;
+    private boolean disposed;
 
     CartographyFrameStore(Path path) throws IOException {
         file = new RandomAccessFile(path.toFile(), "r");
         remote = null;
         remoteLength = 0;
-        cleanup = CLEANER.register(this, new FileHandle(null, file));
+        handle = new FileHandle(null, file);
+        cleanup = CLEANER.register(this, handle);
     }
 
     public CartographyFrameStore() throws IOException {
@@ -71,13 +92,15 @@ public final class CartographyFrameStore implements AutoCloseable {
         } catch (IOException ignored) {
             // Systems that keep the name while open remove it during cleanup.
         }
-        cleanup = CLEANER.register(this, new FileHandle(path, file));
+        handle = new FileHandle(path, file);
+        cleanup = CLEANER.register(this, handle);
     }
 
     CartographyFrameStore(long length, CartographyArchive.Source source) {
         file = null;
         remote = source;
         remoteLength = length;
+        handle = null;
         cleanup = null;
     }
 
@@ -188,10 +211,21 @@ public final class CartographyFrameStore implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        if (closed) return;
-        closed = true;
-        evictDecoded();
-        if (remote == null) cleanup.clean();
-        else remote.close();
+        if (disposed) return;
+        if (!closed) {
+            closed = true;
+            evictDecoded();
+        }
+        if (remote != null) {
+            remote.close();
+        } else {
+            try {
+                handle.close();
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Could not dispose cartography spool", failure);
+            }
+            cleanup.clean();
+        }
+        disposed = true;
     }
 }

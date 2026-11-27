@@ -61,7 +61,7 @@ public final class ShopScreen extends Screen {
                 if (!view.mutationsAllowed() || !order.cancellable() || ClientShopState.cancellationPending(order.orderId())) return;
                 UUID requestId = ClientItemRequestIds.create();
                 var request = new CancelShopOrderPayload(view.matchId(), requestId, order.orderId());
-                if (ClientParticipantRequests.send(Family.SHOP_CANCEL, view.matchId(), requestId, request, ClientShopState::unresolved)) {
+                if (ClientParticipantRequests.send(Family.SHOP_CANCEL, view.matchId(), requestId, request, ClientShopState::unresolved).submitted()) {
                     ClientShopState.beginCancellation(request);
                 }
                 rebuild();
@@ -80,7 +80,7 @@ public final class ShopScreen extends Screen {
                     if (!view.mutationsAllowed() || ClientShopState.pending(offer.productId()) || ClientGameState.view() == null) return;
                     UUID requestId = ClientItemRequestIds.create();
                     var request = new PlaceShopOrderPayload(view.matchId(), requestId, offer.productId(), offer.price());
-                    if (ClientParticipantRequests.send(Family.SHOP_PURCHASE, view.matchId(), requestId, request, ClientShopState::unresolved)) {
+                    if (ClientParticipantRequests.send(Family.SHOP_PURCHASE, view.matchId(), requestId, request, ClientShopState::unresolved).submitted()) {
                         ClientShopState.beginPurchase(request);
                     }
                     rebuild();

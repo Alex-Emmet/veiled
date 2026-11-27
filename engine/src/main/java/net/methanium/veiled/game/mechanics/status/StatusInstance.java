@@ -9,7 +9,7 @@ public final class StatusInstance {
     private final EffectProvenance source;
     private final int appliedRound;
     private final StatusLifetime lifetime;
-    private int remainingRounds;
+    private final int remainingRounds;
 
     public StatusInstance(StatusDefinition definition, EffectProvenance source, int appliedRound, int remainingRounds) {
         this(definition, source, appliedRound, remainingRounds, new StatusLifetime.DefinitionDefault());
@@ -38,9 +38,7 @@ public final class StatusInstance {
         return remainingRounds;
     }
 
-    public void decrementRound() {
-        if (remainingRounds > 0) {
-            remainingRounds--;
-        }
+    StatusInstance afterRound() {
+        return new StatusInstance(definition, source, appliedRound, remainingRounds - 1, lifetime);
     }
 }

@@ -1,15 +1,9 @@
 package net.methanium.veiled.client.screen.notebook;
 
-import net.methanium.veiled.client.network.ClientParticipantRequests;
-import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
-import net.methanium.veiled.client.network.ClientItemRequestIds;
-
 import java.util.UUID;
 import net.methanium.veiled.client.notebook.ClientNotebookSession;
 import net.methanium.veiled.client.notebook.ClientNotebookSession.Draft;
 import net.methanium.veiled.client.session.ClientGameState;
-import net.methanium.veiled.network.payload.documents.EditDocumentPayload;
-import net.methanium.veiled.network.payload.documents.TearOutPagePayload;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.MultiLineEditBox;
@@ -119,10 +113,7 @@ public final class NotebookScreen extends Screen {
     }
     private void save() {
         if (ClientGameState.view() == null || !draft.page.attached()) return;
-        UUID request = ClientItemRequestIds.create();
-        ClientNotebookSession.mutation(request, draft.page, draft.text, -1);
-        ClientParticipantRequests.send(Family.DOCUMENT_EDIT, draft.page.matchId(), request, new EditDocumentPayload(draft.page.matchId(), request,
-            draft.page.notebookId(), draft.page.page(), draft.page.revision(), draft.text));
+        ClientNotebookSession.save(draft);
     }
     private void resolveConflict(boolean useServer) {
         if (draft.latest == null) return;

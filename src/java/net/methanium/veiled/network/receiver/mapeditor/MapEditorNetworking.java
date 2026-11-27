@@ -2,6 +2,14 @@ package net.methanium.veiled.network.receiver.mapeditor;
 
 import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
 import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
+import net.methanium.veiled.map.authoring.MapEditorAction.EditPageWindow;
+import net.methanium.veiled.map.authoring.MapEditorAction.SetPageDimensions;
+import net.methanium.veiled.map.cartography.editing.EditorOperationHistory;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
+import net.methanium.veiled.server.diagnostic.OperationContext;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.network.*;
@@ -114,8 +122,10 @@ public final class MapEditorNetworking {
                     return;
                 }
                 long actionRevision = -1;
+                boolean transform = payload.action() instanceof SetPageDimensions || payload.action() instanceof EditPageWindow;
                 String fingerprint = payload.action() instanceof net.methanium.veiled.map.authoring.MapEditorAction.EditPathBinding binding
-                    ? binding.fingerprint(payload.revision()) : null;
+                    ? binding.fingerprint(payload.revision())
+                    : transform ? GameplayRequestProtocol.fingerprint(player.registryAccess(), MapEditorActionPayload.CODEC, payload) : null;
                 try {
                     GameManager manager = ServerRuntime.get(context.server());
                     var status = manager.mapAdmin().status(player.getUUID());
@@ -123,6 +133,7 @@ public final class MapEditorNetworking {
                         throw new GameRuleException("MAP_EDITOR_SESSION_INACTIVE");
                     }
                     var history = CartographyNetworking.operations(player.getUUID(), payload.sessionId());
+                    if (history.pending(payload.operationId())) return;
                     var previousOperation = history.get(payload.operationId());
                     if (previousOperation != null) {
                         if (!history.matches(payload.operationId(), fingerprint)) {
@@ -154,6 +165,10 @@ public final class MapEditorNetworking {
                         throw new GameRuleException("MAP_EDITOR_STALE_ACTION");
                     }
                     actionRevision = status.draftRevision();
+                    if (transform) {
+                        beginTransform(context.server(), player, manager, payload, history, fingerprint, operation);
+                        return;
+                    }
                     switch (payload.action()) {
                          case net.methanium.veiled.map.authoring.MapEditorAction.RecoverSave ignored ->
                               reportMapSave(player, status.definition().id(), manager.mapOperations().recoverMapEditorSave(player), "command.veiled.maps.recovery_complete");
@@ -199,6 +214,26 @@ public final class MapEditorNetworking {
                     sendFailure(player, "map_editor_action", operation, exception);
                 }
             });
+    }
+
+    private static void beginTransform(MinecraftServer server, ServerPlayer player, GameManager manager,
+            MapEditorActionPayload payload, EditorOperationHistory history, String fingerprint, OperationContext operation) {
+        if (!history.begin(payload.operationId())) throw VeiledOperationException.translated("screen.veiled.cartography.worker_busy");
+        var work = manager.mapAdmin().transformCartography(player, payload.sessionId(), payload.revision(),
+            payload.action(), CartographyNetworking.worker(server));
+        work.whenCompleteAsync((revision, failure) -> {
+            var workspace = manager.mapAdmin().workspaceFor(player.getUUID());
+            if (workspace == null || workspace.participants().stream().noneMatch(session ->
+                    session.administrator().equals(player.getUUID()) && session.sessionId().equals(payload.sessionId()))) return;
+            var outcome = history.complete(payload.operationId(), failure == null,
+                failure == null ? revision : workspace.document().draftRevision(), fingerprint);
+            if (server.getPlayerList().getPlayer(player.getUUID()) != player
+                    || !VeiledPermissions.canAdminister(player.createCommandSourceStack())) return;
+            ServerPlayNetworking.send(player, new CartographyEditorAckPayload(payload.sessionId(), payload.operationId(),
+                payload.revision(), outcome.revision(), outcome.accepted()));
+            if (failure != null) sendFailure(player, "map_editor_action", operation,
+                net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure));
+        }, server);
     }
 
     private static void reportMapSave(net.minecraft.server.level.ServerPlayer player, String mapId,

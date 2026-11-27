@@ -36,12 +36,39 @@ public final class ServerOperationalSupervisor {
     private final Recovery recovery;
     public static final class Status {
         private final Map<String, Integer> failures = new LinkedHashMap<>();
+        private record Incident(Class<?> type, String summary, int count) {}
+        private final Map<String, Incident> recoveryIncidents = new LinkedHashMap<>();
         private String lastFailure;
         public Map<String, Integer> failures() { return new LinkedHashMap<>(failures); }
         public String lastFailure() { return lastFailure; }
         private int record(String name, RuntimeException failure) {
             lastFailure = summarize(failure);
             return failures.merge(name, 1, Integer::sum);
+        }
+
+        void recover(ServerDiagnostics diagnostics, String operation, Runnable action) {
+            recover(diagnostics, operation, operation, action);
+        }
+
+        private void recover(ServerDiagnostics diagnostics, String operation, String metric, Runnable action) {
+            var stage = ServerDiagnostics.stage(metric);
+            try (var scope = diagnostics == null ? null : diagnostics.enter(stage)) {
+                action.run();
+            } catch (RuntimeException failure) {
+                if (diagnostics != null) diagnostics.failure(stage, failure);
+                record(operation, failure);
+                var previous = recoveryIncidents.get(operation);
+                var summary = lastFailure;
+                int count = previous != null && previous.type() == failure.getClass() && previous.summary().equals(summary)
+                    ? previous.count() + 1 : 1;
+                recoveryIncidents.put(operation, new Incident(failure.getClass(), summary, count));
+                if (count == 1 || count % 100 == 0)
+                    net.methanium.veiled.Veiled.LOGGER.error("Veiled recovery step '{}' failed (occurrence {})", operation, count, failure);
+                return;
+            }
+            var previous = recoveryIncidents.remove(operation);
+            if (previous != null)
+                net.methanium.veiled.Veiled.LOGGER.info("Veiled recovery step '{}' recovered after {} failures", operation, previous.count());
         }
     }
     private final Status status;
@@ -62,19 +89,19 @@ public final class ServerOperationalSupervisor {
             status.record(subsystem, failure);
             net.methanium.veiled.Veiled.LOGGER.error("Veiled operational tick failed in {} at tick {}", subsystem, tick, failure);
         } finally {
-            recover(diagnostics, "waiting-persistence", recovery.persistence().waitingPersistence());
-            if (recovery.persistence().hostedPersistence() != null) recover(diagnostics, "hosted-persistence", recovery.persistence().hostedPersistence());
-            recover(diagnostics, "photograph-completions", recovery.persistence().photographs());
-            recover(diagnostics, "match-recap", recovery.persistence().recap());
-            recover(diagnostics, "match-termination", () -> recovery.match().terminalClock().accept(tick));
-            recover(diagnostics, "match-termination", () -> recovery.match().termination().accept(tick));
-            recover(diagnostics, "failed-start-cleanup", () -> recovery.match().failedStart().accept(tick));
-            recover(diagnostics, "detached-cleanup", () -> recovery.match().detached().accept(tick));
-            recover(diagnostics, "client-state-reconciliation", () -> recovery.persistence().clientState().accept(tick));
-            recover(diagnostics, "participant-network", recovery.persistence().participantNetwork());
-            recover(diagnostics, "optional-panorama", recovery.persistence().panorama());
-            recover(diagnostics, "optional-asset-delivery", recovery.persistence().assets());
-            if (recovery.persistence().mapProgress() != null) recover(diagnostics, "map-selection-progress", recovery.persistence().mapProgress());
+            status.recover(diagnostics, "waiting-persistence", recovery.persistence().waitingPersistence());
+            if (recovery.persistence().hostedPersistence() != null) status.recover(diagnostics, "hosted-persistence", recovery.persistence().hostedPersistence());
+            status.recover(diagnostics, "photograph-completions", recovery.persistence().photographs());
+            status.recover(diagnostics, "match-recap", recovery.persistence().recap());
+            status.recover(diagnostics, "terminal-clock", "match-termination", () -> recovery.match().terminalClock().accept(tick));
+            status.recover(diagnostics, "match-termination", () -> recovery.match().termination().accept(tick));
+            status.recover(diagnostics, "failed-start-cleanup", () -> recovery.match().failedStart().accept(tick));
+            status.recover(diagnostics, "detached-cleanup", () -> recovery.match().detached().accept(tick));
+            status.recover(diagnostics, "client-state-reconciliation", () -> recovery.persistence().clientState().accept(tick));
+            status.recover(diagnostics, "participant-network", recovery.persistence().participantNetwork());
+            status.recover(diagnostics, "optional-panorama", recovery.persistence().panorama());
+            status.recover(diagnostics, "optional-asset-delivery", recovery.persistence().assets());
+            if (recovery.persistence().mapProgress() != null) status.recover(diagnostics, "map-selection-progress", recovery.persistence().mapProgress());
         }
     }
     private void tickOperational(long tick) {
@@ -126,13 +153,5 @@ public final class ServerOperationalSupervisor {
     }
     private static String summarize(Throwable failure) {
         return net.methanium.veiled.server.MatchShutdownCoordinator.summarizeFailure(failure);
-    }
-    public static void recover(ServerDiagnostics diagnostics, String operation, Runnable action) {
-        var stage = ServerDiagnostics.stage(operation);
-        try (var scope = diagnostics == null ? null : diagnostics.enter(stage)) { action.run(); }
-        catch (RuntimeException failure) {
-            if (diagnostics != null) diagnostics.failure(stage, failure);
-            net.methanium.veiled.Veiled.LOGGER.error("Veiled recovery step '{}' failed", operation, failure);
-        }
     }
 }

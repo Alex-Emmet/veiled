@@ -77,6 +77,7 @@ public final class ObserverViewPublisher {
             boolean runningClock = meeting != null && meeting.currentVoter() != null && !meeting.settling()
                 && !publicView.paused();
             if (!changed && (!runningClock || publicView.sampledTick() - previous.sampledTick() < 20)) continue;
+            if (!ServerPlayNetworking.canSend(player, ObserverMeetingPayload.TYPE)) continue;
             ServerPlayNetworking.send(player, new ObserverMeetingPayload(frame.roomEpoch(),
                 frame.entry().observerSessionId(), meetingRevision, publicView, meeting, events.revision(), events.snapshot()));
             delivered.put(player.getUUID(), new Delivery(frame.entry().observerSessionId(), meetingRevision,

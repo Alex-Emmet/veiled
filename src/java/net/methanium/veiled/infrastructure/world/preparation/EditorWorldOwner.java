@@ -51,11 +51,12 @@ final class EditorWorldOwner {
     private final RuntimeWorldAcquisition acquire;
     private final java.nio.file.Path publicationStaging;
     private final WorldIoExecutor artifactIo;
+    private final RuntimeArtifactResidency residency;
     private final Map<String, UUID> templateEditors = new HashMap<>();
     EditorWorldOwner(MinecraftServer server, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases,
             VeiledWorldConfig config, RuntimePreparationCoordinator preparations, WorldPreparationService preparation,
             EditorAcousticInspections inspections, RuntimeWorldAcquisition acquire, java.nio.file.Path publicationStaging,
-            WorldIoExecutor artifactIo) {
+            WorldIoExecutor artifactIo, RuntimeArtifactResidency residency) {
         this.server = server;
         this.leases = leases;
         this.config = config;
@@ -65,6 +66,7 @@ final class EditorWorldOwner {
         this.acquire = acquire;
         this.publicationStaging = publicationStaging;
         this.artifactIo = artifactIo;
+        this.residency = residency;
     }
     private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) { return acquire.acquire(id, purpose, owner, map, source).whenCompleteAsync((runtime, failure) -> { if (failure != null) templateEditors.remove(map.worldTemplateId(), owner); }, server); }
     void released(WorldLease lease) { templateEditors.remove(lease.templateId(), lease.owner()); }
@@ -169,23 +171,17 @@ final class EditorWorldOwner {
 
     private CompletableFuture<RuntimeMap> withPublishedTemplate(PublishedMatchSource source,
             java.util.function.Function<WorldTemplateStore, CompletableFuture<RuntimeMap>> create) {
-        return artifactIo.supply(() -> source.materialize(publicationStaging, new IoCancellation()))
-            .thenComposeAsync(materialized -> {
+        var work = artifactIo.submit(() -> source.materialize(publicationStaging, new IoCancellation(), residency::retireCleanup));
+        var handoff = work.workerFinished().thenCompose(ignored -> work.completion()).thenComposeAsync(materialized -> {
                 CompletableFuture<RuntimeMap> opened;
                 try {
                     opened = create.apply(materialized.templates());
                 } catch (RuntimeException failure) {
                     opened = CompletableFuture.failedFuture(failure);
                 }
-                return opened.whenCompleteAsync((runtime, failure) -> {
-                    try {
-                        materialized.close();
-                    } catch (RuntimeException cleanup) {
-                        if (failure != null) failure.addSuppressed(cleanup);
-                        else net.methanium.veiled.Veiled.LOGGER.warn("Could not release immutable editor template", cleanup);
-                    }
-                }, Thread::startVirtualThread);
+                return opened.whenComplete((runtime, failure) -> residency.retireSource(materialized));
             }, server);
+        return residency.trackSourceHandoff(handoff);
     }
 
     public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition legacyMap, UUID administrator) {

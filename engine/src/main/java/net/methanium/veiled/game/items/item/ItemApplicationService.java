@@ -349,32 +349,38 @@ public final class ItemApplicationService {
         return recipient != null && !recipient.equals(actor) && context.livingParticipants().contains(recipient);
     }
 
-    public ItemOperationResult placeItem(UUID actor, UUID requestId, UUID itemId,
-            ItemLocation.Placed destination, long tick) {
-        return moveItems(actor, requestId, List.of(new ItemMutation.Move(itemId, destination)), tick);
-    }
-
-    public ItemOperationResult retrievePlacedItem(UUID actor, UUID requestId, UUID itemId, int destinationSlot,
-            long expectedRevision, long tick) {
-        ItemRequest request = new ItemRequest.Retrieve(itemId, destinationSlot, expectedRevision);
+    public ItemOperationResult moveLantern(UUID actor, UUID requestId, UUID itemId, ItemLocation source,
+            ItemLocation destination, long expectedRevision, long tick, PreparedItemWorldChange worldChange) {
+        ItemRequest request = new ItemRequest.Lantern(itemId, source, destination, expectedRevision);
         ItemOperationResult cached = cached(actor, requestId, request);
         if (cached != null) return cached;
-        try {
-            MatchItem item = items.require(itemId);
-            if (item.kind() != ItemKind.LANTERN || !(item.location() instanceof ItemLocation.Placed)) {
-                return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
-            }
-            ItemLocation.Held destination = new ItemLocation.Held(actor, destinationSlot);
-            if (items.occupant(destination) != null) return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.SLOT_OCCUPIED));
-            items.apply(List.of(new ItemMutation.Move(itemId, destination, expectedRevision)), tick);
-            return cache(actor, requestId, request, ItemOperationResult.success(List.of(itemId)));
-        } catch (StaleItemRevisionException stale) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.STALE_REVISION));
-        } catch (IllegalStateException occupied) {
-            return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.SLOT_OCCUPIED));
-        } catch (IllegalArgumentException invalid) {
+        boolean placing = source instanceof ItemLocation.Held held && held.playerId().equals(actor)
+            && destination instanceof ItemLocation.Placed;
+        boolean retrieving = source instanceof ItemLocation.Placed && destination instanceof ItemLocation.Held held
+            && held.playerId().equals(actor);
+        if (closed || !placing && !retrieving) {
             return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
         }
+
+        ItemOperationResult result;
+        try {
+            MatchItem item = items.require(itemId);
+            if (item.kind() != ItemKind.LANTERN || !item.location().equals(source)) {
+                return cache(actor, requestId, request, ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET));
+            }
+
+            var move = new ItemMutation.Move(itemId, destination, expectedRevision);
+            result = items.commitWorldMove(move, tick, worldChange)
+                ? ItemOperationResult.success(List.of(itemId))
+                : ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        } catch (StaleItemRevisionException stale) {
+            result = ItemOperationResult.rejected(ItemOperationResult.ItemError.STALE_REVISION);
+        } catch (IllegalStateException occupied) {
+            result = ItemOperationResult.rejected(ItemOperationResult.ItemError.SLOT_OCCUPIED);
+        } catch (IllegalArgumentException invalid) {
+            result = ItemOperationResult.rejected(ItemOperationResult.ItemError.INVALID_TARGET);
+        }
+        return cache(actor, requestId, request, result);
     }
 
     public ItemOperationResult useLimitedTool(UUID actor, UUID requestId, UUID itemId,

@@ -76,7 +76,7 @@ public final class TargetFeasibility {
     public static Iterator<? extends AbilityTarget> candidates(GameSession session, GamePlayer actor,
             AbilityInstance ability, TargetSpec spec, boolean randomOrder) {
         var context = new TargetValidationContext(session, actor, ability, spec.lifeView());
-        return beginCandidates(context, spec, randomOrder, session::playersBySeat).finish();
+        return beginCandidates(context, spec, randomOrder, session::playersBySeat).finishBlocking();
     }
 
     private static ExactWork<Iterator<? extends AbilityTarget>> beginCandidates(TargetValidationContext context,

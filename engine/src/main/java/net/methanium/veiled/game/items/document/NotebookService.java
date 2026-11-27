@@ -48,7 +48,7 @@ public final class NotebookService {
         items.applyAndCreate(java.util.List.of(), java.util.List.of(new ItemCreation(itemId, ItemKind.TORN_PAGE,
             new ItemLocation.Held(player, destinationSlot), 0)), tick,
             documents.prepareNotebookTearOut(detachedNotebook, detachedPage, itemId, originalPage.revision()));
-        return new NotebookOperationOutcome.TornOut(pageId, itemId);
+        return new NotebookOperationOutcome.TornOut(detachedPage.id(), detachedPage.revision(), itemId);
     }
 
     private UUID pageId(UUID notebookId, int page) {

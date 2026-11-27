@@ -4,8 +4,8 @@ import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.authoring.MapAdministrationService;
-import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.authoring.MapEditorService;
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.MapRepository;
@@ -73,8 +73,9 @@ public final class WorkspacePreparationGameTests {
         var repository = new MapRepository(new MapStore(FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id)), new MapValidationService());
         var point = helper.absolutePos(BlockPos.ZERO);
         var spawn = new PositionRegion(point.getX(), point.getY(), point.getZ(), 0, 0, 1);
-        var draft = new MapDraft(id, id, id, new CircularPlayArea(spawn.x(), spawn.z(), 2), spawn);
-        var definition = draft.build(1);
+        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+            new CircularPlayArea(spawn.x(), spawn.z(), 2), spawn, java.util.List.of(), java.util.List.of(),
+            net.methanium.veiled.config.model.GameConfigs.standard(), 1);
         repository.saveDraft(definition);
         var runtimes = new EditorRuntimeRegistry();
         var maps = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
@@ -91,7 +92,7 @@ public final class WorkspacePreparationGameTests {
                 case "lobby", "recoveryLocation" -> new WorldLocation(helper.getLevel(), spawn);
                 case "leaveScene" -> null;
                 case "enterLobby" -> { net.methanium.veiled.server.connection.MinecraftPlayerAdapter.teleport((net.minecraft.server.level.ServerPlayer) arguments[0], helper.getLevel(), spawn); yield null; }
-                case "release" -> { releases.incrementAndGet(); yield null; }
+                case "advanceRelease" -> { releases.incrementAndGet(); yield true; }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
         var queue = ServerNextTickQueueFixture.withFixedClock();

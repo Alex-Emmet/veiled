@@ -36,13 +36,13 @@ public interface InformationDomain {
 
         @Override
         default List<InformationValue> candidates(GameSession session, ObservationRequest request) {
-            return beginCandidates(session, request).finish();
+            return beginCandidates(session, request).finishBlocking();
         }
 
         @Override
         default PreparedInformationDomain prepare(GameSession session, ObservationRequest request,
                 PreparedInformationDomain previous) {
-            return beginPreparation(session, request, previous).finish();
+            return beginPreparation(session, request, previous).finishBlocking();
         }
 
         @Override

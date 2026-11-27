@@ -22,6 +22,7 @@ import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.history.meeting.MeetingRecord;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
+import net.methanium.veiled.game.history.role.RoleSnapshot;
 import net.methanium.veiled.game.mechanics.action.resolution.NominationPlacementEffect;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.position.PositionTiming;
@@ -283,7 +284,7 @@ public final class MeetingController {
         session.presentation().setNomineeGlow(nominee, true);
         session.presentation().noticeAll(new net.methanium.veiled.game.session.contract.MatchNotice(net.methanium.veiled.game.session.contract.MatchNotice.Kind.NOMINATION, "splash.veiled.nomination.title", "splash.veiled.nomination.subtitle", session.playerName(nominee), "nomination"));
         session.ledger().nomination(session.factContext(), new NominationRecord(session.round(), session.currentTick(),
-            nominator, nominee, currentNomination.nominationId(), voting.snapshot(nominator), voting.registrationSnapshot(nominator)));
+            nominator, nominee, currentNomination.nominationId(), RoleSnapshot.from(source), voting.registrationSnapshot(nominator)));
         session.resolveEvent(new GameEvent.PlayerNominated(nominator, nominee, session.round(), currentNomination.nominationId()));
         if (session.phase() != MatchPhase.MEETING) return;
         if (!target.alive()) {

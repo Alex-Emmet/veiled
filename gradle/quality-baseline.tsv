@@ -1,5 +1,4 @@
 # kind	path-or-content-fingerprint	measured-ceiling	reason
-clone	00649aee5376ee74d71e7d7dc85508f40cff426a001b00e0f3b4c3efc8a1f43d	2	Forked and newly generated editors each remove their bound runtime on draft creation failure before entering the edit scene.
 clone	00713b4c3cd65d5c630bf28d7aa2e8a90b9d7c70fef0ced349aa7d8ff3c11af5	2	Both item tests use ItemFixture but atomic swap adds a contained letter while request retry tests an initially empty folder; keep creation order explicit.
 clone	01e6dafeaddccbd83123700b369545db9cc6b8802ab56c4ab935166e53d32a8e	3	Canvas gesture tests send distinct ordered clicks to exercise separate tools and geometry.
 clone	02674de9856bf00e7de1ada66c029cbdd0446ef583a71e56d26a851023a59baf	6	Each diagnostic queue scenario releases its own worker and waits for shutdown in finally.
@@ -31,7 +30,6 @@ clone	0f2dc6b7f8cac67ff4a9fb8b960de68c88a67d329cf871381d61a38e9da0b56b	2	Referen
 clone	0f56eb7b617c0f1113ecc90347930567f990e54157c65dfab87cc0b367909459	2	The existing Exorcist session factory shares setup; local night and player bindings precede different Chambermaid selection and missing-action resolution orders.
 clone	0f7481f3b6a2aeaba21a54c70c76e4af34b6c7ec0cb21090f7deb3d0b1453b44	2	Separate setup constraints each implement canComplete by checking their own validation result; merging the method would hide independent constraint implementations.
 clone	0f9d00571cc9cf23bba676cf8de3ad529d808fd3f586dab6d035fa1065652a47	3	Legacy role text overloads retain typed vote, death and registration bindings.
-clone	0fa5d985198c8c5482338ef5f3a9013b1970d9e44b9b35529e5c7e7e7319b3f4	3	Each shutdown phase aggregates failures using the shared appendFailure owner while retaining independent retry and settlement progress.
 clone	0fa69923e34603087e930286d48efd90bc76b6f72fd0d987b1389822f2566fe2	2	VeiledScreen and its base run separate container ticks for application state and hotbar relayout.
 clone	117ebd2cffb352717c59f4bfa2a246d07fb1da4af02ecd85fd43374d6fd13eed	2	Win evaluation separately enumerates suppression rules and role win rules in ordered stages; merging the loops would alter evaluation and blocker sequencing.
 clone	12122b2d3f74ba4d41ebcad0149c72c5f5c4ca8e79dfc64a87bf022967dd4bff	2	Current economy defaults and legacy map migration use different lens IDs and their own offer policies; the partial matching groups are versioned contracts.
@@ -43,7 +41,6 @@ clone	17a085079264ba8b0cb7226179448b9e607bdcecae760d62cf4c47e6a8ebcfdd	2	Observe
 clone	17f800bab398498715589659b1730dcbc73a02a282890cdb977a5fde4e563d3a	2	Notebook save and tear-out validate actor/request identity separately before entering their deliberately distinct replay namespaces.
 clone	183820fd6023913b55649fbd1cc37716761036b5a2c8f6b300894faeb60f57a7	2	Imp and Greater Imp tests use the same succession fixture with different role and ability IDs, and independently assert which successor receives each role.
 clone	183fadc79218f98d845a9a3061152b9bd4b7241cef7cdd22d9414774703a5ad0	2	Both stores already share DurableFiles.quarantine; each preserves its own artifact-specific error message and writable admission.
-clone	189dcd48fedd9cfb2a2a814c9b2c7604168f8116a7c2f7b7e4169f3644f224a8	3	Full-state and cartography history changes each advance the view revision and recompute dirty state.
 clone	18e85eebdcc39d350e187c3d21469720f9162e2ff8959883bebd91cf3c34f3ce	2	Editor key scenarios exercise different focused widgets and must keep their own input sequence.
 clone	1963ee5f4ea174815f770a6de4f8420aa3da8581b1908443615e733f1cc00800	6	S560 keeps independent role test initialization before separate ability, protection and succession scenarios.
 clone	19850eebafd29cf6f3ec6bda7e21c954095ef34d482ad900ee790e9c72176363	2	Devoured participation tests compare living and dead players; the latter also verifies dead-vote spending and nomination exclusions.
@@ -73,16 +70,15 @@ clone	2658ec003206b5194e8ca02ce52d3eb9c6b37e8cb5ec07fef59b84c903e8d32c	2	Event i
 clone	27530277ffe2981a802cfa3fae4f02aeb7a6529b9347571542bac6267ebae593	3	Distinct early-end scenarios tick the ballot and assert discussion resumes after insufficient approval.
 clone	281a1207e037047f08dd5c87e78eee938bfed058716519fdb1c839b046f737c0	2	Envelope dock tests independently check ordering and animation after separate pin actions.
 clone	2860abc64500f5ad693f5eea530c331ec15cbb20d74e08944a1213a4812cadbb	2	Confirmation and role-pool screens implement separate setup lifecycle callbacks.
-clone	29b395579f3e9720b3bb5565078765074f9120fd45e00ea15567098194518baf	2	Voice inbox and durable telemetry transport independently guard repeated close calls before releasing unrelated resources.
+clone	29b395579f3e9720b3bb5565078765074f9120fd45e00ea15567098194518baf	3	Voice inbox, lobby inventory and durable transport each enforce an independent admission cap.
 clone	29c87d655951d85abd8012508ab552d5cb4cadb271448d29e3c38b077652f97e	2	Witch tests use cursedSession and keep live-owner and dead-owner nomination behavior explicit.
 clone	29faaea5268d2655221b2044c22354172f1ce715d6e79cfdc5ec76cfec65f5ca	3	Map suggestion providers obtain the current manager before applying their separate access and source filters.
 clone	2a4c15048461f0fc8bcbd4e7c8677b092ae0f8e59013f26fd304a11cb32b568e	2	Each reentry check owns its queue and release latch across a try/finally; keeping construction and blocking inside the local lifecycle avoids a fixture hiding cleanup if startup fails.
-clone	2a966472bbe54d857d46bba746163485e529e86867b66cd30530c5f1fad4b530	2	Lifecycle checks GAME_END both before and after pending evaluation because evaluation can end the match; removing either check changes tick ordering.
+clone	2a966472bbe54d857d46bba746163485e529e86867b66cd30530c5f1fad4b530	3	Lifecycle checks GAME_END at tick entry, after pending evaluation, and after schedule settlement. Each boundary can enter the terminal phase.
 clone	2d0e1c9ea21304f57f6b2c523aacbebadac308f6576541728aa60df287a11f2f	3	Photography receivers already share participant admission; status, cancellation and request cancellation have different operations and failure contexts.
 clone	2d6bd19b97bcdd9e404266acfe55b6e4c9c0671110d133a2bb17bf9e9c192de3	3	Main, offhand and auxiliary arm animation branches apply different hand-specific transforms.
 clone	2dbad19565be8c6aaf377de6b35aaab99abaa8c050197b0f18a65473ad4d22fa	2	Cartography and observer tests close their independently owned server fixtures in finally.
 clone	2dcbafc63a4470535c1b80490233088a6eb4edd9986fff38b2d020ada700a4fc	2	World save and template publication independently preserve unchecked failures and wrap checked failures at their boundary.
-clone	2dd974f9c64fbe30b24e9a0739930ecda303207a5072e02fe8059bdab80280a3	2	Initial photograph scan reports missing images, while retry handling removes missing retry entries; combining their lookup changes recovery behavior.
 clone	2ebb51ff1306cbdfa3bab71cf8f73968e858acea50b6cfac8b201c78e8964940	2	Inventory hooks separately search empty hotbar slots and matching stack slots; both enforce the restricted-slot policy before their distinct predicates.
 clone	2f553e6666c9a105451089985544cd70917dd849a0a57176e661161ecafb5244	2	Player persistence and lobby installation tests separately restore the interrupt flag before reporting a test writer failure.
 clone	2f7601605d26e14c7e82386888fdf0e89d2d7ac001c3e398ac7737fa99d65b91	2	Distinct portal orientation cases verify room ownership and whether the closed face points east.
@@ -134,7 +130,6 @@ clone	485dde732dd0c47e805787a852646f48ca6dca97f7c0fe96e427efd7db051f7e	2	Queue c
 clone	4b4d3a8804bade0e2e645988325cff1c42451230dd98d5264480fc6030d6f4fb	2	Scythe step assertions use the existing anchored fixture and differ by whether the next player was killed before the step; the resolution call remains explicit.
 clone	4cad50da01bc19bd50de6aa6f8021282c7dcc14cb46d96a108f1c81be98ed496	2	Decision rejection tests exercise separate selected targets and authoritative restoration.
 clone	4d2fc93c76944bffd39bdda59a9fcdcbceb0fcfdbe56a938888aa9078074bbe5	2	Distinct General deadline cases record a meeting before checking its winning rule.
-clone	4d60cb5f95b36e8da2e37b63f98dd2bc358223211f2cdced102f46a32800415f	2	Retrieval and limited-tool use record the original item identity on success and preserve their explicit stale-revision rejection before divergent failures.
 clone	4d7800c1fb9ba7be704d3fa96cf1473c7e8ca75d13cfce473ad0d574ad52b5f2	2	Two explicit identical JSON inputs test missing-file recovery and populated preset parsing; a constant would hide the input without sharing behavior.
 clone	4ddf6914ad4e83c5ebf9b0176c44f02a2506574255d0d5f7d868a15356175df7	3	Session, match and observer shutdown owners independently aggregate their own failures in occurrence order; session also accepts null next failures.
 clone	4e8409c8c0e8b72b428d4cd3f564c96ea5c28a76785dd937cfaf228be27a85bc	5	Each world lifecycle boundary preserves RuntimeException and Error identity and wraps only checked failures.
@@ -148,8 +143,6 @@ clone	51beea79e485faaa46e10d833fdc7ba21df5d831c72f9928e3382264b9c99ff5	2	Night r
 clone	5242a10ca7cdb395e0cd89eb3138e27f4ad9854d39917e844bee8e96268d897d	2	Exposure settlement and photograph development propagate an item-store fault before their separate retry handling.
 clone	524b76091db1663e4ac81d86b4b0219a8edd4ea640b011b7cdc5be902592e9c0	2	Shop view, order placement and cancellation handlers each authenticate the current participant and match before their distinct action.
 clone	529dae98a1bf23e19acd71684a2ddaed5c452f5d7523e53c73ba788004e3bf44	2	Devourer cases use sessionWithDevouredTarget and assert target exclusion versus source-death expiration.
-clone	534770551961f89aeaeefe6529b903522f2737998abf2c4df54adff3a0916a68	2	Container movement and placed-item retrieval retain their existing stale revision, occupied slot and invalid-target mappings at their distinct transaction boundaries.
-clone	542737a130fd23ab2705c630d62cef1e8a77b624a10d0287f3ff6ad3827305ab	2	Draft mutation and cartography history traversal clear redo before trimming and advancing the draft revision.
 clone	5433b94576d442aec1ee08e29ea2d311223283d66828d2698a8abf2bd167acd1	2	Editable draft snapshots and published map definitions both declare typed geometry while retaining separate revision and publication ownership.
 clone	55e9802c46787e339924a24ffd1fce58fa15cc15d4479e24b05d7abd293b0d90	2	Po tests already share configuredSession; explicit ability lookup separates following-night charge use from expiration after two rounds.
 clone	56d77555683de86bc29034030c30c0cee17f34f1b78854a27a85faf78bfa5707	2	Hitman tests configure public target lists for different projection and progress scenarios, and add distinct plague or progress settings.
@@ -164,7 +157,6 @@ clone	5997a2d2e9b73c753492c5f24879349a6f72ba0fb8b93a5ec11d8d7ee41615ca	2	Referen
 clone	5a48ce957c9515f965817396fc2cec874da0c4e723785198c0350162e55416ca	3	S403, S514 and S515 assert the General deadline winner separately for each setup.
 clone	5a8d42e4475ab35808d747c476db1479ccc607b4c1aad2d3448bef34e7139164	11	S560 keeps independent role test initialization before separate ability, protection and succession scenarios.
 clone	5aa67f395c60b1c8a32b36b428eefd33cb07e20562cfa77d27a38391904eabdc	2	Immutable geometry snapshot and incremental capture expose separate bounds and ownership lifetimes.
-clone	5acd3568d56066f9d3597555c6e4ff89858dcd0e08c35f7ff3dddee172f7f9b2	2	The two door scenarios unpack the shared portal grid before applying their distinct door states and assertions.
 clone	5b1ad0c2c827a36673324d6daf390abdb11894b44c0311b0f8e6c93e41d403e3	2	GUI raster element states implement distinct vertex geometry using the same rendering interface.
 clone	5bd65d0eb6d913cd13d9b9fbe84ae738daaf6daa4ede5b70583e721b6c52ff8c	2	The cancellation tests already share SnapshotFixture; local bindings keep clone and publication pin lifetimes and distinct termination assertions visible.
 clone	5cc3acf56c30186209aa30c6bbaa4d10e5ba2e252c5caa4ce662fc41dcf5fa45	2	Two information-role scenarios independently assert consumption after admission, then verify different delivered facts and target effects.
@@ -260,7 +252,6 @@ clone	8820a949dd9f77ff6e41ae87bc24ccc297b547ac37b3dae9a57d27b9c11cd09c	2	Role de
 clone	88a09452672decde9a248d0cad19160fd243526d55fa7cd8f5769451ca7f0892	2	Role information and letter reader finish separate link hit-testing and screen fallback paths.
 clone	8aafff10e44e071b8c67c1392e637cb4432e672320bd0f5f37b658a812e56af0	2	Geometry rendering owns cached world and camera state, while label rendering has a separate level and player guard; combining them changes invalidation conditions.
 clone	8ac37fe2a146e4d1d5214ecfb2c10fcbf34edf8eba40e241840a55f94be2ed28	2	Installation and transport HTTP tests independently restore interruption and close their own exchange in finally.
-clone	8ad4f44ca9426bcf654e5bf0221cbe4934e985f85648d4806f53ade4b7bb9e7a	2	Lantern networking reconciles inventory after different light placement and removal paths with distinct rollback logic.
 clone	8b277831c51c6b9d76b9c387ced72a9d25f10fe7f0cc85caaa02083f19cbecfe	2	Fang Gu cases start with the same attacker and victim attempt but add distinct guard protection versus simultaneous unstoppable attack; effect ordering remains explicit.
 clone	8b994dc86dc7421c4a54f53f1368d17f6eb06c8f8d90ea3e294e04dc955d00a6	2	Each GameTest cleanup suppresses deletion failure onto its original failure after different prior cleanup steps; preserving the local cleanup order keeps diagnostics intact.
 clone	8c89cbcfa0540dc899a8c932c5aaa7cec844050918cc350552bdce5b69dbad6a	2	General deadline tests use the existing deadline fixture and assert different winners with and without Mayor after an identical meeting fact.
@@ -282,14 +273,12 @@ clone	93ee7cf1201009cebc5cb3dc7634d5aae611920edacba715433a51780a822786	2	Separat
 clone	94feddcb02b670572f750d76c7dfd55ed315443fb2b0958288247b1636314be0	2	Distinct final-three cases assert the Bad team and standard final-three rule.
 clone	95cde88cae02533484acc9b7b818b60ff390b1634d63cb6b6e00a34416c7fd4c	2	Job tests independently verify callback counts and executor cleanup.
 clone	95fe09336a71366fe9cab06b7b8157ceb5774e9cac7785ad0d13474b4127de2c	2	Selected-list rejection and skip tests assert different decision and draft restoration paths.
-clone	966e5fff0f658d564c8c5d0ab311c88f2149638e103dde6e6f4b0bf30d4f1da3	2	The publication and runtime GameTests validate different artifact and cleanup ownership stages.
 clone	9673d772931c6a68dd8cb336d4047929840b2a71331efcd435d861feae9a9a0b	2	Runtime shutdown and portal tests independently wait for their own client worlds.
 clone	9822635c7c849c863fbc7cb6e03040dd4a03176c7a4c6cc5043cce6e50c1ad7d	4	Observer tests each own their match setup and finally cleanup for distinct behaviors.
 clone	98b0416444087119c976f40b99daa57559973586ce7d3f5381e1dc73599e644d	2	Geometry and rules editors use typed widget ports owned by their distinct builders.
 clone	98d24661866e13625845d971fe6279aef54dc96601d3381de4cdee5ac72013bf	2	Shutdown and save fixtures validate different server lifecycle operations and cleanup.
 clone	98e5f922d10f1cc8eabdebc4729375611f1ff2603cbb30cecd22d0cccc09558e	2	The historical copy inventory header and new cursor header each validate their persisted owner and plan identity.
 clone	995b1909c1a21be01397a7c5488d3d9e0f5959d7e3af9d72541cacf06d69e6a8	2	Movement scenarios assign distinct room geometry before their own timing checks; the position controller already owns assignment and test cleanup remains scoped.
-clone	997d843340d28d571ef2718e52a5922b02922af6e5825b1f94a33d6fa6e91870	2	Draft mutation and history traversal each trim retained history, increment draft/view revisions and recompute dirty state.
 clone	998f5aad7dafa3f9401ac397306d49318a581fac7d4efe6e782b2378057d48fc	2	Movement tests set seat indices after distinct timing configurations and continue with different role assignments and assertions.
 clone	99a952f120e628ad8fc7ea40ca7abf3eb2c85447b531cfa441cd32d04f640c94	2	Clone and publication owners each require their own server, registry, template stores and executor references.
 clone	99afbbf1328dea1e477ee8238378f51bca859e085b110a0a966c6df470202604	2	Shabaloth and Greater Imp use the same two-living-target locked policy, but Greater Imp has a distinct self-target and succession branch; ability registration stays independent.
@@ -323,10 +312,9 @@ clone	a7790a2be8aebaf749c9d6bce3ec995b34512ab46aad3941bb9543624fed4f31	4	S560 ke
 clone	a7cec305d1c9051f781eff28aa1cd9c84c4282ce7d53e02905ed9fcd2d4cf74a	2	Role setup constraints implement distinct registration-count and other-role validation predicates through the same interface.
 clone	a8df50ccfd3625d3b6a9b9a1f40d2b0981c74c1241631a46498c16a2b8a971e3	2	Moonchild tests already use disconnectedMoonchild and then exercise final checkpoint recovery versus prompt resolution before reconnect.
 clone	aa49db323dba05d5752dd2179779531031ef14c4346ae43f00294dfd0935a7cf	2	Observer visibility scenarios separately set up and revoke the applicable audience.
-clone	aa738dd589fab58431b0bcb139d377017d32f2fb0e389f78939f0ab48701c105	2	Placed-item retrieval and limited-tool use independently resolve replay before reading the live item, then enforce their distinct custody and use policies.
 clone	ab66f2f0694aa932884d41a7e31e73d50ef3e3c9960ad15def46dd947ba03062	2	Overloaded immutable Observation constructors preserve explicit provenance and validity defaults while sharing the canonical constructor.
 clone	ab6d265591ad8dcea3b62f79c7625ef10c5a0fd9d25dff56d4c44eb4440c0621	2	The source-free overload deliberately delegates to the source-aware preparation contract with a null source.
-clone	ab6e54c922121a0fe775862234393764222c02f5559fafadd3dbc0de51fb1ba9	3	Container, attachment and retrieval operations preserve their existing exception mappings beside their separate transaction bodies; a generic executor would hide operation-specific rejection differences.
+clone	ab6e54c922121a0fe775862234393764222c02f5559fafadd3dbc0de51fb1ba9	2	Container and attachment operations map stale, occupied and invalid outcomes beside their distinct transaction bodies.
 clone	ac8a5a6288609e22610e99126d8caefdfcc20bceaa972720897a1d7ae0db36df	2	Fabric registry calls bind different clientbound payload types and codecs; no registration policy repeats.
 clone	aca47176abc93f2df81f30e5e5d0f366506785e24e68d79aec72a5ebc42ca389	3	The existing Hitman session factory already owns setup; local player bindings identify different death-batch, dead-owner and devoured-owner assertions.
 clone	acc11f4205dd7f3198de2094946c48e8fb70e54e3f2bb85f61d4c592b15f9147	5	Fabric serverbound declarations retain distinct payload types, codecs and direction; the common registry call is the framework contract.
@@ -369,7 +357,6 @@ clone	c26b147e61fe441429438ddd276de90f33d900330619be8c7e76872f6c904e09	3	Ability
 clone	c34ce6a042fea7e709e4c8a6a2fa2e10b777c64a4f94328c717d3143e7c44dcd	2	Editor preparation failures are reported separately for current owners and still-connected waiters after their different cleanup paths.
 clone	c391629de36f9486c1350b439666e24f5361d8ac0206653bdebe89fb3cbe1d36	3	S341 and S548 assert the Mayor no-execution rule separately for each setup.
 clone	c42f79dda96ad6695c6c503eaa6e1738f0c2e63415cb9e6fe46ae5f96cb592de	2	Held-slot and cursor drops discard their spawned entity and report item commit faults at their own stack-update boundary.
-clone	c4580dc6dea0c4b912a9a645b8b7a64b2cf9794e640dbf197dc41de2ef7a9bdd	2	Template cleanup follows distinct successful restoration and failed-acquisition rollback scenarios.
 clone	c4f1beff2e78aabcd793ce39cd2809a4820a66d78081a17c051865b93eb0d40d	3	Room fixture revisions represent separate setup and editor permission states.
 clone	c5385c851fd8557fe822ac48729052681eab98b849089d2ec88db620221a41e4	2	Popup and preparation message tests own independent worlds and screen lifecycles.
 clone	c72f7788c408dbdab3d63f58357a9c826f4d1064ff868787951583ffb673bc20	2	The direct participation query and snapshot inclusion tests intentionally verify different public roster contracts.
@@ -398,7 +385,6 @@ clone	d4c3e03f41a0864e66eee6e511ae662d1acb12f3f3d09462538edc8ee44dcc41	3	Codec t
 clone	d4cd48958498b9b4136f61891ee402caf623518ad1ce58e4eeb4e8a6e9aa2889	3	Shop and setup receivers obtain a manager for different admission policies and response types; their control flow is independent.
 clone	d5726eaf633fb72417923c08cbc1062c0a95a8d1fd24784d5499d22c5cbf92d4	2	Event and nightly information abilities request the same public registered-role domain under different recipient policies and trigger timings.
 clone	d6207f2603967723bcd42372eaf336c00136010d712d463cb5f4b87935d8af46	2	Status tests already share devouredSession; local source and target bindings precede different source death and revival boundaries.
-clone	d63ab9a9f66eef0f4108da9f52ddf8174557c640d0c862a2798b3c38a5830f18	2	Deferred preview retry only releases unoccupied worlds, whereas shutdown must first evacuate each world and aggregate failures. Keep the distinct ownership transitions.
 clone	d6e4a2c107a6ab518d580d2b6dcf902e7a156917d3e8428fb2a83bff492ff95e	2	Turncoat tests explicitly resolve and apply choice memory in different armed and owner-death scenarios.
 clone	d73650021ade74cfc7703ab3158a443760446d8263321c823e4d06291b6fa3fa	2	Legacy timing reader and test fixture intentionally describe the old serialized schema independently so migration tests do not inherit production schema changes.
 clone	d79302e6d296966b8361bd34eea12de1090b14a9c90fa26e2f60639bf9f09fca	2	Distinct nomination timing scenarios assert the pending state and defender identity.
@@ -419,7 +405,6 @@ clone	de3bcdb56fafd5a7e820598fd7d64a182fefd44c3946fc4e9209e75a9e98e70c	3	Win tes
 clone	de949bf8dc829b597b961a73c4507ed48968d7f74cdd5aeff69de77c9341561e	2	Failed-effect tests use the same roster but dynamic effect categories and redirect cases differ in death and mutation setup.
 clone	dea673da873264908ded7fd609f39c270c8eea4684892cd2442ca734e61d3951	2	Hitman tests bind Monk and Soldier before separately testing progress and simultaneous death handling.
 clone	dec95a92f155a7dcbd803ee140acf412570e049adc2f13df8043eb04dbee46bb	2	Camera viewfinder clears pending request state on separate close and timeout paths.
-clone	dee798b3eec9102ab71bb87a02a694d399b1c160552d970d59b8c2893625a840	2	Nested asynchronous editor completions need separate failure boundaries so each callback reports its own exception.
 clone	df205abde28f5f93485f86e59ff46f7713ff42ca2578dda3250816d3e23a0995	4	Independent unit and Minecraft GameTest fixtures adapt their injected metadata callback to a durable receipt; the two source sets do not share test-only classes.
 clone	dfa335b1a876e6ebbb6fb18b2e97a91b0dd2b89dd14d0b094422ffd59d63b59c	3	Devoured participation tests already share devouredParticipant and independently check living and dead voting and nomination rules.
 clone	e0392a821c407481c120d5d74c074b27aba46425207183c6f1662920a8388786	5	S560 keeps independent role test initialization before separate ability, protection and succession scenarios.
@@ -436,7 +421,6 @@ clone	e679b236e8704db1ac5906d02fb36ef40a88ef6c1c48028ddc81b5119ef1b8b7	2	Hitman 
 clone	e68523bdca40790ee25103a5c4a754b06e75e2b4ab905836de1e2f28bd9b6a41	2	Admission decision and remember retry independently acquire current connection and complete different result contracts.
 clone	e6e6ed4a178b0fa4e3db7a54080e500a99385d05acf1becd52a38f86c772ada9	3	Companion tests use independent notebook fixtures for validation rejection, reentry and partial publication.
 clone	e75b6bf547011bec93f11869a497a621db6bcac49955f442962eaf1ea134cb9d	4	Observer, asynchronous field, trapdoor and door polling tests each define their own source and portal positions.
-clone	e827d81f2f09b71f83d4bc0939decf93da05f8ea4c03506300fade626419fbd4	3	Match, lobby and source-based editor creation each check pending ownership and create permission before allocating a workspace ID.
 clone	ea9946adcf58dc1369f74b810c7ccb7ef0f5cf8d7697baa30f5d89e238320137	2	Bad-team view tests use four-player and two-player rosters and assert different knowledge visibility.
 clone	eac44bc46dbf8e40ac3e5030a6833dfc0024d3c7f09dbd3254a8fecf3ea15afc	3	Distinct single-capacity queue scenarios create isolated workers and latches for their own ordering assertions.
 clone	ebefb3743da872f821230bca2c3fbd4f850d8467884cda4b1690f89457dfb25e	2	Ability effect tests create independent definitions and ability instances for poisoned versus ordinary execution contexts.
@@ -449,6 +433,7 @@ clone	efa089b2c4a32bf0606229d821e070bc41f27ebfd18f21869c0f7d5955770a3a	2	Lunatic
 clone	efce77e4da4dbdda836d95d0695283b49f94881a8e172b8941bec3751f7a4e87	2	Item application and match item systems independently hold service references for operation dispatch and lifecycle ownership.
 clone	f0559d02a5a67d8d4398e9fb7da03ee736aa5cef5ead9d266259c5cc617a46f3	3	Action layout tests cover different viewport heights and button counts with separate fixtures.
 clone	f0a0327dbbb5c440e769c12520c1bb5a0572099df44e46122ac18d72e785aed6	2	Trace and cached cost already share diagnosticPair; local destructuring feeds different blocked-result types, medium checks and path versus field-cache algorithms.
+clone	f109d3ff1df535968dd7887c455158ae7a6569ff0a15aa068ea865637f04e29f	2	Chunk marker runs sort packed coordinates while road runs merge typed records; each releases its own consumed input files after a successful merge.
 clone	f18680fa099897e019a954b0632a1d404feeef4ae78f4249c6c7d63ede171eed	2	Navigation shortcut checks reject unloaded chunks at two distinct positions before querying state.
 clone	f1e1bb9376e6128d50ef728ad254f172bf913da4dfc5709903fabd2bd8b7688e	2	Cursor settlement and popup projection capture independent dependencies and lifetimes.
 clone	f1f2c002c8adecdf2325271578ad0e96b419e1efc518820fa799fdb4c13dc813	2	Navigation service applies distinct obstacle and graph state changes on separate update paths.
@@ -476,9 +461,7 @@ clone	fc6b65b12d6c83289fda22956e6252c831e3b460c61f6927d73c85188561fb3e	2	Roster 
 clone	fcc5f60d8225225f9b455c496d3cf5ec891673bb1cda230952385820e1486b8c	2	Color picker synchronizes hex input after separate slider and text changes under the same reentrancy guard.
 clone	ffa667644561d965e4d49b10307ba3d2a182276713a1ea3ee3075f018f8de8fc	2	Distinct nomination scenarios assert the same defender after their separate hand and timing setup.
 folder	src/gametest/java/net/methanium/veiled/server	38	Server integration tests that exercise private manager lifecycle hooks stay with their test-only fixtures; standalone adapter tests moved to their features.
-folder	src/test/java/net/methanium/veiled/map	23	Authored path model tests have their own package alongside the other map features.
-clone	11670deee669ed138063f2b49da79eda636423d8c3972b4fcfe2ccdd3e7acfc6	2	Publication and explicit recovery restore editable state at their separate synchronous failure boundaries before rethrowing.
-clone	85c75fd16b24525514738947505840424e9039515bbd728b215e41f2d68e7a49	2	Publication and recovery completion both notify editors and retain idle workspaces only while their operation needs recovery.
+folder	src/test/java/net/methanium/veiled/map	24	Editor and publication tests cover separate ownership and migration gates.
 clone	980f38fd60937d3960e370538d6cc1d655682ff0ac065a9da92725179bc7e7bd	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
 clone	fd3a8ce9e13b79386ec71942fc2987159bdd30dc27cfcb79af0280c4d1ed90eb	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
 clone	55b06a92711d279ed794e4f1bbb1e7f5008afce1909f5ed79690a5ad92d04f33	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
@@ -525,8 +508,7 @@ clone	8b71f59fdc4987a0414d1d8da2962524819e5ff8e6974f48a95e091490c2ef7f	2	The pub
 clone	b264e9bfd2ca5df2c446d181108597acc4feafa1bf1c380e045c936cad6053e1	2	The frozen source point preserves historical coordinate normalization and digest identity.
 clone	f4404466dfd64df87b923e1290cd7751aaeb779e42340fa74713579b4b9f6d15	2	Detour and disconnect tests use the same markers and vary the physical floor topology explicitly.
 clone	04515bc8123da23c19eaf98a49e9df6dcbd91a58cc871a75a81d7aa0f917bba3	2	Both path-window tests build changes against local H2 stores. One checks point continuation and endpoint rows across cells. The other checks long crossing links whose endpoints both lie outside the queried window.
-clone	04c683661d5611f6192f03f363e6024469b6518a9376cb52522c6da98faa853b	3	The three test restarts verify the first native draft checkpoint, selected-generation retirement and persisted visibility after retirement. Closing the active database before reopening is part of each persistence check.
-clone	059bf8ecfcc6af7ff3f4ab7bdce5327b2a41a94dc6eafc68302aa3ac9f8c2849	2	The selected-generation regression checks stale and valid retirement before restart, then checks the hidden catalogue entries, retained receipts and pinned data after restart. Both phases reconstruct MapRepository from disk as an observable part of the test.
+clone	04c683661d5611f6192f03f363e6024469b6518a9376cb52522c6da98faa853b	2	Independent source reopen assertions retain their own database close.
 clone	0d4ff86f3344a913ff396b9b219446a3203f29eef1747ef5a143a48a4ac9084f	2	The mailbox test interrupts a worker blocked before ownership can be claimed. The journal latch helper translates interrupted test coordination to assertion failure.
 clone	0eaf780acfcba7364c9dcf551713ad1bd24e6f93cfc1d07804537014ecda456c	2	RNG reservation commit advances the stream and releases its token under the GameRandom lock. Fragment assembly validates a stored document and disposes or transfers ownership of its spool in finally.
 clone	34306fe48b0998fabb5ac2e8536e79ef1c84e0856b51fbc3cf07d3b385658d0d	3	Scheduler cancellation releases disconnected or replaced peers, invalid byte estimates and closed channels. In particular the channel is read only after budget and fairness checks. Each branch records real loop progress after cancellation in its own control position.
@@ -535,15 +517,11 @@ clone	43dfca2b74181a47aa6317376e7b50c5616141568495b7e4cef2f52da4059910	2	Source 
 clone	4497f67cb7304be7473961ee59ba7790b6b3e7c6dee13b9a5925d5a564953acd	2	PathCommand validates a typed edit action. Edit validates and defensively copies a nonempty batch. Explicit constructor checks avoid changing the Operation record components and keep their separate payload invariants.
 clone	4594d13230b8bec262f960bd1a48af513e04d84405feb60462ea95ff1bc4acb9	2	The known-player tick requeues a failed batch with newer entries and sets retry timing. Shutdown waits for a final flush and logs on failure. Both read the same future at different lifecycle phases.
 clone	490338a370bbcf3af0f9e83aec66e48a41d113d1b00f32295e60670cf9225698	2	The native fixture reopens twice to verify the selected H2 receipt and digest. The legacy fixture checks first spawn, Overworld initialization and promotion.
-clone	50a94046a6bd59fd20aa11d7320697de67029c0b185b2d5b50382a68a7aa358c	2	Acoustic topology open releases the paged acoustic source if cancellation or construction fails. Match world creation consumes the selected match source on entry, including a failed definition read before runtime creation. ResourceCleanup already owns failure suppression.
 clone	56f45be5b48dd1de5e7071277c5d2ee0f8ca2864137d3d36a88048035dda8a44	2	Slot movement checks house and seat pairing. Slot deletion checks durable house identity survives reordering and changes on replacement. Both start with two explicit slots.
-clone	58d175c0de38a5b950682c2c7b74a8014b52eabb03cd2859854912ae1adc4367	2	Match materialization selects and rechecks the current publication and returns a resolved runtime source. Lobby packaging resolves the exact publication, requires navigation and stages a deployment package. PublishedMapFiles already owns the shared copy, while each caller releases its own staging tree on failure.
 clone	619234d6dc1882604196093fc92fa949b8686a0273fa496992b1066ee007c6e2	2	Acoustic capture translates an I/O failure and records blocked time in a trace span. Cartography decode translates an I/O failure and releases the transfer spool in finally.
 clone	63b3cdc11984761ea3d2a0b54a0fabaf7a156f1dfcc63cb27730f86555119e6e	4	Search marks an accepted result, ExactWork.forEach exhausts an input iterator, automatic dispatch finishes child evaluations, and the file store completes asynchronous I/O after a budgeted join. Completion checks, cancellation, result types and accounting differ. ExactWork already supplies the shared protocol.
 clone	662fab200e82f1d53357c5cd0460f14561adc8dfd12a29b108f217f8c30ad632	2	Pinned navigation cancellation and H2 publication coordination interrupt different waiting workers. Both tests restore interrupt status and fail with the underlying exception.
 clone	66a1121d416bbb3ac8cef05d2771fefef76bcd702441a04b4895574fa8cdaac6	2	The boundary classic pass draws straight-alpha wall quads with BoundaryInfo and a color-bearing vertex format. The navigation classic pass draws triangles with NavigationInfo and position/UV vertices. They independently select the same projection, blend and reverse-depth settings. Their OIT stages already use OitPipelineSet.
-clone	6af3445f42859d2015059bacdfc18db845ae981dcedf0941e51c9cf276983229	2	The exact roster owns its scratch file and throws when explicit close fails. The cartography cleaner handles read-only and already-unlinked stores and logs cleanup failures.
-clone	7b02d0991a52d90c35f9db3f9c9bd818e954b8e25bc001308c68728f411c9d4a	2	Both commit paths validate on Minecraft's server thread just ahead of COMMITTING. The immutable path commits and settles a publication intent. The older path verifies receipts and writes metadata under its recovery transaction.
 clone	7cda22913acf0ce8c7c858c5d0909636dd9990dd1d1e5c1f80f5740459204df7	2	Profile and source storage use the same local H2 user. The source connector rejects unrecognized URLs, sets explicit isolation and closes on configuration failure. The profile connector is called across its keeper, stage and transaction lifecycle.
 clone	7d60402203b1382628d61e8413a9ae5df5f9642e200bbecfd5026ddcf523c030	2	The same two points hold geometry constant while checking format 8 compatibility in one test and stable destination ID separation in the other.
 clone	9434bd6eab4b7573e1f2335994c5e8de23dbeaa2766eee4ea1d253111451b81e	2	Each acoustic game test shuts down its own world host and completes its own test helper. One proves reopened H2 publication and also closes source storage. The other proves two matches reuse topology after the backing artifact is deleted.
@@ -569,5 +547,54 @@ clone	e5971fa48db3da3fb6abbce666f31e98a56d6ced259d92a2dd95b968c3c40b85	2	Terrain
 clone	e839da7be513242f02007018ddbbbf7dcc92e0dcce975328330dd657be4bab19	2	The candidate list returns the checked int-size projection of a candidate source and resolves an ordinal on get. The pixel store returns the count of encoded tiles and implements lookup over raster rows. The scanner crosses an override boundary.
 clone	f1bd4f299b8e6d5f5a3c123dc772bd33dc292acb3c269d56c731b5f389ec1c93	2	Relay publish and legacy migration both activate a staged database and always remove their own staging directories. They already call activateDatabase for common activation. The bodies write different state and use different surrounding resource lifetimes.
 clone	f32d0c980d6d04ae4e877096343c0acf0431798f5f6c37d1c6ee1ea6b9d66c24	2	Both tests verify enumeration against resident order after eviction, but one exercises low-budget leased player-list reads and identity, while the other exercises a spilled domain, later random delivery and cancellation. The common page assertion is independent evidence for both.
-clone	ad1bd9921777d13b8ac74fe5008bfa0bc13e471d8d7c1f8e12ae8f976e907a5a	2	H2 source views release their pin or read guard. Cartography frame stores evict decoded rows and close their spool or archive. Each owner guards its own close lifecycle.
 clone	eb000b554fb4069efd187595967e5f9b79cdf78a320cfee25bfe404587c3e647	2	Resident rows iterate nonnull tiles within one row. The store iterator flattens nonnull rows. Each indexed lookup ends at its own bounds exception.
+clone	01dd2aa8dfba57c794df1459eccc120a37b2b44c19ee1ab3bcaa6825888704df	2	The two compiler owners transfer separate kinds of failed cleanup to the retirement lane.
+clone	054d735c7bfa89ebdb4031027e8a996f58bdd1c7107299021ca16f578fc418e0	2	Editor checkpoint and preflight own different work but both bind to the same world services.
+clone	1a2f5fcfbe0c16e699a8a06658f1b245083499f9063edfb9230117efe3f853c4	2	Each shop fixture constructs its own wallet and checks a different settlement input.
+clone	1eca8ad360b3f7c1ac564f0d77b0cfde54b6db14ded7441f5b01650750a6ef79	3	H2 reuse fixtures retain independent database owners and distinct source identities.
+clone	294603b59115d2a623c537628b8f8156ba175a02cec6d4db48f42cc4f0a8a7ef	2	Connector and road scratch stores use the same worker-local database lifetime with different typed maps.
+clone	2bd83e983dd830634cccf97cf70d50540da8898fa19a59904c3014191efaf3ff	2	The two reuse tests own independent source data and publication transactions.
+clone	37b484f466c55dd7a9ed729a7461e18293bd6c29a6de85cbb6d8c2bb9a60b6e7	2	Staged installation verifies file availability and reuse verifies an existing live reference under the same blob monitor.
+clone	41873a30c26b1ab1e0303e38a1e7bbbc0aef5fbc538baf21b78555c9b2d0caf8	2	Arc and ordinary route spill each hold their independently addressed channels and temporary files.
+clone	529c120560e381a03ede9cc1b3b768349f6cef8c2017c95e1caa1f7e7da06f29	2	Reuse rejection cases each open an isolated H2 owner with their own captured source.
+clone	550c61ead2763e70e2b8e24374516b5850e873244ade47c994f55f993a8ead66	2	The route window fixtures append a bent passage and a sequence of ordinary passages separately.
+clone	58aa1d571c66968e953587a2befa8363770f8a7a709f6cc2525dd4aa5ec98fe6	3	The editor owners use the same server, map and runtime APIs for distinct lifecycle responsibilities.
+clone	65512bcddda9fd5c505f7f699a0a0a7a18c6c6f29e0df8e057ec3be6f43c7fd3	2	The coordinator overloads preserve the offline installer and live retirement admission choices.
+clone	71b241903e3547ea6f83f341b8c8342d7fc6c468c0a46a5784fc110cdacbd03a	2	Compilation timing and discard use separate scoped resources and exception evidence.
+clone	72d6490633ac9a9b6a9a1a331714b72933c0a6bdc8c90b7d78f16915850b087f	2	Dimension clone entry points each report admission state for their own storage source.
+clone	8bcb0f27c4d8ed30cd75208c88c0482b8cec0707b06dba05818a8ca6aecc1f60	3	Pair tests install independent projections before topology or permission changes.
+clone	914811fe973dbf1a5b34cd7e862362e6735efefe1f038dff30030ff56dcd0e90	2	The blob and lobby inventory readers independently guard verified file ownership.
+clone	925712c8151052f097008c4e59becf2741c15299f25eb035b7043d3923c4397d	2	The inventory tests independently construct corrupt and missing page scenarios.
+clone	95ecf843772af4636ba92263f074a2890cddffa8cf04acf0e5e9eebe769152ed	2	Physical and authored scratch stores close their independently owned map databases.
+clone	9f8cd37c03df0e84825154919aa8779c8b0a89dda92270a21bae8ed8bf6d62cf	2	Pair projection fixtures use identical sample timing to distinguish dependency and permission invalidation.
+clone	a3531fc73e5e3b428c6af5186d16797aab59a0c8b849e842b2e00c240efa26e0	2	The two compiler constructors share execution controls while selecting independent source pipelines.
+clone	a78847eadb677a240d9e5febe164691e5803e5228eceadeeae43a450a6d672f9	2	Snapshot capture and boundary migration reserve source work and release it after distinct adoption steps.
+clone	ac0bfd2661539ef25859bc00336a222a85d0c4c0c97a1ae532df60a30cc2da52	2	Runtime acquisition and publication retain the same lease registry for different owner operations.
+clone	af82adbc3d008480785da9f7b85c1738dce0bace7b181664342c8526393c3f4e	2	Publication and verification inventory readers independently own and close their external sort.
+clone	b2ef32633685da11e9905cc7f638280c7880dae776b0529c5c3f2d469b3ad462	2	Fork and fresh editor attachment undo the runtime binding if their respective draft creation fails.
+clone	b80ff35d0ba348a8f84f3fcca42b482432175b45986bd211c95839541ad575e3	2	Shop preparation tests start from the same order state and inject distinct failures.
+clone	be2c9d42f556042cc45bed4eaa0ea73fad33ad79e8a68cd9a2e56718962f003b	2	Match creation and generic world acquisition each verify runtime ownership at their own boundary.
+clone	c48a7372913412f1f7dc2c610a9d0cb6b646cd304f45da30cd063eaf6adad35a	2	Both death fixtures construct requests to check different retained-work properties.
+clone	caf10405d772dc62604864c7a6fbf4e53031627fc0952156a983b4c04cfaeed4	2	The route witness and cost cache each retain their own temporary path through close and delete.
+clone	ccc4e03a4caa1b26d07cfa0b5feacb69a1711db02fd2bf27a0707d40d8172321	2	Both cost cache reads select their resident page before accessing different values.
+clone	d005d6c06a4599560dc738b43a7b2e128302dd31cf1c53e4b2b95e851eaab6ff	2	Each inventory fixture owns its temporary pages and tests a distinct integrity failure.
+clone	d11a040ec02c7f09f72d25354631581ccbdf1456ca99643e1a81b22926f52627	2	The source comparison and sealed verifier each use checked row accounting for their own inventory.
+clone	d8e4bbcb3d8ae5c17bf8378e93ed23f354879c3d3f9c103fa54745ccc2d1b8b8	2	Pair retention and new projection resolve the same listener branch before checking different evidence.
+clone	dbd0b55940edb20ee3e134becd07db757f8cb5cb5b070f4a97bb20db5ddbfab3	2	Publication receipt tests construct independently pinned definitions for validation and reuse.
+clone	e24a5bf4a8d149501b9af696c5b56b7f48740c243ef05859cca9cbe11840ba38	2	The two chunk GameTests issue different initial preparation requests against isolated fixtures.
+clone	ead798fb793065c48920a82cd1f1ad2bbf5aac8da908742035811c09cb2339ee	2	Connector and road stores retain distinct scratch paths for disposal retry.
+clone	edb2bc0f6bfc49dc500877a5ef33581cfd032c6e0208074c58bb0d23279786c0	3	The editor entry paths each unwind their own runtime attachment on failure.
+clone	ee1891a9a07172e223421ad03fdf55ebbf391ec7d9a652b70388c8a0101db6c0	2	The road store validates distinct arrival and queue identities when loading their typed values.
+clone	f6aab698a30281d58e1565c32d01d9483ba8765402fac63d4f38f4a6b0f7bab2	2	Mail tests start with the same authoritative transfer and check different retry boundaries.
+clone	0fa5d985198c8c5482338ef5f3a9013b1970d9e44b9b35529e5c7e7e7319b3f4	2	Failed match start and editor shutdown each settle their own state before aggregating errors.
+clone	1176883574e925f26e9338f38328e9ead47467a39f13debb2fb0730bd21b4923	2	The two failure tests construct isolated commitment fixtures for scheduler ownership and lobby sealing.
+clone	447eae99ee424e724388d1d4a1a7a2ac7a03657fa980fa7addbe23856fb46672	2	The portal installation tests own separate receipts for acknowledgement and revocation.
+clone	8dbac3e93f9b94d43eeca290ba66b06ab99357932b620967b0194fdc3cab0c38	2	Each portal receipt verifies that a connection change releases its lease exactly once.
+clone	23c02f1ca4b1b34d0cb9ad50ae412454770560b2ccf4df52913c397377205248	2	Room leases and one-use tickets each bound expiry while maintaining different indexes.
+clone	32f06e053060b3865a70da33dae4aa793d7c3d3bfae59c4592a4ba2e768f0ee0	2	Pickup fault tests create the same block states for different restoration outcomes.
+clone	348a01720dc52b247d0af6fb4aa3fbc9ae659d7232259da7acda590e9f1b9336	2	Rejected pickup and stale pickup independently verify the placed item and empty hand.
+clone	53482489e20b77521ad81908e39a568794c036ad52990ba7c638fb1cdd5043af	2	Room index and known-player reconciliation each preserve the original commit failure when their own verification read fails.
+clone	769b0e35d80d83c4c71cfc46c02069cda134ff4b0dec186f361c94770b740645	2	An absent commit suppresses marker cleanup failure on the original exception, while a confirmed commit reports cleanup failure separately.
+clone	7cedb2be51d6e39eceec37a9018d229bca24a84dc0a8e5687403d708841e9f1c	2	Profile and source transactions share JDBC commit syntax while preserving different outcome and cleanup contracts.
+clone	a05135d9a46ece691fb47d6ac68012d71c706ff1f209cdb863a3e1a993ff22a0	2	Participant and observer inventory openings own their separate requests and return a handled screen opening.
+clone	c218921d5a74a3f810474bd1f33b588e45e9d3092f3de957abb5ba28aaf7cc0b	2	Reuse preflight retains its source pin during artifact comparison, and admission retains a pin during intent registration.

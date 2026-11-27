@@ -32,6 +32,7 @@ public final class ClientPortalInteraction {
             var pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
             var lower = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.below() : pos;
+            if (!ClientPortalPolicyState.known(lower)) return InteractionResult.FAIL;
             var rule = ClientPortalPolicyState.door(lower);
             if (rule == null) return InteractionResult.PASS;
             if (policy.nightLocked()) return deny(player, "message.veiled.portal.night_locked");

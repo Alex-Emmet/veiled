@@ -282,7 +282,7 @@ public final class ResolutionAccumulator {
     }
 
     public void prepareObservationDomains(GameSession session) {
-        beginObservationDomains(session).finish();
+        beginObservationDomains(session).finishBlocking();
     }
 
     net.methanium.veiled.game.mechanics.resolution.ExactWork<Void> beginObservationDomains(GameSession session) {

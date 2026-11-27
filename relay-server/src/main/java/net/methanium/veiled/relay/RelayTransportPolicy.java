@@ -1,5 +1,7 @@
 package net.methanium.veiled.relay;
 
+import static net.methanium.veiled.hosting.protocol.HostingProtocol.MAX_RELAY_ROOM_PEERS;
+
 import java.util.Properties;
 import java.util.Set;
 
@@ -14,7 +16,7 @@ public record RelayTransportPolicy(int leaseSeconds, int attachSeconds, int admi
     public RelayTransportPolicy {
         if (leaseSeconds < 20 || leaseSeconds > 300 || attachSeconds < 5 || attachSeconds > 120
                 || admissionSeconds < 30 || admissionSeconds > 300
-                || maxRoomPeers < 1 || maxRoomPeers > 16 || voicePacketsPerSecond < 1 || voicePacketsPerSecond > 4096
+                || maxRoomPeers < 1 || maxRoomPeers > MAX_RELAY_ROOM_PEERS || voicePacketsPerSecond < 1 || voicePacketsPerSecond > 4096
                 || globalVoicePacketsPerSecond < voicePacketsPerSecond || globalVoicePacketsPerSecond > 1_000_000
                 || controlMutationOutcomes < 16 || controlMutationOutcomes > 4096) {
             throw new IllegalArgumentException("Invalid relay transport policy");
@@ -29,7 +31,7 @@ public record RelayTransportPolicy(int leaseSeconds, int attachSeconds, int admi
             Integer.parseInt(values.getProperty("leaseSeconds", "35")),
             Integer.parseInt(values.getProperty("attachSeconds", "15")),
             Integer.parseInt(values.getProperty("admissionSeconds", "120")),
-            Integer.parseInt(values.getProperty("maxRoomPeers", "16")),
+            Integer.parseInt(values.getProperty("maxRoomPeers", Integer.toString(MAX_RELAY_ROOM_PEERS))),
             Integer.parseInt(values.getProperty("voicePacketsPerSecond", "128")),
             Integer.parseInt(values.getProperty("globalVoicePacketsPerSecond", "4096")),
             Integer.parseInt(values.getProperty("createsPerMinute", "5")),

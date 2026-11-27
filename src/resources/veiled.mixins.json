@@ -80,7 +80,7 @@
       "client.photography.SpyglassCameraMixin",
     "client.photography.CameraFlashKeyMixin",
     "client.photography.CameraCaptureMixin",
-    "client.photography.CameraInteractionMixin",
+    "client.photography.PhotographyInteractionMixin",
     "client.presentation.GroundItemDropKeyMixin",
     "client.presentation.PointingNominationMixin",
     "client.presentation.PathEditorInputMixins$Keyboard",

@@ -253,7 +253,7 @@ class DeferredChoiceServiceTest {
         var result = new AbilityExecutor(session).executeLocked(action);
         assertTrue(result.successful());
         assertEquals(1, result.effects().lethalAttempts().size());
-        assertTrue(new AbilityExecutor(session).executePending(action.intent()).successful());
+        assertThrows(IllegalStateException.class, () -> new AbilityExecutor(session).executePending(action.intent()));
     }
 
     @Test void fallbackAndEffectsAreStoredAcrossResumedTicksAndFinalDeathChains() {

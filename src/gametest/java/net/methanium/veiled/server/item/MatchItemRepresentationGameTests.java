@@ -6,6 +6,7 @@ import net.methanium.veiled.game.items.item.transaction.*;
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.methanium.veiled.game.items.item.ItemApplicationService;
 import net.methanium.veiled.game.items.item.transaction.ItemCustodyService;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
@@ -37,6 +38,28 @@ public final class MatchItemRepresentationGameTests {
         helper.assertTrue(VeiledItems.get(ItemKind.LENS) == VeiledItems.get("veiled:lens_standard")
                 && VeiledItems.LENS == VeiledItems.get("veiled:lens_standard"),
             "The primary lens must remain the standard lens");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void rejectedLanternPlacementKeepsTheHeldStackCurrent(GameTestHelper helper) {
+        UUID player = UUID.randomUUID();
+        UUID match = UUID.randomUUID();
+        var items = new ItemService(match, new ItemCustodyService());
+        var operations = new ItemApplicationService(items);
+        var hand = new ItemLocation.Held(player, 0);
+        var placed = new ItemLocation.Placed("minecraft:overworld", 0, 0, 0);
+        var item = items.create(ItemKind.LANTERN, hand, 0, 1);
+        var stacks = new ItemStackAdapter();
+        var heldStack = stacks.create(item);
+
+        var result = operations.moveLantern(player, UUID.randomUUID(), item.id(), hand, placed, item.revision(), 2,
+            () -> false);
+
+        helper.assertTrue(result.status() == ItemOperationResult.Status.REJECTED, "Rejected block changes cannot transfer custody");
+        helper.assertTrue(item.equals(stacks.validate(heldStack, match, items)), "The original held stack must still validate");
+        helper.assertTrue(item.id().equals(items.occupant(hand)) && items.occupant(placed) == null,
+            "The lantern must remain in its held slot");
         helper.succeed();
     }
 

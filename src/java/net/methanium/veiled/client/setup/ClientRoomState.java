@@ -82,8 +82,11 @@ public final class ClientRoomState {
         var player = net.minecraft.client.Minecraft.getInstance().player;
         var own = player == null ? null : view.player(player.getUUID());
         if (own == null || !own.maySetReady()) return;
-        if (pendingReady==null) pendingReady=new net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload(view.readyToken(),ready);
-        net.methanium.veiled.client.network.ClientParticipantRequests.sendReady(pendingReady);
+        var request = pendingReady == null
+            ? new net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload(view.readyToken(), ready)
+            : pendingReady;
+        var submission = net.methanium.veiled.client.network.ClientParticipantRequests.sendReady(request);
+        if (submission.submitted()) pendingReady = request;
     }
     public static void readyUnresolved(java.util.UUID operationId) {
         if (pendingReady == null || !pendingReady.operationId().equals(operationId)) return;

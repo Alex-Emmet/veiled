@@ -9,10 +9,12 @@ import net.minecraft.nbt.NbtIo;
 public final class DetachedPlayerTag {
     private final UUID playerId;
     private final CompoundTag tag;
+    private final long estimatedBytes;
 
     public DetachedPlayerTag(UUID playerId, CompoundTag tag) {
         this.playerId = playerId;
         this.tag = tag.copy();
+        estimatedBytes = Integer.toUnsignedLong(this.tag.sizeInBytes());
     }
 
     public UUID playerId() {
@@ -21,6 +23,10 @@ public final class DetachedPlayerTag {
 
     public CompoundTag copyForLoad() {
         return tag.copy();
+    }
+
+    long estimatedBytes() {
+        return estimatedBytes;
     }
 
     void writeCompressed(Path target) throws IOException {

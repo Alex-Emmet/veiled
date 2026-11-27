@@ -6,7 +6,6 @@ import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRunt
 import java.util.*;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMode;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.position.boundary.BoundarySnapshot;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.server.spatial.ServerBoundaryCollision;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
@@ -36,7 +35,7 @@ public final class PublicLobbyRuntime {
         context = new SpatialContextView(prepared.acoustics().contextId(), kind,
             prepared.world().level().dimension().identifier().toString(), map.id(), map.revision(), map.artifactRevision());
         movement = kind == SpatialContextKind.PUBLIC_LOBBY
-            ? new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map))), null, 0)
+            ? PlayerMovementPlan.mapOnly(map)
             : PlayerMovementPlan.UNRESTRICTED;
         navigation = new net.methanium.veiled.server.spatial.SpatialNavigationDelivery(server, contexts, context, prepared.navigation());
         var archive = prepared.cartography();

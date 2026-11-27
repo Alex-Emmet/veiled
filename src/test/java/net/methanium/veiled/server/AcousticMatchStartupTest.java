@@ -58,6 +58,31 @@ class AcousticMatchStartupTest {
             net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.LOADING_ACOUSTICS), 1);
         assertFalse(pending.timedOut(1000));
     }
+    @Test void runtimeProgressSeparatesUnitsAndQueueDelayFromInactivity() {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, 0, clock::get);
+        var state = net.methanium.veiled.infrastructure.world.storage.IoProgress.State.QUEUED;
+        var unit = net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.NONE;
+        pending.updateProgress(MatchPreparationProgress.creation(
+            new net.methanium.veiled.infrastructure.world.storage.IoProgress("runtime", unit, 0, 0, state)), 0);
+        clock.set(10_000_000_000L);
+        assertFalse(pending.timedOut(1000));
+        state = net.methanium.veiled.infrastructure.world.storage.IoProgress.State.RUNNING;
+        pending.updateProgress(MatchPreparationProgress.creation(
+            new net.methanium.veiled.infrastructure.world.storage.IoProgress("runtime", unit, 0, 0, state)), 0);
+        clock.addAndGet(900_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "copy", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BYTES, 65_536, 0, state)), 0);
+        clock.addAndGet(900_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "verify", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BLOCKS, 1, 0, state)), 0);
+        assertFalse(pending.timedOut(1000));
+        clock.addAndGet(1_000_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "verify", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BLOCKS, 1, 0, state)), 0);
+        assertTrue(pending.timedOut(1000));
+    }
+
     private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation) {
         return worlds(runtime, preparation, new AtomicReference<>());
     }

@@ -52,7 +52,7 @@ public final class AbilityExecutor {
     }
 
     public AbilityResolution execute(AbilityIntent intent, GameEvent event) {
-        return begin(intent, event).finish();
+        return begin(intent, event).finishBlocking();
     }
 
     public ExactWork<AbilityResolution> begin(AbilityIntent intent, GameEvent event) {
@@ -63,7 +63,7 @@ public final class AbilityExecutor {
 
     public AbilityResolution execute(AbilityIntent intent, GameEvent event,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
-        return begin(intent, event, executionId).finish();
+        return begin(intent, event, executionId).finishBlocking();
     }
 
     public ExactWork<AbilityResolution> begin(AbilityIntent intent, GameEvent event,
@@ -82,7 +82,7 @@ public final class AbilityExecutor {
     }
 
     public AbilityResolution executeLocked(LockedNightAction action) {
-        return beginLocked(action).finish();
+        return beginLocked(action).finishBlocking();
     }
 
     public ExactWork<AbilityResolution> beginLocked(LockedNightAction action) {
@@ -112,7 +112,7 @@ public final class AbilityExecutor {
     public AbilityResolution executeAcquired(java.util.UUID owner, AbilityInstance capability,
             net.methanium.veiled.game.mechanics.ability.target.AbilityTarget target, GameEvent event,
             net.methanium.veiled.game.history.action.ActionExecutionId execution) {
-        return beginAcquired(owner, capability, target, event, execution).finish();
+        return beginAcquired(owner, capability, target, event, execution).finishBlocking();
     }
 
     public ExactWork<AbilityResolution> beginAcquired(java.util.UUID owner, AbilityInstance capability,
@@ -163,7 +163,7 @@ public final class AbilityExecutor {
             net.methanium.veiled.game.history.action.ActionExecutionId executionId, net.methanium.veiled.game.session.state.MatchPhase selectedPhase,
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary ownerLife) {
         return beginWithId(intent, event, pending, lockedAbility, selectedRound, selectionSpec, acquired,
-            executionId, selectedPhase, ownerLife).finish();
+            executionId, selectedPhase, ownerLife).finishBlocking();
     }
 
     private ExactWork<AbilityResolution> beginWithId(AbilityIntent intent, GameEvent event, boolean pending,
@@ -172,9 +172,15 @@ public final class AbilityExecutor {
             LifeBoundary ownerLife) {
         var selectedAbility = lockedAbility == null ? session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId()) : lockedAbility;
         int round = selectedRound == null ? session.round() : selectedRound;
+        var executions = session.actionExecutions();
+        executions.begin(executionId, intent.actorId(), selectedAbility.instanceId(), selectedAbility.definition().id(), round, selectedPhase);
         return beginEffect(intent, event, pending, lockedAbility, selectedRound, selectionSpec, acquired, executionId, ownerLife)
-            .map(result -> new AbilityResolution(result.ability(), result.intent(), result.effects(), result.successful(),
-                round, selectedPhase, executionId, selectedAbility.instanceId(), selectedAbility.definition().id()));
+            .map(result -> {
+                var selected = new AbilityResolution(result.ability(), result.intent(), result.effects(), result.successful(),
+                    round, selectedPhase, executionId, selectedAbility.instanceId(), selectedAbility.definition().id());
+                executions.evaluated(selected, session.factContext());
+                return selected;
+            });
     }
 
     private ExactWork<AbilityResolution> beginEffect(AbilityIntent intent, GameEvent event, boolean pending,

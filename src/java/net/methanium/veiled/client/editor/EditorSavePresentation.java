@@ -2,10 +2,18 @@ package net.methanium.veiled.client.editor;
 
 import java.util.Locale;
 import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
+import net.methanium.veiled.network.view.cartography.PathSourceRef;
 import net.minecraft.network.chat.Component;
 
 public final class EditorSavePresentation {
     private EditorSavePresentation() {}
+
+    public static Component sourceRevisions(PathSourceRef source) {
+        if (!source.windowed()) return null;
+        if (source.publishedRevision() < 0)
+            return Component.translatable("hud.veiled.map_editor.unpublished_source_revision", source.repositoryRevision());
+        return Component.translatable("hud.veiled.map_editor.source_revisions", source.repositoryRevision(), source.publishedRevision());
+    }
 
     public static Component text(EditorSaveProgress progress) {
         if (progress == null) return null;

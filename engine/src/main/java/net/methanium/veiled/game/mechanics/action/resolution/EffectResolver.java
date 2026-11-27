@@ -45,13 +45,16 @@ public final class EffectResolver {
     }
 
     public EffectApplicationResult apply(List<AbilityResolution> results, DeathCause lethalCause) {
-        return beginApplication(results, lethalCause).finish();
+        return beginApplication(results, lethalCause).finishBlocking();
     }
 
     public ExactWork<EffectApplicationResult> beginApplication(List<AbilityResolution> results, DeathCause lethalCause) {
+        var executions = session.actionExecutions();
+        var context = session.factContext();
+        for (var result : results) executions.applying(result, context);
         return ExactWork.sequence(results, result -> ExactWork.completed(result.successful() ? result : null))
             .then(successful -> beginMechanicalEffects(results, successful, lethalCause)
-                .then(events -> statusKnowledge.beginObservations(successful)
+                .then(events -> statusKnowledge.beginObservations(successful, executions::completed)
                     .then(ignored -> beginCompletion(results, successful, events))));
     }
 
@@ -63,6 +66,7 @@ public final class EffectResolver {
             if (result.successful()) return;
             publishPrivateNotices(result);
             session.views().publish(result.intent().actorId());
+            session.actionExecutions().completed(result);
         });
         if (successful.isEmpty()) return failedNotices
             .then(ignored -> lethal.beginLethalBatch(successful, lethalCause, sourceRoles, events))
@@ -123,12 +127,8 @@ public final class EffectResolver {
 
         return ExactWork.forEach(successful, result -> addAbilityResolvedEvents(events, List.of(result)))
             .then(ignored -> beginPublishEffects(successful))
-            .then(ignored -> ExactWork.forEach(all, result -> {
-                var status = result.effects().invalidated() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.INVALIDATED
-                    : result.effects().wasApplied() ? net.methanium.veiled.game.history.action.ActionResolutionStatus.APPLIED
-                    : net.methanium.veiled.game.history.action.ActionResolutionStatus.NO_EFFECT;
-                session.ledger().actionResolution(session.factContext(), result.history(session, status, result.effects().committedFactIds()));
-            }))
+            .then(ignored -> ExactWork.forEach(all, result ->
+                session.actionExecutions().recordCompleted(session.factContext(), result.executionId())))
             .map(ignored -> new EffectApplicationResult(events));
     }
 

@@ -123,6 +123,19 @@ class RolePoolIntegrationTest {
     }
 
     @Test
+    void publicDomainDoesNotDependOnHiddenSelectedRoster() {
+        var pool = new java.util.HashSet<>(POOL);
+        pool.add("snake_charmer");
+        var first = sessionWithPool(pool, List.of("chef", "empath", "washerwoman", "butler", "imp"));
+        var second = sessionWithPool(pool, List.of("snake_charmer", "librarian", "investigator", "drunk", "imp"));
+
+        assertFalse(first.roster().containsRole("snake_charmer"));
+        assertTrue(second.roster().containsRole("snake_charmer"));
+        assertEquals(first.publicRoleDomain().orderedIds(), second.publicRoleDomain().orderedIds());
+        assertTrue(first.publicRoleDomain().membership().contains("lunatic"));
+    }
+
+    @Test
     void drunkApparentIdentityIsReservedFromSafeClaims() {
         Set<String> pool = Set.of("washerwoman", "chef", "drunk", "snitch", "butler", "poisoner", "imp", "monk", "empath", "soldier", "slayer");
         var counts = new RosterCounts(2, 2, 1, 1);
@@ -167,6 +180,10 @@ class RolePoolIntegrationTest {
     }
 
     private static GameSession sessionWithPool(Set<String> pool) {
+        return sessionWithPool(pool, List.of());
+    }
+
+    private static GameSession sessionWithPool(Set<String> pool, List<String> selectedIds) {
         var counts = new RosterCounts(3, 1, 0, 1);
         var configuration = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(counts, pool);
         var config = TestSessionFactory.fastConfig().build();
@@ -176,8 +193,11 @@ class RolePoolIntegrationTest {
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "integration", "Integration", "minecraft:overworld",
             null, null, List.of(), List.of(new PositionRegion(0, 0, 0, 0, 0, 1)),
             net.methanium.veiled.config.model.GameConfigs.standard(), 1);
+        var selected = selectedIds.stream().map(RoleRegistry::get).toList();
+        Map<UUID, net.methanium.veiled.game.content.role.definition.RoleDefinition> assignments = new LinkedHashMap<>();
+        for (int index = 0; index < selected.size(); index++) assignments.put(ids.get(index), selected.get(index));
         return new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map.matchMap(), players,
-            new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
+            new RoleRoster(assignments, selected, counts), 0L, new HandStateService(),
             MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
     }
 }

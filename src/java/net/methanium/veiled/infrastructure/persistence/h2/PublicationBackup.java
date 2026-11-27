@@ -89,13 +89,15 @@ final class PublicationBackup {
         var manifest = target.resolve(MANIFEST);
         try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(manifest)))) {
             output.writeInt(blobs.size());
-            for (var blob : blobs) {
-                output.writeUTF(blob.digest().hex());
-                output.writeLong(blob.byteLength());
-                output.writeUTF(blob.mediaKind());
-            }
+            for (var blob : blobs) writeBlob(output, blob);
         }
         DurableFiles.forceFile(manifest);
+    }
+
+    static void writeBlob(DataOutputStream output, Blob blob) throws IOException {
+        output.writeUTF(blob.digest().hex());
+        output.writeLong(blob.byteLength());
+        output.writeUTF(blob.mediaKind());
     }
 
     private static void checkManifest(Path backup, List<Blob> blobs) throws IOException {

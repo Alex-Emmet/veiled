@@ -206,6 +206,7 @@ public final class ServerRuntime {
             var manager = MANAGERS.get(server);
             FailedConstructionCleanup.advance(server);
             boolean constructionSettled = FailedConstructionCleanup.settled(server);
+            var constructionStorage = FailedConstructionCleanup.detachStorage(server);
             net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
             net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
             net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
@@ -215,8 +216,12 @@ public final class ServerRuntime {
             try {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
                 net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
-                if (constructionSettled) settleStoppedServer(server, manager);
+                if (constructionSettled) settleStoppedServer(server, manager, constructionStorage);
                 else {
+                    constructionStorage.whenComplete((ignored, failure) -> {
+                        if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
+                            "Unable to release failed bootstrap storage", failure);
+                    });
                     closeInformationCandidates(server, manager);
                     HostedAdmissions.release(server);
                 }
@@ -257,7 +262,8 @@ public final class ServerRuntime {
         });
     }
 
-    private static void settleStoppedServer(MinecraftServer server, GameManager manager) {
+    private static void settleStoppedServer(MinecraftServer server, GameManager manager,
+            CompletableFuture<Void> constructionStorage) {
         var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
         var playerData = server.getPlayerList() == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
             : net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server)
@@ -266,7 +272,7 @@ public final class ServerRuntime {
         try {
             settled = manager == null
                 ? net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
-                    server, playerData)
+                    server, CompletableFuture.allOf(playerData, constructionStorage))
                 : manager.finishShutdown(playerData).settled();
         } catch (RuntimeException failure) {
             settled = java.util.concurrent.CompletableFuture.failedFuture(failure);

@@ -71,14 +71,18 @@ public final class MapAdministrationService {
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
     public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
-    public void requireValidPublication(UUID administrator, MapEditorWorkspace workspace, MapDefinition definition,
+    public void requireValidPublication(MapEditorWorkspace workspace, MapDefinition definition,
             ValidationReport cartographyReport) {
-        editor().requireValidPublication(administrator, workspace, definition, cartographyReport);
+        editor().requireValidPublication(workspace, definition, cartographyReport);
     }
     public MapDefinition prepareDraftSave(ServerPlayer admin) { return editor().prepareDraftSave(admin); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setMeetingArea(ServerPlayer admin, double radius) { editor().setMeetingArea(admin, radius); }
+    public MapDefinition prepareBoundaryMigration(ServerPlayer admin) { return editor().prepareBoundaryMigration(admin); }
+    public void applyBoundaryMigration(ServerPlayer admin, UUID attachment, long revision) {
+        editor().applyBoundaryMigration(admin, attachment, revision);
+    }
     public void setDisplayName(ServerPlayer admin, String name) { editor().setDisplayName(admin, name); }
     public void setGameDefaults(ServerPlayer admin, GameConfig value) { editor().setGameDefaults(admin, value); }
     public void setMapRadius(ServerPlayer admin, double radius) { editor().setMapRadius(admin, radius); }
@@ -104,6 +108,10 @@ public final class MapAdministrationService {
     public void gotoMarker(ServerPlayer admin, EditorTarget target) { editor().gotoMarker(admin, target); }
     public void applyAction(ServerPlayer admin, UUID sessionId, long observedRevision, MapEditorAction action) {
         editor().applyAction(admin, sessionId, observedRevision, action);
+    }
+    public java.util.concurrent.CompletableFuture<Long> transformCartography(ServerPlayer admin, UUID sessionId,
+            long observedRevision, MapEditorAction action, net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor worker) {
+        return editor().transformCartography(admin, sessionId, observedRevision, action, worker);
     }
     public void setVerticalTolerance(ServerPlayer admin, EditorTarget target, double tolerance) {
         editor().setVerticalTolerance(admin, target, tolerance);

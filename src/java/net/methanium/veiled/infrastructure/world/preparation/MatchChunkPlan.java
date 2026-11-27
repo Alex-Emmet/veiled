@@ -1,17 +1,28 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
 import java.util.Set;
+import net.methanium.veiled.map.model.geometry.PlayArea;
 
-public record MatchChunkPlan(Set<Long> initialPositions, Set<Long> phasePositions, Set<Long> background) {
-    public MatchChunkPlan {
-        initialPositions = Set.copyOf(initialPositions);
-        phasePositions = Set.copyOf(phasePositions);
-        background = Set.copyOf(background);
+public final class MatchChunkPlan {
+    private final Set<Long> initialPositions, phasePositions;
+    private final Iterable<Long> backgroundMarkers;
+    private final PlayArea area;
+
+    public MatchChunkPlan(Set<Long> initialPositions, Set<Long> phasePositions, Set<Long> background) {
+        this(initialPositions, phasePositions, Set.copyOf(background), null);
     }
-    public java.util.List<Long> ordered() {
-        var result = new java.util.ArrayList<Long>();
-        for (var group : java.util.List.of(initialPositions, phasePositions, background))
-            group.stream().sorted().forEach(result::add);
-        return java.util.List.copyOf(result);
+
+    MatchChunkPlan(Set<Long> initialPositions, Set<Long> phasePositions, Iterable<Long> background, PlayArea area) {
+        this.initialPositions = Set.copyOf(initialPositions);
+        this.phasePositions = Set.copyOf(phasePositions);
+        this.backgroundMarkers = background;
+        this.area = area;
+    }
+
+    public Set<Long> initialPositions() { return initialPositions; }
+    public Set<Long> phasePositions() { return phasePositions; }
+
+    ChunkPlanReader reader(ChunkPlanIdentity identity) {
+        return new GeometryChunkPlanReader(identity, initialPositions, phasePositions, backgroundMarkers, area);
     }
 }

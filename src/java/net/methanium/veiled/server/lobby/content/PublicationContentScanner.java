@@ -58,8 +58,6 @@ public final class PublicationContentScanner {
         }
     }
 
-    private static final long MAX_FILES = PackageLimits.DEFAULT.maximumFiles();
-    private static final int MAX_CHUNKS = 100_000;
     private static final Set<String> VANILLA_DIMENSION_STATE = Set.of(
         "minecraft/chunk_tickets.dat", "minecraft/raids.dat", "minecraft/world_border.dat");
     private static final Set<String> OPAQUE_FIELDS = Set.of("custom_data", "PublicBukkitValues",
@@ -68,18 +66,20 @@ public final class PublicationContentScanner {
         "author", "title", "pages", "messages", "filtered_messages", "text", "Tags");
     private final HostContentSnapshot host;
     private final IoCancellation cancellation;
+    private final PackageLimits limits;
     private final Map<String, List<HostContentSnapshot.EntryKey>> entriesById = new HashMap<>();
     private final Map<String, RegistryRequirement> entries = new TreeMap<>();
     private final Map<String, ProviderRequirement> providers = new TreeMap<>();
-    private int filesScanned;
-    private int chunksScanned;
-    private int terrainChunksScanned;
+    private long filesScanned;
+    private long chunksScanned;
+    private long terrainChunksScanned;
     private long scannedBytes;
     private long decodedBytes;
 
-    public PublicationContentScanner(HostContentSnapshot host, IoCancellation cancellation) {
+    public PublicationContentScanner(HostContentSnapshot host, IoCancellation cancellation, PackageLimits limits) {
         this.host = host;
         this.cancellation = cancellation;
+        this.limits = limits;
         host.definitions().keySet().forEach(key ->
             entriesById.computeIfAbsent(key.id(), ignored -> new ArrayList<>()).add(key));
     }
@@ -99,7 +99,7 @@ public final class PublicationContentScanner {
         if (!Files.isDirectory(dimension.resolve("region"), LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Lobby template has no terrain region directory " + dimension);
         }
-        int previousTerrainChunks = terrainChunksScanned;
+        long previousTerrainChunks = terrainChunksScanned;
         try (var paths = Files.newDirectoryStream(dimension)) {
             for (var folder : paths) {
                 cancellation.check();
@@ -163,28 +163,45 @@ public final class PublicationContentScanner {
         }
     }
 
+    public record Progress(long filesScanned, long recordsScanned, long terrainRecordsScanned,
+            long storedBytes, long decodedBytes) {}
+
+    public Progress progress() {
+        return new Progress(filesScanned, chunksScanned, terrainChunksScanned, scannedBytes, decodedBytes);
+    }
+
+    private static long account(long current, long increment) throws IOException {
+        try {
+            return Math.addExact(current, increment);
+        } catch (ArithmeticException overflow) {
+            throw new IOException("Lobby content scan accounting overflow", overflow);
+        }
+    }
+
     private void accountFile(Path file) throws IOException {
-        if (++filesScanned > MAX_FILES || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Lobby storage file limit or invalid file " + file);
+        filesScanned = account(filesScanned, 1);
+        if (filesScanned > limits.maximumFiles() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Lobby storage file limit or invalid file " + file + ": " + progress());
         }
         long size = Files.size(file);
-        scannedBytes += size;
-        if (size > PackageLimits.DEFAULT.maximumFileBytes() || scannedBytes > PackageLimits.DEFAULT.maximumExpandedBytes()) {
-            throw new IOException("Lobby storage byte limit " + file);
+        scannedBytes = account(scannedBytes, size);
+        if (size > limits.maximumFileBytes() || scannedBytes > limits.maximumExpandedBytes()) {
+            throw new IOException("Lobby storage byte limit " + file + ": " + progress());
         }
     }
 
     private void scanChunk(RegionKind kind, CompoundTag chunk, long bytes) throws IOException {
-        decodedBytes += bytes;
-        if (++chunksScanned > MAX_CHUNKS || decodedBytes > PackageLimits.DEFAULT.maximumExpandedBytes()) {
-            throw new IOException("Lobby region exceeds chunk or decoded byte limit");
+        decodedBytes = account(decodedBytes, bytes);
+        chunksScanned = account(chunksScanned, 1);
+        if (decodedBytes > limits.maximumExpandedBytes()) {
+            throw new IOException("Lobby region decoded byte limit: " + progress());
         }
         chunk = upgradeChunk(kind, chunk);
 
         switch (kind) {
             case TERRAIN -> {
                 scanTerrain(chunk);
-                terrainChunksScanned++;
+                terrainChunksScanned = account(terrainChunksScanned, 1);
             }
             case ENTITIES -> {
                 scanContents(list(chunk, "Entities"), "entity_type");

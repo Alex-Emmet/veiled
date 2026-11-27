@@ -3,12 +3,8 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
@@ -25,7 +21,7 @@ import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
-final class LocalConnectorSearch {
+final class LocalConnectorSearch implements AutoCloseable {
     record Attachment(CompiledPathNetwork.Point point, double cost) {}
     sealed interface Step {
         record Found(NavigationRoute route, Set<BlockPos> portals) implements Step {}
@@ -35,9 +31,9 @@ final class LocalConnectorSearch {
         record Complete(List<Attachment> attachments) implements Step {}
     }
 
-    private record Frontier(NavigationNodeRef node, double cost) {}
-    private record Parent(NavigationNodeRef previous, List<Vec3> passage, List<BlockPos> portals, TraversalType traversal) {}
-    private record Label(double cost, Vec3 position, Parent parent) {
+    record Frontier(NavigationNodeRef node, double cost) {}
+    record Parent(NavigationNodeRef previous, List<Vec3> passage, List<BlockPos> portals, TraversalType traversal) {}
+    record Label(double cost, Vec3 position, Parent parent) {
         long retainedUnits() { return 4L + parent.passage().size() + parent.portals().size(); }
     }
 
@@ -46,21 +42,18 @@ final class LocalConnectorSearch {
     private final PathAttachmentPolicy policy;
     private final NavigationSeedValidator seeds;
     private final List<NavigationPageId> seedPages = new ArrayList<>();
-    private final Map<NavigationNodeRef, Label> labels = new HashMap<>();
-    private final Set<NavigationNodeRef> settled = new HashSet<>();
-    private final PriorityQueue<Frontier> frontier = new PriorityQueue<>(Comparator.comparingDouble(Frontier::cost)
-        .thenComparing(Frontier::node));
+    private final LocalConnectorStore store;
 
     private int seedPage, seedOffset;
     private long seedShard, edgeOffset, edgeCount;
     private Frontier expanding;
     private Extracting extracting;
-    private long labelUnits;
 
     LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy) {
         this.graph = graph;
         this.context = context;
         this.policy = policy;
+        store = new LocalConnectorStore(policy.labels(), policy.frontier());
         seeds = new NavigationSeedValidator(context.origin(), context.climbing(), context.seedGeometry(),
             context.boundary(), context.blocked());
         seedPages.addAll(NavigationSeedValidator.candidatePages(context.origin()));
@@ -80,12 +73,12 @@ final class LocalConnectorSearch {
         if (allSettled(candidates)) return complete(candidates);
         while (work.available()) {
             if (expanding == null) {
-                var next = frontier.peek();
+                var next = store.peek();
                 if (next == null) return complete(candidates);
 
-                if (settled.contains(next.node()) || next.cost() != labels.get(next.node()).cost()) {
+                if (store.settled(next.node()) || next.cost() != store.get(next.node()).cost()) {
                     work.take();
-                    frontier.remove();
+                    store.remove();
                     continue;
                 }
                 expanding = next;
@@ -93,14 +86,14 @@ final class LocalConnectorSearch {
             }
 
             var ref = expanding.node();
-            var position = labels.get(ref).position();
-            if (!settled.contains(ref)) {
+            var position = store.get(ref).position();
+            if (!store.settled(ref)) {
                 var node = graph.requireNode(ref);
                 if (!node.geometry().position().equals(position)) throw new IOException("Connector endpoint mismatch");
                 edgeCount = node.outgoing();
                 work.take();
-                frontier.remove();
-                settled.add(ref);
+                store.remove();
+                store.settle(ref);
                 if (allSettled(candidates)) return complete(candidates);
             }
 
@@ -166,28 +159,25 @@ final class LocalConnectorSearch {
         return null;
     }
 
-    private boolean relax(Vec3 position, NavigationPage.Arc arc) {
+    private boolean relax(Vec3 position, NavigationPage.Arc arc) throws IOException {
         double cost = expanding.cost() + arc.cost();
         var target = arc.target();
-        var old = labels.get(target);
-        if (cost > policy.maxCost() || settled.contains(target) || old != null && old.cost() <= cost
+        var old = store.get(target);
+        if (cost > policy.maxCost() || store.settled(target) || old != null && old.cost() <= cost
                 || !arc.passage().stream().allMatch(this::inBounds)
                 || !context.allows(position, arc.passage(), arc.portals())) return true;
         var parent = new Parent(expanding.node(), arc.passage(), arc.portals(), arc.traversal());
         return offer(target, new Label(cost, arc.passage().getLast(), parent));
     }
 
-    private boolean offer(NavigationNodeRef ref, Label label) {
-        if (!labels.containsKey(ref) && labels.size() == policy.labels() || frontier.size() == policy.frontier()) return false;
-        var previous = labels.put(ref, label);
-        labelUnits += label.retainedUnits() - (previous == null ? 0 : previous.retainedUnits());
-        frontier.add(new Frontier(ref, label.cost()));
+    private boolean offer(NavigationNodeRef ref, Label label) throws IOException {
+        store.offer(ref, label);
         return true;
     }
 
-    private boolean allSettled(List<CompiledPathNetwork.Point> candidates) {
+    private boolean allSettled(List<CompiledPathNetwork.Point> candidates) throws IOException {
         for (var candidate : candidates) {
-            if (!settled.contains(candidate.binding())) return false;
+            if (!store.settled(candidate.binding())) return false;
         }
         return true;
     }
@@ -195,8 +185,8 @@ final class LocalConnectorSearch {
     private Step complete(List<CompiledPathNetwork.Point> candidates) throws IOException {
         var attachments = new ArrayList<Attachment>(candidates.size());
         for (var point : candidates) {
-            if (!settled.contains(point.binding())) continue;
-            var label = labels.get(point.binding());
+            if (!store.settled(point.binding())) continue;
+            var label = store.get(point.binding());
             if (!label.position().equals(point.position()))
                 throw new IOException("Compiled path point binding mismatch");
             attachments.add(new Attachment(point, label.cost()));
@@ -204,10 +194,10 @@ final class LocalConnectorSearch {
         return new Step.Complete(List.copyOf(attachments));
     }
 
-    Step extract(NavigationNodeRef target, PathWork work) {
+    Step extract(NavigationNodeRef target, PathWork work) throws IOException {
         if (extracting == null) extracting = new Extracting(target);
         while (extracting.current != null && work.take()) {
-            var parent = labels.get(extracting.current).parent();
+            var parent = store.get(extracting.current).parent();
             var passage = parent.passage();
             if (extracting.points.size() + passage.size() >= NavigationRoute.MAX_WAYPOINTS) return new Step.LimitReached();
             for (int i = passage.size() - 1; i >= 0; i--) {
@@ -230,10 +220,12 @@ final class LocalConnectorSearch {
     }
 
     long retainedUnits() {
-        long units = labelUnits + frontier.size() + settled.size() + seedPages.size();
+        long units = store.retainedUnits() + seedPages.size();
         if (extracting != null) units += extracting.points.size() + extracting.types.size() + extracting.portals.size();
         return units;
     }
+
+    @Override public void close() throws IOException { store.close(); }
 
     private static IOException pageFailure(NavigationPageId page, Throwable failure) {
         return new IOException("Connector page " + page.value() + " failed", failure);

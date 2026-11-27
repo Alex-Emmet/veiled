@@ -33,19 +33,23 @@ public final class MatchTickCoordinator {
         this.diagnostics = diagnostics; this.room = room; this.spatial = spatial; this.observers = observers;
     }
     public void advanceTerminal(long tick) {
+        if (runtime.pending() != null) return;
         var owned = runtime.active();
         var active = owned == null ? null : owned.session();
+        if (active != null) active.advanceTerminalPreparation(tick);
         if (active != null && active.phase() == MatchPhase.GAME_END && !active.finished() && !terminating.test(active))
             active.advanceGameEndClock(tick);
     }
     public void tick(GameSession active, long tick) {
-        if (active.finished() || terminating.test(active) || active.matchId().value().equals(runtime.faultedMatchId())) return;
+        if (runtime.pending() != null) return;
         var owned = runtime.active();
         if (owned == null || owned.session() != active) {
             net.methanium.veiled.Veiled.LOGGER.error("Refusing to tick match without its runtime: {}", active.matchId());
             return;
         }
         try (var scope = diagnostics == null ? null : diagnostics.enter(PerformanceStage.SERVER_ACTIVE_MATCH)) {
+            active.advanceTerminalPreparation(tick);
+            if (active.finished() || terminating.test(active) || active.matchId().value().equals(runtime.faultedMatchId())) return;
             active.tick(tick);
         } catch (ItemCommitFailureException failure) {
             ServerRuntime.get(server).recordItemCommitFault(active, failure);
@@ -58,6 +62,7 @@ public final class MatchTickCoordinator {
         }
     }
     public void portals(GameSession active) {
+        if (runtime.pending() != null) return;
         if (runtime.active().portalStates() != null) {
             runtime.active().portalStates().synchronize(active.phase());
             runtime.active().portalStates().reconcilePhysicalStates();
@@ -66,6 +71,7 @@ public final class MatchTickCoordinator {
             runtime.active().portalAccess().synchronize(runtime.active().portalStates(), active.phase());
     }
     public void acoustics(GameSession active) {
+        if (runtime.pending() != null) return;
         if (active.phase() == MatchPhase.GAME_END) {
             var schedule = active.matchEnd().schedule();
             double progress = schedule == null ? 0 : schedule.lastRevealOffset() == 0 ? 1

@@ -72,8 +72,7 @@ public final class CartographyFragmentAssembler implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
-        var pending = store;
+        if (store != null) store.close();
         store = null;
-        if (pending != null) pending.close();
     }
 }

@@ -1,5 +1,13 @@
 package net.methanium.veiled.game.mechanics.schedule;
 
+import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
+
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
+
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -8,16 +16,24 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.life.ExecutionOrigin;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
-import net.methanium.veiled.game.mechanics.event.GameEvents;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 
 public final class MatchSchedule {
     private final GameSession session;
-    private final List<MatchCommitment> commitments = new ArrayList<>();
-    private final java.util.Map<String, Integer> occurrences = new java.util.HashMap<>();
+    private final java.util.NavigableMap<Long, MatchCommitment> commitments = new java.util.TreeMap<>();
+    private final java.util.Map<UUID, Long> orderById = new java.util.HashMap<>();
+    private final java.util.Map<MatchPhase, java.util.NavigableMap<Long, RecordedFact<ScheduledDeath>>> deathsByPhase = new java.util.EnumMap<>(MatchPhase.class);
+    private final java.util.Map<Boundary, Settlement> settlements = new java.util.LinkedHashMap<>();
+    private long nextOrder;
+    private record Boundary(PhaseOccurrence leaving, PhaseOccurrence entering, boolean phaseExit) {}
+    private record Segment(int round, MatchPhase phase, String name) {}
+    private final java.util.Map<Segment, Integer> nextOrdinals = new java.util.HashMap<>();
+    private Segment currentSegment;
     private PhaseOccurrence current;
     private long sequence;
     private boolean terminalObservationsDelivered;
@@ -29,21 +45,21 @@ public final class MatchSchedule {
     }
 
     public void observe(Observation observation) {
-        boolean delayed = session.ledger().timeline().stream().map(fact -> fact.value())
-            .anyMatch(fact -> fact instanceof ObservationDelay delay && delay.recipient().equals(observation.observer())
+        boolean delayed = session.ledger().factValues(ObservationDelay.class).stream()
+            .anyMatch(delay -> delay.recipient().equals(observation.observer())
                 && delay.sourceRound() == session.round());
-        commitments.add(new ScheduledObservation(nextId(), PhaseOccurrence.morning(session.round() + (delayed ? 2 : 1)), observation));
+        addCommitment(new ScheduledObservation(nextId(), PhaseOccurrence.morning(session.round() + (delayed ? 2 : 1)), observation));
     }
 
     public void deliverMorning(int round) {
-        var due = commitments.stream().filter(ScheduledObservation.class::isInstance).map(ScheduledObservation.class::cast)
+        var due = commitments.values().stream().filter(ScheduledObservation.class::isInstance).map(ScheduledObservation.class::cast)
             .filter(item -> item.due().round() <= round).toList();
         deliver(due);
     }
 
     public void deliverTerminalObservations(int finalRound) {
         if (terminalObservationsDelivered) return;
-        var due = commitments.stream().filter(ScheduledObservation.class::isInstance)
+        var due = commitments.values().stream().filter(ScheduledObservation.class::isInstance)
             .map(ScheduledObservation.class::cast)
             .filter(item -> item.due().round() <= finalRound + 1).toList();
         deliver(due);
@@ -53,22 +69,35 @@ public final class MatchSchedule {
     private void deliver(java.util.List<ScheduledObservation> due) {
         for (ScheduledObservation item : due) {
             session.information().deliverStoredOnce(item.commitmentId(), item.observation());
-            commitments.remove(item);
+            removeCommitment(item);
         }
     }
 
     public PhaseOccurrence occurrence() {
-        String segment = session.phase() == MatchPhase.MEETING ? session.meeting().state().name() : session.phase().name();
-        if (current == null || current.round() != session.round() || current.phase() != session.phase()
-                || !current.segment().equals(segment)) {
-            var previous = current;
-            String key = session.round() + ":" + session.phase() + ":" + segment;
-            int ordinal = occurrences.merge(key, 1, Integer::sum) - 1;
-            current = new PhaseOccurrence(session.round(), session.phase(), segment, ordinal);
-            if (previous != null && session.outcome() == null && previous.round() == session.round()
-                    && previous.phase() == session.phase()) settleDeaths(previous);
-        }
-        return current;
+        var segment = segment();
+        return segment.equals(currentSegment) ? current : nextOccurrence(segment);
+    }
+
+    public void advanceOccurrence() {
+        var segment = segment();
+        if (segment.equals(currentSegment)) return;
+
+        var previous = current;
+        var next = nextOccurrence(segment);
+        nextOrdinals.put(segment, Math.incrementExact(next.ordinal()));
+        currentSegment = segment;
+        current = next;
+        if (previous != null && session.outcome() == null && previous.round() == next.round()
+                && previous.phase() == next.phase()) settleDeaths(previous);
+    }
+
+    private Segment segment() {
+        var phase = session.phase();
+        return new Segment(session.round(), phase, phase == MatchPhase.MEETING ? session.meeting().state().name() : phase.name());
+    }
+
+    private PhaseOccurrence nextOccurrence(Segment segment) {
+        return new PhaseOccurrence(segment.round(), segment.phase(), segment.name(), nextOrdinals.getOrDefault(segment, 0));
     }
 
     public ScheduledDeath postpone(DeathRequest request) {
@@ -80,12 +109,15 @@ public final class MatchSchedule {
     }
 
     public void add(ScheduledDeath death) {
-        commitments.add(death);
-        session.ledger().causalFact(session.factContext(), death);
+        long order = addCommitment(death);
+        var fact = session.ledger().recordFact(session.factContext(), death);
+        deathsByPhase.computeIfAbsent(death.due().phase(), ignored -> new java.util.TreeMap<>()).put(order, fact);
     }
 
     public void retireDeath(UUID player) {
-        commitments.removeIf(item -> item instanceof ScheduledDeath death && death.request().victim().equals(player));
+        var retired = commitments.values().stream().filter(item -> item instanceof ScheduledDeath death
+            && death.request().victim().equals(player)).toList();
+        retired.forEach(this::removeCommitment);
     }
 
     // Committed night effects, including postponed deaths, follow every skipped night boundary.
@@ -102,52 +134,177 @@ public final class MatchSchedule {
                 || effective.round() == boundary.round() && effective.ordinal() <= boundary.ordinal());
     }
 
+    private long addCommitment(MatchCommitment commitment) {
+        if (orderById.containsKey(commitment.commitmentId())) throw new IllegalStateException("Duplicate schedule commitment");
+        long order = nextOrder++;
+        commitments.put(order, commitment);
+        orderById.put(commitment.commitmentId(), order);
+        return order;
+    }
+
+    private void removeCommitment(MatchCommitment commitment) {
+        Long order = orderById.remove(commitment.commitmentId());
+        if (order == null) return;
+        commitments.remove(order);
+        if (commitment instanceof ScheduledDeath death) deathsByPhase.get(death.due().phase()).remove(order);
+    }
+
     public void settleDeaths(PhaseOccurrence occurrence) {
-        var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
-            .filter(item -> isDue(item.due(), occurrence)).toList();
-        finalizeDeaths(due);
+        settle(new Boundary(occurrence, occurrence, false));
     }
 
-    /** A skipped subphase cannot postpone an already committed death indefinitely. */
-    public boolean endPhase() {
-        var due = commitments.stream().filter(ScheduledDeath.class::isInstance).map(ScheduledDeath.class::cast)
-            .filter(item -> effectiveDue(item.due()).round() <= session.round()
-                && item.due().phase() == session.phase()).toList();
-        finalizeDeaths(due);
-        return !due.isEmpty();
+    public boolean endPhase() { return endPhase(occurrence()); }
+
+    public boolean endPhase(PhaseOccurrence entering) {
+        return settle(new Boundary(occurrence(), entering, true)).matured();
     }
 
-    private void finalizeDeaths(List<ScheduledDeath> due) {
-        commitments.removeAll(due);
-        if (!due.isEmpty()) {
-            var deaths = session.deaths().finalizeResolved(due.stream().map(ScheduledDeath::request).toList());
-            var facts = session.ledger().timeline();
-            for (var commitment : due) {
-                var affected = facts.stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.mechanics.death.model.DeathRecord death
-                    && deaths.contains(death) && death.victim().equals(commitment.request().victim())).map(net.methanium.veiled.game.history.RecordedFact::id).toList();
-                var player = session.findPlayer(commitment.request().victim());
-                if (!affected.isEmpty() && player != null) session.ledger().causalFact(session.factContext(),
-                    new net.methanium.veiled.game.history.action.ResultContextRecord(net.methanium.veiled.game.history.action.ResultContextRecord.Kind.DEATH_DEFERRED,
-                        net.methanium.veiled.game.history.role.HistoricalIdentity.from(player), List.of(),
-                        java.util.stream.Stream.concat(affected.stream(), facts.stream().filter(fact -> fact.value().equals(commitment))
-                            .map(net.methanium.veiled.game.history.RecordedFact::id)).toList(), ""));
+    private Settlement settle(Boundary boundary) {
+        Settlement settlement = settlements.get(boundary);
+        if (settlement == null) {
+            settlement = new Settlement(boundary);
+            settlements.put(boundary, settlement);
+            if (!settlement.complete()) session.resolution().enqueueChoiceEvaluation(settlement, () -> {});
+        }
+        session.resolution().pump();
+        return settlement;
+    }
+
+    private final class Settlement extends ExactWork.Cancellable<List<AbilityResolution>> {
+        private final Boundary boundary;
+        private final long highWater = nextOrder - 1;
+        private java.util.NavigableMap<Long, ScheduledDeath> admitted = new java.util.TreeMap<>();
+        private SegmentedList.Builder<RecordedFact<ScheduledDeath>> due;
+        private SegmentedList.Builder<DeathRequest> requests;
+        private long scanned = -1;
+        private boolean scannedAll;
+        private boolean complete;
+        private boolean matured;
+        private List<AbilityResolution> result;
+        private ExactWork<List<AbilityResolution>> work;
+
+        private Settlement(Boundary boundary) {
+            super("Phase settlement was cancelled");
+            this.boundary = boundary;
+            var index = deathsByPhase.get(boundary.leaving().phase());
+            if (index == null || index.isEmpty()) {
+                scannedAll = true;
+                complete = true;
+                result = List.of();
+                admitted = null;
             }
-            var events = new ArrayList<net.methanium.veiled.game.mechanics.event.GameEvent>(GameEvents.forDeaths(deaths));
-            for (var death : deaths) {
-                if (death.cause() != net.methanium.veiled.game.mechanics.death.model.DeathCause.EXECUTION) continue;
-                var origin = due.stream().map(ScheduledDeath::request)
-                    .filter(request -> request.victim().equals(death.victim()) && request.executionOrigin() != null)
-                    .findFirst().orElseThrow().executionOrigin();
-                var execution = net.methanium.veiled.game.history.life.ExecutionRecord.successfulWithOrigin(session.round(), session.currentTick(),
-                    death.victim(), death.victimRole(), death.batchId(), origin);
-                session.ledger().execution(session.factContext(), execution);
-                events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerExecuted(execution));
+        }
+
+        @Override
+        protected boolean advanceActive(ResolutionWorkBudget budget) {
+            if (complete) return true;
+            var index = deathsByPhase.get(boundary.leaving().phase());
+            while (!scannedAll) {
+                var next = index == null ? null : index.higherEntry(scanned);
+                if (next == null || next.getKey() > highWater) {
+                    scannedAll = true;
+                    break;
+                }
+                if (!budget.trySpend()) return false;
+                var fact = next.getValue();
+                ScheduledDeath commitment = fact.value();
+                scanned = next.getKey();
+                boolean matches = boundary.phaseExit()
+                    ? effectiveDue(commitment.due()).round() <= boundary.leaving().round()
+                    : isDue(commitment.due(), boundary.leaving());
+                if (!matches) continue;
+                admitted.put(next.getKey(), commitment);
+                if (!matured) {
+                    matured = true;
+                    due = new SegmentedList.Builder<>();
+                    requests = new SegmentedList.Builder<>();
+                }
+                due.add(fact);
+                requests.add(commitment.request());
+                removeCommitment(commitment);
             }
-            session.resolution().enqueueBatch(events);
-            session.resolution().pump();
+            if (work == null) {
+                if (!budget.trySpend()) return false;
+                work = matured ? finalizeDeaths(due.seal(), requests.seal()) : ExactWork.completed(List.of());
+                due = null;
+                requests = null;
+            }
+            if (!work.advance(budget)) return false;
+            result = work.completedValue();
+            complete = true;
+            admitted = null;
+            work = null;
+            return true;
+        }
+
+        @Override
+        protected void cancelPending() {
+            if (work != null) work.cancel();
+        }
+
+        boolean matured() { return matured; }
+        boolean complete() { return complete; }
+
+        @Override
+        public List<AbilityResolution> completedValue() {
+            if (!complete) throw new IllegalStateException("Phase settlement is incomplete");
+            return result;
         }
     }
 
-    public List<MatchCommitment> pending() { return List.copyOf(commitments); }
-    public void clear() { commitments.clear(); occurrences.clear(); current = null; terminalObservationsDelivered = false; }
+    private ExactWork<List<AbilityResolution>> finalizeDeaths(
+            List<RecordedFact<ScheduledDeath>> due, List<DeathRequest> requests) {
+        record CommittedDeath(long factId, ExecutionOrigin executionOrigin) {}
+        var committed = new java.util.HashMap<UUID, CommittedDeath>();
+        return session.deaths().beginFinalizeResolved(requests, (request, id) ->
+                committed.put(request.victim(), new CommittedDeath(id, request.executionOrigin())))
+            .then(deaths -> {
+                var events = new ArrayList<net.methanium.veiled.game.mechanics.event.GameEvent>();
+                if (!deaths.isEmpty()) events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.DeathsFinalized(deaths));
+                return ExactWork.forEach(due, fact -> {
+                    var victim = fact.value().request().victim();
+                    var death = committed.get(victim);
+                    var player = session.findPlayer(victim);
+                    if (death != null && player != null) session.ledger().causalFact(session.factContext(),
+                        new net.methanium.veiled.game.history.action.ResultContextRecord(net.methanium.veiled.game.history.action.ResultContextRecord.Kind.DEATH_DEFERRED,
+                            net.methanium.veiled.game.history.role.HistoricalIdentity.from(player), List.of(),
+                            List.of(death.factId(), fact.id()), ""));
+                }).then(ignored -> ExactWork.forEach(deaths,
+                    death -> events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerDied(death))))
+                    .then(ignored -> ExactWork.forEach(deaths, death -> {
+                        if (death.cause() != DeathCause.EXECUTION) return;
+                        var origin = java.util.Objects.requireNonNull(committed.get(death.victim()).executionOrigin());
+                        var execution = net.methanium.veiled.game.history.life.ExecutionRecord.successfulWithOrigin(session.round(), session.currentTick(),
+                            death.victim(), death.victimRole(), death.batchId(), origin);
+                        session.ledger().execution(session.factContext(), execution);
+                        events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerExecuted(execution));
+                    })).map(ignored -> {
+                        session.resolution().enqueueBatch(events);
+                        return List.<AbilityResolution>of();
+                    });
+            });
+    }
+
+    public List<MatchCommitment> pending() {
+        var pending = new java.util.TreeMap<Long, MatchCommitment>(commitments);
+        for (var settlement : settlements.values()) {
+            if (settlement.admitted == null) continue;
+            settlement.admitted.forEach((order, commitment) -> {
+                var player = session.findPlayer(commitment.request().victim());
+                if (player != null && player.alive()) pending.put(order, commitment);
+            });
+        }
+        return List.copyOf(pending.values());
+    }
+    public void clear() {
+        settlements.values().forEach(Settlement::cancel);
+        settlements.clear();
+        commitments.clear();
+        orderById.clear();
+        deathsByPhase.clear();
+        nextOrdinals.clear();
+        currentSegment = null;
+        current = null;
+        terminalObservationsDelivered = false;
+    }
 }

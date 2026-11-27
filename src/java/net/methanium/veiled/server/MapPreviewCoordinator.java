@@ -37,6 +37,7 @@ public final class MapPreviewCoordinator {
     final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
     final Set<UUID> cancelledPreviews = new HashSet<>();
     final Map<String, RuntimeMap> deferredPreviewCleanup = new HashMap<>();
+    private final Set<String> releasedPreviewWorlds = new HashSet<>();
     private final Map<String, net.methanium.veiled.server.lobby.PublicLobbyRuntime> compiledPreviews = new HashMap<>();
     private final Map<String, AutoCloseable> previewPins = new HashMap<>();
     private final Map<String, net.methanium.veiled.server.spatial.VoiceContributionLease> previewVoices = new HashMap<>();
@@ -61,6 +62,7 @@ public final class MapPreviewCoordinator {
         MapDefinition map = inputs.maps().get(id);
         ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        var source = net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(inputs.maps(), map).orElse(null);
         requireUsableMapWorld(map);
         if (player == null) throw new IllegalArgumentException("Player is offline");
         if (pendingPreviews.containsKey(playerId)) {
@@ -73,9 +75,11 @@ public final class MapPreviewCoordinator {
         var pin = compiled ? inputs.worlds().artifactPins().pin(map.worldTemplateId(), map.artifactRevision()) : null;
         var voice = compiled ? net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(inputs.server()).open(context) : null;
         var release = compiled ? inputs.worlds().submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_READ,
-            () -> inputs.releases().previewSnapshot("preview-" + context.value(), map))
+            () -> source == null ? inputs.releases().previewSnapshot("preview-" + context.value(), map)
+                : inputs.releases().previewSnapshot("preview-" + context.value(), map, source.publicationId()))
             : CompletableFuture.<net.methanium.veiled.server.lobby.LobbyRelease>completedFuture(null);
-        pending.ready = release.thenComposeAsync(verified -> inputs.worlds().createPreviewWorldAsync(map, playerId), inputs.server()).thenComposeAsync(runtime -> {
+        pending.ready = release.thenComposeAsync(verified -> source == null ? inputs.worlds().createPreviewWorldAsync(map, playerId)
+            : inputs.worlds().createPreviewWorldAsync(map, playerId, source), inputs.server()).thenComposeAsync(runtime -> {
             pending.runtime = runtime;
             if (compiled) {
                 previewPins.put(runtime.runtimeId(), pin);
@@ -124,7 +128,7 @@ public final class MapPreviewCoordinator {
             if (pending.runtime() == null) continue;
             try {
                 evacuatePreviewRuntime(pending.runtime());
-                releaseRuntime(pending.runtime());
+                if (!advanceRuntimeRelease(pending.runtime(), false)) deferPreviewCleanup(pending.runtime());
             }
             catch (RuntimeException failure) {
                 deferredPreviewCleanup.put(pending.runtime().runtimeId(), pending.runtime());
@@ -139,7 +143,8 @@ public final class MapPreviewCoordinator {
             throw VeiledOperationException.translated("error.veiled.map.legacy_world_reference",
                 map.id(), map.worldTemplateId());
         }
-        if (inputs.worlds().templateState(map) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
+        if (net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(inputs.maps(), map).isEmpty()
+                && inputs.worlds().templateState(map) != net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE) {
             throw VeiledOperationException.translated("error.veiled.map.missing_template",
                 map.id(), map.worldTemplateId() + "@" + map.artifactRevision());
         }
@@ -189,7 +194,7 @@ public final class MapPreviewCoordinator {
                 inputs.scenes().enterLobby(player);
                 persistPlayer(player);
             }
-            releaseRuntime(preview);
+            if (!advanceRuntimeRelease(preview, false)) deferPreviewCleanup(preview);
             mapPreviews.remove(playerId, active);
         } catch (RuntimeException failure) {
             mapPreviews.putIfAbsent(playerId, active);
@@ -220,7 +225,7 @@ public final class MapPreviewCoordinator {
         for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
             if (!runtime.level().players().isEmpty()) continue;
             try {
-                releaseRuntime(runtime);
+                if (!advanceRuntimeRelease(runtime, false)) continue;
                 deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
                 released++;
             } catch (RuntimeException failure) {
@@ -232,12 +237,16 @@ public final class MapPreviewCoordinator {
     }
 
     int retryDeferredPreviews() {
+        return retryDeferredPreviews(false);
+    }
+
+    private int retryDeferredPreviews(boolean shuttingDown) {
         int released = 0;
         RuntimeException failure = null;
         for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
             try {
                 evacuatePreviewRuntime(runtime);
-                releaseRuntime(runtime);
+                if (!advanceRuntimeRelease(runtime, shuttingDown)) continue;
                 deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
                 released++;
             } catch (RuntimeException exception) {
@@ -255,10 +264,10 @@ public final class MapPreviewCoordinator {
         }
     }
 
-    void clearMapPreviews() {
+    boolean clearMapPreviews(net.methanium.veiled.server.lifecycle.ShutdownDeadline deadline) {
         cancelledPreviews.addAll(pendingPreviews.keySet());
         for (PendingPreview pending : List.copyOf(pendingPreviews.values())) {
-            inputs.server().managedBlock(pending.ready()::isDone);
+            if (!deadline.await(inputs.server(), pending.ready()::isDone)) return false;
         }
         finishPendingPreviews();
         RuntimeException failure = null;
@@ -271,15 +280,31 @@ public final class MapPreviewCoordinator {
             }
         }
         if (failure != null) throw failure;
+        return deadline.await(inputs.server(), () -> {
+            retryDeferredPreviews(true);
+            return deferredPreviewCleanup.isEmpty();
+        });
     }
 
-    private void releaseRuntime(RuntimeMap runtime) {
-        var voice = previewVoices.get(runtime.runtimeId());
-        if (voice != null) voice.close();
-        inputs.worlds().release(runtime);
-        var pin = previewPins.get(runtime.runtimeId());
+    private boolean advanceRuntimeRelease(RuntimeMap runtime, boolean shuttingDown) {
+        String id = runtime.runtimeId();
+        if (!releasedPreviewWorlds.contains(id)) {
+            compiledPreviews.remove(id);
+            var voice = previewVoices.get(id);
+            if (voice != null) {
+                voice.close();
+                previewVoices.remove(id);
+            }
+            boolean released = shuttingDown ? inputs.worlds().advanceShutdownRelease(runtime)
+                : inputs.worlds().advanceRelease(runtime);
+            if (!released) return false;
+            releasedPreviewWorlds.add(id);
+        }
+        var pin = previewPins.get(id);
         if (pin != null) try { pin.close(); } catch (Exception failure) { throw new IllegalStateException("Cannot release preview artifacts", failure); }
-        previewPins.remove(runtime.runtimeId()); previewVoices.remove(runtime.runtimeId()); compiledPreviews.remove(runtime.runtimeId());
+        previewPins.remove(id);
+        releasedPreviewWorlds.remove(id);
+        return true;
     }
 
     boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {

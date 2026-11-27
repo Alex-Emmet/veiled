@@ -51,7 +51,7 @@ public final class GrimoireService {
     public GrimoireService(GameSession session) { this.session = session; }
 
     public void captureNightOpportunities() {
-        for (var opportunity : beginCaptureNightOpportunities().finish()) {
+        for (var opportunity : beginCaptureNightOpportunities().finishBlocking()) {
             session.ledger().grimoireOpportunity(session.factContext(), opportunity);
         }
     }
@@ -93,14 +93,14 @@ public final class GrimoireService {
     }
 
     public List<InformationValue> plausibleSnapshots(InformationValue truth, UUID observer) {
-        if (observer != null) return beginPlausibleCapture(truth, observer).finish().enumerate();
+        if (observer != null) return beginPlausibleCapture(truth, observer).finishBlocking().enumerate();
         LinkedHashSet<InformationValue> candidates = new LinkedHashSet<>();
         candidates.add(truth);
         var marks = captureMarkInputs();
         marks.beginVisit(session.content(), entries -> {
             candidates.add(InformationValue.grimoire(marks.seats().stream().map(entries).toList()));
             return ExactWork.completed(null);
-        }).finish();
+        }).finishBlocking();
         return List.copyOf(candidates);
     }
 

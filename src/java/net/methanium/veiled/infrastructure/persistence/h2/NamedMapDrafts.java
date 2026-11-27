@@ -45,21 +45,8 @@ final class NamedMapDrafts {
         }
     }
 
-    static void configure(Connection connection, Driver driver) throws SQLException {
-        H2SourceDatabase.configureSchema(connection, driver, "MAP_STORAGE", "H2 named map schema differs",
-            NamedMapDrafts::install, "CREATE TABLE map_catalog (map_id UUID PRIMARY KEY)",
-            "CREATE TABLE source_revision (map_id UUID, ordinal BIGINT, PRIMARY KEY (map_id, ordinal))");
-    }
-
-    private static void install(Connection connection) throws SQLException {
-        try (var statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA IF NOT EXISTS map_storage AUTHORIZATION sa");
-            statement.execute(TABLE);
-            statement.execute(MapRetirements.TABLE);
-            statement.execute(NamedDraftCartography.TABLE);
-            statement.execute(DraftCartographyIndex.BLOCK_TABLE);
-            statement.execute(DraftCartographyIndex.SLOT_TABLE);
-        }
+    static void configure(Connection connection, Driver driver, boolean create) throws SQLException {
+        NamedMapSchema.configure(connection, driver, create, TABLE);
     }
 
     static List<Entry> entries(H2SourceDatabase db) throws SQLException {

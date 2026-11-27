@@ -25,13 +25,19 @@ final class SessionSystems {
 
     static net.methanium.veiled.game.items.item.model.MorningItemResult beginMorningItems(
             GameSession session, MatchItemSystems items, int day) {
+        long tick = session.currentTick();
+        var work = items.prepareMorning(day, tick, () -> incomeBonuses(session));
+        return work.advance(items.allowanceForTick(tick)) ? work.completedValue() : null;
+    }
+
+    private static Map<UUID, Boolean> incomeBonuses(GameSession session) {
         Map<UUID, Boolean> incomeBonuses = new java.util.HashMap<>();
         for (GamePlayer player : session.players()) {
             var archetype = player.role().startingDefinition().archetype();
             incomeBonuses.put(player.id(), archetype == net.methanium.veiled.game.content.role.definition.RoleArchetype.BURDENER
                 || archetype == net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR);
         }
-        return items.beginMorning(day, session.currentTick(), incomeBonuses);
+        return incomeBonuses;
     }
 
 }

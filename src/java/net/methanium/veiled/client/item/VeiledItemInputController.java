@@ -51,17 +51,24 @@ public final class VeiledItemInputController {
         }
         ItemStack held = client.player.getMainHandItem();
         if (held.isEmpty()) { action = Action.CONSUMED; return true; }
+        UUID nonce = ClientGameplayOutbox.nonce();
+        int slot = client.player.getInventory().getSelectedSlot();
+        long chargeToken = ++nextToken;
+        UUID operation = ClientItemRequestIds.create();
+        if (nonce == null || !ClientParticipantRequests.send(Family.THROW_BEGIN, new Context.Match(view.matchId()), operation,
+                new BeginItemThrowPayload(nonce, operation, view.matchId(), chargeToken, slot), result -> {}, () -> {}).submitted()) {
+            action = Action.CONSUMED;
+            return true;
+        }
+
         action = Action.CHARGING_THROW;
-        selectedSlot = client.player.getInventory().getSelectedSlot();
+        selectedSlot = slot;
         original = held.copy();
         matchId = view.matchId();
-        token = ++nextToken;
+        token = chargeToken;
+        beginOperation = operation;
         chargeTicks = 0;
         net.methanium.veiled.client.onboarding.OnboardingExposure.itemThrowStarted(matchId);
-        UUID nonce = ClientGameplayOutbox.nonce();
-        beginOperation = ClientItemRequestIds.create();
-        if (nonce != null) ClientParticipantRequests.send(Family.THROW_BEGIN, new Context.Match(matchId), beginOperation,
-            new BeginItemThrowPayload(nonce, beginOperation, matchId, token, selectedSlot), result -> {}, () -> {});
         return true;
     }
 

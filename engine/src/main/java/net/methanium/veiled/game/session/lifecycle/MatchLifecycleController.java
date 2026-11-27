@@ -150,7 +150,13 @@ public final class MatchLifecycleController {
             continueMorning();
             return;
         }
-        session.schedule().occurrence();
+        session.schedule().advanceOccurrence();
+        if (phase() == MatchPhase.GAME_END) {
+            tickGameEnd(tick);
+            return;
+        }
+        if (!session.resolution().stable()) return;
+
         if (initialNightPending) {
             initialNightPending = false;
             startNight(tick);
@@ -176,7 +182,7 @@ public final class MatchLifecycleController {
     }
 
     private void startNight(long tick) {
-        if (!settleLeavingPhase()) { initialNightPending = session.outcome() == null; return; }
+        if (!settleLeavingPhase(MatchPhase.NIGHT_SELECTION)) { initialNightPending = session.outcome() == null; return; }
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         night.start(tick);
     }
@@ -235,7 +241,10 @@ public final class MatchLifecycleController {
                     recoverPendingPrompts();
                     if (!session.resolution().stable()) return;
                 }
-                if (phase() == MatchPhase.MORNING) startFreeDay(currentTick);
+                if (phase() == MatchPhase.MORNING) {
+                    if (morning.active()) freeDayPending = true;
+                    else startFreeDay(currentTick);
+                }
             }
             default -> throw new GameRuleException("GAME.PHASE_CANNOT_BE_SKIPPED");
         }
@@ -284,7 +293,7 @@ public final class MatchLifecycleController {
     }
 
     private void startFreeDay(long tick) {
-        if (!settleLeavingPhase()) { freeDayPending = session.outcome() == null; return; }
+        if (!settleLeavingPhase(MatchPhase.FREE_DAY)) { freeDayPending = session.outcome() == null; return; }
         session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.PhaseStarted(CommittedHistoryBatch.Phase.DAY)));
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
         session.meeting().beginFreeDay();
@@ -310,7 +319,7 @@ public final class MatchLifecycleController {
         if (phase() != MatchPhase.FREE_DAY) {
             throw new IllegalStateException("Meeting positioning can only start during free day");
         }
-        if (!settleLeavingPhase()) {
+        if (!settleLeavingPhase(MatchPhase.MEETING)) {
             meetingPending = session.outcome() == null;
             pendingCarriedDayTicks = carriedDayTicks;
             pendingImmediateMeeting = immediate;
@@ -327,7 +336,7 @@ public final class MatchLifecycleController {
     }
 
     public void onMeetingFinished() {
-        if (!settleLeavingPhase()) { meetingEndPending = session.outcome() == null; return; }
+        if (!settleLeavingPhase(MatchPhase.RETURN_HOME)) { meetingEndPending = session.outcome() == null; return; }
         session.statuses().expire(StatusExpiry.END_OF_DAY);
         session.statuses().expireEndOfDay(round);
         session.committedEffects().expireEndOfDay(round);
@@ -347,10 +356,11 @@ public final class MatchLifecycleController {
         startReturnHome();
     }
 
-    private boolean settleLeavingPhase() {
+    private boolean settleLeavingPhase(MatchPhase entering) {
         session.choices().requestSettlement();
         session.resolution().pump();
-        boolean matured = session.schedule().endPhase();
+        boolean matured = session.schedule().endPhase(new net.methanium.veiled.game.mechanics.schedule.PhaseOccurrence(
+            round, entering, entering.name(), 0));
         if (!session.resolution().stable()) return false;
         if (matured && (session.outcome() != null || session.checkWinConditions())) {
             beginGameEnd();
@@ -374,6 +384,7 @@ public final class MatchLifecycleController {
         if (phase() == MatchPhase.GAME_END) return;
         if (session.resolution().failure() != null)
             session.audit("terminal_resolution_discarded", session.resolution().failure());
+        session.resolution().abandonForGameEnd();
         nightResolver.recordTerminalCancellations();
         session.meeting().closeInterruptedBallot();
         night.recordTerminalCancellations();
@@ -384,7 +395,6 @@ public final class MatchLifecycleController {
         }
         session.prompts().discardForGameEnd();
         session.execution().discardForGameEnd();
-        session.resolution().abandonForGameEnd();
         session.choices().recordTerminalCancellations();
         morning.clear();
         initialNightPending = false;
@@ -406,13 +416,38 @@ public final class MatchLifecycleController {
         session.presentation().revealAllLifeStates();
         session.choices().revealConcealedSelections();
         session.positionController().clearLocks();
-        session.sealRecapHistory();
-        if (prepareLive) session.presentation().startMatchEndPreparation(session.historySnapshot());
+        advanceTerminalPreparation(session.sampledServerTick());
         session.views().publishAll();
         if (prepareLive) tickGameEnd(currentTick);
     }
 
+    public void advanceTerminalPreparation(long tick) {
+        nightResolver.cancelFaultedEvaluation();
+        session.actionExecutions().advanceTerminal(tick, session.factContext());
+        session.resolution().advanceTerminalCleanup(tick);
+        sealTerminalHistory();
+    }
+
+    public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) {
+        beginGameEnd();
+        while (!session.actionExecutions().terminalPrepared() && mayStart.getAsBoolean())
+            session.actionExecutions().finishSlice(session.factContext(), mayStart);
+        session.resolution().retryTerminalCleanup(mayStart);
+        sealTerminalHistory();
+    }
+
+    private void sealTerminalHistory() {
+        if (phase() == MatchPhase.GAME_END && session.actionExecutions().terminalPrepared()
+                && session.resolution().terminalCleanupSettled() && !session.historySealed()) {
+            session.sealRecapHistory();
+            if (session.outcome() != null && !session.matchEnd().terminationAdmitted())
+                session.presentation().startMatchEndPreparation(session.historySnapshot());
+        }
+    }
+
     private void tickGameEnd(long tick) {
+        advanceTerminalPreparation(session.sampledServerTick());
+        if (!session.historySealed()) return;
         if (session.matchEnd().terminationAdmitted()) {
             finished = true;
             return;

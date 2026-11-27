@@ -29,6 +29,88 @@ public final class ImmutableMapPublication {
     private final Intent intent;
     private final AcousticValidationReceipt.Binding acoustics;
     private final boolean authoredPaths;
+    private UUID reuseFrom;
+    private java.util.Set<ArtifactKind> reusedKinds = java.util.Set.of();
+
+    public enum ArtifactDecision { REBUILD, VERIFIED_REUSE, OPTIONAL_ABSENT }
+
+    public record ReusePlan(Revision source, MapDefinition definition, UUID publicationId, Digest worldSnapshot,
+            java.util.Map<ArtifactKind, Compatibility> required, java.util.Map<ArtifactKind, Compatibility> optional,
+            java.util.Set<ArtifactKind> preserved) {
+        public ReusePlan {
+            required = java.util.Map.copyOf(required);
+            optional = java.util.Map.copyOf(optional);
+            preserved = java.util.Set.copyOf(preserved);
+        }
+
+        public java.util.Map<ArtifactKind, ArtifactDecision> artifacts() {
+            var decisions = new java.util.EnumMap<ArtifactKind, ArtifactDecision>(ArtifactKind.class);
+            decisions.put(ArtifactKind.MAP_DEFINITION, ArtifactDecision.REBUILD);
+            for (var kind : ArtifactKind.values()) {
+                if (kind != ArtifactKind.MAP_DEFINITION) decisions.put(kind,
+                    preserved.contains(kind) ? ArtifactDecision.VERIFIED_REUSE : ArtifactDecision.OPTIONAL_ABSENT);
+            }
+            return java.util.Map.copyOf(decisions);
+        }
+    }
+
+    public static java.util.Optional<ReusePlan> planReuse(PublicationRepository repository, Revision source,
+            MapDefinition candidate, PinnedNavigationIdentity navigation) throws IOException, SQLException {
+        var head = repository.headId(source.mapId());
+        if (head.isEmpty()) return java.util.Optional.empty();
+        try (var lease = repository.leasePublication(head.orElseThrow())) {
+            var checked = lease.checked();
+            var previous = checked.manifest();
+            if (!previous.intent().source().equals(source)) return java.util.Optional.empty();
+            var definition = MapDefinitionPublication.read(repository, checked, candidate.id());
+            if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
+                return java.util.Optional.empty();
+            var world = previous.intent().worldSnapshot();
+            boolean navigationRequired = candidate.kind() == MapKind.LOBBY || navigation.hasAuthoredIntent();
+            var binding = MapSaveTransaction.acousticBinding(candidate, previous.intent().id(), source.ordinal(),
+                new PublicationRequirements(true, navigationRequired, true));
+            var artifacts = MapPublicationArtifacts.forMap(candidate,
+                net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot.compatibility(
+                    candidate.worldTemplateId(), candidate.artifactRevision(), world),
+                AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding), navigationRequired,
+                NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.STABLE_DESTINATION_FORMAT,
+                    NavigationGraph.STANDARD_PLAYER, navigation));
+            var preserved = java.util.EnumSet.noneOf(ArtifactKind.class);
+            for (var kind : ArtifactKind.values()) {
+                if (kind == ArtifactKind.MAP_DEFINITION) continue;
+                var receipt = previous.artifacts().get(kind);
+                var expected = artifacts.required().getOrDefault(kind, artifacts.optional().get(kind));
+                if (receipt == null) {
+                    if (artifacts.required().containsKey(kind)) return java.util.Optional.empty();
+                } else {
+                    if (!receipt.compatibility().equals(expected)) return java.util.Optional.empty();
+                    preserved.add(kind);
+                }
+            }
+            return java.util.Optional.of(new ReusePlan(source, candidate, previous.intent().id(), world,
+                artifacts.required(), artifacts.optional(), preserved));
+        }
+    }
+
+    public static ImmutableMapPublication beginReuse(PublicationRepository repository, ReusePlan plan,
+            UUID operation, UUID actor) throws IOException, SQLException {
+        var intent = new Intent(operation, actor, plan.source(), plan.worldSnapshot(), java.util.Optional.of(plan.publicationId()),
+            Policy.CURRENT_DRAFT, plan.required(), plan.optional());
+        if (repository.begin(intent).state() != State.PENDING) throw new SQLException("Publication reuse admission failed");
+        var publication = new ImmutableMapPublication(repository, plan.definition(), intent, null,
+            intent.required().containsKey(ArtifactKind.NAVIGATION));
+        publication.reuseFrom = plan.publicationId();
+        publication.reusedKinds = plan.preserved();
+        return publication;
+    }
+
+    public boolean reusesArtifacts() { return reuseFrom != null; }
+
+    void installReused() throws IOException, SQLException {
+        if (reuseFrom == null) throw new IllegalStateException("Publication has no reuse plan");
+        repository.reuse(intent, reusedKinds, reuseFrom);
+        MapDefinitionPublication.install(repository, intent, definition);
+    }
 
     private ImmutableMapPublication(PublicationRepository repository, MapDefinition definition, Intent intent,
             AcousticValidationReceipt.Binding acoustics, boolean authoredPaths) {
@@ -109,6 +191,6 @@ public final class ImmutableMapPublication {
     }
 
     MapRepository.PersistedDefinition ownerReceipt() {
-        return new MapRepository.PersistedDefinition(definition, false, intent.id());
+        return new MapRepository.PersistedDefinition(definition, false, intent.id(), intent.source());
     }
 }

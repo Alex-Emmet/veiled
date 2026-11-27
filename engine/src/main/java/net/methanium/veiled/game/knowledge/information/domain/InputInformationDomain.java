@@ -11,7 +11,7 @@ import net.methanium.veiled.game.session.state.GameSession;
 public abstract class InputInformationDomain implements InformationDomain {
     // Subclasses override capture for bounded inputs or beginCapture for resumable inputs.
     protected DomainInputs capture(GameSession session, ObservationRequest request) {
-        return beginCapture(session, request).finish();
+        return beginCapture(session, request).finishBlocking();
     }
 
     protected ExactWork<DomainInputs> beginCapture(GameSession session, ObservationRequest request) {
@@ -55,7 +55,7 @@ public abstract class InputInformationDomain implements InformationDomain {
     @Override
     public final PreparedInformationDomain prepare(GameSession session,
             ObservationRequest request, PreparedInformationDomain previous) {
-        return beginPreparation(session, request, previous).finish();
+        return beginPreparation(session, request, previous).finishBlocking();
     }
 
     @Override

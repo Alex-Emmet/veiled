@@ -11,6 +11,8 @@ nix develop -c ./gradlew :jar
 
 Create a repository in an empty directory with `H2SourceDatabase.create`. Reopen it with `H2SourceDatabase.open`. The owner marker, JDBC metadata and completed schema must match. If bootstrap is interrupted before the owner marker is complete, start in another empty directory. Repository calls block and belong on workers. Keep a pinned view open through the worker's final historical read. Close the database after settling its jobs.
 
+Named map and photograph schemas are checked against the pinned driver's structural script. The comparison ignores column selectivity statistics and the in-memory reference's table storage kind. Source and profile database markers still use their released digest formats.
+
 A source page can contain no values while its cursor still advances. Follow `scannedThrough` until `exhausted`. Current views check their expected revision on both sides of the page read. Historical views use the pinned revision and its identity bound. Possession of a revision or identity supplies no client authorization.
 
 Edits send the same operation ID, authenticated actor, expected revision and canonical changes on retry. An uncertain commit is settled by looking up its receipt or retrying that same operation. A point deletion atomically tombstones incident ordinary roads within the edit allowance. Restore those roads explicitly when undo requires them. Approaches and explicit destination policies survive deletion of their road points. Large edits that exceed admission require a staged edit or an explicit batch workflow.
@@ -44,7 +46,9 @@ A named draft checkpoint commits a format-2 cartography root with the draft revi
 
 Earlier inline cartography, single-archive BLOBs, and format-1 logical page archives remain readable. A checkpoint at a higher draft revision converts the cartography to the block layout. Reopening reads and verifies every referenced BLOB into an encoded spool before the draft opens. Raster and overlay blocks decode on demand through a bounded cache, and the first navigation query builds the document-wide index.
 
-Undo leases keep the encoded data available after decoded blocks are evicted or a later checkpoint removes obsolete database rows. The editor releases these leases when history entries are evicted, on a save that clears history, or when the last participant leaves an idle workspace.
+The pinned driver verifies named schemas before opening their data. The archive-to-block migration accepts the historical map schema and checks that no draft already refers to blocks. It records migration intent in the schema before creating the block tables. Reopening resumes only from a recognized migration stage. A database with a completed layout marker must have the full block schema.
+
+Undo leases keep the encoded data available after decoded blocks are evicted or a later checkpoint removes obsolete database rows. The editor releases these leases when history entries are evicted or the last participant leaves an idle workspace.
 
 ## Manual trial with a legacy map
 
@@ -91,12 +95,33 @@ The coverage tables and tile sizes are part of the checked H2 schema. An earlier
 
 `H2SourceDatabase.publications()` exposes the H2 publication repository. Editor publication for a selected map checks that the map metadata and pinned H2 source agree on destination identities, geometry and presentation. The pin supplies roads, points and approach policies. The navigation worker opens the captured H2 revision and reads bounded pages through physical sampling, road compilation and validation. It releases the pin after its last source read. The editor adopts the validated definition, world snapshot and artifacts after the head commits. Startup validates the selected map catalogue against its activation record and reads the checked publication head. Backup and restore are available through the repository API.
 
+The offline `prepareNativeMigration` task can inspect a stopped source root through its strict opener. Its `prepare` command records the exact predecessor database and selector digests, engine identity and imported maps. The intent blocks startup and legacy activation. Use `activate <root> <operation-uuid>` to copy and verify the registered same-driver source-v1 database in a new generation. The new generation adds versioned migration metadata and keeps the predecessor intact. Retrying the same UUID resumes the activation. Use `cancel <root> <operation-uuid>` before the target is sealed while the source and selector still match. Driver upgrades and separate profile or recap migrations require their own adapters.
+
 1. Capture the source revision and world identity. Begin the publication with an authenticated actor, stable operation ID, expected published head and the required artifact contracts. Select historical policy explicitly when publishing an older revision.
 2. Pass each compiled output through its validator. The repository copies it to an owned file, forces it and verifies the bytes against the validator result. It records the pending reference before installing the content-addressed object. Installation uses a same-filesystem hard link and forces the object directory. The filesystem must support hard links, atomic rename and directory fsync.
 3. Publish using the original intent. A pending result keeps the earlier head and source pin. Complete the missing outputs or cancel after the compiler and file workers have finished. Cancellation and conflicts release the pending references. If the final commit acknowledgement is lost, look up the outcome using the same operation ID and intent after the original worker settles. Restart recovery can repeat that publication call against the original intent. The committed manifest persists if its original owner has closed.
 4. Read a checked manifest before adopting a release and keep each runtime blob stream open for its full reader lifetime. A failed byte check leaves the head and manifest in place with availability evidence. Recover the exact bytes from a verified backup before adopting that release.
 
+The editor, clone, preview and match start use the selected native publication UUID. The repository admits a lease under the publication monitor before it hashes artifacts. Materialization retains that lease, and each open artifact stream retains its blob for the life of the stream. Installed packages use the installed-package registry's lease.
+
+Publication retirement is disabled. A retirement claim must share the publication admission monitor and preserve the source root while any publication lease is active. Artifact registration acquires the blob-reference monitor before locking the source map row. Keep that order and hash or copy artifact files outside both monitors and the map-row transaction.
+
 Native navigation uses format 9 and validator 5. A destination key hashes the object UUID and its captured containment geometry. The marker and approach descriptors store both values. Format 8 keeps its geometry-only destination contract and validator 4. Republish the source to obtain format 9 and a new validation receipt. Selected editor publications use a digest over the pinned rows, with the H2 map and revision included in the compilation fingerprint. Match startup validates these artifacts against the committed source revision and the exact bytes recorded in its receipt. Private-host exports carry the canonical source and receipt in the pinned readiness profile. Existing playable archives keep their original profile and artifact bytes.
+
+A native publication fork copies live canonical rows from the selected revision in durable batches. The target preserves row IDs and publishes its source and draft metadata after its terrain is durable. A metadata-only publication can reuse verified terrain and compiled bytes when its source, world and artifact dependencies match. It writes a fresh definition and new publication-bound receipts.
+
+`/veiled debug performance source-retention` reads one observation page at a time. A sweep visits publication records, source revisions, historical values and blob references. Reports include reasons such as active readers, retained heads and recovery ownership.
+
+| Storage | What retains it |
+| --- | --- |
+| Source database, named drafts and editable terrain | Draft heads, published revisions, pinned source readers and pending publication intents |
+| Publication objects and photograph objects | Database references, active readers and backup work |
+| Installed packages and panorama media | Saved room selections, authored map references, undo history and open leases |
+| Catalogue generations and their package, preview and media objects | The active generation, the generation currently served by the relay and offline recovery |
+| Profile state, audit logs and journals | The room or match that owns the record and its recovery policy |
+| Runtime dimensions, compiler staging and cartography spools | Live workers, attached editors, matches and any unsettled cleanup or publication |
+
+Use the source-retention report to inspect candidate revisions and objects before changing retention policy. A candidate may still be needed for recovery. Retire catalogue generations only through the offline procedure in the private hosting guide.
 
 The collector works in digest order with a bounded page allowance. Restart its scan at the beginning on the next sweep. Database references and open readers prevent a claim. A claimed object is ineligible for new references and readers until interrupted collection finishes or a caller reinstalls it after collection. Keep loose files for a quiescent audit with the repository and its workers stopped. The collector operates on registered objects and stops at its configured allowance.
 

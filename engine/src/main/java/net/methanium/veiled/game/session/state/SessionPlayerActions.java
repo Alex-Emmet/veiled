@@ -90,15 +90,19 @@ public final class SessionPlayerActions {
 
     public net.methanium.veiled.game.items.economy.ShopReceipt placeShopOrder(UUID playerId, UUID requestId,
             String productId, int expectedPrice, boolean physicalAccess) {
-        if (!shopMutationsAllowed(playerId, physicalAccess)) throw new net.methanium.veiled.game.items.economy.ShopPurchaseException(
-            net.methanium.veiled.game.items.economy.ShopFailureCode.SHOP_UNAVAILABLE);
+        requireShopMutation(playerId, physicalAccess);
         return session.shop().placeOrder(playerId, requestId, productId, session.round(), true, expectedPrice);
     }
 
     public net.methanium.veiled.game.items.economy.ShopReceipt cancelShopOrder(UUID playerId, UUID orderId, UUID requestId, boolean physicalAccess) {
+        requireShopMutation(playerId, physicalAccess);
+        return session.shop().cancelOrder(playerId, orderId, requestId);
+    }
+
+    private void requireShopMutation(UUID playerId, boolean physicalAccess) {
+        session.host().requireOwnerThread();
         if (!shopMutationsAllowed(playerId, physicalAccess)) throw new net.methanium.veiled.game.items.economy.ShopPurchaseException(
             net.methanium.veiled.game.items.economy.ShopFailureCode.SHOP_UNAVAILABLE);
-        return session.shop().cancelOrder(playerId, orderId, requestId);
     }
 
 }

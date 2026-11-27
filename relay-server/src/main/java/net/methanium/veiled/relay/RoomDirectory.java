@@ -16,6 +16,8 @@ import net.methanium.veiled.hosting.protocol.*;
 
 /** All directory transactions use this monitor; no method performs network or disk I/O. */
 public final class RoomDirectory {
+    private static final int EXPIRATIONS_PER_PASS = 64;
+
     public static final class Unavailable extends IllegalStateException {
         Unavailable(String message) { super(message); }
     }
@@ -41,7 +43,7 @@ public final class RoomDirectory {
             readiness = new JoinReadiness(false, false, false, false, false, false, false);
         }
     }
-    private final Map<SessionKey, Room> rooms = new HashMap<>();
+    private final LinkedHashMap<SessionKey, Room> rooms = new LinkedHashMap<>();
     private final Map<JoinCode, Room> codes = new HashMap<>();
     private final IdentityHashMap<Object, Room> owners = new IdentityHashMap<>();
     private final SecureRandom random;
@@ -75,11 +77,16 @@ public final class RoomDirectory {
         Objects.requireNonNull(compatibility);
         // Reuse the public metadata validation before retaining any untrusted strings.
         new SessionDescriptor(key, name, compatibility, new JoinReadiness(false, false, false, false, false, false, false), map, digest, false, Instant.now());
-        expire();
+        long now = clock.getAsLong();
+        expire(now);
+        Room previous = owners.get(authenticatedControl);
+        if (previous != null && expired(previous, now)) remove(previous);
+        previous = rooms.get(key);
+        if (previous != null && expired(previous, now)) remove(previous);
         if (owners.containsKey(authenticatedControl) || rooms.containsKey(key)) throw new IllegalStateException("Control or session already owns a room");
         if (rooms.size() >= maximumRooms) throw new Unavailable("Room capacity reached");
-        JoinCode code = allocateCode();
-        Room room = new Room(key, code, authenticatedControl, compatibility, name, map, digest, clock.getAsLong());
+        JoinCode code = allocateCode(now);
+        Room room = new Room(key, code, authenticatedControl, compatibility, name, map, digest, now);
         rooms.put(key, room);
         codes.put(code, room);
         owners.put(authenticatedControl, room);
@@ -87,26 +94,31 @@ public final class RoomDirectory {
     }
 
     public synchronized JoinCode regenerate(Object control, SessionKey key) {
+        long now = clock.getAsLong();
         Room room = rooms.get(key);
-        if (room == null || room.owner != control || expired(room)) throw new Unavailable("Room is unavailable");
-        JoinCode code = allocateCode();
+        if (room == null || room.owner != control || expired(room, now)) throw new Unavailable("Room is unavailable");
+        JoinCode code = allocateCode(now);
         codes.remove(room.code,room); room.code = code; codes.put(code,room);
         return code;
     }
 
-    private JoinCode allocateCode() {
+    private JoinCode allocateCode(long now) {
         for (int attempt = 0; attempt < allocationAttempts; attempt++) {
             JoinCode code = JoinCode.generate(random);
-            if (codes.containsKey(code)) continue;
+            Room previous = codes.get(code);
+            if (previous != null) {
+                if (!expired(previous, now)) continue;
+                remove(previous);
+            }
             return code;
         }
         throw new Unavailable("Code allocation retry required");
     }
 
-    public synchronized boolean live(SessionKey key) { Room room = rooms.get(key); return room != null && !expired(room); }
+    public synchronized boolean live(SessionKey key) { Room room = rooms.get(key); return room != null && !expired(room, clock.getAsLong()); }
     public synchronized long updateMap(Object control,SessionKey key,long revision,String map,String digest) {
         Room room=rooms.get(key);
-        if(room==null || room.owner!=control || expired(room))throw new Unavailable("Room is unavailable");
+        if(room==null || room.owner!=control || expired(room, clock.getAsLong()))throw new Unavailable("Room is unavailable");
         new SessionDescriptor(key,room.name,room.compatibility,room.readiness,map,digest,room.accepting,Instant.now());
         if(revision<0)throw new IllegalArgumentException("Invalid selection revision");
         if(revision<room.selectionRevision)return room.selectionRevision;
@@ -119,26 +131,32 @@ public final class RoomDirectory {
 
     public synchronized boolean heartbeat(Object control, SessionKey key, JoinReadiness readiness, boolean accepting) {
         Objects.requireNonNull(readiness);
+        long now = clock.getAsLong();
         Room room = rooms.get(key);
-        if (room == null || room.owner != control || expired(room)) return false;
-        room.renewed = clock.getAsLong();
+        if (room == null || room.owner != control || expired(room, now)) return false;
+        room.renewed = now;
         room.readiness = readiness;
         room.accepting = accepting;
+        rooms.putLast(key, room);
         return true;
     }
 
     public synchronized Optional<SessionDescriptor> lookup(JoinCode code) {
-        expire();
         Room room = codes.get(code);
         if (room == null) return Optional.empty();
-        long remaining = lease - (clock.getAsLong() - room.renewed);
+        long now = clock.getAsLong();
+        if (expired(room, now)) {
+            remove(room);
+            return Optional.empty();
+        }
+        long remaining = lease - (now - room.renewed);
         return Optional.of(new SessionDescriptor(room.key, room.name, room.compatibility, room.readiness, room.map,
-            room.digest, room.accepting && room.readiness.readyFor(JoinRoute.RELAY), Instant.now().plusNanos(Math.max(0, remaining))));
+            room.digest, room.accepting && room.readiness.readyFor(JoinRoute.RELAY), Instant.now().plusNanos(remaining)));
     }
 
     public synchronized boolean accepts(JoinCode code, SessionKey expected, Compatibility compatibility) {
         Room room = codes.get(code);
-        return room != null && room.key.equals(expected) && !expired(room) && room.accepting
+        return room != null && room.key.equals(expected) && !expired(room, clock.getAsLong()) && room.accepting
             && room.readiness.readyFor(JoinRoute.RELAY) && room.compatibility.accepts(compatibility, JoinRoute.RELAY);
     }
 
@@ -155,11 +173,19 @@ public final class RoomDirectory {
     }
 
     public synchronized void expire() {
-        for (Room room : List.copyOf(rooms.values())) if (expired(room)) remove(room);
+        expire(clock.getAsLong());
     }
 
-    private boolean expired(Room room) {
-        long elapsed = clock.getAsLong() - room.renewed;
+    private void expire(long now) {
+        for (int removed = 0; removed < EXPIRATIONS_PER_PASS; removed++) {
+            var oldest = rooms.firstEntry();
+            if (oldest == null || !expired(oldest.getValue(), now)) return;
+            remove(oldest.getValue());
+        }
+    }
+
+    private boolean expired(Room room, long now) {
+        long elapsed = now - room.renewed;
         return elapsed < 0 || elapsed >= lease;
     }
 

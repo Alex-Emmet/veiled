@@ -13,6 +13,15 @@ public final class NavigationSearchController {
     private final Executor owner;
     private Work task;
     private long generation;
+    private boolean retiring;
+    private final java.util.Set<Work> workers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public java.util.concurrent.CompletableFuture<Void> retire() {
+        retiring = true;
+        cancel();
+        return java.util.concurrent.CompletableFuture.allOf(workers.stream().map(work -> work.settled)
+            .toArray(java.util.concurrent.CompletableFuture[]::new));
+    }
 
     public NavigationSearchController(Executor worker, Executor owner) {
         this.worker = worker;
@@ -36,6 +45,7 @@ public final class NavigationSearchController {
     }
 
     public <T> void request(Callable<T> calculate, Consumer<T> completed, Consumer<Exception> failed, Runnable workerFinished) {
+        if (retiring) throw new IllegalStateException("Navigation searches are retiring");
         cancel();
         long request = generation;
         var next = new Work(() -> {
@@ -56,6 +66,10 @@ public final class NavigationSearchController {
             return null;
         }, workerFinished);
         task = next;
+        workers.add(next);
+        next.settled.whenComplete((ignored, failure) -> {
+            if (failure == null) workers.remove(next);
+        });
         try {
             worker.execute(next);
         } catch (RejectedExecutionException failure) {
@@ -69,6 +83,17 @@ public final class NavigationSearchController {
     private static final class Work extends FutureTask<Void> {
         private final AtomicBoolean startedOrFinished = new AtomicBoolean();
         private final Runnable workerFinished;
+        private final java.util.concurrent.CompletableFuture<Void> settled = new java.util.concurrent.CompletableFuture<>();
+
+        private void finish() {
+            try {
+                workerFinished.run();
+                settled.complete(null);
+            } catch (RuntimeException | Error failure) {
+                settled.completeExceptionally(failure);
+                throw failure;
+            }
+        }
 
         Work(Callable<Void> calculate, Runnable workerFinished) {
             super(calculate);
@@ -76,7 +101,7 @@ public final class NavigationSearchController {
         }
 
         void finishIfQueued() {
-            if (startedOrFinished.compareAndSet(false, true)) workerFinished.run();
+            if (startedOrFinished.compareAndSet(false, true)) finish();
         }
 
         @Override
@@ -85,7 +110,7 @@ public final class NavigationSearchController {
             try {
                 super.run();
             } finally {
-                workerFinished.run();
+                finish();
             }
         }
     }

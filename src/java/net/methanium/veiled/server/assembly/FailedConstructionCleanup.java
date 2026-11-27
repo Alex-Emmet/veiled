@@ -4,12 +4,24 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import net.minecraft.server.MinecraftServer;
 
 /** Retains failed construction resources until their dependent work has stopped. */
 public final class FailedConstructionCleanup {
     private static final Map<MinecraftServer, Deque<Chain>> PENDING = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<MinecraftServer, CompletableFuture<Void>> STORAGE = new IdentityHashMap<>();
+
+    static synchronized void retainStorage(MinecraftServer server, CompletableFuture<Void> settled) {
+        STORAGE.merge(server, settled, CompletableFuture::allOf);
+    }
+
+    public static synchronized CompletableFuture<Void> detachStorage(MinecraftServer server) {
+        var storage = STORAGE.remove(server);
+        return storage == null ? CompletableFuture.completedFuture(null) : storage;
+    }
+
     static synchronized void adopt(MinecraftServer server, Deque<BooleanSupplier> owners, Throwable failure) {
         if (!owners.isEmpty()) PENDING.computeIfAbsent(server, ignored -> new ArrayDeque<>())
             .addLast(new Chain(new ArrayDeque<>(owners), failure));

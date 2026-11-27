@@ -36,6 +36,7 @@ class InformationServiceTest {
         session.information().resolve(morningRequest, DeliveryTiming.NEXT_MORNING, "empath_info");
         assertEquals(1, player.knowledge().entries().size());
         session.skipPhase();
+        SessionTestAccess.finishMorning(session);
         assertEquals("empath_info", player.knowledge().entries().getLast().source());
         assertTrue(morningRequest.domain().validatedCandidates(session, morningRequest)
             .contains(player.knowledge().entries().getLast().value()));

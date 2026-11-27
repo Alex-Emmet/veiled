@@ -25,5 +25,10 @@ public record ObserverEvent(long factId, int round, MatchPhase phase, Detail det
             boolean qualified, int placementScore, BoardDisposition board) implements Detail {}
     public record Interrupted(long nominationId) implements Detail {}
     public record ActionResolution(UUID executionId, UUID actor, String abilityId,
-            ActionResolutionStatus status) implements Detail {}
+            ActionResolutionStatus status, boolean interruptedAfterEffects) implements Detail {
+        public ActionResolution {
+            if (interruptedAfterEffects && status != ActionResolutionStatus.INTERRUPTED)
+                throw new IllegalArgumentException("Committed interruption flag requires interruption status");
+        }
+    }
 }

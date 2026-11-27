@@ -445,14 +445,15 @@ public final class GameManagerComposition {
         rollback.own(() -> { panoramaService.close(); return true; });
         var editorOwner = editorWorlds;
         var connectionOwner = connections;
+        var supervisorStatus = new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Status();
         var reconciler = new net.methanium.veiled.server.lifecycle.ClientStateReconciler(matchAccess,
             shutdown::terminationRequested, () -> shutdownOwner.pendingFailedStartCleanup != null, lifecycle, diagnostics,
+            supervisorStatus,
             configuration::bookReferencePublicationDue, configuration::publishBookReference,
             configuration::publishPendingConfiguration);
         var matchTicks = new net.methanium.veiled.server.match.MatchTickCoordinator(server, matchRuntime,
             shutdown::terminationRequested, MatchShutdownCoordinator::summarizeFailure, diagnostics,
             roomPresence::epoch, spatialContexts, observerCoordinator);
-        var supervisorStatus = new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Status();
         var runtimeDiagnostics = new RuntimeDiagnostics(worldHost, editorWorlds, previews, recovery, startup, shutdown,
             matchAccess::session, waitingAccess::waiting, nextTick::size,
             () -> new RuntimeDiagnostics.OperationalStatus(supervisorStatus.failures(), supervisorStatus.lastFailure(),

@@ -16,7 +16,8 @@ public final class HostingProtocol {
     public static final String WIRE = "veiled-private-wire-v14";
     public static final String CONTENT = "veiled-precompiled-match-v1";
     public static final String VOICE = "veiled-relay-voice-v1";
-    public static final String RELAY = "veiled-relay-v4";
+    public static final String RELAY = "veiled-relay-v5";
+    public static final int MAX_RELAY_ROOM_PEERS = 16;
     private HostingProtocol() {}
 
     public static Compatibility compatibility(String minecraft) { return new Compatibility(minecraft, WIRE, CONTENT, VOICE, RELAY); }

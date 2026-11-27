@@ -1,4 +1,4 @@
-package net.methanium.veiled.server.lobby;
+package net.methanium.veiled.server.lobby.inventory;
 
 import java.io.IOException;
 

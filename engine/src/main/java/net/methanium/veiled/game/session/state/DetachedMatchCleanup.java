@@ -4,6 +4,8 @@ package net.methanium.veiled.game.session.state;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import net.methanium.veiled.debug.MatchAuditLog;
 import net.methanium.veiled.game.session.contract.MatchAuditOutput;
@@ -13,8 +15,13 @@ import net.methanium.veiled.game.history.output.HistoryDrain;
 
 /** Retryable file writes that must never own a session or runtime world. */
 public final class DetachedMatchCleanup {
+    public enum JournalStep { NOT_REQUIRED, PENDING, SUCCEEDED, FAILED }
+
+    public record JournalStatus(JournalStep output, boolean workerStopped, JournalStep resources) {}
+
     private final MatchId matchId;
     private final HistoryDrain journal;
+    private final CompletableFuture<Void> journalFinished;
     private final MatchAuditOutput.PreparedWrite audit;
     private final DetachedHistoryWork narrative;
     private final PhotographRepository photography;
@@ -33,6 +40,9 @@ public final class DetachedMatchCleanup {
             MatchAuditLog auditLog, DetachedHistoryWork narrative, PhotographRepository photography, HistoryDrain journal) {
         this.matchId = matchId;
         this.journal = journal;
+        journalFinished = journal == null ? CompletableFuture.completedFuture(null)
+            : CompletableFuture.allOf(journal.outputCompletion(), journal.workerFinished(), journal.resourcesReleased())
+                .handle((ignored, failure) -> null);
         this.audit = auditStore.prepare(matchId, seed, auditLog);
         this.narrative = narrative;
         this.photography = photography;
@@ -41,18 +51,21 @@ public final class DetachedMatchCleanup {
 
     public MatchId matchId() { return matchId; }
 
-    public synchronized java.util.concurrent.CompletableFuture<?> start() {
+    public synchronized CompletableFuture<?> start() {
         poll();
-        if (pending != null) return journal == null ? pending : java.util.concurrent.CompletableFuture.allOf(pending, journal.workerFinished());
-        if (complete()) return java.util.concurrent.CompletableFuture.completedFuture(null);
-        var work = new Work(matchId, audit, narrative, photography, state);
-        lastFailure = null;
-        try { pending = java.util.concurrent.CompletableFuture.supplyAsync(work::run, WORKERS); }
-        catch (java.util.concurrent.RejectedExecutionException rejected) { pending = java.util.concurrent.CompletableFuture.failedFuture(rejected); }
-        return journal == null ? pending : java.util.concurrent.CompletableFuture.allOf(pending, journal.workerFinished());
+        if (pending == null && !artifactsComplete()) {
+            var work = new Work(matchId, audit, narrative, photography, state);
+            lastFailure = null;
+            try { pending = CompletableFuture.supplyAsync(work::run, WORKERS); }
+            catch (java.util.concurrent.RejectedExecutionException rejected) { pending = CompletableFuture.failedFuture(rejected); }
+        }
+        if (pending == null) return journalFinished.copy();
+        return journalFinished.isDone() ? pending : CompletableFuture.allOf(pending, journalFinished);
     }
 
-    public synchronized boolean inFlight() { return pending != null; }
+    public synchronized boolean inFlight() {
+        return pending != null || artifactsComplete() && !journalFinished.isDone();
+    }
     public synchronized boolean ready() { return pending != null && pending.isDone(); }
 
     public synchronized RuntimeException poll() {
@@ -101,13 +114,56 @@ public final class DetachedMatchCleanup {
     }
     }
 
-    public synchronized boolean complete() { poll(); return state.auditSaved() && state.narrativeSaved() && state.photographsRemoved()
-        && (journal == null || journal.workerFinished().isDone()); }
+    private boolean artifactsComplete() {
+        return state.auditSaved() && state.narrativeSaved() && state.photographsRemoved();
+    }
+
+    public synchronized boolean settled() {
+        return artifactsComplete() && journalFinished.isDone();
+    }
+
+    public synchronized boolean complete() {
+        poll();
+        if (!settled()) return false;
+        var status = journalStatus();
+        return status.output() != JournalStep.FAILED && status.resources() != JournalStep.FAILED;
+    }
+
+    public JournalStatus journalStatus() {
+        if (journal == null) return new JournalStatus(JournalStep.NOT_REQUIRED, true, JournalStep.NOT_REQUIRED);
+        boolean workerStopped = journal.workerFinished().isDone();
+        return new JournalStatus(step(journal.outputCompletion()), workerStopped, step(journal.resourcesReleased()));
+    }
+
+    private static JournalStep step(CompletableFuture<Void> completion) {
+        if (completion.isCompletedExceptionally()) return JournalStep.FAILED;
+        return completion.isDone() ? JournalStep.SUCCEEDED : JournalStep.PENDING;
+    }
+
+    public RuntimeException journalFailure() {
+        if (journal == null) return null;
+        var outputFailure = terminalFailure(journal.outputCompletion(), "Could not persist journal");
+        var resourceFailure = terminalFailure(journal.resourcesReleased(), "Could not release journal resources");
+        if (outputFailure == null) return resourceFailure;
+        if (resourceFailure != null) outputFailure.addSuppressed(resourceFailure);
+        return outputFailure;
+    }
+
+    private RuntimeException terminalFailure(CompletableFuture<Void> completion, String message) {
+        if (!completion.isCompletedExceptionally()) return null;
+        try {
+            completion.join();
+        } catch (CompletionException failure) {
+            return new IllegalStateException(message + " for match " + matchId, failure.getCause());
+        } catch (java.util.concurrent.CancellationException failure) {
+            return new IllegalStateException(message + " for match " + matchId, failure);
+        }
+        return null;
+    }
 
     public synchronized List<String> pendingSteps() {
-        poll();
         List<String> result = new ArrayList<>();
-        if (journal != null && !journal.workerFinished().isDone()) result.add("journal");
+        if (!journalFinished.isDone()) result.add("journal");
         if (!state.auditSaved()) result.add("audit");
         if (!state.narrativeSaved()) result.add("narrative");
         if (!state.photographsRemoved()) result.add("photographs");

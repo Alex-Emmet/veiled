@@ -29,6 +29,8 @@ public final class AcousticCompilationCoordinator {
     private final NavigationArtifactStore staging;
     private final AcousticArtifactStore acousticStaging;
 
+    private final java.util.function.Consumer<AutoCloseable> cleanupAdmission;
+
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
         this(budget, java.util.concurrent.ForkJoinPool.commonPool());
     }
@@ -56,6 +58,15 @@ public final class AcousticCompilationCoordinator {
             net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode,
             NavigationArtifactStore staging, AcousticArtifactStore acousticStaging,
             java.util.concurrent.Executor captureWriter, int captureBatches, PartitionWindow partitions) {
+        this(budget, worker, navigationMode, staging, acousticStaging, captureWriter, captureBatches, partitions, null);
+    }
+
+    public AcousticCompilationCoordinator(AcousticCompilationBudget budget, java.util.concurrent.Executor worker,
+            net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode,
+            NavigationArtifactStore staging, AcousticArtifactStore acousticStaging,
+            java.util.concurrent.Executor captureWriter, int captureBatches, PartitionWindow partitions,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        this.cleanupAdmission = cleanupAdmission;
         this.budget = budget;
         this.captureWriter = captureWriter;
         this.partitions = partitions;
@@ -96,6 +107,7 @@ public final class AcousticCompilationCoordinator {
         return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
             ? net.methanium.veiled.map.publication.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
             : net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED, captureWriter)
+            .cleanupAdmission(cleanupAdmission)
             .captureCredits(captureCredits)
             .partitions(partitions)
             .trace(trace)

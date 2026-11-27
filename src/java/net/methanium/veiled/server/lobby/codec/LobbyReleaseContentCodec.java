@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.lobby.codec;
 
 import com.google.gson.JsonObject;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
@@ -22,6 +23,9 @@ public final class LobbyReleaseContentCodec {
         "artifacts", "compatibility", "primaryAdapterPolicy", "contentRequirements", "publicationId");
     private static final Set<String> ARCHIVE_FIELDS = Set.of("format", "releaseId", "movementProfile", "definition",
         "artifacts", "compatibility", "primaryAdapterPolicy", "contentRequirements", "publicationId", CartographyArchiveRef.FIELD);
+
+    private static final Set<String> PAGED_FIELDS = Set.of("format", "releaseId", "movementProfile", "definition",
+        "inventory", "compatibility", "primaryAdapterPolicy", "contentRequirements", "publicationId", CartographyArchiveRef.FIELD);
 
     private record Wire(int format, String releaseId, String movementProfile, JsonObject definition,
         List<LobbyRelease.Artifact> artifacts, MapCompatibility compatibility, String primaryAdapterPolicy,
@@ -53,6 +57,41 @@ public final class LobbyReleaseContentCodec {
         return read(expectedId, object, LobbyRelease.CARTOGRAPHY_ARCHIVE_FORMAT);
     }
 
+    public static DecodedLobbyRelease readV8(String expectedId, JsonObject object) throws IOException {
+        if (!object.keySet().equals(PAGED_FIELDS) && !object.keySet().equals(PAGED_FIELDS.stream()
+                .filter(field -> !field.equals(CartographyArchiveRef.FIELD)).collect(java.util.stream.Collectors.toSet())))
+            throw new IOException("Invalid paged lobby release fields");
+        var descriptor = object.getAsJsonObject("inventory");
+        var allowed = Set.of("format", "locator", "rootSha256", "contentSha256", "entries", "totalBytes", "pinnedNavigation", "cartography");
+        if (!allowed.containsAll(descriptor.keySet())) throw new IOException("Unknown lobby inventory reference field");
+        var navigation = descriptor.get("pinnedNavigation");
+        if (navigation == null || !navigation.isJsonPrimitive() || !navigation.getAsJsonPrimitive().isBoolean())
+            throw new IOException("Invalid lobby inventory capability");
+        var member = descriptor.get("cartography");
+        if (StrictJson.integer(descriptor, "format") != 1) throw new IOException("Unsupported lobby inventory format");
+        var inventory = new LobbyArtifactInventory.Paged(1, LobbyReleaseFields.string(descriptor, "locator"),
+            LobbyReleaseFields.string(descriptor, "rootSha256"), LobbyReleaseFields.string(descriptor, "contentSha256"),
+            StrictJson.integer(descriptor, "entries"), StrictJson.integer(descriptor, "totalBytes"), navigation.getAsBoolean(),
+            member == null || member.isJsonNull() ? null : StrictJson.decode(member.getAsJsonObject(), LobbyRelease.Artifact.class));
+        if (StrictJson.integer(object, "format") != LobbyRelease.PAGED_INVENTORY_FORMAT
+                || !LobbyReleaseFields.string(object, "releaseId").equals(expectedId))
+            throw new IOException("Invalid paged lobby release identity");
+        var definition = object.getAsJsonObject("definition");
+        var map = LobbyDefinitionJson.decode(definition, LobbyDefinitionV3.class).runtimeProjection();
+        var validation = new MapValidationService().validateDefinition(map);
+        if (!validation.valid()) throw new IOException("Invalid lobby descriptor: " + validation.issues());
+        var archive = object.get(CartographyArchiveRef.FIELD);
+        var cartography = archive == null ? null : StrictJson.decode(archive.getAsJsonObject(), CartographyArchiveRef.class);
+        var release = new LobbyRelease(expectedId, LobbyRelease.PAGED_INVENTORY_FORMAT,
+            LobbyReleaseFields.string(object, "movementProfile"), map, inventory, LobbyReleaseFields.compatibility(object),
+            LobbyReleaseFields.string(object, "primaryAdapterPolicy"),
+            StrictJson.decode(object.getAsJsonObject("contentRequirements"), LobbyContentRequirements.class),
+            UUID.fromString(LobbyReleaseFields.string(object, "publicationId")), cartography);
+        return new DecodedLobbyRelease(release, new DecodedLobbyRelease.V3(release.format(), release.releaseId(),
+            release.movementProfile(), LobbyDefinitionJson.semantic(object.getAsJsonObject("definition")), release.compatibility(),
+            release.primaryAdapterPolicy(), release.contentRequirements(), release.publicationId(), cartography));
+    }
+
     private static DecodedLobbyRelease read(String expectedId, JsonObject object, int format) throws IOException {
         if (StrictJson.integer(object, "format") != format) throw new IOException("Unexpected lobby release format");
         boolean publication = format >= LobbyRelease.PUBLICATION_FORMAT;
@@ -82,6 +121,12 @@ public final class LobbyReleaseContentCodec {
         if (release.format() < LobbyRelease.BOUND_PATH_SOURCE_FORMAT)
             throw new IllegalArgumentException("Unsupported lobby seal format");
         var descriptor = LobbyDefinitionJson.encode(LobbyDefinitionV3.fromMap(release.definition()));
+        if (release.inventory() instanceof LobbyArtifactInventory.Paged paged) {
+            var wire = StrictJson.GSON.toJsonTree(release).getAsJsonObject();
+            wire.add("definition", descriptor);
+            wire.add("inventory", StrictJson.GSON.toJsonTree(paged));
+            return StrictJson.GSON.toJson(wire).getBytes(StandardCharsets.UTF_8);
+        }
         var wire = new Wire(release.format(), release.releaseId(), release.movementProfile(), descriptor,
             release.artifacts(), release.compatibility(), release.primaryAdapterPolicy(), release.contentRequirements(),
             release.publicationId(), release.cartographyArchive());

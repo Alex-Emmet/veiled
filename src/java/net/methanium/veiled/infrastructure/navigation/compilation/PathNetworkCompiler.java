@@ -130,7 +130,13 @@ public final class PathNetworkCompiler {
 
     public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
             String physicalIdentity, boolean stableDestinations, Executor cpu, Executor io, Runnable checkpoint) {
-        var work = new NavigationCompileSteps<RoadWitnessSpool>(cpu, io, checkpoint);
+        return compileWitnesses(map, pinned, artifact, physicalIdentity, stableDestinations, cpu, io, checkpoint, null);
+    }
+
+    public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
+            String physicalIdentity, boolean stableDestinations, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        var work = new NavigationCompileSteps<RoadWitnessSpool>(cpu, io, checkpoint, cleanupAdmission);
         work.io(() -> {
             var physical = work.own(ShardedNavigationFile.open(artifact, physicalIdentity, checkpoint));
             var scratch = artifact.getParent();

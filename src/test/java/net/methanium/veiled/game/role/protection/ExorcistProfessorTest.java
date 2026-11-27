@@ -152,6 +152,7 @@ class ExorcistProfessorTest {
         session.actions().select(imp.id(), ability(imp, "imp_kill").instanceId(), target(session, 3));
         session.actions().select(chambermaid.id(), ability(chambermaid, "chambermaid_info").instanceId(), pair(session, 1, 3));
         session.skipPhase();
+        SessionTestAccess.finishMorning(session);
         assertTrue(session.players().get(3).alive());
         assertEquals(1, chambermaid.knowledge().entries().getLast().value().integerValue());
         assertTrue(session.auditEntries().stream().anyMatch(entry -> entry.type().equals("private_ability_feedback")));
@@ -226,7 +227,7 @@ class ExorcistProfessorTest {
         assertTrue(role.memory().getOrDefault(CoreMemoryKeys.VIRGIN_USED, false));
         assertTrue(professor.knowledge().entries().isEmpty());
         int revivals = (int) session.ledger().timeline().stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.history.life.RevivalRecord).count();
-        session.effects().apply(List.of(resolve(session, 0, "professor_revive", target(session, 1))), DeathCause.NIGHT_KILL);
+        assertThrows(IllegalStateException.class, () -> resolve(session, 0, "professor_revive", target(session, 1)));
         assertEquals(revivals, session.ledger().timeline().stream().filter(fact -> fact.value() instanceof net.methanium.veiled.game.history.life.RevivalRecord).count());
     }
 }

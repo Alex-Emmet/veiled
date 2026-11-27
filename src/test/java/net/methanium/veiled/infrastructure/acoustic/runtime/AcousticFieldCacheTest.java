@@ -12,6 +12,66 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AcousticFieldCacheTest {
+    @Test void receiptsRetainUnrelatedMembershipAndRejectUnloadedFrontierChanges() {
+        var cache = new AcousticFieldCache(AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
+        var topology = AcousticTestGrid.topology(AcousticTestGrid.line(40, AcousticCellType.AIR));
+        var portals = new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid());
+        var loaded = ChunkMembershipSnapshot.EMPTY.with(0, true);
+        var key = cache.key(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+            AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, 0);
+        var traversal = new IndexedAcousticTraversal(topology, portals, loaded);
+        var first = cache.plan(List.of(cache.request(key, traversal, Set.of())), 0).get(key);
+
+        cache.invalidate(false, false);
+        loaded = loaded.with(net.minecraft.world.level.ChunkPos.pack(10, 0), true);
+        traversal = new IndexedAcousticTraversal(topology, portals, loaded);
+        assertSame(first, cache.plan(List.of(cache.request(key, traversal, Set.of())), 0).get(key));
+
+        cache.invalidate(false, false);
+        loaded = loaded.with(net.minecraft.world.level.ChunkPos.pack(1, 0), true);
+        traversal = new IndexedAcousticTraversal(topology, portals, loaded);
+        var expanded = cache.plan(List.of(cache.request(key, traversal, Set.of())), 0).get(key);
+        assertNotSame(first, expanded);
+        assertEquals(20, expanded.costAt(new BlockPos(20, 0, 0)));
+
+        cache.invalidate(false, false);
+        loaded = loaded.replace(0, true);
+        traversal = new IndexedAcousticTraversal(topology, portals, loaded);
+        assertNotSame(expanded, cache.plan(List.of(cache.request(key, traversal, Set.of())), 0).get(key));
+        cache.release();
+    }
+
+    @Test void receiptsRejectOpeningABlockedPortal() {
+        var cache = new AcousticFieldCache(AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run);
+        var grid = AcousticTestGrid.line(4, AcousticCellType.AIR);
+        var position = new BlockPos(2, 0, 0);
+        AcousticTestGrid.set(grid, position, AcousticCellType.PORTAL);
+        var topology = AcousticTestGrid.topology(grid);
+        var state = new java.util.concurrent.atomic.AtomicReference<>(new PortalRuntimeState(true,
+            net.methanium.veiled.infrastructure.acoustic.geometry.FaceMask.ALL, AcousticMedium.AIR));
+        var portals = new PortalStateTracker(topology.portals(), ignored -> state.get());
+        portals.updateDirty();
+        var key = cache.key(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+            AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, portals.revision());
+        var traversal = new IndexedAcousticTraversal(topology, portals);
+        var blocked = cache.plan(List.of(cache.request(key, traversal, Set.of())), portals.revision()).get(key);
+        assertEquals(net.methanium.veiled.infrastructure.acoustic.geometry.AcousticConstants.IMPASSABLE,
+            blocked.costAt(new BlockPos(4, 0, 0)));
+
+        cache.invalidate(false, false);
+        state.set(new PortalRuntimeState(true,
+            net.methanium.veiled.infrastructure.acoustic.geometry.FaceMask.NONE, AcousticMedium.AIR));
+        portals.markDirty(position);
+        portals.updateDirty();
+        key = cache.key(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+            AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, portals.revision());
+        traversal = new IndexedAcousticTraversal(topology, portals);
+        var opened = cache.plan(List.of(cache.request(key, traversal, Set.of())), portals.revision()).get(key);
+        assertNotSame(blocked, opened);
+        assertEquals(9, opened.costAt(new BlockPos(4, 0, 0)));
+        cache.release();
+    }
+
     @Test void keepsCompletedWantedFieldsWhenOptionalRetentionCannotHoldAny() {
         var worker = new ArrayDeque<Runnable>();
         var cache = new AcousticFieldCache(AcousticSearchMode.ASYNCHRONOUS_INDEXED, worker::add, 0);
@@ -44,6 +104,28 @@ class AcousticFieldCacheTest {
         assertFalse(worker.isEmpty());
         cache.release();
         assertTrue(cache.workersFinished().isDone());
+    }
+
+    @Test void workersCannotAdoptAnObsoleteMembershipReceiptAtTheSamePortalRevision() {
+        var work = new ArrayDeque<Runnable>();
+        var cache = new AcousticFieldCache(AcousticSearchMode.ASYNCHRONOUS_INDEXED, work::add);
+        var topology = AcousticTestGrid.topology(AcousticTestGrid.line(40, AcousticCellType.AIR));
+        var portals = new PortalStateTracker(List.of(), ignored -> PortalRuntimeState.invalid());
+        var key = cache.key(new AcousticLocation(BlockPos.ZERO, AcousticMedium.AIR),
+            AcousticMode.DAY, AcousticListeningProfile.PARTICIPANT, 0);
+        var loaded = ChunkMembershipSnapshot.EMPTY.with(0, true);
+        var before = new IndexedAcousticTraversal(topology, portals, loaded);
+        assertTrue(cache.plan(List.of(cache.request(key, before, Set.of())), 0).isEmpty());
+
+        var after = new IndexedAcousticTraversal(topology, portals,
+            loaded.with(net.minecraft.world.level.ChunkPos.pack(1, 0), true));
+        var requests = List.of(cache.request(key, after, Set.of()));
+        assertTrue(cache.plan(requests, 0).isEmpty());
+        while (!work.isEmpty()) work.removeFirst().run();
+        assertTrue(cache.plan(requests, 0).isEmpty());
+        while (!work.isEmpty()) work.removeFirst().run();
+        assertEquals(20, cache.plan(requests, 0).get(key).costAt(new BlockPos(20, 0, 0)));
+        cache.release();
     }
 
     @Test void projectedPairsRequireCurrentListenerLocations() {

@@ -16,9 +16,8 @@ public final class CartographyEdits {
     }
 
     public static CartographyDefinition replacePage(CartographyDefinition book, MapPage replacement) {
-        List<MapPage> pages = new ArrayList<>(book.pages());
-        int index = pages.indexOf(requirePage(book, replacement.id()));
-        pages.set(index, replacement);
+        requirePage(book, replacement.id());
+        var pages = book.indexedPages().replacePage(replacement);
         return new CartographyDefinition(book.basePageId(), book.automaticPageSelection(), book.fallback(), pages, book.palette());
     }
 

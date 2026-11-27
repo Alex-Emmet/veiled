@@ -72,9 +72,11 @@ class NightResolverTest {
                 new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.NoTarget()),
             new net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator(), true);
         session.resolution().enqueueResolutions(List.of(result), DeathCause.ABILITY);
-        session.resolution().abandonForGameEnd();
+        session.beginGameEnd();
         var record = resolutionRecord(session, result.executionId());
-        assertEquals(net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END, record.status());
+        assertEquals(net.methanium.veiled.game.history.action.ActionResolutionStatus.INTERRUPTED, record.status());
+        assertEquals(net.methanium.veiled.game.history.action.ActionInterruption.Stage.EVALUATION, record.interruption().stage());
+        assertFalse(record.interruption().effectsApplied());
     }
 
     @Test

@@ -1,23 +1,19 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
-import java.util.Comparator;
-import java.util.HashMap;
+import net.methanium.veiled.infrastructure.navigation.path.RoadSearchStore.RoadLabel;
+import net.methanium.veiled.infrastructure.navigation.path.RoadSearchStore.RoadVisit;
 import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 
 final class ForwardRoadQuery implements AutoCloseable {
-    enum Step { FOUND, UNREACHABLE, MISSING, INCOMPLETE, LIMIT_REACHED }
+    enum Step { FOUND, UNREACHABLE, MISSING, INCOMPLETE }
     record Candidate(LocalConnectorSearch.Attachment entry, JourneyPassages itinerary, double cost, long terminal) {}
     record InteriorEntry(UUID exit, PathPassage suffix) {}
 
-    private record Label(AttachmentScore score, LocalConnectorSearch.Attachment entry, UUID previous, PathPassage connection) {}
-    private record Visit(UUID point, Label label) {}
     private record Goal(UUID point, AttachmentScore score, PathPassage terminal) {}
 
     private final PathCatalogue catalogue;
@@ -27,12 +23,9 @@ final class ForwardRoadQuery implements AutoCloseable {
     private List<LocalConnectorSearch.Attachment> entries;
     private List<InteriorEntry> interiors;
     private final Set<PathPassage.Id> rejected;
-    private final int labelLimit, queueLimit;
-    private Map<UUID, Label> labels = new HashMap<>();
-    private PriorityQueue<Visit> queue = new PriorityQueue<>(
-        Comparator.comparing((Visit visit) -> visit.label().score()).thenComparing(Visit::point));
+    private final RoadSearchStore store;
     private JourneyPassages passages = new JourneyPassages();
-    private Visit expanding;
+    private RoadVisit expanding;
     private RoadAssetKey awaiting;
     private boolean approachChecked;
     private long outgoingPage;
@@ -63,8 +56,7 @@ final class ForwardRoadQuery implements AutoCloseable {
         this.entries = entries;
         this.interiors = interiors;
         this.rejected = rejected;
-        this.labelLimit = labelLimit;
-        this.queueLimit = queueLimit;
+        store = new RoadSearchStore(labelLimit, queueLimit);
     }
 
     Step advance(PathWork work) throws IOException {
@@ -72,16 +64,17 @@ final class ForwardRoadQuery implements AutoCloseable {
         awaiting = null;
         if (reconstruct == null) {
             while (seedOffset < entries.size() && work.take()) {
-                var entry = entries.get(seedOffset++);
+                var entry = entries.get(seedOffset);
                 UUID point = entry.point().id();
-                if (!offer(point, new Label(new AttachmentScore(entry.cost(), entry.cost(), point), entry, null, null)))
-                    return Step.LIMIT_REACHED;
+                store.improve(point, new RoadLabel(new AttachmentScore(entry.cost(), entry.cost(), point), entry, null, null, 0));
+                seedOffset++;
             }
             if (seedOffset < entries.size()) return Step.INCOMPLETE;
             while (interiorOffset < interiors.size() && work.take()) {
-                var entry = interiors.get(interiorOffset++);
+                var entry = interiors.get(interiorOffset);
                 var score = new AttachmentScore(entry.suffix().cost(), 0, entry.exit());
-                if (!offer(entry.exit(), new Label(score, null, null, entry.suffix()))) return Step.LIMIT_REACHED;
+                store.improve(entry.exit(), new RoadLabel(score, null, null, entry.suffix(), 0));
+                interiorOffset++;
             }
             if (interiorOffset < interiors.size()) return Step.INCOMPLETE;
         }
@@ -89,18 +82,16 @@ final class ForwardRoadQuery implements AutoCloseable {
         while (reconstruct == null && work.available()) {
             if (expanding == null) {
                 work.take();
-                var next = queue.poll();
+                var next = store.pollBest();
                 if (next == null || goal != null && next.label().score().compareTo(goal.score()) > 0) {
                     if (goal == null) return Step.UNREACHABLE;
                     reconstruct = goal.point();
                     passages.append(goal.terminal());
-                    queue = null;
                     entries = null;
                     interiors = null;
                     break;
                 }
-                if (labels.get(next.point()) != next.label()) continue;
-
+                if (next.generation() != next.label().generation()) continue;
                 expanding = next;
                 approachChecked = false;
                 outgoingPage = 0;
@@ -119,20 +110,22 @@ final class ForwardRoadQuery implements AutoCloseable {
                     expanding = null;
                     continue;
                 }
-                int id = outgoing.get(edgeOffset++);
+                int id = outgoing.get(edgeOffset);
                 var arc = catalogue.connections().get(id);
-                if (!relax(arc.toId(), PathPassage.connection(catalogue, id))) return Step.LIMIT_REACHED;
+                var passage = PathPassage.connection(catalogue, id);
+                var score = score(arc.toId(), passage);
+                if (score != null) relax(arc.toId(), passage, score);
+                edgeOffset++;
             } else {
                 var result = advancePagedExpansion(work);
                 if (result != null) return result;
             }
         }
         while (reconstruct != null && work.take()) {
-            var label = labels.get(reconstruct);
+            var label = store.label(reconstruct);
             if (label.previous() == null) {
                 if (label.connection() != null) passages.append(label.connection());
                 candidate = new Candidate(label.entry(), passages, goal.score().totalCost(), goal.terminal().index());
-                labels = null;
                 goal = null;
                 return Step.FOUND;
             }
@@ -195,8 +188,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                     var status = dependencies.check(arc, work);
                     var pending = pendingDependencies(status);
                     if (pending != null) return pending;
-                    if (status == PathPassage.Availability.ALLOWED && !relax(arc.toId(), passage, score))
-                        return Step.LIMIT_REACHED;
+                    if (status == PathPassage.Availability.ALLOWED) relax(arc.toId(), passage, score);
                 }
                 if (work.remaining() == before) work.take();
                 edgeOffset++;
@@ -215,19 +207,14 @@ final class ForwardRoadQuery implements AutoCloseable {
     private AttachmentScore score(UUID point, PathPassage passage) throws IOException {
         if (rejected.contains(passage.id())) return null;
         var score = extend(expanding.label().score(), passage.cost());
-        var old = labels.get(point);
+        var old = store.label(point);
         if (goal != null && score.compareTo(goal.score()) > 0 || old != null && score.compareTo(old.score()) >= 0)
             return null;
         return score;
     }
 
-    private boolean relax(UUID point, PathPassage passage) throws IOException {
-        var score = score(point, passage);
-        return score == null || relax(point, passage, score);
-    }
-
-    private boolean relax(UUID point, PathPassage passage, AttachmentScore score) {
-        return offer(point, new Label(score, expanding.label().entry(), expanding.point(), passage));
+    private void relax(UUID point, PathPassage passage, AttachmentScore score) throws IOException {
+        store.improve(point, new RoadLabel(score, expanding.label().entry(), expanding.point(), passage, 0));
     }
 
     private Goal improveGoal(PathPassage terminal) throws IOException {
@@ -261,18 +248,10 @@ final class ForwardRoadQuery implements AutoCloseable {
         return new AttachmentScore(total, score.connectorCost(), score.pointId());
     }
 
-    private boolean offer(UUID point, Label label) {
-        var old = labels.get(point);
-        if (old != null && label.score().compareTo(old.score()) >= 0) return true;
-        if (old == null && labels.size() == labelLimit || queue.size() == queueLimit) return false;
-        labels.put(point, label);
-        queue.add(new Visit(point, label));
-        return true;
-    }
-
     Candidate candidate() { return candidate; }
 
-    Candidate takeCandidate() {
+    Candidate takeCandidate() throws IOException {
+        store.close();
         var result = candidate;
         candidate = null;
         passages = null;
@@ -280,10 +259,12 @@ final class ForwardRoadQuery implements AutoCloseable {
     }
 
     long retainedUnits() {
-        return 1L + (labels == null ? 0 : 2L * labels.size()) + (queue == null ? 0 : queue.size());
+        return store.retainedUnits();
     }
 
     @Override public void close() throws IOException {
-        if (passages != null) passages.close();
+        try (var storage = store; var output = passages) {
+            // Both resources remain owned until the active search worker releases its lease.
+        }
     }
 }

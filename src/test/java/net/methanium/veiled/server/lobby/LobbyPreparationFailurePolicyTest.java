@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 

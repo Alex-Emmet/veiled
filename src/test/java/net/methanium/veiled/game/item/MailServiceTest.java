@@ -21,6 +21,33 @@ import org.junit.jupiter.api.Test;
 
 class MailServiceTest {
     @Test
+    void slicedMailRetainsCommittedTransferWhenCallbackFailsAfterMoving() {
+        UUID author = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        ItemService items = new ItemService(UUID.randomUUID(), new ItemCustodyService());
+        int[] attempts = {0};
+        MailService mail = new MailService(new DocumentStore(), items, (itemId, destination, tick) -> {
+            MatchItem moved = items.moveFromSystem(itemId, destination, tick);
+            if (++attempts[0] == 1) throw new IllegalStateException("failure after committed transfer");
+            return moved;
+        });
+        for (int slot = 0; slot < 2; slot++) {
+            var letter = items.create(ItemKind.LETTER, new ItemLocation.Held(author, slot), 0, 1);
+            mail.sendLetter(author, letter.id(), recipient, 2, 1);
+        }
+        var preparation = mail.beginMorning(2, 10);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+            preparation.advance(new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(1)));
+        org.junit.jupiter.api.Assertions.assertFalse(preparation.advance(
+            new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(1)));
+        org.junit.jupiter.api.Assertions.assertTrue(preparation.advance(
+            new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(1)));
+        assertEquals(2, preparation.completedValue().size());
+        assertEquals(2, attempts[0]);
+        assertEquals(preparation.completedValue(), mail.deliverMorning(2, 99));
+    }
+
+    @Test
     void failedThirdTransferRetainsEarlierLettersAndRetriesOnlyTheRemainder() {
         UUID author = UUID.randomUUID();
         UUID recipient = UUID.randomUUID();

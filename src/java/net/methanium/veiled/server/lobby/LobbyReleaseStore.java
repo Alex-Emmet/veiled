@@ -1,6 +1,11 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
+import net.methanium.veiled.server.lobby.inventory.LobbyPagedInventoryWriter;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventoryReader;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
+import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
@@ -41,6 +46,7 @@ public final class LobbyReleaseStore {
     private final Path directory, worldRoot;
     private final WorldTemplateStore templates;
     private final AcousticArtifactStore acoustics;
+    private final SpatialArtifactPins pins;
     private final LobbyReleaseInventory inventory;
     private final LobbySealOperations seals;
     private final LobbyPublication publication;
@@ -85,6 +91,7 @@ public final class LobbyReleaseStore {
         this.templates = templates;
         this.acoustics = acoustics;
         this.publication = publication;
+        this.pins = pins;
         inventory = new LobbyReleaseInventory(this, this.directory, pins);
         seals = new LobbySealOperations(this, pins);
         switch (startup) {
@@ -195,11 +202,40 @@ public final class LobbyReleaseStore {
         };
     }
 
+    public LobbyArtifactInventory.Paged stagePagedInventory(LobbyReleaseCodec.Document document, Path staging,
+            IoCancellation cancellation) throws IOException {
+        return seals.stageInventory(document, staging, cancellation);
+    }
+
+    LobbyArtifactInventory.Paged stageInventoryAssets(LobbyRelease release, Path staging,
+            IoCancellation cancellation) throws IOException {
+        try (var assets = openAssets(release, cancellation)) {
+            var source = forAssets(assets);
+            source.verifyRetained(release, cancellation);
+            try (var rows = source.inventoryCursor(release.definition(), release.hasPinnedNavigation(), release.cartographyArchive(), cancellation)) {
+                return LobbyPagedInventoryWriter.stage(staging, rows, release.hasPinnedNavigation(),
+                    release.cartographyArchive() == null ? null : LobbyRelease.cartographyArtifact(release.cartographyArchive()), cancellation);
+            }
+        }
+    }
+
     public LobbyRelease previewSnapshot(String id, MapDefinition definition) throws IOException {
         var cancellation = new IoCancellation();
         verifyDefinition(definition, false, null, cancellation);
         return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
             inventory(definition, false, null, cancellation));
+    }
+
+    public LobbyRelease previewSnapshot(String id, MapDefinition definition, UUID publicationId) throws IOException {
+        if (publication == null) throw new IOException("Publication preview source is unavailable");
+        try (var assets = publication.materialize(definition, publicationId, LobbyRelease.LEGACY_FORMAT, new IoCancellation())) {
+            var store = forAssets(assets);
+            var cancellation = new IoCancellation();
+            boolean pinned = Files.exists(assets.worldRoot().resolve(PackageManifest.PINNED_SOURCE_PATH));
+            store.verifyDefinition(definition, pinned, publicationId, cancellation);
+            return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
+                store.inventory(definition, false, null, cancellation));
+        }
     }
 
     LobbyRelease snapshot(String id, MapDefinition definition, PrimaryLobbyHostContract host,
@@ -221,10 +257,15 @@ public final class LobbyReleaseStore {
             HostContentSnapshot content, UUID publicationId, CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
         boolean pinned = publicationId != null && Files.exists(worldRoot.resolve(PackageManifest.PINNED_SOURCE_PATH));
         int navigationFormat = verifyDefinition(definition, pinned, publicationId, cancellation);
-        var artifacts = inventory(definition, pinned, cartography, cancellation);
+        LobbyArtifactInventory artifacts;
+        if (publicationId == null) artifacts = new LobbyArtifactInventory.Inline(inventory(definition, pinned, cartography, cancellation));
+        else try (var rows = inventoryCursor(definition, pinned, cartography, cancellation)) {
+            artifacts = LobbyPagedInventoryWriter.stage(directory, rows, pinned,
+                cartography == null ? null : LobbyRelease.cartographyArtifact(cartography), cancellation);
+        }
         var authoring = templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
-        var requirements = new PublicationContentScanner(content, cancellation).scan(authoring, runtime,
+        var requirements = new PublicationContentScanner(content, cancellation, PackageLimits.deployment()).scan(authoring, runtime,
             NavigationMetadata.compilationSemantics(navigationFormat));
         var target = host.mapCompatibility();
         var compatibility = new MapCompatibility(target.minecraftVersion(), MapDefinition.CURRENT_SCHEMA, acousticFormat(definition),
@@ -299,7 +340,7 @@ public final class LobbyReleaseStore {
         var root = assets.worldRoot();
         if (worldRoot.equals(root)) return this;
         return new LobbyReleaseStore(directory, root, WorldTemplateStore.readOnly(root.resolve("templates")),
-            AcousticArtifactStore.readOnly(root.resolve("acoustics")), new SpatialArtifactPins(), false);
+            AcousticArtifactStore.readOnly(root.resolve("acoustics")), pins, false);
     }
 
     public String verifyAssets(LobbyRelease release, Assets assets, IoCancellation cancellation) throws IOException {
@@ -318,14 +359,23 @@ public final class LobbyReleaseStore {
         if (release.contentRequirements() != null
                 && !release.contentRequirements().navigationSemantics().equals(NavigationMetadata.compilationSemantics(navigationFormat)))
             throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
-        if (!inventoryByPath(inventory(release.definition(), release.hasPinnedNavigation(), release.cartographyArchive(), cancellation))
-                .equals(inventoryByPath(release.artifacts())))
-            throw new LobbyArtifactIntegrityException("Lobby release artifact inventory or digest mismatch");
+        try (var actual = inventoryCursor(release.definition(), release.hasPinnedNavigation(), release.cartographyArchive(), cancellation);
+                var expected = openInventory(release, cancellation)) {
+            for (;;) {
+                var file = actual.next();
+                var sealed = expected.next();
+                if (!Objects.equals(file, sealed)) throw new LobbyArtifactIntegrityException("Lobby release artifact inventory or digest mismatch");
+                if (file == null) break;
+            }
+        }
         return runtimeStem(release);
     }
 
-    private static Map<String, LobbyRelease.Artifact> inventoryByPath(List<LobbyRelease.Artifact> artifacts) {
-        return artifacts.stream().collect(java.util.stream.Collectors.toMap(LobbyRelease.Artifact::path, artifact -> artifact));
+    public Path metadataRoot() { return directory; }
+
+    public LobbyArtifactInventory.Cursor openInventory(LobbyRelease release, IoCancellation cancellation) throws IOException {
+        return LobbyArtifactInventoryReader.open(directory, release.inventory(),
+            pins.pin(release.definition().worldTemplateId(), release.definition().artifactRevision()), cancellation);
     }
 
     private int acousticFormat(MapDefinition map) throws IOException {
@@ -395,37 +445,53 @@ public final class LobbyReleaseStore {
 
     private List<LobbyRelease.Artifact> inventory(MapDefinition map, boolean pinned,
             CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
-        var files = new ArrayList<Path>();
-        for (var store : List.of(templates, templates.matchVariants())) {
-            var revision = store.revisionPath(map.worldTemplateId(), map.artifactRevision());
-            try (var paths = Files.walk(revision)) {
-                var entries = paths.iterator();
-                while (entries.hasNext()) {
-                    var path = entries.next();
-                    cancellation.check();
-                    if (Files.isSymbolicLink(path)) throw new IOException("Symbolic link in lobby artifacts");
-                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) files.add(path);
-                }
-            }
-        }
-        files.add(acoustics.path(map.worldTemplateId(), map.artifactRevision()));
-        files.add(acoustics.navigationArtifacts().path(map.worldTemplateId(), map.artifactRevision()));
-        if (pinned) {
-            files.add(worldRoot.resolve(PackageManifest.PINNED_SOURCE_PATH));
-            files.add(worldRoot.resolve(PackageManifest.NAVIGATION_RECEIPT_PATH));
-        }
-        if (cartography != null) files.add(cartography.path(worldRoot));
         var inventory = new ArrayList<LobbyRelease.Artifact>();
-        for (var file : files) {
-            cancellation.check();
-            var absolute = file.toAbsolutePath().normalize();
-            if (!absolute.startsWith(worldRoot) || Files.isSymbolicLink(file)) throw new IOException("Artifact outside world storage");
-            inventory.add(new LobbyRelease.Artifact(PackagePaths.relative(worldRoot, absolute), Files.size(absolute), digest(absolute, cancellation)));
+        try (var rows = inventoryCursor(map, pinned, cartography, cancellation)) {
+            for (LobbyRelease.Artifact row; (row = rows.next()) != null;) inventory.add(row);
         }
-        cancellation.check();
-        inventory.sort(Comparator.comparing(LobbyRelease.Artifact::path));
-        cancellation.check();
         return List.copyOf(inventory);
+    }
+
+    LobbyArtifactInventory.Cursor inventoryCursor(MapDefinition map, boolean pinned,
+            CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
+        var names = new net.methanium.veiled.hosting.catalogue.archive.SortedPathInventory(Comparator.naturalOrder(), cancellation::check);
+        try {
+            for (var store : List.of(templates, templates.matchVariants())) {
+                var revision = store.revisionPath(map.worldTemplateId(), map.artifactRevision());
+                FileTreeOps.visit(revision, cancellation, path -> {
+                    if (Files.isSymbolicLink(path)) throw new IOException("Symbolic link in lobby artifacts");
+                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) names.add(PackagePaths.relative(worldRoot, path));
+                });
+            }
+            names.add(PackagePaths.relative(worldRoot, acoustics.path(map.worldTemplateId(), map.artifactRevision())));
+            names.add(PackagePaths.relative(worldRoot, acoustics.navigationArtifacts().path(map.worldTemplateId(), map.artifactRevision())));
+            if (pinned) {
+                names.add(PackageManifest.PINNED_SOURCE_PATH);
+                names.add(PackageManifest.NAVIGATION_RECEIPT_PATH);
+            }
+            if (cartography != null) names.add(PackagePaths.relative(worldRoot, cartography.path(worldRoot)));
+            var sorted = names.finish();
+            return new LobbyArtifactInventory.Cursor() {
+                private boolean closed;
+                @Override public LobbyRelease.Artifact next() throws IOException {
+                    cancellation.check();
+                    if (closed) throw new IOException("Lobby inventory cursor is closed");
+                    String name = sorted.next();
+                    if (name == null) return null;
+                    var path = PackagePaths.resolve(worldRoot, name);
+                    verifySourcePath(path);
+                    return new LobbyRelease.Artifact(name, Files.size(path), digest(path, cancellation));
+                }
+                @Override public void close() throws IOException {
+                    if (closed) return;
+                    closed = true;
+                    try { sorted.close(); } finally { names.close(); }
+                }
+            };
+        } catch (IOException | RuntimeException | Error failure) {
+            try { names.close(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
     }
 
     public static void verifyFiles(Path root, LobbyRelease release) throws IOException {
@@ -433,15 +499,28 @@ public final class LobbyReleaseStore {
     }
 
     public static void verifyFiles(Path root, LobbyRelease release, IoCancellation cancellation) throws IOException {
+        verifyFilesAndCount(root, release, cancellation);
+    }
+
+    public static long verifyFilesAndCount(Path root, LobbyRelease release, IoCancellation cancellation) throws IOException {
+        return verifyFilesAndCount(root, LobbyArtifactInventoryReader.inline(release.artifacts(), cancellation), cancellation);
+    }
+
+    public static long verifyFilesAndCount(Path root, LobbyArtifactInventory.Cursor artifacts, IoCancellation cancellation) throws IOException {
         cancellation.check();
+        long count = 0;
         var canonical = root.toRealPath();
-        for (var artifact : release.artifacts()) {
-            cancellation.check();
-            var path = PackagePaths.resolve(canonical, artifact.path()).normalize();
-            if (!path.startsWith(canonical) || !path.toRealPath().equals(path)
-                    || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != artifact.length()
-                    || !digest(path, cancellation).equals(artifact.sha256())) throw new LobbyArtifactIntegrityException("Lobby artifact mismatch: " + artifact.path());
+        try (artifacts) {
+            for (LobbyRelease.Artifact artifact; (artifact = artifacts.next()) != null;) {
+                cancellation.check();
+                var path = PackagePaths.resolve(canonical, artifact.path()).normalize();
+                if (!path.startsWith(canonical) || !path.toRealPath().equals(path)
+                        || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != artifact.length()
+                        || !digest(path, cancellation).equals(artifact.sha256())) throw new LobbyArtifactIntegrityException("Lobby artifact mismatch: " + artifact.path());
+                count = Math.incrementExact(count);
+            }
         }
+        return count;
     }
 
     private static String digest(Path file, IoCancellation cancellation) throws IOException {

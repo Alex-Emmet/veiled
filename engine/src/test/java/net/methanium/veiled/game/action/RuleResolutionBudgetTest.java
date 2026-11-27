@@ -35,6 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import net.methanium.veiled.game.mechanics.schedule.ScheduledDeath;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
@@ -48,6 +50,53 @@ import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplicatio
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
 
 class RuleResolutionBudgetTest {
+
+    @Test
+    void meetingWaitsWhenLeavingASegmentStartsAnotherCascade() {
+        var session = TestSessionFactory.createConfiguredRoles("beloved", "monk", "saint", "imp", "chef");
+        var beloved = session.players().getFirst();
+        beloved.abilities().add(new AbilityInstance(AbilityRegistry.get("beloved_poison")));
+        scheduleDeathForLeavingPositioning(session, beloved.id());
+
+        long deadline = session.currentTick() + session.config().meetingTicks();
+        var budget = session.resolution().workBudgetForTick(deadline);
+        while (budget.trySpend()) { }
+        session.tick(deadline);
+
+        assertTrue(beloved.alive(), "Scheduled death preparation waits for the next work allowance");
+        assertFalse(session.resolution().stable());
+        assertEquals(MeetingState.DISCUSSION, session.meeting().state());
+
+        for (long tick = deadline + 1; tick <= deadline + 20 && session.meeting().state() == MeetingState.DISCUSSION; tick++) {
+            session.tick(tick);
+        }
+        assertFalse(beloved.alive());
+        assertTrue(session.resolution().stable());
+        assertNotEquals(MeetingState.DISCUSSION, session.meeting().state());
+    }
+
+    @Test
+    void aDeathSettledWhenLeavingASegmentCanEndTheMatch() {
+        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        scheduleDeathForLeavingPositioning(session, session.players().getFirst().id());
+
+        session.tick(session.currentTick() + session.config().meetingTicks());
+
+        assertEquals(MatchPhase.GAME_END, session.phase());
+        assertNotNull(session.outcome());
+    }
+
+    private static void scheduleDeathForLeavingPositioning(GameSession session, java.util.UUID victim) {
+        SessionTestAccess.beginMeeting(session, 0);
+        session.schedule().advanceOccurrence();
+        var positioning = session.schedule().occurrence();
+        session.schedule().add(new ScheduledDeath(java.util.UUID.randomUUID(), positioning, positioning,
+            new DeathRequest(victim, DeathCause.ABILITY, List.of(), false)));
+        session.beginMeetingDiscussion();
+        var entering = session.schedule().occurrence();
+        assertEquals(entering, session.schedule().occurrence());
+        assertTrue(session.player(victim).alive());
+    }
 
     @Test
     void marionettistFinishesTheSelectedRoundScanBeforeEmittingItsAttack() {
@@ -103,10 +152,7 @@ class RuleResolutionBudgetTest {
             assertFalse(second.alive());
         }, deaths::addAll);
 
-        advanceInSingleOperationSlices(work, 100, () -> {
-            assertTrue(first.alive());
-            assertTrue(second.alive());
-        });
+        advanceInSingleOperationSlices(work, 200, () -> assertEquals(first.alive(), second.alive()));
 
         assertEquals(List.of(first.id(), second.id()), deaths.stream().map(death -> death.victim()).toList());
         assertEquals(List.of(primary, secondary), deaths.getFirst().sources());

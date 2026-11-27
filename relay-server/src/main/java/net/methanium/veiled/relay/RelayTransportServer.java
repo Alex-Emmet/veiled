@@ -30,6 +30,10 @@ import net.methanium.veiled.hosting.transport.SocketPipe;
 import static net.methanium.veiled.hosting.protocol.relay.RelayMessages.*;
 
 public final class RelayTransportServer implements ManagedService {
+    private static final int MAX_RATE_WINDOWS = 8192;
+    private static final int RATE_EXPIRATIONS_PER_PASS = 64;
+    private static final long RATE_WINDOW_NANOS = TimeUnit.MINUTES.toNanos(1);
+
     private final SecureRandom random = new SecureRandom();
     private final TicketBook tickets;
     private final RoomDirectory rooms;
@@ -44,7 +48,7 @@ public final class RelayTransportServer implements ManagedService {
     private final ScheduledFuture<?> expiry;
     private final Map<SessionKey,Control> owners = new HashMap<>();
     private final Map<PeerId,Peer> peers = new HashMap<>();
-    private final Map<String,long[]> limits = new HashMap<>();
+    private final LinkedHashMap<String, RateWindow> limits = new LinkedHashMap<>();
     private final int maximumPeers;
     private final RelayTransportPolicy policy;
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -145,6 +149,7 @@ public final class RelayTransportServer implements ManagedService {
         final TokenBucket heartbeats=new TokenBucket(4,24,Duration.ofMinutes(1),System.nanoTime());
         SessionKey session;
         Peer peer;
+        final Set<Peer> roomPeers = new HashSet<>();
         JoinCode code;
         boolean accepting=true;
         boolean ready;
@@ -173,13 +178,19 @@ public final class RelayTransportServer implements ManagedService {
             List<Peer> owned;
             synchronized (RelayTransportServer.this) {
                 if (session != null) { owners.remove(session,this); rooms.controlLost(this); }
-                owned=peers.values().stream().filter(value -> value.owner==this || value.guest==this).toList();
+                owned=peer == null ? List.copyOf(roomPeers) : List.of(peer);
             }
             owned.forEach(RelayTransportServer.this::closePeer);
         }
     }
     private record Mutation(int operation, byte[] body, RelayControlProtocol.Response response) {
         Mutation { body=body.clone(); }
+    }
+    private static final class RateWindow {
+        final long started;
+        long requests;
+
+        RateWindow(long started) { this.started = started; }
     }
     private static final class Rejected extends IOException {
         final String code;
@@ -311,7 +322,11 @@ public final class RelayTransportServer implements ManagedService {
                 control.session=reservation.key(); control.code=reservation.code(); owners.put(control.session,control);
             } catch (RuntimeException failure) { rooms.controlLost(control); control.close(); throw failure; }
         }
-        return new RelayFrame(CREATED,HostingProtocol.encode(out -> { HostingProtocol.session(out,control.session); HostingProtocol.text(out,control.code.value(),4); }));
+        return new RelayFrame(CREATED, HostingProtocol.encode(out -> {
+            HostingProtocol.session(out, control.session);
+            HostingProtocol.text(out, control.code.value(), 4);
+            out.writeByte(Math.min(maximumPeers, policy.maxRoomPeers()));
+        }));
     }
     private RelayFrame ownerMessage(Control control, RelayFrame frame) throws IOException {
         var in=frame.input(); SessionKey key=HostingProtocol.session(in);
@@ -380,13 +395,14 @@ public final class RelayTransportServer implements ManagedService {
                     rate(control,"join",policy.joinsPerMinute());
                     Control owner=owners.get(expected);
                     if (owner==null || owner.ended.get() || !rooms.accepts(code,expected,compatibility) || peers.size()>=maximumPeers
-                            || peers.values().stream().filter(value -> value.session.equals(expected)).count()>=policy.maxRoomPeers()) throw new Rejected("unavailable",0);
+                            || owner.roomPeers.size()>=policy.maxRoomPeers()) throw new Rejected("unavailable",0);
                     peer=new Peer(expected,attempt,control,owner);
                     peer.reservation=control.transport.permit.promoteGuest(peer.id,System.nanoTime());
                     if (peer.reservation==null) throw new Rejected("unavailable",0);
                     try {
                         peer.guestTicket=tickets.issue(new TicketBook.Binding(expected,0,peer.id,TicketPurpose.GUEST_GAME_ATTACH));
                         peers.put(peer.id,peer); control.peer=peer;
+                        owner.roomPeers.add(peer);
                         voice.add(peer.guestVoice,peer.hostVoice,() -> peer.open.get() && !peer.guest.ended.get() && !peer.owner.ended.get() && rooms.live(peer.session),() -> peer.playing, () -> queueVoiceRetirement(peer));
                     } catch (RuntimeException failure) { closePeer(peer); throw failure; }
                 }
@@ -462,23 +478,52 @@ public final class RelayTransportServer implements ManagedService {
 
     private void closePeer(Peer peer) {
         if (!peer.open.compareAndSet(true,false)) return;
-        synchronized (this) { peers.remove(peer.id,peer); tickets.revokePeer(peer.session,peer.id); voice.remove(peer.guestVoice,peer.hostVoice); }
+        synchronized (this) {
+            peers.remove(peer.id, peer);
+            peer.owner.roomPeers.remove(peer);
+            tickets.revokePeer(peer.session, peer.id);
+            voice.remove(peer.guestVoice, peer.hostVoice);
+        }
         if (peer.pipe!=null) peer.pipe.close();
         if (peer.guestLeg!=null) peer.guestLeg.close(); if (peer.hostLeg!=null) peer.hostLeg.close();
         try { peer.guest.close(); } finally { if (peer.reservation!=null) peer.reservation.close(); }
     }
     private synchronized void rate(Control control, String operation, int maximum) throws IOException {
-        long now=System.nanoTime();
-        limits.values().removeIf(value -> now-value[0]>=Duration.ofMinutes(1).toNanos());
-        String key=control.transport.socket.getInetAddress().getHostAddress()+"/"+operation;
-        if (!limits.containsKey(key) && limits.size()>=8192) throw new Rejected("rate_limited",60_000);
-        long[] bucket=limits.computeIfAbsent(key,ignored -> new long[]{now,0});
-        if (++bucket[1]>maximum) throw new Rejected("rate_limited",Math.max(1,60_000-Duration.ofNanos(now-bucket[0]).toMillis()));
+        long now = System.nanoTime();
+        String key = control.transport.socket.getInetAddress().getHostAddress() + "/" + operation;
+        RateWindow window = limits.get(key);
+        if (window != null && now - window.started >= RATE_WINDOW_NANOS) {
+            limits.remove(key);
+            window = null;
+        }
+        if (window == null) {
+            if (limits.size() >= MAX_RATE_WINDOWS) expireRateWindows(now);
+            if (limits.size() >= MAX_RATE_WINDOWS) throw new Rejected("rate_limited", 60_000);
+            window = new RateWindow(now);
+            limits.put(key, window);
+        }
+        if (++window.requests > maximum)
+            throw new Rejected("rate_limited", Math.max(1, 60_000 - TimeUnit.NANOSECONDS.toMillis(now - window.started)));
     }
+
+    private void expireRateWindows(long now) {
+        for (int removed = 0; removed < RATE_EXPIRATIONS_PER_PASS; removed++) {
+            var oldest = limits.firstEntry();
+            if (oldest == null || now - oldest.getValue().started < RATE_WINDOW_NANOS) return;
+            limits.pollFirstEntry();
+        }
+    }
+
     private void expire() {
         List<Peer> snapshot; List<Control> abandoned;
-        synchronized (this) { rooms.expire(); snapshot=List.copyOf(peers.values()); abandoned=owners.entrySet().stream().filter(item -> !rooms.live(item.getKey())).map(Map.Entry::getValue).toList(); }
         long now=System.nanoTime();
+        synchronized (this) {
+            rooms.expire();
+            tickets.expire();
+            expireRateWindows(now);
+            snapshot = List.copyOf(peers.values());
+            abandoned = owners.entrySet().stream().filter(item -> !rooms.live(item.getKey())).map(Map.Entry::getValue).toList();
+        }
         for (OwnedSocket socket : sockets) if (socket.permit.expire(now)) socket.queueClose();
         for (Peer peer : snapshot) if (!rooms.live(peer.session) || !peer.playing && now-peer.created>Duration.ofSeconds(peer.pipe==null?policy.attachSeconds():policy.admissionSeconds()).toNanos()) closePeer(peer);
         abandoned.forEach(Control::close);

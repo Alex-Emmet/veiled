@@ -299,6 +299,7 @@ class SelectedRolesTest {
         assertEquals(session.players().get(3).id(), redirected.effects().protections().getFirst().target());
         assertEquals(target(session, 2), session.ledger().abilityDecisionsInRound(session.round()).stream()
             .filter(decision -> decision.actor().equals(monk.id())).findFirst().orElseThrow().target());
+        SessionTestAccess.beginLaterNight(session, 2);
         var next = resolve(session, 1, "monk_protect", target(session, 2));
         assertEquals(session.players().get(2).id(), next.effects().protections().getFirst().target());
     }

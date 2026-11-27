@@ -58,7 +58,14 @@ public final class WorldConfigStore {
                 Integer.parseInt(values.getProperty("preparationBorderBlocksPerTick", "128")),
                 Long.parseLong(values.getProperty("preparationBorderNanosPerTick", "2000000")),
                 Integer.parseInt(values.getProperty("geometryWorkers", "2")),
-                Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")));
+                Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")),
+                Integer.parseInt(values.getProperty("preparationChunkPageSize", "128")),
+                Integer.parseInt(values.getProperty("preparationChunkCandidateBudget", "1024")),
+                Integer.parseInt(values.getProperty("preparationChunkAdmittedPages", "1")),
+                Integer.parseInt(values.getProperty("preparationChunkSubmissionsPerTick", "32")),
+                Integer.parseInt(values.getProperty("preparationChunkCompletionsPerTick", "64")),
+                Long.parseLong(values.getProperty("preparationChunkNanosPerTick", "2000000")),
+                Integer.parseInt(values.getProperty("preparationChunkReleasesPerTick", "128")));
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
                 Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
             boolean writeRecovery = installedSpawn == null && (!Files.exists(path) || !values.containsKey("recoveryLevelId"));
@@ -79,6 +86,13 @@ public final class WorldConfigStore {
                 values.setProperty("preparationChunkLoadMillis", Long.toString(timeouts.chunkLoadMillis()));
                 values.setProperty("preparationAcousticMillis", Long.toString(timeouts.acousticMillis()));
                 values.setProperty("preparationSessionMillis", Long.toString(timeouts.sessionMillis()));
+                values.setProperty("preparationChunkPageSize", Integer.toString(limits.chunkPageSize()));
+                values.setProperty("preparationChunkCandidateBudget", Integer.toString(limits.chunkCandidateBudget()));
+                values.setProperty("preparationChunkAdmittedPages", Integer.toString(limits.chunkAdmittedPages()));
+                values.setProperty("preparationChunkSubmissionsPerTick", Integer.toString(limits.chunkSubmissionsPerTick()));
+                values.setProperty("preparationChunkCompletionsPerTick", Integer.toString(limits.chunkCompletionsPerTick()));
+                values.setProperty("preparationChunkNanosPerTick", Long.toString(limits.chunkNanosPerTick()));
+                values.setProperty("preparationChunkReleasesPerTick", Integer.toString(limits.chunkReleasesPerTick()));
                 values.setProperty("preparationOutstandingChunks", Integer.toString(limits.outstandingChunks()));
                 values.setProperty("preparationParticipantsPerTick", Integer.toString(limits.participantsPerTick()));
                 values.setProperty("preparationParticipantNanosPerTick", Long.toString(limits.participantNanosPerTick()));

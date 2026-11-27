@@ -98,8 +98,8 @@ final class NavigationSurfaceCache implements AutoCloseable {
             if (ready != null && ready.input.key.equals(desired)) {
                 retained = ready;
                 retainedEpoch = key.resources;
-                Veiled.LOGGER.debug("Navigation surface built key={} builds={} splitJoins={} omittedIntervals={}",
-                    ready.input.key, builds, ready.mesh.breaks, ready.mesh.omissions);
+                Veiled.LOGGER.debug("Navigation surface built key={} builds={} joins={}",
+                    ready.input.key, builds, ready.mesh.diagnostics());
             } else {
                 stale++;
                 if (retained == null && ready != null && input != null && extension(ready, input) != null) {
@@ -124,11 +124,12 @@ final class NavigationSurfaceCache implements AutoCloseable {
     long stale() { return stale; }
     int completed() { return active != null && active.workerFinished().isDone() ? 1 : 0; }
 
-    @Override
-    public void close() {
+    java.util.concurrent.CompletableFuture<Void> retire() {
         invalidate();
-        worker.drain().join();
         active = null;
         retained = null;
+        return worker.drain();
     }
+
+    @Override public void close() { retire(); }
 }

@@ -65,7 +65,13 @@ public final class ShardedPhysicalCompiler {
 
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
             PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint) {
-        var work = new NavigationCompileSteps<String>(cpu, io, checkpoint);
+        return compileAsync(geometry, target, anchors, cpu, io, checkpoint, null);
+    }
+
+    public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
+            PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        var work = new NavigationCompileSteps<String>(cpu, io, checkpoint, cleanupAdmission);
         var compilation = new PhysicalCompilation(geometry, target, anchors, work, checkpoint);
         work.io(compilation::open);
         return work.result();

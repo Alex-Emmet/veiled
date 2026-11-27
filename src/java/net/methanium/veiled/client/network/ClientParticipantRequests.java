@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.client.session.ClientRoomSession;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
@@ -20,6 +21,12 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.Connection;
 
 public final class ClientParticipantRequests {
+    public enum Submission {
+        SUBMITTED, BUSY, UNAVAILABLE;
+
+        public boolean submitted() { return this == SUBMITTED; }
+    }
+
     private static final int TIMEOUT_TICKS = 20;
     private static final int MAX_SENDS = 4;
     private static final int MAX_PENDING = 64;
@@ -29,6 +36,10 @@ public final class ClientParticipantRequests {
     private static final EnumSet<Family> CLEANUP = EnumSet.of(Family.INVENTORY_CANCEL, Family.POPUP_CLOSE, Family.THROW_CANCEL);
     private static final Consumer<InventoryOperationResultPayload> IGNORE_RESULT = result -> {};
     private static long tick;
+
+    static {
+        INVENTORY.add(Family.OBSERVER_INVENTORY_OPEN);
+    }
 
     private record Key(Family family, Context context, UUID operation) {}
     private record Pending(CustomPacketPayload payload, Connection connection, ClientRoomSession.Token generation,
@@ -40,36 +51,36 @@ public final class ClientParticipantRequests {
 
     private ClientParticipantRequests() {}
 
-    public static void send(Family family, UUID match, UUID operation, CustomPacketPayload payload) {
-        send(new Key(family, new Context.Match(match), operation), payload, () -> {}, IGNORE_RESULT);
+    public static Submission send(Family family, UUID match, UUID operation, CustomPacketPayload payload) {
+        return send(family, match, operation, payload, () -> {});
     }
 
-    public static boolean send(Family family, UUID match, UUID operation, CustomPacketPayload payload, Runnable expired) {
+    public static Submission send(Family family, UUID match, UUID operation, CustomPacketPayload payload, Runnable expired) {
         return send(new Key(family, new Context.Match(match), operation), payload, expired, IGNORE_RESULT);
     }
 
     // Retransmissions reuse this exact payload and operation ID until a correlated result or expiry.
-    public static boolean send(Family family, Context context, UUID operation, CustomPacketPayload payload,
+    public static Submission send(Family family, Context context, UUID operation, CustomPacketPayload payload,
             Consumer<InventoryOperationResultPayload> completed, Runnable expired) {
         return send(new Key(family, context, operation), payload, expired, completed);
     }
 
-    public static void sendReady(net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload payload) {
-        send(new Key(Family.READY, new Context.WaitingRoom(payload.token()), payload.operationId()), payload,
+    public static Submission sendReady(net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload payload) {
+        return send(new Key(Family.READY, new Context.WaitingRoom(payload.token()), payload.operationId()), payload,
             () -> ClientRoomState.readyUnresolved(payload.operationId()), IGNORE_RESULT);
     }
 
-    private static boolean send(Key key, CustomPacketPayload payload, Runnable expired,
+    private static Submission send(Key key, CustomPacketPayload payload, Runnable expired,
             Consumer<InventoryOperationResultPayload> completed) {
         var listener = Minecraft.getInstance().getConnection();
-        if (listener == null || !ClientPlayNetworking.canSend(payload.type())
-                || pending.size() >= MAX_PENDING && !pending.containsKey(key)) return false;
+        if (listener == null || !ClientPlayNetworking.canSend(payload.type())) return Submission.UNAVAILABLE;
         var connection = listener.getConnection();
         var generation = ClientRoomSession.token(connection);
-        if (!ClientRoomSession.owns(generation, connection)) return false;
-        pending.put(key, new Pending(payload, connection, generation, 1, tick + TIMEOUT_TICKS, expired, completed));
+        if (!connection.isConnected() || !ClientRoomSession.owns(generation, connection)) return Submission.UNAVAILABLE;
+        if (pending.size() >= MAX_PENDING && !pending.containsKey(key)) return Submission.BUSY;
         ClientPlayNetworking.send(payload);
-        return true;
+        pending.put(key, new Pending(payload, connection, generation, 1, tick + TIMEOUT_TICKS, expired, completed));
+        return Submission.SUBMITTED;
     }
 
     public static void result(InventoryOperationResultPayload result) {
@@ -120,7 +131,7 @@ public final class ClientParticipantRequests {
         if (current == null || current.retryAt() != Long.MAX_VALUE || !currentContext(key, current, Minecraft.getInstance())) {
             return false;
         }
-        return send(key, current.payload(), current.expired(), current.completed());
+        return send(key, current.payload(), current.expired(), current.completed()).submitted();
     }
 
     public static boolean unresolved(Family family, UUID match, UUID operation) {
@@ -170,6 +181,8 @@ public final class ClientParticipantRequests {
         if (listener == null || listener.getConnection() != operation.connection()
                 || !ClientRoomSession.owns(operation.generation(), operation.connection())) return false;
         return switch (key.context()) {
+            case Context.Match match when key.family() == Family.OBSERVER_INVENTORY_OPEN ->
+                ClientAudienceState.inObservedMatch() && match.id().equals(ClientAudienceState.matchId());
             case Context.Match match -> ClientGameState.view() != null && match.id().equals(ClientGameState.view().matchId())
                 && (ClientRoomState.view() == null || match.id().equals(ClientRoomState.view().matchId())
                     && ClientRoomState.view().surface() == net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT);

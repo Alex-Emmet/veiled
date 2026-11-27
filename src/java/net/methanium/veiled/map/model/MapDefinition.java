@@ -127,7 +127,21 @@ public record MapDefinition(
         // Older documents used the metadata revision for every artifact.
         if (artifactRevision == 0) artifactRevision = revision;
         if (artifactRevision < 0 || artifactRevision > revision) throw new IllegalArgumentException("Invalid map artifact revision");
-        playerSlots = List.copyOf(playerSlots == null ? List.of() : playerSlots);
+        var suppliedSlots = playerSlots == null ? List.<PlayerSlot>of() : playerSlots;
+        var identifiedSlots = new java.util.ArrayList<PlayerSlot>(suppliedSlots.size());
+        var rowIds = new java.util.HashSet<java.util.UUID>();
+        for (int index = 0; index < suppliedSlots.size(); index++) {
+            var slot = Objects.requireNonNull(suppliedSlots.get(index));
+            var rowId = slot.rowId();
+            if (rowId == null) {
+                rowId = java.util.UUID.nameUUIDFromBytes(("veiled/player-slot/" + id + "/" + index)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                slot = new PlayerSlot(slot.house(), slot.meetingSeat(), rowId);
+            }
+            if (!rowIds.add(rowId)) throw new IllegalArgumentException("Duplicate player slot row identity");
+            identifiedSlots.add(slot);
+        }
+        playerSlots = List.copyOf(identifiedSlots);
         executionPositions = List.copyOf(executionPositions == null ? List.of() : executionPositions);
     }
 

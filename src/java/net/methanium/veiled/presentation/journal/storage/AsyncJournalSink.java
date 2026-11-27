@@ -31,7 +31,8 @@ final class AsyncJournalSink<T> {
         static Policy defaults() { return new Policy(256, 1024 * 1024, 1024 * 1024, 1000); }
     }
 
-    record Drain(CompletableFuture<Void> completion, CompletableFuture<Void> workerFinished) {}
+    record Drain(CompletableFuture<Void> completion, CompletableFuture<Void> workerFinished,
+            CompletableFuture<Void> resourcesReleased) {}
     record Status(Throwable failure, long failedSequence, long accepted, long written, long flushed) {}
     enum AppendResult { ACCEPTED, CLOSED, FAILED }
 
@@ -62,7 +63,7 @@ final class AsyncJournalSink<T> {
     private final ArrayDeque<Batch<T>> queue = new ArrayDeque<>();
     private final TreeMap<Long, CompletableFuture<Void>> checkpoints = new TreeMap<>();
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
-    private final Drain drain = new Drain(new CompletableFuture<>(), new CompletableFuture<>());
+    private final Drain drain = new Drain(new CompletableFuture<>(), new CompletableFuture<>(), new CompletableFuture<>());
 
     private long retainedBytes, accepted, written, flushed;
     private int retainedBatches;
@@ -89,7 +90,8 @@ final class AsyncJournalSink<T> {
         try {
             WORKERS.execute(this::run);
         } catch (RuntimeException rejected) {
-            settle(rejected, 1);
+            settleOutput(rejected, 1);
+            closeOutput(null);
         }
     }
 
@@ -133,7 +135,10 @@ final class AsyncJournalSink<T> {
 
     private void run() {
         long boundary = 1;
-        try (var output = opener.open()) {
+        OutputStream output = null;
+        Throwable outputFailure = null;
+        try {
+            output = opener.open();
             ready.complete(null);
             long lastFlush = System.nanoTime();
             while (true) {
@@ -187,10 +192,14 @@ final class AsyncJournalSink<T> {
             }
         } catch (Throwable failed) {
             if (failed instanceof InterruptedException) Thread.currentThread().interrupt();
-            settle(failed, boundary);
-            return;
+            outputFailure = failed;
+        } finally {
+            try {
+                settleOutput(outputFailure, boundary);
+            } finally {
+                closeOutput(output);
+            }
         }
-        settle(null, 0);
     }
 
     private ByteArrayOutputStream encode(Batch<T> batch) {
@@ -235,7 +244,7 @@ final class AsyncJournalSink<T> {
         }
     }
 
-    private void settle(Throwable cause, long sequence) {
+    private void settleOutput(Throwable cause, long sequence) {
         List<CompletableFuture<Void>> abandoned;
         Throwable terminal;
         synchronized (this) {
@@ -254,6 +263,16 @@ final class AsyncJournalSink<T> {
             abandoned.forEach(future -> future.completeExceptionally(terminal));
             drain.completion().completeExceptionally(terminal);
         }
-        drain.workerFinished().complete(null);
+    }
+
+    private void closeOutput(OutputStream output) {
+        try {
+            if (output != null) output.close();
+            drain.resourcesReleased().complete(null);
+        } catch (Throwable failure) {
+            drain.resourcesReleased().completeExceptionally(failure);
+        } finally {
+            drain.workerFinished().complete(null);
+        }
     }
 }

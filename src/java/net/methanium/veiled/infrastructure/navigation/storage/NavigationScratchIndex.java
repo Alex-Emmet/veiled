@@ -16,16 +16,27 @@ public final class NavigationScratchIndex implements AutoCloseable {
     private final Path path;
     private final MVStore store;
     private int changes;
+    private boolean storeClosed;
 
     public NavigationScratchIndex(Path directory) throws IOException {
+        this(directory, 8);
+    }
+
+    public NavigationScratchIndex(Path directory, int cacheMegabytes) throws IOException {
+        if (cacheMegabytes < 1) throw new IllegalArgumentException("Invalid navigation scratch cache allowance");
         path = Files.createTempFile(directory, "navigation-index-", ".mv");
         try {
-            store = new MVStore.Builder().fileName(path.toString()).cacheSize(8).autoCommitBufferSize(512)
+            store = new MVStore.Builder().fileName(path.toString()).cacheSize(cacheMegabytes).autoCommitBufferSize(512)
                 .autoCommitDisabled().open();
         } catch (RuntimeException | Error failure) {
             ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(path), failure);
             throw failure;
         }
+    }
+
+    public long retainedUnits() {
+        long bytes = Math.addExact(Math.multiplyExact((long) store.getCacheSizeUsed(), 1024 * 1024), store.getUnsavedMemory());
+        return Math.addExact(bytes, 7) / 8;
     }
 
     public MVMap<String, byte[]> map(String name) {
@@ -51,16 +62,23 @@ public final class NavigationScratchIndex implements AutoCloseable {
         return number(id.getMostSignificantBits() ^ Long.MIN_VALUE) + number(id.getLeastSignificantBits() ^ Long.MIN_VALUE);
     }
 
+    public static String orderedDouble(double value) {
+        long bits = Double.doubleToLongBits(value);
+        return number(bits < 0 ? ~bits : bits ^ Long.MIN_VALUE);
+    }
+
     public static String number(long value) {
         return HexFormat.of().toHexDigits(value);
     }
 
     @Override public void close() throws IOException {
-        try {
-            store.closeImmediately();
-        } catch (MVStoreException failure) {
-            ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(path), failure);
-            throw new IOException("Could not close navigation scratch index", failure);
+        if (!storeClosed) {
+            try {
+                store.closeImmediately();
+                storeClosed = true;
+            } catch (MVStoreException failure) {
+                throw new IOException("Could not close navigation scratch index", failure);
+            }
         }
         Files.deleteIfExists(path);
     }

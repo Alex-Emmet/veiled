@@ -113,7 +113,7 @@ final class MeetingVotingCoordinator {
             baseCause = BaseVoteCause.GHOST_VOTE_SPENT;
         } else baseCause = BaseVoteCause.NO_GHOST_VOTES;
         LockedVote locked = new LockedVote(voterId, intent, aliveAtLock, baseYes, consumedDeadYes,
-            currentVote.nextLockSequence(), snapshot(voterId), registrationSnapshot(voterId),
+            currentVote.nextLockSequence(), RoleSnapshot.from(voter), registrationSnapshot(voterId),
             snapshotVoteModifiers(voter), baseCause);
         voteRoleSnapshots.put(voterId, locked.roleSnapshot());
         voteRegistrationSnapshots.put(voterId, locked.registrationSnapshot());
@@ -297,11 +297,6 @@ final class MeetingVotingCoordinator {
         long duration = Math.multiplyExact(steps, step);
         currentTurnEndTick = TickMath.deadline(tick, duration);
         session.views().publishAll();
-    }
-
-    RoleSnapshot snapshot(UUID playerId) {
-        var definition = session.player(playerId).role().definition();
-        return new RoleSnapshot(definition.id(), definition.team(), definition.archetype());
     }
 
     RegistrationSnapshot registrationSnapshot(UUID playerId) {

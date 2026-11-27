@@ -147,7 +147,7 @@ class HydraNightTest {
         choose(session, 0, 2);
         choose(session, 1, 3);
         session.forceCloseNightSelection();
-        for (int tick = 1; tick < 20 && session.phase() == MatchPhase.NIGHT_RESOLUTION; tick++) session.tick(tick);
+        SessionTestAccess.finishMorning(session);
         var observation = session.ledger().observations().stream().map(record -> record.observation())
             .filter(value -> value.sourceAbilityId().equals("empath_info")).findFirst().orElseThrow();
         assertTrue(observation.provenance().unreliabilityCauses().contains(InformationUnreliabilityCause.POISONED));

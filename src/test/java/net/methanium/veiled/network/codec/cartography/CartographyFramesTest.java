@@ -36,6 +36,25 @@ import org.junit.jupiter.api.Test;
 
 final class CartographyFramesTest {
     @Test
+    void failedExplicitCloseRetainsTheSourceForRetry() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var store = new CartographyFrameStore(0, new CartographyArchive.Source() {
+            @Override public void read(long offset, byte[] target, int start, int length) {
+                throw new AssertionError("No source bytes expected");
+            }
+
+            @Override public void close() {
+                if (attempts.incrementAndGet() == 1) throw new IllegalStateException("Source close failed");
+            }
+        });
+
+        assertThrows(IllegalStateException.class, store::close);
+        store.close();
+        store.close();
+        assertEquals(2, attempts.get());
+    }
+
+    @Test
     void streamsMultipleFramesAndCountsExactBytes() throws IOException {
         var book = book();
         var output = new ByteArrayOutputStream();

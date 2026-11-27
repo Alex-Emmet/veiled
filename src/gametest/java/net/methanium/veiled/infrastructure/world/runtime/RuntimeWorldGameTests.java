@@ -87,6 +87,7 @@ public final class RuntimeWorldGameTests {
             unloads.add(level.dimension());
         });
         var preparation = new WorldPreparationService();
+        helper.onEachTick(() -> preparation.tick(server.getTickCount()));
         var result = levels.stream().map(level -> preparation.prepareRequiredChunks(level, java.util.Set.of(net.minecraft.world.level.ChunkPos.pack(position.x(), position.z()))).future()).toList();
         var loaded = java.util.concurrent.CompletableFuture.allOf(result.toArray(java.util.concurrent.CompletableFuture[]::new));
         helper.startSequence().thenWaitUntil(() -> {
@@ -201,7 +202,9 @@ public final class RuntimeWorldGameTests {
     @GameTest(maxTicks = 50000)
     public void preparationLeaseReleaseIsIdempotent(GameTestHelper helper) {
         var level = helper.getLevel();
-        new WorldPreparationService().prepareNewEditorAsync(level,
+        var preparation = new WorldPreparationService();
+        helper.onEachTick(() -> preparation.tick(level.getServer().getTickCount()));
+        preparation.prepareNewEditorAsync(level,
             new PositionRegion(0.5, 80, 0.5, 0, 0, 1)).future().whenComplete((lease, failure) ->
                 helper.runAfterDelay(1, () -> {
                     if (failure != null) throw new IllegalStateException("Preparation failed: " + failure, failure);
@@ -209,8 +212,8 @@ public final class RuntimeWorldGameTests {
                         throw new AssertionError("Unexpected preparation lease state");
                     lease.release();
                     lease.release();
-                    if (!lease.released()) throw new AssertionError("Preparation lease was not released");
-                    helper.succeed();
+                    helper.startSequence().thenWaitUntil(() ->
+                        helper.assertTrue(lease.released(), "Waiting for the preparation release receipt")).thenSucceed();
                 }));
     }
 
@@ -429,9 +432,10 @@ public final class RuntimeWorldGameTests {
             }
             @Override public void saveWorld(String runtimeId) { delegate.saveWorld(runtimeId); }
             @Override public void deleteWorld(String runtimeId) { delegate.deleteWorld(runtimeId); }
-            @Override public void rollbackClone(String runtimeId) {
+            @Override public void tick() { delegate.tick(); }
+            @Override public void rollbackClone(String runtimeId, ServerLevel level) {
                 rollbacks.add(runtimeId);
-                delegate.rollbackClone(runtimeId);
+                delegate.rollbackClone(runtimeId, level);
             }
             @Override public void publishTemplateRevision(String templateId, long revision, String sourceRuntimeId) {
                 delegate.publishTemplateRevision(templateId, revision, sourceRuntimeId);
@@ -478,15 +482,16 @@ public final class RuntimeWorldGameTests {
                     String runtimeId = rollbacks.iterator().next();
                     if (host.diagnostics().leases() != leasesBefore) throw new AssertionError(
                         "Lease remained after post-clone failure");
-                    for (var key : server.levelKeys()) {
-                        if (key.identifier().getPath().contains(runtimeId)) throw new AssertionError(
-                            "Runtime dimension survived the rollback: " + key.identifier());
-                    }
-                    if (Files.exists(root.resolve("runtime").resolve(runtimeId))) throw new AssertionError(
-                        "Runtime storage survived the rollback");
-                    host.shutdown();
-                    backend.deleteTemplateRevision(templateId, 1);
-                    helper.succeed();
+                    helper.startSequence().thenWaitUntil(() -> {
+                        backend.tick();
+                        for (var key : server.levelKeys()) {
+                            if (key.identifier().getPath().contains(runtimeId)) helper.fail("Runtime dimension still attached");
+                        }
+                        if (Files.exists(root.resolve("runtime").resolve(runtimeId))) helper.fail("Runtime storage still present");
+                    }).thenExecute(() -> {
+                        host.shutdown();
+                        backend.deleteTemplateRevision(templateId, 1);
+                    }).thenSucceed();
                 } catch (Throwable error) {
                     try { host.shutdown(); } catch (Throwable cleanup) { error.addSuppressed(cleanup); }
                     helper.fail(error.getMessage());

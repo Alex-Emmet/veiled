@@ -67,6 +67,8 @@ public final class H2PathSourceRepository implements PathSourceRepository {
         return new SourceView(database, revision, highWater, () -> releasePin(revision));
     }
 
+    synchronized boolean pinned(Revision revision) { return pins.containsKey(revision); }
+
     private synchronized void releasePin(Revision revision) {
         pins.computeIfPresent(revision, (ignored, count) -> count == 1 ? null : count - 1);
     }

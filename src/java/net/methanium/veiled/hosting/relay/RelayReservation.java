@@ -17,6 +17,7 @@ public final class RelayReservation implements AutoCloseable {
     private final RelayControl control;
     private final SessionKey session;
     private final JoinCode code;
+    private final int peerCapacity;
     private final AtomicBoolean closed=new AtomicBoolean();
     private volatile Consumer<RelayFrame> events=frame -> {};
     private volatile Runnable stopped=() -> {};
@@ -33,11 +34,18 @@ public final class RelayReservation implements AutoCloseable {
                 HostingProtocol.compatibility(out,HostingProtocol.compatibility(net.minecraft.SharedConstants.getCurrentVersion().name()));
                 HostingProtocol.text(out,name,128); HostingProtocol.text(out,map,128); HostingProtocol.text(out,digest,64);
             });
-            var in=response.input(); session=HostingProtocol.session(in); code=JoinCode.parse(HostingProtocol.text(in,4)); HostingProtocol.end(in);
+            var in = response.input();
+            session = HostingProtocol.session(in);
+            code = JoinCode.parse(HostingProtocol.text(in, 4));
+            peerCapacity = in.readUnsignedByte();
+            if (peerCapacity < 1 || peerCapacity > HostingProtocol.MAX_RELAY_ROOM_PEERS)
+                throw new IOException("Invalid relay room capacity");
+            HostingProtocol.end(in);
         } catch (IOException | InterruptedException | RuntimeException failure) { close(); throw failure; }
     }
     public SessionKey session() { return session; }
     public JoinCode code() { return code; }
+    public int peerCapacity() { return peerCapacity; }
     public RelayControl control() { return control; }
     public boolean closed() { return closed.get(); }
     public void handlers(Consumer<RelayFrame> events,Runnable stopped) { this.events=events; this.stopped=stopped; if (closed.get()) stopped.run(); }

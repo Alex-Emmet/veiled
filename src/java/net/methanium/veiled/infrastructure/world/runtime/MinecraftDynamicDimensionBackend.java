@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
@@ -62,6 +64,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             refusePrimaryStorage(primaryRoot, runtimeRoot);
             refusePrimaryStorage(primaryRoot, trashRoot);
             Files.createDirectories(runtimeRoot);
+            RuntimeStorageRelease.recover(runtimeRoot, trashRoot);
             try (var worlds = Files.newDirectoryStream(runtimeRoot)) {
                 for (Path world : worlds) FileTreeOps.deleteTree(world);
             }
@@ -96,6 +99,12 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
+    public CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId,
+            java.util.function.Consumer<IoProgress> progress) {
+        return cloner.cloneWorldAsync(source, targetId, progress);
+    }
+
+    @Override
     public void cancelClone(String runtimeId) {
         cloner.cancelClone(runtimeId);
     }
@@ -119,6 +128,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override
     public boolean advanceDeleteWorld(String id) {
         return runtimes.advanceDeleteWorld(id);
+    }
+
+    @Override
+    public void rollbackClone(String id, ServerLevel level) {
+        cloner.retireClone(id, level);
     }
 
     @Override

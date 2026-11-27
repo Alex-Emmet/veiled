@@ -33,10 +33,11 @@ public final class PathSourceStorage {
     static final int MAX_SELECTION_BYTES = 32 * 1024 * 1024;
     record Selection(int version, String generation, String verificationSha256) {}
     private record CapturedGeneration(StagedPathSourceImport.Engine engine, Map<String, Revision> heads) {}
-    public record Publication(MapDefinition definition, UUID operationId) {}
+    public record Publication(MapDefinition definition, UUID operationId, Revision source) {}
     public record Retirement(String name, Revision draft, UUID publication, long metadataRevision) {}
 
     private final H2SourceDatabase database;
+    private final Path operationRoot;
     private final FileChannel ownerLock;
     private final Map<String, Revision> heads;
     private final Set<UUID> selectedMaps;
@@ -48,9 +49,10 @@ public final class PathSourceStorage {
     private final WorldIoExecutor writes;
     private CompletableFuture<Void> shutdown;
 
-    private PathSourceStorage(H2SourceDatabase database, FileChannel ownerLock, Map<String, Revision> heads,
+    private PathSourceStorage(H2SourceDatabase database, FileChannel ownerLock, Map<String, Revision> heads, Path operationRoot,
             boolean activated, int queuedWrites) throws IOException, SQLException {
         this.database = database;
+        this.operationRoot = operationRoot;
         this.ownerLock = ownerLock;
         this.heads = new ConcurrentHashMap<>(heads);
         importedMaps = Set.copyOf(heads.keySet());
@@ -87,6 +89,7 @@ public final class PathSourceStorage {
 
     private static PathSourceStorage openLocked(Path root, FileChannel ownerLock, int connections, int queuedWrites)
             throws IOException, SQLException {
+        NativeMigrationPreparation.requireSettled(root);
         Path selection = root.resolve("selected.json");
         if (Files.notExists(selection, LinkOption.NOFOLLOW_LINKS)) {
             if (SourceGenerationActivation.hasActivationRecord(root)) {
@@ -99,10 +102,10 @@ public final class PathSourceStorage {
                 owner = H2SourceDatabase.create(defaultDatabase, connections);
             } else {
                 if (!Files.isDirectory(defaultDatabase, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid default database");
-                owner = H2SourceDatabase.open(defaultDatabase, connections);
+                owner = H2SourceDatabase.openSelected(defaultDatabase, connections, null);
             }
             try {
-                return new PathSourceStorage(owner, ownerLock, Map.of(), false, queuedWrites);
+                return new PathSourceStorage(owner, ownerLock, Map.of(), root.resolve("fork-operations"), false, queuedWrites);
             } catch (IOException | SQLException | RuntimeException failure) {
                 closeAfterFailure(owner, failure);
                 throw failure;
@@ -111,30 +114,65 @@ public final class PathSourceStorage {
 
         if (!Files.isRegularFile(selection, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid path source selection");
         var selected = StrictJson.decode(StrictJson.read(selection, MAX_SELECTION_BYTES), Selection.class);
-        if (selected.version() != 2) throw new IOException("Unsupported path source selection. Activate a verified generation offline.");
         Path staged = SourceGenerationActivation.generation(root, selected.generation());
-        SourceGenerationActivation.requireCommitted(root, staged, selected);
-        var captured = verifiedGeneration(staged, selected);
+        NativeGenerationMigration.Committed migration = null;
+        Selection legacy = null;
+        switch (selected.version()) {
+            case 2 -> legacy = selected;
+            case NativeGenerationMigration.SELECTOR_VERSION -> {
+                migration = NativeGenerationMigration.committed(root, selected);
+                legacy = NativeGenerationMigration.legacyPredecessor(migration);
+            }
+            default -> throw new IOException("Unsupported path source selection. Activate a verified generation offline.");
+        }
+        Path legacyRoot = null;
+        CapturedGeneration captured;
+        if (legacy != null) {
+            legacyRoot = SourceGenerationActivation.generation(root, legacy.generation());
+            SourceGenerationActivation.requireCommitted(root, legacyRoot, legacy);
+            captured = verifiedGeneration(legacyRoot, legacy);
+        } else {
+            captured = new CapturedGeneration(migration.receipt().engine(), Map.of());
+        }
+        if (migration != null && !migration.intent().predecessor().importedMaps().equals(captured.heads().keySet()))
+            throw new IOException("Selected database provenance differs");
 
         if (!Files.isDirectory(staged.resolve("database"), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing selected database");
-        var owner = H2SourceDatabase.open(staged.resolve("database"), connections);
+        var nativeIdentity = migration == null ? null : new NativeGenerationSchema.Identity(
+            migration.receipt().operation(), migration.receipt().intentSha256());
+        var owner = H2SourceDatabase.openSelected(staged.resolve("database"), connections, nativeIdentity);
         try {
             if (!captured.engine().equals(StagedPathSourceImport.databaseIdentity(owner))) {
                 throw new IOException("Selected database does not match the verified engine and schema");
             }
-            var current = new HashMap<String, Revision>();
-            for (var entry : captured.heads().entrySet()) {
-                var head = owner.repository().draftHead(entry.getValue().mapId());
-                if (head.ordinal() < entry.getValue().ordinal()) throw new IOException("Path source head predates verification");
-                current.put(entry.getKey(), head);
-            }
-            var storage = new PathSourceStorage(owner, ownerLock, current, true, queuedWrites);
-            SourceGenerationActivation.requirePublications(staged, owner, current, storage.publications);
+            var current = currentImportedHeads(owner, captured);
+            var storage = new PathSourceStorage(owner, ownerLock, current, root.resolve("fork-operations"), legacy != null, queuedWrites);
+            if (legacyRoot != null) SourceGenerationActivation.requirePublications(legacyRoot, owner, current, storage.publications);
             return storage;
         } catch (IOException | SQLException | RuntimeException failure) {
             closeAfterFailure(owner, failure);
             throw failure;
         }
+    }
+
+    static void verifyMigrationPredecessor(Path root, Selection legacy, H2SourceDatabase target, Set<String> imported)
+            throws IOException, SQLException {
+        Path generation = SourceGenerationActivation.generation(root, legacy.generation());
+        SourceGenerationActivation.requireCommitted(root, generation, legacy);
+        var captured = verifiedGeneration(generation, legacy);
+        if (!imported.equals(captured.heads().keySet())) throw new IOException("Native predecessor import inventory differs");
+        var heads = currentImportedHeads(target, captured);
+        SourceGenerationActivation.requirePublications(generation, target, heads, loadPublications(target.publications(), heads));
+    }
+
+    private static Map<String, Revision> currentImportedHeads(H2SourceDatabase owner, CapturedGeneration captured) throws IOException {
+        var current = new HashMap<String, Revision>();
+        for (var entry : captured.heads().entrySet()) {
+            var head = owner.repository().draftHead(entry.getValue().mapId());
+            if (head.ordinal() < entry.getValue().ordinal()) throw new IOException("Path source head predates verification");
+            current.put(entry.getKey(), head);
+        }
+        return current;
     }
 
     private static CapturedGeneration verifiedGeneration(Path generation, Selection selected) throws IOException {
@@ -216,6 +254,66 @@ public final class PathSourceStorage {
 
     public Collection<MapDefinition> drafts() {
         return drafts.values().stream().filter(draft -> !retired(draft.id())).toList();
+    }
+
+    public record ForkRequest(UUID operation, UUID workspace, UUID actor, String target, UUID publication, Revision source) {}
+    public record ForkReceipt(ForkRequest request, Revision target, MapDefinition definition) {}
+
+    public boolean reserveFork(ForkRequest request) throws IOException {
+        MapIds.require(request.target());
+        DurableFiles.createDirectories(operationRoot);
+        Path receipt = operationRoot.resolve(request.target() + ".json");
+        if (Files.exists(receipt)) {
+            var recorded = StrictJson.decode(StrictJson.read(receipt, MAX_SELECTION_BYTES), ForkRequest.class);
+            if (!request.equals(recorded)) throw new IOException("Fork operation identity is already in use");
+            return true;
+        } else {
+            DurableFiles.writeUtf8(receipt, StrictJson.GSON.toJson(request) + "\n");
+            return false;
+        }
+    }
+
+    public ForkReceipt persistFork(ForkRequest request, net.methanium.veiled.infrastructure.world.PublishedMatchSource selected,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) throws IOException {
+        if (!request.publication().equals(selected.publicationId()) || !request.source().mapId().equals(selected.sourceMap())) {
+            throw new IOException("Fork selected source differs from its reservation");
+        }
+        reserveFork(request);
+        try (var publication = selected.repository().leasePublication(request.publication())) {
+            if (!publication.checked().manifest().intent().source().equals(request.source())) {
+                throw new IOException("Fork selected publication source revision differs");
+            }
+            try (var source = pin(request.source())) {
+                var definition = net.methanium.veiled.map.persistence.CanonicalForkMetadata.create(
+                    request.target(), selected.definition(), source, cancellation);
+                var existing = NamedMapDrafts.entry(database, request.target());
+                if (existing != null) {
+                    if (!existing.head().mapId().equals(request.operation())) throw new IOException("Fork target belongs to another operation");
+                    return new ForkReceipt(request, existing.head(), existing.draft());
+                }
+                var head = CanonicalSourceFork.copy(database, source, request.operation(), request.actor(), cancellation);
+                cancellation.check();
+                database.read(connection -> H2Transactions.write(connection, tx -> {
+                    NamedMapDrafts.register(tx, request.target(), request.operation());
+                    NamedMapDrafts.checkpoint(tx, request.operation(), definition, null);
+                    return null;
+                }));
+                return new ForkReceipt(request, head, definition);
+            }
+        } catch (SQLException failure) {
+            throw new IOException("Could not commit canonical source fork", failure);
+        }
+    }
+
+    public synchronized void adoptFork(ForkReceipt receipt) throws IOException {
+        if (!receipt.target().mapId().equals(receipt.request().operation()) || receipt.definition() == null
+                || !receipt.definition().id().equals(receipt.request().target())) {
+            throw new IOException("Fork receipt no longer owns its target");
+        }
+        var existing = heads.get(receipt.request().target());
+        if (existing != null && !existing.equals(receipt.target())) throw new IOException("Fork target source head changed before adoption");
+        adoptSource(receipt.request().target(), receipt.target());
+        adoptDraft(receipt.definition());
     }
 
     public Revision ensureSource(MapDefinition definition) throws IOException {
@@ -309,10 +407,12 @@ public final class PathSourceStorage {
             .sorted(Comparator.comparing(MapDefinition::id)).toList();
     }
 
-    public synchronized void adoptPublication(MapDefinition definition, UUID operationId) {
-        if (head(definition.id()).isEmpty()) throw new RepositoryFailure("Publication belongs to an unselected map");
+    public synchronized void adoptPublication(MapDefinition definition, UUID operationId, Revision source) {
+        if (head(definition.id()).filter(current -> current.mapId().equals(source.mapId())).isEmpty()) {
+            throw new RepositoryFailure("Publication belongs to an unselected map");
+        }
         publications.compute(definition.id(), (key, current) -> {
-            var published = new Publication(definition, operationId);
+            var published = new Publication(definition, operationId, source);
             if (current == null || current.definition().revision() < definition.revision()) return published;
             if (current.definition().revision() == definition.revision() && !current.equals(published)) {
                 throw new RepositoryFailure("Conflicting publication adoption for " + definition.id());
@@ -330,8 +430,9 @@ public final class PathSourceStorage {
             var head = repository.retainedHead(entry.getValue().mapId());
             if (head.isPresent()) {
                 var checked = head.orElseThrow();
+                var intent = checked.manifest().intent();
                 result.put(mapId, new Publication(MapDefinitionPublication.read(repository, checked, mapId),
-                    checked.manifest().intent().id()));
+                    intent.id(), intent.source()));
             }
         }
         return result;
@@ -395,8 +496,13 @@ public final class PathSourceStorage {
         heads.computeIfPresent(map, (key, current) -> observed.ordinal() > current.ordinal() ? observed : current);
     }
 
+    public synchronized WorldIoExecutor.Submission<SourceRetentionService.Report> observeRetention() {
+        return writes.submit(database.retention()::observe);
+    }
+
     public synchronized CompletableFuture<Void> close() {
         if (shutdown == null) {
+            database.retention().stopAdmission();
             shutdown = writes.drain().thenRunAsync(() -> {
                 try (ownerLock) {
                     database.close();

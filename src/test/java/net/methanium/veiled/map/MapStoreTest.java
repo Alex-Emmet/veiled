@@ -41,6 +41,33 @@ class MapStoreTest {
             List<PositionRegion> executionPositions, GameConfigV3 gameDefaults, long revision) {}
 
     @Test
+    void emptySlotIdentityIsStableAcrossLegacyLoadReorderAndSave() throws Exception {
+        var draft = MapDraft.from(map("slot-identity", 1));
+        while (!draft.playerSlots().isEmpty()) draft.removePlayerSlot(0);
+        draft.addPlayerSlot();
+        draft.addPlayerSlot();
+        var store = new MapStore(root);
+        store.saveDraft(draft.build(1));
+        Path metadata = root.resolve("slot-identity/draft.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(metadata)).getAsJsonObject();
+        for (var slot : json.getAsJsonArray("playerSlots")) slot.getAsJsonObject().remove("rowId");
+        Files.writeString(metadata, json.toString());
+        var first = store.loadAll().drafts().getFirst();
+        var second = store.loadAll().drafts().getFirst();
+        var identity = first.playerSlots().getFirst().rowId();
+        assertTrue(identity != null);
+        assertEquals(first.playerSlots(), second.playerSlots());
+        assertTrue(!identity.equals(first.playerSlots().get(1).rowId()));
+        var edited = MapDraft.from(first);
+        edited.moveSlot(0, 1);
+        store.saveDraft(edited.build(2));
+        var reloaded = store.loadAll().drafts().getFirst();
+        assertEquals(identity, reloaded.playerSlots().get(1).rowId());
+        assertNull(reloaded.playerSlots().get(1).house());
+        assertNull(reloaded.playerSlots().get(1).meetingSeat());
+    }
+
+    @Test
     void recoveryIdentityRequiresExactPositiveNumbersAndTextIdentifiers() throws Exception {
         MapStore store = new MapStore(root);
         Path directory = Files.createDirectories(root.resolve("identity"));

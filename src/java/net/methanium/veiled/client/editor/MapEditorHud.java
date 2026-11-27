@@ -26,9 +26,8 @@ public final class MapEditorHud {
             }
             lines.add(Component.translatable("hud.veiled.map_editor.revision", view.mapId(), view.draftRevision(),
                 Component.translatable(view.dirty() ? "hud.veiled.map_editor.unsaved" : "hud.veiled.map_editor.saved")));
-            if (view.pathSource().windowed()) {
-                lines.add(Component.translatable("hud.veiled.map_editor.saved_source_revision", view.pathSource().repositoryRevision()));
-            }
+            var sourceRevisions = EditorSavePresentation.sourceRevisions(view.pathSource());
+            if (sourceRevisions != null) lines.add(sourceRevisions);
             var progress = EditorSavePresentation.text(ClientMapEditorState.saveProgress());
             if (progress != null) lines.add(progress);
             lines.add(Component.translatable("hud.veiled.map_editor.object_counts", view.slots().size(), view.executionPositions().size()));
@@ -37,7 +36,7 @@ public final class MapEditorHud {
             lines.add(Component.translatable("hud.veiled.map_editor.issue_counts",
                 view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR).count(),
                 view.issues().stream().filter(issue -> issue.severity() == IssueSeverity.WARNING).count()));
-            lines.add(Component.translatable("hud.veiled.map_editor.history",
+            lines.add(Component.translatable(view.pathSource().windowed() ? "hud.veiled.map_editor.draft_history" : "hud.veiled.map_editor.history",
                 Component.translatable(view.canUndo() ? "hud.veiled.map_editor.available" : "hud.veiled.map_editor.unavailable"),
                 Component.translatable(view.canRedo() ? "hud.veiled.map_editor.available" : "hud.veiled.map_editor.unavailable")));
             var focus = MapEditorMarkers.focused(minecraft, view);

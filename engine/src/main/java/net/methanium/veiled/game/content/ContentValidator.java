@@ -26,6 +26,18 @@ import net.methanium.veiled.game.content.role.roster.search.RosterConfigurationV
 public final class ContentValidator {
     private ContentValidator() {}
 
+    public static void validatePublicRoleExpansions(java.util.Map<String, RoleDefinition> roles) {
+        for (var role : roles.values()) {
+            for (var expansion : role.setup().publicExpansions()) {
+                for (var ids : List.of(expansion.producedRoleIds(), expansion.requiredRoleIds())) {
+                    for (String id : ids) {
+                        if (!roles.containsKey(id)) throw new IllegalArgumentException("Unknown public expansion role " + id);
+                    }
+                }
+            }
+        }
+    }
+
     public static void validate() {
         net.methanium.veiled.game.content.core.roles.policies.CoreRoleParameters.validate();
         for (RoleDefinition role : RoleRegistry.all()) {

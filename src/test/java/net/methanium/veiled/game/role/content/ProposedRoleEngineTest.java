@@ -403,9 +403,9 @@ class ProposedRoleEngineTest {
         var endpoints = new AbilityTarget.PlayerListTarget(List.of(session.players().get(1).id(), session.players().get(4).id()));
         session.actions().select(session.players().getFirst().id(), ExpandedRoleTestSupport.ability(session.players().getFirst(), "cartographer_info").instanceId(), endpoints);
         session.actions().forceResolveNightDecisions();
-        NightAdmissionTestAccess.lockAllAndSnapshot(session);
         var first = resolve(session, 0, "cartographer_info", endpoints);
         assertEquals(2, first.effects().observations().getFirst().mechanicalValue().integerValue());
+        NightAdmissionTestAccess.lockAllAndSnapshot(session);
         session.players().get(1).markDead();
         session.players().get(2).markDead();
         session.players().getFirst().markDead();

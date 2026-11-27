@@ -15,6 +15,10 @@ final class CartographyPageIndex extends CartographyPages {
         super(pages);
     }
 
+    CartographyPageIndex(CartographyPageSection section, Map<String, Integer> ordinals) {
+        super(section, ordinals);
+    }
+
     @Override
     public String matchingPage(String lastPageId, double x, double y, double z, MapPage replacement) {
         return regions().match(lastPageId, x, y, z, replacement);

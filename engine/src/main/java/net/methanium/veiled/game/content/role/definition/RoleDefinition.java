@@ -111,8 +111,17 @@ public record RoleDefinition(String id, RoleIdentitySpec identity, List<String> 
         return new RoleDefinition(id, identity, abilityIds, setup, value, victory, concepts);
     }
     public RoleDefinition withSetupConstraints(RoleSetupConstraint... constraints) {
-        return new RoleDefinition(id, identity, abilityIds, new RoleSetupSpec(setup.rosterModifier(), setup.hook(), List.of(constraints)), modifiers, victory, concepts);
+        return new RoleDefinition(id, identity, abilityIds,
+            new RoleSetupSpec(setup.rosterModifier(), setup.hook(), List.of(constraints), setup.publicExpansions()),
+            modifiers, victory, concepts);
     }
+
+    public RoleDefinition withPublicExpansions(PublicRoleExpansion... expansions) {
+        return new RoleDefinition(id, identity, abilityIds,
+            new RoleSetupSpec(setup.rosterModifier(), setup.hook(), setup.constraints(), List.of(expansions)),
+            modifiers, victory, concepts);
+    }
+
     public String nameTranslationKey() { return identity.text().name(); }
     public RoleArchetype rosterArchetype() { return id.equals("mummer") ? RoleArchetype.VILLAGER : identity.archetype(); }
     public String timingTranslationKey() { return identity.text().timing(); }

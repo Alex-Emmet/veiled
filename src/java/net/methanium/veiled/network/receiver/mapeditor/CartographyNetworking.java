@@ -55,6 +55,10 @@ public final class CartographyNetworking {
         return entry.history();
     }
 
+    static WorldIoExecutor worker(MinecraftServer server) {
+        return servers.computeIfAbsent(server, ignored -> new EditorPages()).worker;
+    }
+
     public static void registerTypes() {
         var client = PayloadTypeRegistry.clientboundPlay();
         client.register(CartographyManifestPayload.TYPE, CartographyManifestPayload.CODEC);
@@ -92,7 +96,9 @@ public final class CartographyNetworking {
         var status = status(server, player, request.sessionId());
         if (status == null) return;
         var id = player.getUUID();
-        var outcome = operations(id, request.sessionId()).recover(request.operationId(), status.draftRevision());
+        var history = operations(id, request.sessionId());
+        if (history.pending(request.operationId())) return;
+        var outcome = history.recover(request.operationId(), status.draftRevision());
         var editor = ServerRuntime.get(server).mapAdmin();
         editor.publishWorkspaceChanged(editor.workspaceFor(id));
         ServerPlayNetworking.send(player, new CartographyEditorAckPayload(request.sessionId(), request.operationId(),

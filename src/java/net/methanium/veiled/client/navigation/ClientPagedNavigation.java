@@ -15,10 +15,10 @@ import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
@@ -27,6 +27,8 @@ import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProg
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchController;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlanner;
+import net.methanium.veiled.infrastructure.navigation.search.PagedRouteResult;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -41,30 +43,31 @@ final class ClientPagedNavigation implements AutoCloseable {
     private record Binding(GuidanceTarget target, long boundaryGeneration, long accessRevision, ClientLevel level) {}
 
     private record Plan(long id, Binding binding, Vec3 position, NavigationObstacles obstacles,
-            PagedNavigationPlanner planner, PathJourneyPlanner roads) {
+            PagedNavigationPlanner planner, PathJourneyPlanner roads, ClientNavigationRetirement.Ticket retirement) {
         Runnable retainWork() { return roads == null ? planner.retainWork() : roads.retainWork(); }
         long retainedUnits() { return roads == null ? planner.retainedUnits() : roads.retainedUnits(); }
     }
 
     private sealed interface Outcome {
         long units();
-        record Road(PathJourneyPlanner.Result result, long units, PathJourneyPlanner.Progress progress) implements Outcome {}
-        record Ordinary(NavigationSearchResult result, long units) implements Outcome {}
+        record Road(PathJourneyPlanner.Result result, long units, PathJourneyPlanner.Progress diagnostic) implements Outcome {}
+        record Ordinary(PagedRouteResult result, long units) implements Outcome {}
     }
 
     private final NavigationManifestPayload manifest;
     private final ClientNavigationPages pages;
     private final NavigationSearchController searches;
     private final NavigationAccounting accounting;
-    private NavigationRouteProgress progress = new NavigationRouteProgress();
+    private final java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.CompletableFuture<Void>> retirements
+        = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private java.util.concurrent.CompletableFuture<Void> shutdown;
+    private final ClientRoutePlayback playback = new ClientRoutePlayback();
 
     private NavigationAccessSnapshot access = new NavigationAccessSnapshot(0, false, Set.of());
-    private NavigationRoute route = NavigationRoute.EMPTY;
-    private GuidanceJourney.Window window, nextWindow;
     private Binding accepted;
     private long requestSequence, routeGeneration;
     private Set<PathAssetKey> awaitingPaths = Set.of();
-    private Plan plan, acceptedRoad, scheduled;
+    private Plan plan, acceptedProducer, scheduled;
     private Set<PathAssetKey> awaitingRoadWindow = Set.of();
     private NavigationAccounting.Charge scratch, acceptedScratch, residentRoute;
     private Set<ShardedNavigationPage.Key> awaiting = Set.of();
@@ -85,7 +88,8 @@ final class ClientPagedNavigation implements AutoCloseable {
     boolean noRouteAvailable() { return accepted == null && roadRetryAt == 0 && (unreachable || failed); }
 
     boolean routePending() {
-        return accepted == null && (roadRetryAt != 0 || !unreachable && !failed && (plan != null || retryOrdinary));
+        return playback.continuationPending()
+            || accepted == null && (roadRetryAt != 0 || !unreachable && !failed && (plan != null || retryOrdinary));
     }
 
     void access(NavigationAccessSnapshot snapshot) {
@@ -125,15 +129,15 @@ final class ClientPagedNavigation implements AutoCloseable {
         if ((plan != null && !binding.equals(plan.binding())) || (accepted != null && !binding.equals(accepted))) invalidate();
 
         if (accepted != null) {
-            progress.update(route, position);
-            advanceRoadWindow(position, target);
-            NavigationPathRenderer.progress(progress.segmentIndex(), progress.fraction());
-            if (progress.distanceSquared() > 2.25) invalidate();
-            else if (tick % 10 == 0 && !localRouteClear(client, route, progress, position)) invalidate();
+            playback.progress.update(playback.route, position);
+            advanceWindow(position, target);
+            NavigationPathRenderer.progress(playback.progress.segmentIndex(), playback.progress.fraction());
+            if (playback.progress.distanceSquared() > 2.25) invalidate();
+            else if (tick % 10 == 0 && !localRouteClear(client, playback.route, playback.progress, position)) invalidate();
             else {
-                if (acceptedRoad != null && nextWindow == null && window.shouldPrefetch(progress.segmentIndex())) {
+                if (acceptedProducer != null && playback.next == null && playback.current.shouldPrefetch(playback.progress.segmentIndex())) {
                     var owner = SpatialWorkOwner.capture(client);
-                    if (owner != null) schedule(client, owner, acceptedRoad, window);
+                    if (owner != null) schedule(client, owner, acceptedProducer, playback.current);
                 }
                 if (plan == null && !roadsRetryDue() && !retryOrdinary) return;
             }
@@ -152,23 +156,18 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (plan == null || retryRoads || unreachable && tick % 20 == 0) {
             var region = new PositionRegion(target.destination(), target.objectId());
             boolean stableDestinations = pages.identity().formatVersion() == PagedNavigationFile.STABLE_DESTINATION_FORMAT;
-            boolean ordinary = !retryRoads && (unreachable || retryOrdinary || roadRetryAt != 0);
+            boolean ordinary = !retryRoads && (unreachable || retryOrdinary);
             var pathAccess = pages.pathAccess();
             boolean useRoads = !ordinary && pathAccess.hasCatalogue() && (!stableDestinations || region.objectId() != null);
-            if (retryRoads) roadRetryAt = 0;
             var seed = ClientNavigationObstacleTracker.seedGeometry(level, feet);
             var obstacles = seed.obstacles();
             if (!useRoads && unreachable && plan != null && plan.obstacles().equals(obstacles)) return;
+            var retirement = ClientNavigationRetirement.reserve();
+            if (retirement == null) return;
+            if (retryRoads) roadRetryAt = 0;
             clearSearch();
-            var movement = ClientBoundaryState.collisionPlan(context, manifest.dimension());
-            var planner = useRoads ? null
-                : new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions());
-            var roads = useRoads
-                ? new PathJourneyPlanner(pathAccess, pages,
-                    stableDestinations ? DestinationKey.authored(region) : DestinationKey.of(region), position, climbing,
-                    seed, movement, access.blockedPositions()) : null;
-            plan = new Plan(++requestSequence, binding, position, obstacles, planner, roads);
-            scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, plan.retainedUnits());
+            DestinationKey authored = useRoads ? (stableDestinations ? DestinationKey.authored(region) : DestinationKey.of(region)) : null;
+            createPlan(binding, region, authored, position, climbing, seed, retirement);
             trace(plan, "selected", useRoads ? "authored" : "physical");
         }
         schedule(client, owner, plan, null);
@@ -177,15 +176,15 @@ final class ClientPagedNavigation implements AutoCloseable {
     private boolean roadsRetryDue() { return roadRetryAt != 0 && tick - roadRetryAt >= 0; }
 
     private boolean acceptsCompletion(Minecraft client, SpatialWorkOwner owner, Plan request,
-            NavigationAccessSnapshot overlay, GuidanceJourney.Window previous) {
+            NavigationAccessSnapshot overlay, RouteWindow previous) {
         var binding = request.binding();
-        boolean owned = previous == null ? request == plan : request == acceptedRoad && previous == window;
+        boolean owned = previous == null ? request == plan : request == acceptedProducer && previous == playback.current;
         return owned && overlay == access && owner.current() && client.level == binding.level()
             && binding.boundaryGeneration() == ClientBoundaryState.generation()
             && Objects.equals(binding.target(), ClientSpatialState.target());
     }
 
-    private void schedule(Minecraft client, SpatialWorkOwner owner, Plan request, GuidanceJourney.Window previous) {
+    private void schedule(Minecraft client, SpatialWorkOwner owner, Plan request, RouteWindow previous) {
         if (searches.searching()) return;
         if (previous == null && (unreachable || failed)) return;
         if (previous == null && !pages.ready(awaiting)) {
@@ -203,11 +202,11 @@ final class ClientPagedNavigation implements AutoCloseable {
         searches.<Outcome>request(() -> {
             if (request.roads() != null) {
                 var result = request.roads().advance(budget, previous);
-                var progress = Veiled.LOGGER.isDebugEnabled() ? request.roads().progress() : null;
-                return new Outcome.Road(result, request.retainedUnits(), progress);
+                var diagnostic = Veiled.LOGGER.isDebugEnabled() ? request.roads().progress() : null;
+                return new Outcome.Road(result, request.retainedUnits(), diagnostic);
             }
             request.planner().access(overlay.blockedPositions());
-            var result = request.planner().search(budget);
+            var result = request.planner().searchWindows(budget, previous);
             return new Outcome.Ordinary(result, request.retainedUnits());
         }, outcome -> {
             scheduled = null;
@@ -218,14 +217,18 @@ final class ClientPagedNavigation implements AutoCloseable {
             } else awaitingRoadWindow = Set.of();
             switch (outcome) {
                 case Outcome.Ordinary(var result, var units) -> {
-                    scratch.resize(units);
-                    install(result, client, request);
-                }
-                case Outcome.Road(var result, var units, var progress) -> {
                     var charge = previous == null ? scratch : acceptedScratch;
                     charge.resize(units);
-                    if (progress != null && !(result instanceof PathJourneyPlanner.Result.Incomplete))
-                        trace(request, progress.stage().name(), progress);
+                    switch (result) {
+                        case PagedRouteResult.Ready(var candidate) -> installWindow(candidate, client, request, previous);
+                        case PagedRouteResult.Searching(var state) -> install(state, client, request);
+                    }
+                }
+                case Outcome.Road(var result, var units, var diagnostic) -> {
+                    var charge = previous == null ? scratch : acceptedScratch;
+                    charge.resize(units);
+                    if (diagnostic != null && !(result instanceof PathJourneyPlanner.Result.Incomplete))
+                        trace(request, diagnostic.stage().name(), diagnostic);
                     installRoad(result, client, request, previous);
                 }
             }
@@ -238,13 +241,15 @@ final class ClientPagedNavigation implements AutoCloseable {
                 trace(request, "asset transfer retry", assetKind);
                 int retry = tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS;
                 if (request.roads() == null) {
-                    clearSearch();
+                    if (previous != null) clearAcceptedProducer();
+                    else clearSearch();
                     retryOrdinary = true;
                     retryAt = retry;
                 } else {
-                    if (previous != null) clearAcceptedRoad();
+                    if (previous != null) clearAcceptedProducer();
+                    else clearSearch();
                     roadRetryAt = retry;
-                    if (previous == null || plan == null) startOrdinary(client, request);
+                    retryAt = retry;
                 }
                 return;
             }
@@ -253,13 +258,13 @@ final class ClientPagedNavigation implements AutoCloseable {
             clearSearch();
             if (request.roads() != null) roadRetryAt = 0;
             failed = true;
-            plan = new Plan(request.id(), request.binding(), request.position(), request.obstacles(), null, null);
+            plan = new Plan(request.id(), request.binding(), request.position(), request.obstacles(), null, null, null);
             Veiled.LOGGER.warn("Paged navigation search failed", failure);
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_SEARCH, failure);
         }, request.retainWork());
     }
 
-    private void installRoad(PathJourneyPlanner.Result result, Minecraft client, Plan request, GuidanceJourney.Window previous) {
+    private void installRoad(PathJourneyPlanner.Result result, Minecraft client, Plan request, RouteWindow previous) {
         switch (result) {
             case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> {
                 trace(request, "waiting for physical pages", pages);
@@ -272,38 +277,51 @@ final class ClientPagedNavigation implements AutoCloseable {
                 else awaitingRoadWindow = missing;
                 pages.requestPaths(missing);
             }
-            case PathJourneyPlanner.Result.Ready(var candidate) -> {
-                if (previous == null) {
-                    if (!installRoute(candidate.route(), client, request.binding())) return;
-                    roadRetryAt = 0;
-                    window = candidate;
-                    if (candidate.last()) clearSearch();
-                    else {
-                        acceptedRoad = request;
-                        acceptedScratch = scratch;
-                        plan = null;
-                        scratch = null;
-                    }
-                } else {
-                    nextWindow = candidate;
-                    if (candidate.last()) clearAcceptedRoad();
-                    chargeRoute();
-                    trace(request, "window ready", candidate.startSegment());
-                }
-            }
+            case PathJourneyPlanner.Result.Ready(var candidate) -> installWindow(candidate, client, request, previous);
             case PathJourneyPlanner.Result.NotApplicable(var reason) -> {
                 trace(request, "authored route unavailable", reason);
                 roadRetryAt = 0;
                 if (previous == null) startOrdinary(client, request);
-                else clearAcceptedRoad();
+                else clearAcceptedProducer();
+            }
+            case PathJourneyPlanner.Result.ResourceUnavailable ignored -> {
+                trace(request, "authored search resource limit", null);
+                if (previous != null) {
+                    clearAcceptedProducer();
+                } else {
+                    clearSearch();
+                    failed = true;
+                    plan = new Plan(request.id(), request.binding(), request.position(), request.obstacles(), null, null, null);
+                }
             }
             case PathJourneyPlanner.Result.Incomplete ignored -> {}
         }
     }
 
+    private void installWindow(RouteWindow candidate, Minecraft client, Plan request, RouteWindow previous) {
+        if (previous == null) {
+            if (!installRoute(candidate.route(), client, request.binding())) return;
+            roadRetryAt = 0;
+            playback.current = candidate;
+            if (candidate.last()) clearSearch();
+            else {
+                acceptedProducer = request;
+                acceptedScratch = scratch;
+                plan = null;
+                scratch = null;
+            }
+            render(request.binding().target());
+        } else {
+            playback.next = candidate;
+            if (candidate.last()) clearAcceptedProducer();
+            chargeRoute();
+            trace(request, "window ready", candidate.startSegment());
+        }
+    }
+
     private void startOrdinary(Minecraft client, Plan request) {
         clearSearch();
-        if (accepted != null && window == null) return;
+        if (accepted != null && playback.current == null) return;
         var player = client.player;
         if (player == null) return;
         var feet = player.blockPosition();
@@ -316,30 +334,40 @@ final class ClientPagedNavigation implements AutoCloseable {
 
         var position = player.position();
         var seed = ClientNavigationObstacleTracker.seedGeometry(level, feet);
-        var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
-        var planner = new PagedNavigationPlanner(pages, new PositionRegion(request.binding().target().destination()), position,
-            climbing, seed, movement, access.blockedPositions());
-        plan = new Plan(++requestSequence, request.binding(), position, seed.obstacles(), planner, null);
-        scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, planner.retainedUnits());
+        var retirement = ClientNavigationRetirement.reserve();
+        if (retirement == null) {
+            retryOrdinary = true;
+            return;
+        }
+        createPlan(request.binding(), new PositionRegion(request.binding().target().destination()), null,
+            position, climbing, seed, retirement);
         trace(plan, "selected", "physical fallback");
     }
 
-    private void advanceRoadWindow(Vec3 position, GuidanceTarget target) {
-        if (nextWindow == null) return;
-        long segment = window.startSegment() + progress.segmentIndex();
-        if (segment <= nextWindow.startSegment()) return;
-        progress.moveTo(Math.toIntExact(segment - nextWindow.startSegment()), progress.fraction());
-        route = nextWindow.route();
-        window = nextWindow;
-        nextWindow = null;
+    private void createPlan(Binding binding, PositionRegion region, DestinationKey authored, Vec3 position, boolean climbing,
+            NavigationSeedGeometry seed, ClientNavigationRetirement.Ticket retirement) {
+        try {
+            var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
+            var planner = authored == null
+                ? new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions()) : null;
+            var roads = authored == null ? null : new PathJourneyPlanner(pages.pathAccess(), pages, authored,
+                position, climbing, seed, movement, access.blockedPositions());
+            plan = new Plan(++requestSequence, binding, position, seed.obstacles(), planner, roads, retirement);
+        } catch (RuntimeException | Error failure) {
+            retirement.releaseUnused();
+            throw failure;
+        }
+        scratch = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, plan.retainedUnits());
+    }
+
+    private void advanceWindow(Vec3 position, GuidanceTarget target) {
+        if (!playback.advance(position)) return;
         chargeRoute();
-        progress.update(route, position);
         render(target);
     }
 
     private void chargeRoute() {
-        long units = route.waypoints().size() + (long) route.segments().size();
-        if (nextWindow != null) units += nextWindow.route().waypoints().size() + nextWindow.route().segments().size();
+        long units = playback.retainedUnits();
         if (residentRoute == null) residentRoute = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, units);
         else residentRoute.resize(units);
     }
@@ -381,12 +409,12 @@ final class ClientPagedNavigation implements AutoCloseable {
             clearSearch();
             return false;
         }
-        clearAcceptedRoad();
+        clearAcceptedProducer();
         accepted = binding;
-        window = nextWindow = null;
+        playback.current = playback.next = null;
         routeGeneration = ClientNavigationService.nextRouteGeneration();
-        progress = projection;
-        route = candidate;
+        playback.progress = projection;
+        playback.route = candidate;
         chargeRoute();
         render(binding.target());
         trace(plan, "accepted", candidate.segments().size());
@@ -394,9 +422,9 @@ final class ClientPagedNavigation implements AutoCloseable {
     }
 
     private void render(GuidanceTarget target) {
-        NavigationPathRenderer.update(new GuidanceRoute(manifest.contextSequence(), manifest.dimension(), target, route,
-            routeGeneration, window == null ? 0 : window.startSegment(), window == null ? 0 : window.startDistance()));
-        NavigationPathRenderer.progress(progress.segmentIndex(), progress.fraction());
+        NavigationPathRenderer.update(new GuidanceRoute(manifest.contextSequence(), manifest.dimension(), target, playback.route,
+            routeGeneration, playback.current == null ? 0 : playback.current.startSegment(), playback.current == null ? 0 : playback.current.startDistance()));
+        NavigationPathRenderer.progress(playback.progress.segmentIndex(), playback.progress.fraction());
     }
 
     private void trace(Plan request, String stage, Object outcome) {
@@ -406,14 +434,14 @@ final class ClientPagedNavigation implements AutoCloseable {
             binding.target().targetRevision(), manifest.revision(), manifest.hash(), binding.accessRevision(), routeGeneration, stage, outcome);
     }
 
-    private boolean localRouteClear(Minecraft client, NavigationRoute route, NavigationRouteProgress progress, Vec3 position) {
+    private boolean localRouteClear(Minecraft client, NavigationRoute candidateRoute, NavigationRouteProgress candidateProgress, Vec3 position) {
         return ClientNavigationObstacleTracker.localObstacles(client.level, client.player.blockPosition())
-            .allows(position, localWaypoints(route, progress));
+            .allows(position, localWaypoints(candidateRoute, candidateProgress));
     }
 
-    private static List<Vec3> localWaypoints(NavigationRoute route, NavigationRouteProgress progress) {
-        var points = route.waypoints();
-        int start = Math.min(progress.segmentIndex() + 1, points.size());
+    private static List<Vec3> localWaypoints(NavigationRoute candidateRoute, NavigationRouteProgress candidateProgress) {
+        var points = candidateRoute.waypoints();
+        int start = Math.min(candidateProgress.segmentIndex() + 1, points.size());
         return points.subList(start, Math.min(start + 3, points.size()));
     }
 
@@ -440,11 +468,11 @@ final class ClientPagedNavigation implements AutoCloseable {
 
     private void releasePlanner(Plan request, NavigationAccounting.Charge charge) {
         if (request == null || request.planner() == null && request.roads() == null) return;
-        var retired = request.roads() == null ? request.planner().retire() : request.roads().retire();
-        retired.whenComplete((ignored, failure) -> {
-            if (charge != null) charge.close();
-            if (failure != null) Veiled.LOGGER.warn("Navigation planner cleanup failed", failure);
-        });
+        var receipt = request.retirement().retire(request.id(),
+            request.roads() == null ? request.planner()::retire : request.roads()::retire,
+            () -> { if (charge != null) charge.close(); });
+        retirements.add(receipt);
+        receipt.thenRun(() -> retirements.remove(receipt));
     }
 
     void invalidate() {
@@ -455,7 +483,7 @@ final class ClientPagedNavigation implements AutoCloseable {
 
     private void clearSearch() {
         cancelWork(plan);
-        if (acceptedRoad == null) pages.cancelRequests();
+        if (acceptedProducer == null) pages.cancelRequests();
         releasePlanner(plan, scratch);
         plan = null;
         scratch = null;
@@ -467,26 +495,31 @@ final class ClientPagedNavigation implements AutoCloseable {
         unreachable = false;
     }
 
-    private void clearAcceptedRoad() {
-        cancelWork(acceptedRoad);
-        releasePlanner(acceptedRoad, acceptedScratch);
-        acceptedRoad = null;
+    private void clearAcceptedProducer() {
+        cancelWork(acceptedProducer);
+        releasePlanner(acceptedProducer, acceptedScratch);
+        acceptedProducer = null;
         acceptedScratch = null;
         awaitingRoadWindow = Set.of();
     }
 
     private void clearRoute() {
-        clearAcceptedRoad();
-        route = NavigationRoute.EMPTY;
-        window = nextWindow = null;
+        clearAcceptedProducer();
+        playback.clear();
         accepted = null;
         if (residentRoute != null) residentRoute.close();
         residentRoute = null;
-        progress.reset();
         NavigationPathRenderer.clear();
     }
 
-    @Override public void close() {
+    java.util.concurrent.CompletableFuture<Void> retire() {
+        if (shutdown != null) return shutdown.copy();
         invalidate();
+        var workerSettlement = searches.retire();
+        shutdown = java.util.concurrent.CompletableFuture.allOf(workerSettlement,
+            java.util.concurrent.CompletableFuture.allOf(retirements.toArray(java.util.concurrent.CompletableFuture[]::new)));
+        return shutdown.copy();
     }
+
+    @Override public void close() { retire(); }
 }

@@ -97,7 +97,8 @@ final class AcousticFieldCache {
         while (retired.hasNext()) {
             var entry = retired.next();
             var request = wanted.get(entry.getKey());
-            if (request != null && entry.getValue().covers(request.listenerCells())) continue;
+            if (request != null && entry.getValue().covers(request.listenerCells())
+                    && entry.getValue().current(request.traversal())) continue;
             retainOptional(entry.getKey(), entry.getValue());
             retired.remove();
         }
@@ -118,6 +119,8 @@ final class AcousticFieldCache {
                 field = optionalFields.remove(key);
                 if (field != null) bytes -= field.estimatedBytes();
             }
+            if (field != null && (!field.covers(request.listenerCells()) || !field.current(request.traversal()))) field = null;
+            if (field == null) field = compatible(request);
             if (field != null) {
                 hits++;
                 net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
@@ -174,8 +177,27 @@ final class AcousticFieldCache {
         var request = wanted.get(key);
         recordSearch(result.field());
         if (released || key.geometryGeneration() != generation || key.portalRevision() != revision
-                || request == null || !result.field().covers(request.listenerCells())) return;
+                || request == null || !result.field().covers(request.listenerCells())
+                || !result.field().current(request.traversal())) return;
         activeFields.put(key, result.field());
+    }
+
+    private IndexedAcousticDistanceField compatible(AcousticFieldRequest request) {
+        var key = request.key();
+        var entries = optionalFields.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            var previous = entry.getKey();
+            var field = entry.getValue();
+            if (!previous.source().equals(key.source()) || previous.medium() != key.medium()
+                    || previous.mode() != key.mode() || previous.profile() != key.profile()
+                    || previous.geometryGeneration() != key.geometryGeneration() || previous.maxCost() != key.maxCost()
+                    || !field.covers(request.listenerCells()) || !field.current(request.traversal())) continue;
+            entries.remove();
+            bytes -= field.estimatedBytes();
+            return field;
+        }
+        return null;
     }
 
     private void recordSearch(IndexedAcousticDistanceField field) {

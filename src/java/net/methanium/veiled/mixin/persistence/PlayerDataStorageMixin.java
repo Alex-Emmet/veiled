@@ -63,7 +63,12 @@ public abstract class PlayerDataStorageMixin implements MinecraftPlayerDataSave 
     private void veiled$submitVanillaSave(Player player, CallbackInfo ci) {
         ci.cancel();
         try {
-            veiled$submit((ServerPlayer) player, SavePurpose.VANILLA);
+            var serverPlayer = (ServerPlayer) player;
+            boolean finalSave = serverPlayer.hasDisconnected() || serverPlayer.level().getServer().isStopped();
+            if (veiled$submit(serverPlayer, finalSave ? SavePurpose.FINAL : SavePurpose.VANILLA).isEmpty()) {
+                if (finalSave) Veiled.LOGGER.error("Final player save capacity exhausted for {}", player.getPlainTextName());
+                else Veiled.LOGGER.warn("Player save capacity exhausted for {}", player.getPlainTextName());
+            }
         } catch (RuntimeException failure) {
             Veiled.LOGGER.warn("Failed to capture player data for {}", player.getPlainTextName(), failure);
         }

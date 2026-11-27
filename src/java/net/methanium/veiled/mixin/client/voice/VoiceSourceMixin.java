@@ -16,6 +16,6 @@ public abstract class VoiceSourceMixin implements net.methanium.veiled.client.vo
 
     @Inject(method = "closeSync", at = @At("HEAD"), remap = false)
     private void veiled$voiceSourceClosed(CallbackInfo ci) {
-        if (source != 0) ClientVoiceEventBridge.sourceClosed(source);
+        if (source != 0) ClientVoiceEventBridge.sourceClosed(source, audioChannelId);
     }
 }

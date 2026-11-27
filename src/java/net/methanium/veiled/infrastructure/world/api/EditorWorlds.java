@@ -10,7 +10,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.minecraft.server.level.ServerPlayer;
 
-public interface EditorWorlds extends TemplateWorlds, EditorInspectionWorlds {
+public interface EditorWorlds extends TemplateWorlds, EditorInspectionWorlds, RuntimeReleaseWorlds {
     CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor);
     default CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor, PublishedMatchSource source) {
         return CompletableFuture.failedFuture(new IllegalStateException("Immutable editor templates are unavailable"));
@@ -29,5 +29,4 @@ public interface EditorWorlds extends TemplateWorlds, EditorInspectionWorlds {
     void leaveScene(ServerPlayer player);
     void enterLobby(ServerPlayer player);
     void releasePreparation(RuntimeMap runtime);
-    void release(RuntimeMap runtime);
 }

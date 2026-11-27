@@ -22,8 +22,11 @@ public final class CoreSelectedRoles {
     private CoreSelectedRoles() {}
 
     public static void initialize() {
-        register("snake_charmer", Team.GOOD, RoleArchetype.VILLAGER, "snake_charmer_choose",
-            RoleSetupHooks.NONE, RoleSetupConstraints.otherRole("an Instigator", role -> role.archetype() == RoleArchetype.INSTIGATOR));
+        RoleRegistry.register(definition("snake_charmer", Team.GOOD, RoleArchetype.VILLAGER,
+            List.of("snake_charmer_choose"), RoleSetupHooks.NONE)
+            .withPublicExpansions(new PublicRoleExpansion(PublicRoleExpansion.PrerequisiteScope.CONFIGURED,
+                Set.of("lunatic"), Set.of(), Set.of(RoleArchetype.INSTIGATOR)))
+            .withSetupConstraints(RoleSetupConstraints.otherRole("an Instigator", role -> role.archetype() == RoleArchetype.INSTIGATOR)));
         RoleRegistry.register(definition("lunatic", Team.GOOD, RoleArchetype.BURDENER, List.of(), new RoleSetupHook() {
             @Override public void initialSetup(GameSession session, GamePlayer player, RoleInstance role) { present(session, player); }
             @Override public void onTransformInto(GameSession session, GamePlayer player, RoleInstance role) { present(session, player); }

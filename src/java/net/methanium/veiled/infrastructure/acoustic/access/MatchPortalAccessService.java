@@ -29,6 +29,19 @@ public final class MatchPortalAccessService {
     private static final int KNOCK_COOLDOWN_TICKS = 4;
     private final Map<UUID, Long> nextKnockTick = new HashMap<>();
     private final AcousticTopology topology;
+    private final PortalProjectionTransport pageTransport;
+    private MatchPortalStateController sampledStates;
+    private boolean preparing;
+    public record Preparation(Object identity, UUID request, net.methanium.veiled.spatial.portal.PortalProjectionHeader header,
+            java.util.Set<net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address> required, boolean installed) {
+        public Preparation { required = java.util.Set.copyOf(required); }
+    }
+    private record RequiredProjection(UUID request, net.methanium.veiled.spatial.portal.PortalProjectionHeader header,
+            java.util.Set<net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address> required) {}
+    private record PolicyInput(net.methanium.veiled.game.session.state.MatchPhase phase, boolean home, boolean administrator,
+            MatchPortalStateController states, long revision) {}
+    private record CachedProjection(PolicyInput input, net.methanium.veiled.spatial.portal.PortalProjectionSnapshot projection) {}
+    private final Map<UUID, CachedProjection> projections = new HashMap<>();
     private final GameSession session;
     private final ServerLevel level;
     private final Map<UUID, ServerPlayer> notified = new HashMap<>();
@@ -64,6 +77,39 @@ public final class MatchPortalAccessService {
             return DoorRoomSides.resolve(topology, portal.doorHalf() == DoubleBlockHalf.UPPER
                 ? portal.position().below() : portal.position());
         });
+        pageTransport = new PortalProjectionTransport(session.matchId().value(),
+            (player, signature) -> signature.equals(portalProjection(player, sampledStates, session.phase())),
+            () -> sampledStates == null ? 0 : sampledStates.policyRevision());
+    }
+
+    public void beginPreparation() {
+        preparing = true;
+        pageTransport.staged(true);
+    }
+
+    public void adoptPrepared() {
+        preparing = false;
+        pageTransport.staged(false);
+    }
+
+    public Preparation preparation(ServerPlayer player, AcousticRoomId house, AcousticRoomId occupied) {
+        var projection = portalProjection(player, sampledStates, session.phase());
+        if (!ServerPlayNetworking.canSend(player, net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload.TYPE))
+            return new Preparation(projection, null, null, java.util.Set.of(), true);
+        var required = new java.util.HashSet<net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address>();
+        for (var entrance : entrances.values()) {
+            var portal = entrance.portal();
+            if (portal.kind() == net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR
+                    && portal.doorHalf() == DoubleBlockHalf.LOWER && !portal.decorative()
+                    && (entrance.connected().contains(house) || occupied != null && entrance.connected().contains(occupied)))
+                required.add(net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address.containing(portal.position()));
+        }
+        if (required.size() > 128) throw new IllegalStateException("Required local portal coverage exceeds the installation allowance");
+        var ready = pageTransport.preparation(player, required);
+        if (ready == null) return null;
+        var included = required.stream().filter(ready.header().coverage()::contains).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var identity = new RequiredProjection(ready.request(), ready.header(), included);
+        return new Preparation(identity, ready.request(), ready.header(), included, ready.installed());
     }
 
     public boolean mayOperate(ServerPlayer player, BlockPos pos) {
@@ -158,13 +204,16 @@ public final class MatchPortalAccessService {
     }
 
     public void synchronize(MatchPortalStateController states, net.methanium.veiled.game.session.state.MatchPhase phase) {
-        boolean enabled = knockingPermitted();
+        sampledStates = states;
+        boolean enabled = !preparing && knockingPermitted();
         if (enabled != targetsEnabled) notified.clear();
         targetsEnabled = enabled;
         var present = level.players().stream().map(ServerPlayer::getUUID)
             .collect(java.util.stream.Collectors.toSet());
         notified.keySet().retainAll(present);
         portalDeliveries.keySet().retainAll(present);
+        projections.keySet().retainAll(present);
+        pageTransport.retain(present);
         // Resolve live connections, including reconnects, from the runtime's current players.
         for (var player : level.players()) {
             if (session.findPlayer(player.getUUID()) == null || notified.get(player.getUUID()) == player) continue;
@@ -172,11 +221,14 @@ public final class MatchPortalAccessService {
             notified.put(player.getUUID(), player);
         }
         for (var player : level.players()) {
-            var signature = portalSnapshot(player, states, phase, 0);
+            var projection = portalProjection(player, states, phase);
+            if (pageTransport.synchronize(player, projection, states == null ? 0 : states.policyRevision())) continue;
+            if (preparing) continue;
+            var signature = projection.legacy(0);
             var previous = portalDeliveries.get(player.getUUID());
             if (previous != null && previous.player() == player && previous.signature().equals(signature)) continue;
             long revision = previous == null ? 0 : previous.revision() + 1;
-            var snapshot = portalSnapshot(player, states, phase, revision);
+            var snapshot = projection.legacy(revision);
             ServerPlayNetworking.send(player, snapshot);
             portalDeliveries.put(player.getUUID(), new PortalDelivery(player, signature, revision));
         }
@@ -186,12 +238,14 @@ public final class MatchPortalAccessService {
         synchronize(null, session.phase());
     }
 
-    private net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload portalSnapshot(
-            ServerPlayer player, MatchPortalStateController states, net.methanium.veiled.game.session.state.MatchPhase phase,
-            long revision) {
-        var doors = new java.util.ArrayList<net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule>();
+    private net.methanium.veiled.spatial.portal.PortalProjectionSnapshot portalProjection(
+            ServerPlayer player, MatchPortalStateController states, net.methanium.veiled.game.session.state.MatchPhase phase) {
         boolean adminBypass = net.methanium.veiled.server.observer.ObserverInteractionPolicy.administrator(player,
             net.methanium.veiled.server.ServerRuntime.get(level.getServer()));
+        var input = new PolicyInput(phase, session.home(player.getUUID()), adminBypass, states, states == null ? 0 : states.policyRevision());
+        var previous = projections.get(player.getUUID());
+        if (previous != null && previous.input().equals(input)) return previous.projection();
+        var doors = new java.util.ArrayList<net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule>();
         for (var entrance : entrances.values()) {
             var portal = entrance.portal();
             if (portal.kind() != net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR || portal.decorative()
@@ -206,17 +260,22 @@ public final class MatchPortalAccessService {
                 ownership.owners().containsKey(sides.interior()), ownership.owners().containsKey(sides.exterior()),
                 states != null && states.isBreached(portal.position())));
         }
-        boolean locked = phase == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
-            || phase == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION || session.home(player.getUUID());
-        return new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload(
-            session.matchId().value(), level.dimension().identifier(), revision, phase, locked, adminBypass, doors);
+        boolean locked = phase == net.methanium.veiled.game.session.state.MatchPhase.STARTING
+            || phase == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
+            || phase == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION || input.home();
+        var projection = new net.methanium.veiled.spatial.portal.PortalProjectionSnapshot(
+            session.matchId().value(), level.dimension().identifier(), phase, locked, adminBypass, doors);
+        projections.put(player.getUUID(), new CachedProjection(input, projection));
+        return projection;
     }
 
     public void release() {
+        pageTransport.release();
         var pendingPortalNotifications = java.util.List.copyOf(portalDeliveries.values());
         var pendingKnockNotifications = java.util.List.copyOf(notified.values());
 
         portalDeliveries.clear();
+        projections.clear();
         notified.clear();
         nextKnockTick.clear();
         targetsEnabled = false;

@@ -39,7 +39,12 @@ class NightMovementTest {
                 PlayerMovementPort movement = new PlayerMovementPort() {
                     public boolean online(UUID player) { return true; }
                     public boolean readyForContainment(UUID player) { return true; }
-                    public void installPositionState(UUID player, PositionState state) {}
+                    public PreparedPositionChange preparePositionState(UUID player, PositionState state) {
+                        return preparePositionRelease(player);
+                    }
+                    public PreparedPositionChange preparePositionRelease(UUID player) {
+                        return PreparedPositionChange.once(() -> {}, () -> valid[0] = null, installed -> {});
+                    }
                     public void validatePlacement(UUID player, PositionAssignment assignment) {}
                     public boolean inside(UUID player, PositionConstraint constraint) {
                         return constraint instanceof PositionConstraint.Room required && required.room().equals(topology.nightRooms().roomAt(position[0]));

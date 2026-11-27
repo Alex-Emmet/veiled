@@ -167,6 +167,44 @@ final class H2PublicationArtifactReceiptTest {
         }
     }
 
+    @Test
+    void exactPlanRetainsCompiledRevisionsAndRebuildsDefinitionMetadata() throws Exception {
+        var map = geometry().definition();
+        var candidate = new MapDefinition(map.schemaVersion(), map.id(), "Renamed", map.worldTemplateId(), map.playArea(),
+            map.verticalBounds(), map.daySpawn(), map.playerSlots(), map.executionPositions(), map.gameDefaults(), map.revision() + 1,
+            map.meetingArea(), map.cartography(), map.artifactRevision(), map.kind(), map.spatial(), map.panorama(), map.paths(),
+            map.boundaryCompilerVersion());
+        try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 3)) {
+            var source = db.repository().createMap(id(1));
+            var repo = db.publications();
+            try (var pinned = db.repository().pin(source)) {
+                var navigation = net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity.capture(pinned, map, () -> {});
+                var previous = ImmutableMapPublication.begin(repo, source, map, id(10), id(2), PublicationReceiptBinding.digest("world"),
+                    PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), PublicationReceiptBinding.digest("world")), navigation);
+                var bytes = Files.writeString(directory.resolve("compiled"), "compiled bytes");
+                for (var kind : ArtifactKind.values()) {
+                    if (kind == ArtifactKind.MAP_DEFINITION) continue;
+                    repo.install(previous.intent(), kind, bytes, persisted -> {
+                        var digest = new Digest(net.methanium.veiled.hosting.catalogue.archive.PackageHashes.sha256(persisted));
+                        return new ValidatedArtifact(new Blob(digest, Files.size(persisted), "application/test"),
+                            previous.intent().compatibility(kind), digest);
+                    });
+                }
+                MapDefinitionPublication.install(repo, previous.intent(), map);
+                repo.publish(previous.intent());
+                var plan = ImmutableMapPublication.planReuse(repo, source, candidate, navigation).orElseThrow();
+                assertEquals(ImmutableMapPublication.ArtifactDecision.REBUILD, plan.artifacts().get(ArtifactKind.MAP_DEFINITION));
+                assertEquals(ImmutableMapPublication.ArtifactDecision.VERIFIED_REUSE, plan.artifacts().get(ArtifactKind.NAVIGATION));
+                assertEquals(map.artifactRevision(), plan.definition().artifactRevision());
+                assertEquals(previous.intent().worldSnapshot(), plan.worldSnapshot());
+                assertTrue(ImmutableMapPublication.planReuse(repo, source, candidate.withArtifactRevision(candidate.revision()), navigation).isEmpty());
+                var changed = new net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity(navigation.pathDigest(),
+                    navigation.destinationDigest(), PublicationReceiptBinding.digest("changed boundary").hex(), navigation.hasAuthoredIntent());
+                assertTrue(ImmutableMapPublication.planReuse(repo, source, candidate, changed).isEmpty());
+            }
+        }
+    }
+
     private Path template(String directoryName, MapDefinition map) throws Exception {
         var root = Files.createDirectory(directory.resolve(directoryName));
         var region = Files.createDirectories(root.resolve("dimension/region"));

@@ -31,7 +31,7 @@ public final class NightDeferralService {
         return wasDeferred(session.round() - 1) || pending.stream().anyMatch(action -> action.resolveRound() == session.round());
     }
     public boolean wasDeferred(int round) {
-        return session.ledger().timeline().stream().anyMatch(fact -> fact.value() instanceof NightDeferred deferred && deferred.round() == round);
+        return session.ledger().factValues(NightDeferred.class).stream().anyMatch(deferred -> deferred.round() == round);
     }
     public boolean active() { return wasDeferred(session.round()); }
 
@@ -39,6 +39,8 @@ public final class NightDeferralService {
         var actions = new ArrayList<>(selected.stream()
             .filter(action -> action.ability().definition().resolutionTiming() == ResolutionTiming.NIGHT_END).toList());
         actions.addAll(automaticActions(executor));
+        var source = session.ledger().facts(NightDeferred.class).reversed().stream()
+            .filter(fact -> fact.value().round() == session.round()).findFirst().orElse(null);
         for (var action : actions) {
             var locked = action.ability().lockedCopy();
             if (locked.definition().id().equals("hydra_resolve"))
@@ -47,12 +49,9 @@ public final class NightDeferralService {
             pending.add(new LockedNightAction(action.actor(), locked, action.intent(), action.event(), action.selectedRound(),
                 session.round() + 1, action.ownerRoleGeneration(), action.selectionSequence(), action.selectionSpec(),
                 null, action.executionId(), action.ownerLife()));
-            var source = session.ledger().timeline().stream().filter(fact -> fact.value() instanceof NightDeferred deferred
-                && deferred.round() == session.round()).reduce((first, second) -> second).orElse(null);
             if (source != null) {
-                var deferred = (NightDeferred) source.value();
                 session.ledger().causalFact(session.factContext(), new DeferredAction(source.id(),
-                    net.methanium.veiled.game.history.role.HistoricalIdentity.from(session.player(deferred.source())), action.executionId()));
+                    net.methanium.veiled.game.history.role.HistoricalIdentity.from(session.player(source.value().source())), action.executionId()));
             }
             if (action.event() != null && action.ability().definition().resetPolicy() == UseResetPolicy.NEVER) action.ability().consume();
         }

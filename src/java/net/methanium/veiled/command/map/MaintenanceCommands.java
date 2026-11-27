@@ -78,9 +78,15 @@ public final class MaintenanceCommands {
         if (ancillary.isEmpty()) CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.ancillary.none");
         else {
             CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.ancillary.header", ancillary.size());
-            for (var status : ancillary) CommandOutput.sendTranslated(source,
-                "command.veiled.maintenance.cleanup.ancillary.entry", status.matchId(), status.failures(),
-                status.pendingSteps(), status.queuedTicks(), status.nextRetryTicks(), valueOrNone(status.lastFailure()));
+            for (var status : ancillary) {
+                if (!status.pendingSteps().isEmpty()) CommandOutput.sendTranslated(source,
+                    "command.veiled.maintenance.cleanup.ancillary.entry", status.matchId(), status.failures(),
+                    status.pendingSteps(), status.queuedTicks(), status.nextRetryTicks(), valueOrNone(status.lastFailure()));
+                var journal = status.journal();
+                if (journal.output() != net.methanium.veiled.game.session.state.DetachedMatchCleanup.JournalStep.NOT_REQUIRED)
+                    CommandOutput.sendTranslated(source, "command.veiled.maintenance.cleanup.journal", status.matchId(),
+                        journal.output(), journal.workerStopped(), journal.resources(), valueOrNone(status.lastFailure()));
+            }
         }
     }
 

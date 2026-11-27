@@ -46,6 +46,7 @@ final class MorningLifecycle {
                 }
                 case ITEMS -> {
                     morningItems = session.beginMorningItems(round);
+                    if (morningItems == null) return false;
                     morningStep = MorningStep.SHOP_EVENTS;
                 }
                 case SHOP_EVENTS -> {

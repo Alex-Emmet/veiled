@@ -58,6 +58,7 @@ public final class RuntimeDiagnostics {
         lines.add("operational tick failures=" + operational.failures() + ", last failure=" + operational.lastFailure());
         if (operational.faultedMatchId() != null) lines.add("faulted match=" + operational.faultedMatchId() + ", reason=" + operational.faultedMatchReason());
         startup.matchPreparationProgress().ifPresent(progress -> lines.add("match preparation stage=" + progress.stage()
+            + ", state=" + progress.state() + ", unit=" + progress.unit()
             + ", progress=" + progress.completed() + "/" + progress.total() + ", detail=" + progress.detail()));
         lines.add("world-host leases=" + worlds.leases() + ", match=" + worlds.matchLeases()
             + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases() + ", lobby=" + worlds.lobbyLeases()

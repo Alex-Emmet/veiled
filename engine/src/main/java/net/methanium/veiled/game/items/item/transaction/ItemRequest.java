@@ -3,6 +3,7 @@ package net.methanium.veiled.game.items.item.transaction;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.ItemPopupCommand;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.ItemMutation;
 
 public sealed interface ItemRequest {
@@ -12,7 +13,7 @@ public sealed interface ItemRequest {
             UUID occupant, long occupantRevision) implements ItemRequest {}
     record Install(UUID camera, UUID attachment, int slot) implements ItemRequest {}
     record Popup(ItemPopupCommand command) implements ItemRequest {}
-    record Retrieve(UUID item, int slot, long revision) implements ItemRequest {}
+    record Lantern(UUID item, ItemLocation source, ItemLocation destination, long revision) implements ItemRequest {}
     record UseTool(UUID item, long revision) implements ItemRequest {}
     record TearOut(UUID notebook, int page, int slot, long revision) implements ItemRequest {}
 }

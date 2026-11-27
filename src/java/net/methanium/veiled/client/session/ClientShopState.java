@@ -35,9 +35,10 @@ public final class ClientShopState {
         if (recoveryRequest != null && ++recoveryTicks < 100) return;
         recoveryRequest = null;
         if (recoveryAttempts >= 3) return;
-        recoveryRequest = UUID.randomUUID(); recoveryTicks = 0; recoveryAttempts++;
-        ClientParticipantRequests.send(Family.SHOP_READ, game.matchId(), recoveryRequest,
-            new RequestShopViewPayload(game.matchId(), recoveryRequest));
+        var request = UUID.randomUUID();
+        if (!ClientParticipantRequests.send(Family.SHOP_READ, game.matchId(), request,
+                new RequestShopViewPayload(game.matchId(), request)).submitted()) return;
+        recoveryRequest = request; recoveryTicks = 0; recoveryAttempts++;
         net.methanium.veiled.client.diagnostics.ClientUiOpening.requestSent("shop");
     }
 

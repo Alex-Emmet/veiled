@@ -50,6 +50,13 @@ public final class AcousticCompilationJob {
     private AcousticArtifactStore acousticStaging;
     private PartitionWindow partitions;
     private java.util.concurrent.Executor artifactIo;
+    private java.util.function.Consumer<AutoCloseable> cleanupAdmission;
+
+    AcousticCompilationJob cleanupAdmission(java.util.function.Consumer<AutoCloseable> admission) {
+        cleanupAdmission = admission;
+        return this;
+    }
+
 
     public AcousticCompilationJob(ServerLevel level, MapDefinition map) {
         this(level, map, java.util.concurrent.ForkJoinPool.commonPool());
@@ -242,7 +249,7 @@ public final class AcousticCompilationJob {
                 && (policy != NavigationPublicationMode.DISABLED || partitions != null && !authoredPaths)) {
             var mode = authoredPaths ? NavigationPublicationMode.REQUIRED : policy;
             parallel = new ParallelMapCompilation(worker, artifactIo, acoustics, staging, definition, capturedBounds, captured,
-                capturedSpool, mode, preparation, captureWall, copied, reused, partitions, source);
+                capturedSpool, mode, preparation, captureWall, copied, reused, partitions, source, cleanupAdmission);
             roomFuture = parallel.result();
             var settled = workerFinished;
             parallel.finished().whenComplete((ignored, failure) -> {
@@ -317,7 +324,7 @@ public final class AcousticCompilationJob {
             }
             catch (Throwable failure) { completion.completeExceptionally(failure); }
             finally {
-                if (result != null) result.discard();
+                if (result != null) result.discard(cleanupAdmission);
                 else discard(stagedAcoustics);
             }
             return null;
@@ -376,20 +383,23 @@ public final class AcousticCompilationJob {
 
     void discardOnWorker(MapCompilationResult result) {
         if (artifactIo == null) {
-            result.discard();
+            result.discard(cleanupAdmission);
             return;
         }
         try {
-            artifactIo.execute(result::discard);
+            artifactIo.execute(() -> result.discard(cleanupAdmission));
         } catch (java.util.concurrent.RejectedExecutionException rejected) {
-            java.util.concurrent.ForkJoinPool.commonPool().execute(result::discard);
+            if (cleanupAdmission != null) cleanupAdmission.accept(result);
+            else result.discard(null);
         }
     }
 
-    private static void discard(AcousticTopology topology) {
+    private void discard(AcousticTopology topology) {
         if (topology == null) return;
         try { topology.close(); }
         catch (java.io.IOException failure) {
+            new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(java.util.List.of(topology))
+                .retainAfterFailure(failure, cleanupAdmission);
             net.methanium.veiled.Veiled.LOGGER.warn("Could not remove uncommitted acoustic staging", failure);
         }
     }

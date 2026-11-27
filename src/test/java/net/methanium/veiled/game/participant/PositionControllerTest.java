@@ -20,6 +20,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.position.ContainmentMode;
 import net.methanium.veiled.position.CorrectionReason;
 import net.methanium.veiled.position.PlayerMovementPort;
+import net.methanium.veiled.position.PreparedPositionChange;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionAssignments;
 import net.methanium.veiled.position.PositionConstraint;
@@ -39,10 +40,25 @@ class PositionControllerTest {
         final List<String> operations = new ArrayList<>();
         boolean teleportSatisfies = true;
         boolean placementFails;
+        boolean preparationFails;
+        boolean stalePreparation;
         public boolean online(UUID player) { return online.contains(player); }
         public boolean readyForContainment(UUID player) { return online.contains(player); }
         public boolean inside(UUID player, PositionConstraint constraint) { return online(player) && satisfied.contains(constraint); }
-        public void installPositionState(UUID player, PositionState state) { installed.put(player, state); }
+        public PreparedPositionChange preparePositionState(UUID player, PositionState state) {
+            if (preparationFails) throw new IllegalStateException("Compilation failed");
+            return new PreparedPositionChange() {
+                public void requireCurrent() { if (stalePreparation) throw new IllegalStateException("Stale preparation"); }
+                public void install() {
+                    installed.put(player, state);
+                    clearValidPosition(player);
+                }
+                public void close() {}
+            };
+        }
+        public PreparedPositionChange preparePositionRelease(UUID player) {
+            return preparePositionState(player, null);
+        }
         public void rememberValidPosition(UUID player) { operations.add("remember"); }
         public void clearValidPosition(UUID player) { operations.add("clear"); }
         public void restoreLastValidPosition(UUID player, PositionRegion fallback, CorrectionReason reason) { operations.add("restore"); }
@@ -59,6 +75,64 @@ class PositionControllerTest {
     private final Movement movement = new Movement();
     private final List<UUID> publications = new ArrayList<>();
     private final PositionController positions = new PositionController(movement, publications::add);
+
+    @Test
+    void failedPreparationPreservesAssignmentBindingCheckpointAndPublication() {
+        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, SEAT));
+        var before = failPreparation();
+        assertThrows(IllegalStateException.class,
+            () -> positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, OTHER_SEAT)));
+        assertUnchanged(before);
+        movement.preparationFails = false;
+        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, OTHER_SEAT));
+        assertEquals(before.revision() + 1, positions.state(id).revision());
+    }
+
+    @Test
+    void failedLockReleaseAndTravelPreparationPreserveTheActiveAssignment() {
+        positions.assign(id, PositionAssignments.meetingArea(SEAT));
+        var before = failPreparation();
+        assertThrows(IllegalStateException.class, positions::clearLocks);
+        assertThrows(IllegalStateException.class,
+            () -> positions.assignAndTransition(id,
+                PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT, OTHER_SEAT), 1, new PositionTiming(2)));
+        assertThrows(IllegalStateException.class, () -> positions.teleportToAssignment(id));
+        assertUnchanged(before);
+    }
+
+    @Test
+    void staleReleasePreservesAllAssignmentsAndCheckpoints() {
+        var other = UUID.randomUUID();
+        positions.assign(id, PositionAssignments.free(PositionKind.MEETING_SEAT, SEAT));
+        positions.assign(other, PositionAssignments.free(PositionKind.MEETING_SEAT, OTHER_SEAT));
+        var before = new HashMap<>(movement.installed);
+        movement.operations.clear();
+        publications.clear();
+        movement.stalePreparation = true;
+        assertThrows(IllegalStateException.class, positions::clear);
+        assertEquals(before.get(id), positions.state(id));
+        assertEquals(before.get(other), positions.state(other));
+        assertEquals(before, movement.installed);
+        assertNoPublishedChanges();
+    }
+
+    private PositionState failPreparation() {
+        movement.operations.clear();
+        publications.clear();
+        movement.preparationFails = true;
+        return positions.state(id);
+    }
+
+    private void assertUnchanged(PositionState before) {
+        assertEquals(before, positions.state(id));
+        assertEquals(before, movement.installed.get(id));
+        assertNoPublishedChanges();
+    }
+
+    private void assertNoPublishedChanges() {
+        assertTrue(movement.operations.isEmpty());
+        assertTrue(publications.isEmpty());
+    }
 
     @Test
     void seatedPlayerNeedsNoGuidanceAndComplianceChangesPublishWithoutTransition() {

@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.NoSuchFileException;

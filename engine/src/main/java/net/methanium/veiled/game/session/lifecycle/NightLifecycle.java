@@ -33,7 +33,7 @@ final class NightLifecycle {
     long minimumTicksRemaining(long tick) { return Math.max(0L, nightMinimumEndTick - tick); }
 
     void start(long tick) {
-        session.photography().onNightStarted(tick);
+        session.photography().openDevelopmentWindow(tick);
         session.ledger().causalFact(session.factContext(), new NightOpeningSeatsRecord(
             session.round(), session.playersBySeat().stream().filter(GamePlayer::alive)
                 .map(GamePlayer::id).toList()));

@@ -55,32 +55,7 @@ public record MapEditorView(UUID sessionId, long draftRevision, long viewRevisio
 
     public MapEditorView issuePage(java.util.UUID report, int offset) { return issuePage(report, offset, "", "", "", java.util.List.of()); }
     public MapEditorView issuePage(java.util.UUID report, int offset, String query, String severity, String category, java.util.List<String> translatedCodes) {
-        String needle = query.strip().toLowerCase(java.util.Locale.ROOT);
-        var indices = java.util.stream.IntStream.range(0, issues.size()).filter(i -> {
-            var issue = issues.get(i);
-            return (severity.isEmpty() || issue.severity().name().equals(severity))
-                && (category.isEmpty() || issue.category().equals(category))
-                && (needle.isEmpty() || translatedCodes.contains(issue.code()) || (issue.code() + " " + issue.path() + " " + issue.category() + " " + String.join(" ", issue.arguments()))
-                    .toLowerCase(java.util.Locale.ROOT).contains(needle));
-        }).boxed().toList();
-        var filtered = indices.stream().map(issues::get).toList();
-        int start = Math.min(offset, filtered.size()), end = Math.min(start + 256, filtered.size());
-        var sources = evidence.sources().size() == issues.size() ? indices.subList(start, end).stream().map(evidence.sources()::get).toList() : java.util.Collections.<net.methanium.veiled.map.authoring.diagnostic.ValidationPass>nCopies(end - start, net.methanium.veiled.map.authoring.diagnostic.ValidationPass.UNKNOWN);
-        int errors = (int) issues.stream().filter(issue -> issue.severity() == net.methanium.veiled.map.validation.IssueSeverity.ERROR).count();
-        var counts = new java.util.HashMap<Object, Integer>();
-        for (int i = 0; i < issues.size(); i++) counts.merge(issueIdentity(i), 1, Integer::sum);
-        var ambiguous = new java.util.HashSet<Integer>();
-        for (int i = start; i < end; i++) if (counts.get(issueIdentity(indices.get(i))) > 1) ambiguous.add(i - start);
-        var pageEvidence = new net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence(evidence.current(), evidence.completed(), sources,
-            evidence.positionalGeneration(), report, start, filtered.size(), errors, issues.size() - errors, ambiguous);
-        return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, playArea, verticalBounds, daySpawn,
-            slots, executionPositions, filtered.subList(start, end), meetingArea, dirty, canUndo, canRedo, gameDefaults, editorNames,
-            saving, undoAuthor, cartography, kind, spatial, panorama, pageEvidence, saveProgress, pathSource);
-    }
-
-    private Object issueIdentity(int index) {
-        var pass = evidence.sources().size() == issues.size() ? evidence.sources().get(index) : net.methanium.veiled.map.authoring.diagnostic.ValidationPass.UNKNOWN;
-        return net.methanium.veiled.map.authoring.diagnostic.EditorIssueKey.from(pass, issues.get(index));
+        return new MapEditorIssueIndex(this, report).page(offset, query, severity, category, translatedCodes);
     }
 
     public long revision() { return viewRevision; }

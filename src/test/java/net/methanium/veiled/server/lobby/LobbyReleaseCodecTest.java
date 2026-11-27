@@ -134,11 +134,34 @@ final class LobbyReleaseCodecTest {
         var archive = new CartographyArchiveRef(CartographyArchiveRef.FORMAT, 331, "1".repeat(64));
         var artifacts = new java.util.ArrayList<>(release.artifacts());
         artifacts.add(LobbyRelease.cartographyArtifact(archive));
-        var indexed = new LobbyRelease(release.releaseId(), LobbyRelease.FORMAT, release.movementProfile(),
+        var indexed = new LobbyRelease(release.releaseId(), LobbyRelease.CARTOGRAPHY_ARCHIVE_FORMAT, release.movementProfile(),
             release.definition(), artifacts, release.compatibility(), release.primaryAdapterPolicy(),
             release.contentRequirements(), publication, archive);
         var bytes = LobbyReleaseCodec.encode(indexed);
         assertEquals(indexed, LobbyReleaseCodec.decode(release.releaseId(), bytes).release());
+        var reference = new net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory.Paged(1,
+            "inventory/" + "2".repeat(64) + "/root.json", "2".repeat(64), "3".repeat(64), 200_000, 20_000_000,
+            false, LobbyRelease.cartographyArtifact(archive));
+        var paged = new LobbyRelease(indexed.releaseId(), LobbyRelease.PAGED_INVENTORY_FORMAT, indexed.movementProfile(),
+            indexed.definition(), reference, indexed.compatibility(), indexed.primaryAdapterPolicy(),
+            indexed.contentRequirements(), publication, archive);
+        var pagedBytes = LobbyReleaseCodec.encode(paged);
+        var pagedDocument = LobbyReleaseCodec.decode(paged.releaseId(), pagedBytes);
+        assertEquals(paged, pagedDocument.release());
+        assertTrue(pagedBytes.length < 32_768);
+        var invalidInventory = StrictJson.parse(pagedBytes);
+        invalidInventory.getAsJsonObject("inventory").addProperty("entries", 2.5);
+        assertRejectedUnchanged(invalidInventory.toString());
+        invalidInventory = StrictJson.parse(pagedBytes);
+        invalidInventory.getAsJsonObject("inventory").addProperty("format", 99);
+        assertRejectedUnchanged(invalidInventory.toString());
+        var repartitioned = new net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory.Paged(1,
+            "inventory/" + "4".repeat(64) + "/root.json", "4".repeat(64), reference.contentSha256(),
+            reference.entries(), reference.totalBytes(), false, reference.cartography());
+        var equivalent = new LobbyRelease(paged.releaseId(), paged.format(), paged.movementProfile(), paged.definition(),
+            repartitioned, paged.compatibility(), paged.primaryAdapterPolicy(), paged.contentRequirements(), publication, archive);
+        assertTrue(LobbyReleaseCodec.sameSealedContent(pagedDocument,
+            LobbyReleaseCodec.decode(equivalent.releaseId(), LobbyReleaseCodec.encode(equivalent))));
         var changed = StrictJson.parse(bytes);
         changed.getAsJsonObject(CartographyArchiveRef.FIELD).addProperty("bytes", archive.bytes() + 1);
         assertRejectedUnchanged(changed.toString());

@@ -22,6 +22,20 @@ final class ForwardRoadQueryTest {
     private static final DestinationKey DESTINATION = DestinationKey.of(REGION);
 
     @Test
+    void diskFrontierPreservesTheRouteWithTinyResidentAllowances() throws IOException {
+        var first = point(0);
+        var second = point(1);
+        var end = point(2);
+        var catalogue = new PathCatalogue(List.of(first, second, end),
+            List.of(arc(0, first, second, 1), arc(1, second, end, 1)), List.of(terminal(end)));
+        try (var query = new ForwardRoadQuery(catalogue, DESTINATION,
+                List.of(new LocalConnectorSearch.Attachment(first, 0)), Set.of(), 1, 1)) {
+            assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+            assertEquals(List.of(new PathPassage.Id(false, 0), new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)), ids(query));
+        }
+    }
+
+    @Test
     void picksTheLongerConnectorWhenItsDirectedJourneyIsCheaper() throws IOException {
         var nearest = point(0);
         var farther = point(1);

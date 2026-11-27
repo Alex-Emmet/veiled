@@ -1,9 +1,5 @@
 package net.methanium.veiled.client.session;
 
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.client.*;
-
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -13,21 +9,56 @@ import net.methanium.veiled.infrastructure.acoustic.access.DoorSpaceResolver;
 import net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Player;
 
 public final class ClientPortalPolicyState {
     private static UUID activeMatch;
     private static Identifier activeDimension;
-    private static PortalInteractionSnapshotPayload snapshot;
+    private record Installed(PortalInteractionSnapshotPayload snapshot,
+            Map<BlockPos, PortalInteractionSnapshotPayload.DoorInteractionRule> byPosition) {}
+
+    private static Installed installed;
+    private static net.methanium.veiled.network.payload.match.MatchClientLoadingPayload loading;
 
     private ClientPortalPolicyState() {}
 
+    public static void loading(net.methanium.veiled.network.payload.match.MatchClientLoadingPayload next) {
+        if (next.equals(loading)) return;
+        matchLoading(next.matchId(), Identifier.parse(next.dimension()));
+        loading = next;
+    }
+
     public static void matchLoading(UUID match, Identifier dimension) {
+        ClientPortalPages.clear();
+        loading = null;
+        pageMode(match, dimension);
+    }
+
+    static boolean acceptsPageMatch(UUID match) {
+        return match.equals(activeMatch) || match.equals(ClientAudienceState.matchId());
+    }
+
+    static void pageMode(UUID match, Identifier dimension) {
         activeMatch = match;
         activeDimension = dimension;
-        snapshot = null;
+        installed = null;
+    }
+
+    public static void contextChanged() {
+        ClientPortalPages.clear();
+        installed = null;
+        loading = null;
+        if (ClientSpatialState.context() == null
+                || ClientSpatialState.context().kind() != net.methanium.veiled.spatial.SpatialContextKind.MATCH) {
+            activeMatch = null;
+            activeDimension = null;
+        }
+    }
+
+    public static boolean known(BlockPos lower) {
+        return !ClientPortalPages.active() || ClientPortalPages.lookup(lower).availability()
+            != net.methanium.veiled.spatial.portal.PortalProjectionCache.Availability.UNKNOWN;
     }
 
     public static boolean isMatchWorld(net.minecraft.client.multiplayer.ClientLevel level) {
@@ -36,23 +67,34 @@ public final class ClientPortalPolicyState {
     }
 
     public static void receive(PortalInteractionSnapshotPayload next) {
-        if (activeMatch == null || !activeMatch.equals(next.matchId())
+        if (ClientPortalPages.usesProtocol() || activeMatch == null || !activeMatch.equals(next.matchId())
                 || !next.dimension().equals(activeDimension)
-                || snapshot != null && next.revision() < snapshot.revision()) return;
+                || installed != null && next.revision() < installed.snapshot().revision()) return;
         Map<BlockPos, PortalInteractionSnapshotPayload.DoorInteractionRule> entries = new HashMap<>();
-        for (var rule : next.doors()) if (entries.putIfAbsent(rule.lowerPosition(), rule) != null) return;
-        snapshot = next;
+        for (var rule : next.doors()) entries.put(rule.lowerPosition(), rule);
+        installed = new Installed(next, Map.copyOf(entries));
     }
 
     public static PortalInteractionSnapshotPayload current() {
         var level = Minecraft.getInstance().level;
-        return snapshot != null && level != null && isMatchWorld(level) ? snapshot : null;
+        if (ClientPortalPages.active()) {
+            var header = ClientPortalPages.current();
+            return header == null || level == null || !isMatchWorld(level) ? null
+                : new PortalInteractionSnapshotPayload(header.key().matchId(), header.dimension(), header.key().audienceGeneration(),
+                    header.phase(), header.nightLocked(), header.administratorEligible(), java.util.List.of());
+        }
+        return installed != null && level != null && isMatchWorld(level) ? installed.snapshot() : null;
     }
 
     public static PortalInteractionSnapshotPayload.DoorInteractionRule door(BlockPos lower) {
-        var policy = current();
-        return policy == null ? null : policy.doors().stream()
-            .filter(rule -> rule.lowerPosition().equals(lower)).findFirst().orElse(null);
+        if (ClientPortalPages.active()) {
+            var lookup = ClientPortalPages.lookup(lower);
+            if (lookup.availability() != net.methanium.veiled.spatial.portal.PortalProjectionCache.Availability.PROTECTED) return null;
+            var geometry = lookup.geometry();
+            return new PortalInteractionSnapshotPayload.DoorInteractionRule(lower, geometry.exterior(), geometry.closedPanelFace(),
+                lookup.ownerOverride(), (lookup.policyFlags() & 2) != 0, (lookup.policyFlags() & 4) != 0, (lookup.policyFlags() & 8) != 0);
+        }
+        return current() == null ? null : installed.byPosition().get(lower);
     }
 
     public static boolean mayUse(Player player, PortalInteractionSnapshotPayload.DoorInteractionRule rule,
@@ -75,8 +117,10 @@ public final class ClientPortalPolicyState {
     }
 
     public static void clear() {
+        ClientPortalPages.clear();
+        loading = null;
         activeMatch = null;
         activeDimension = null;
-        snapshot = null;
+        installed = null;
     }
 }

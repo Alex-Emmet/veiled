@@ -14,7 +14,7 @@ import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
-import net.methanium.veiled.server.lobby.LobbyArtifactIntegrityException;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.LobbyReleaseCodec;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;

@@ -19,7 +19,7 @@ import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.spatial.SpatialContextId;
 
-public interface LobbyWorlds {
+public interface LobbyWorlds extends RuntimeReleaseWorlds {
     WorldLocation recoveryLocation();
     <T> CompletableFuture<T> submitArtifact(PerformanceStage stage, Callable<T> operation);
     <T> WorldIoExecutor.Submission<T> submitArtifactJob(PerformanceStage stage, Callable<T> operation);
@@ -41,5 +41,4 @@ public interface LobbyWorlds {
     PreparationLimits preparationLimits();
     void cancelPreparation(RuntimeMap runtime);
     void releasePreparation(RuntimeMap runtime);
-    void release(RuntimeMap runtime);
 }

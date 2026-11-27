@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.voice;
 import de.maxhenkel.voicechat.api.events.ClientReceiveSoundEvent;
 import de.maxhenkel.voicechat.api.events.OpenALSoundEvent;
 import java.util.Objects;
+import java.util.UUID;
 
 /** No Minecraft client types may cross this common-source boundary. */
 public final class ClientVoiceEventBridge {
@@ -13,7 +14,7 @@ public final class ClientVoiceEventBridge {
         default void onLocationalSound(ClientReceiveSoundEvent.LocationalSound event) { onNonEntitySound(event.getId()); }
         default void onConnectionChanged(boolean connected) {}
         default void onAudioReset() {}
-        default void onSourceClosed(int source) {}
+        default void onSourceClosed(int source, UUID channel) {}
     }
 
     private static final Listener NOOP = new Listener() {
@@ -33,5 +34,5 @@ public final class ClientVoiceEventBridge {
     }
     public static void connectionChanged(boolean connected) { listener.onConnectionChanged(connected); }
     public static void audioReset() { listener.onAudioReset(); }
-    public static void sourceClosed(int source) { listener.onSourceClosed(source); }
+    public static void sourceClosed(int source, UUID channel) { listener.onSourceClosed(source, channel); }
 }

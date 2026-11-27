@@ -1,6 +1,5 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
-import static java.nio.file.StandardOpenOption.DELETE_ON_CLOSE;
 import static java.nio.file.StandardOpenOption.READ;
 import static java.nio.file.StandardOpenOption.WRITE;
 
@@ -19,11 +18,14 @@ final class JourneyPassages implements Closeable {
 
     private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES);
     private FileChannel file;
-    private int size;
+    private java.nio.file.Path path;
+    private boolean retiring;
+    private long size;
 
-    int size() { return size; }
+    long size() { return size; }
 
     void append(PathPassage passage) throws IOException {
+        if (retiring) throw new IOException("Navigation passages are retiring");
         if (file == null) open();
         record.clear();
         record.put((byte) ((passage.terminal() ? 1 : 0) | (passage.paged() ? 2 : 0)));
@@ -31,15 +33,16 @@ final class JourneyPassages implements Closeable {
         putPosition(passage.from());
         putPosition(passage.to());
         record.putDouble(passage.cost());
-        file.position(size * (long) RECORD_BYTES);
+        file.position(Math.multiplyExact(size, RECORD_BYTES));
         record.flip();
         while (record.hasRemaining()) file.write(record);
-        size++;
+        size = Math.incrementExact(size);
     }
 
-    PathPassage get(int index) throws IOException {
-        if (index < 0 || index >= size) throw new IndexOutOfBoundsException(index);
-        file.position((size - 1L - index) * RECORD_BYTES);
+    PathPassage get(long index) throws IOException {
+        if (retiring) throw new IOException("Navigation passages are retiring");
+        if (index < 0 || index >= size) throw new IndexOutOfBoundsException(Long.toString(index));
+        file.position(Math.multiplyExact(size - 1L - index, RECORD_BYTES));
         record.clear();
         while (record.hasRemaining()) {
             if (file.read(record) < 0) throw new EOFException("Incomplete navigation passage record");
@@ -65,17 +68,26 @@ final class JourneyPassages implements Closeable {
     }
 
     private void open() throws IOException {
-        var path = Files.createTempFile("veiled-navigation-journey-", ".tmp");
+        path = Files.createTempFile("veiled-navigation-journey-", ".tmp");
         try {
-            file = FileChannel.open(path, READ, WRITE, DELETE_ON_CLOSE);
+            file = FileChannel.open(path, READ, WRITE);
         } catch (IOException | RuntimeException failure) {
+            retiring = true;
             ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(path), failure);
             throw new IOException("Could not open navigation passage scratch", failure);
         }
     }
 
     @Override public void close() throws IOException {
+        retiring = true;
+        if (file != null) {
+            file.close();
+            file = null;
+        }
+        if (path != null) {
+            Files.deleteIfExists(path);
+            path = null;
+        }
         size = 0;
-        if (file != null) file.close();
     }
 }

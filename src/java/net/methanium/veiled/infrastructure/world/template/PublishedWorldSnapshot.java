@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.template;
 
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -150,6 +152,7 @@ public final class PublishedWorldSnapshot {
             } else {
                 throw new IOException("Invalid world snapshot entry size");
             }
+            cancellation.advance("snapshot", IoProgress.Unit.ENTRIES, 1);
         }
     }
 
@@ -160,6 +163,7 @@ public final class PublishedWorldSnapshot {
             int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
             if (count < 0) throw new EOFException("Truncated world snapshot entry");
             output.write(buffer, 0, count);
+            cancellation.advance("snapshot", IoProgress.Unit.BYTES, count);
             remaining -= count;
         }
     }

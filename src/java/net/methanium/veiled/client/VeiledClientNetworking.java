@@ -37,6 +37,7 @@ public final class VeiledClientNetworking {
     private VeiledClientNetworking() {}
 
     public static void register() {
+        net.methanium.veiled.client.session.ClientPortalPages.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(AssetReceipt.Marker.TYPE,
             (marker, context) -> context.responseSender().sendPacket(new AssetReceipt.Ack(marker.id())));
         net.methanium.veiled.client.setup.ClientLobbyActions.register();
@@ -173,16 +174,7 @@ public final class VeiledClientNetworking {
                 }
             }));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.photography.PhotographViewPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var view = ClientGameState.view();
-                if (view == null || !view.matchId().equals(payload.matchId())) {
-                    net.methanium.veiled.Veiled.LOGGER.warn(
-                        "Rejected photograph view payload: item={}, payloadMatch={}, clientMatch={}",
-                        payload.photoId(), payload.matchId(), view == null ? null : view.matchId());
-                    return;
-                }
-                net.methanium.veiled.client.photography.ClientPhotoViewer.open(context.client(), payload);
-            }));
+            (payload, context) -> net.methanium.veiled.client.photography.ClientPhotoViewer.receive(context.client(), payload));
         net.methanium.veiled.client.document.ClientPhysicalDocumentSession.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             net.methanium.veiled.network.payload.documents.PhysicalDocumentReadResultPayload.TYPE,

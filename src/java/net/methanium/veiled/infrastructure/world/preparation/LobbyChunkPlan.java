@@ -2,12 +2,21 @@ package net.methanium.veiled.infrastructure.world.preparation;
 
 import java.util.HashSet;
 import java.util.Set;
-import java.util.function.Supplier;
+import net.methanium.veiled.map.model.geometry.PlayArea;
 
-record LobbyChunkPlan(Set<Long> validation, Set<Long> residency, Supplier<Set<Long>> backgroundChunks) {
+record LobbyChunkPlan(Set<Long> validation, Set<Long> residency, PlayArea area, Set<Long> backgroundMarkers) {
+    LobbyChunkPlan(Set<Long> validation, Set<Long> residency, PlayArea area) {
+        this(validation, residency, area, Set.of());
+    }
+
+    LobbyChunkPlan(Set<Long> validation, Set<Long> residency, Set<Long> backgroundMarkers) {
+        this(validation, residency, null, backgroundMarkers);
+    }
+
     LobbyChunkPlan {
         validation = Set.copyOf(validation);
         residency = Set.copyOf(residency);
+        backgroundMarkers = Set.copyOf(backgroundMarkers);
     }
 
     Set<Long> beforeAdmission() {
@@ -16,10 +25,7 @@ record LobbyChunkPlan(Set<Long> validation, Set<Long> residency, Supplier<Set<Lo
         return required;
     }
 
-    Set<Long> background() {
-        var remaining = new HashSet<>(backgroundChunks.get());
-        remaining.removeAll(validation);
-        remaining.removeAll(residency);
-        return remaining;
+    ChunkPlanReader backgroundReader(ChunkPlanIdentity identity) {
+        return new GeometryChunkPlanReader(identity, Set.of(), Set.of(), backgroundMarkers, area, beforeAdmission());
     }
 }

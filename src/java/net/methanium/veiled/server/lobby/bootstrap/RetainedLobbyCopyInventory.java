@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -14,18 +15,29 @@ import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseCodec;
+import net.methanium.veiled.server.lobby.LobbyRelease;
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventoryReader;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 
 final class RetainedLobbyCopyInventory implements LobbyCopyInventory, AutoCloseable {
     private static final String WORLD_PREFIX = "worlds/";
+    private final Path metadata;
     private final BundleRepairIntent intent;
     private final LobbyReleaseCodec.Document document;
     private final SortedPathInventory directories;
+    private final SortedPathInventory metadataNames;
     private final IoCancellation cancellation;
 
     static RetainedLobbyCopyInventory open(BundleRepairIntent intent, LobbyReleaseCodec.Document document,
             IoCancellation cancellation) throws IOException {
-        var inventory = new RetainedLobbyCopyInventory(intent, document, cancellation);
+        if (!(document.release().inventory() instanceof LobbyArtifactInventory.Inline))
+            throw new IOException("Paged copy requires its metadata source");
+        return open(intent, document, cancellation, null);
+    }
+
+    static RetainedLobbyCopyInventory open(BundleRepairIntent intent, LobbyReleaseCodec.Document document,
+            IoCancellation cancellation, Path metadata) throws IOException {
+        var inventory = new RetainedLobbyCopyInventory(intent, document, cancellation, metadata);
         try {
             inventory.inventoryDirectories();
             return inventory;
@@ -36,16 +48,39 @@ final class RetainedLobbyCopyInventory implements LobbyCopyInventory, AutoClosea
     }
 
     private RetainedLobbyCopyInventory(BundleRepairIntent intent, LobbyReleaseCodec.Document document,
-            IoCancellation cancellation) throws IOException {
+            IoCancellation cancellation, Path metadata) throws IOException {
+        this.metadata = metadata;
         this.intent = intent;
         this.document = document;
         this.cancellation = cancellation;
         directories = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check);
+        metadataNames = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check);
+    }
+
+    private LobbyArtifactInventory.Cursor artifacts() throws IOException {
+        return LobbyArtifactInventoryReader.open(metadata, document.release().inventory(), () -> {}, cancellation);
+    }
+
+    private java.util.stream.Stream<Path> metadataFiles() throws IOException {
+        if (!(document.release().inventory() instanceof LobbyArtifactInventory.Paged paged))
+            return java.util.stream.Stream.empty();
+        return Files.walk(PackagePaths.resolve(metadata, paged.locator()).getParent())
+            .filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS));
     }
 
     private void inventoryDirectories() throws IOException {
         try (var paths = new SortedPathInventory(Comparator.naturalOrder(), cancellation::check)) {
-            for (var file : document.release().artifacts()) paths.add(WORLD_PREFIX + file.path());
+            try (var artifacts = artifacts()) {
+                for (LobbyRelease.Artifact file; (file = artifacts.next()) != null;) paths.add(WORLD_PREFIX + file.path());
+            }
+            try (var files = metadataFiles()) {
+                var iterator = files.iterator();
+                while (iterator.hasNext()) {
+                    String name = PackagePaths.relative(metadata, iterator.next());
+                    paths.add(name);
+                    metadataNames.add(name);
+                }
+            }
             try (var sorted = paths.finish()) {
                 String prior = "";
                 for (String file; (file = sorted.next()) != null;) {
@@ -74,25 +109,31 @@ final class RetainedLobbyCopyInventory implements LobbyCopyInventory, AutoClosea
 
     @Override public Rows rows() throws IOException {
         var names = directories.finish();
-        var artifacts = document.release().artifacts().iterator();
+        var artifacts = artifacts();
+        var metadataRows = metadataNames.finish();
         return new Rows() {
             private boolean manifest = true;
 
             @Override public String nextDirectory() throws IOException { return names.next(); }
 
-            @Override public LobbyCopyPlan.File nextFile() {
+            @Override public LobbyCopyPlan.File nextFile() throws IOException {
                 cancellation.check();
                 if (manifest) {
                     manifest = false;
                     return new LobbyCopyPlan.File(VerifiedLobbyBundle.MANIFEST, document.encodedLength(),
                         identity().releaseManifestSha256());
                 }
-                if (!artifacts.hasNext()) return null;
                 var file = artifacts.next();
+                if (file == null) {
+                    String name = metadataRows.next();
+                    if (name == null) return null;
+                    var path = PackagePaths.resolve(metadata, name);
+                    return new LobbyCopyPlan.File(PackagePaths.relative(metadata, path), Files.size(path), LobbyCopyPlan.digest(path, cancellation));
+                }
                 return new LobbyCopyPlan.File(WORLD_PREFIX + file.path(), file.length(), file.sha256());
             }
 
-            @Override public void close() throws IOException { names.close(); }
+            @Override public void close() throws IOException { try (artifacts; metadataRows) { names.close(); } }
         };
     }
 
@@ -145,5 +186,5 @@ final class RetainedLobbyCopyInventory implements LobbyCopyInventory, AutoClosea
             && LobbyCopyPlan.isPrefix(partial, origin, length, cancellation);
     }
 
-    @Override public void close() throws IOException { directories.close(); }
+    @Override public void close() throws IOException { try (metadataNames) { directories.close(); } }
 }

@@ -144,7 +144,7 @@ final class RetainedLobbyBundleStore {
             var intent = new BundleRepairIntent(owner, id, identity, PrimaryLobbyFiles.treeDigest(target, cancellation),
                 BundleRepairIntent.Phase.COPYING);
             VerifiedLobbyBundle bundle;
-            try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation)) {
+            try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation, releases == null ? source : releases.metadataRoot())) {
                 PrimaryLobbyFiles.mkdir(bundles);
                 plan.requireSpace(bundles);
 
@@ -212,7 +212,7 @@ final class RetainedLobbyBundleStore {
         var manifest = LobbyReleaseStore.readManifestFile(sourceManifest, cancellation);
         var document = LobbyReleaseCodec.decode(intent.identity().releaseId(), manifest);
         if (!document.identity().equals(intent.identity())) throw conflict(operation);
-        try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation)) {
+        try (var plan = RetainedLobbyCopyInventory.open(intent, document, cancellation, releases == null ? source : releases.metadataRoot())) {
             if (document.release().publicationId() == null) {
                 finishCopy(operation, intent, plan, source, cancellation);
             } else {
@@ -229,7 +229,9 @@ final class RetainedLobbyBundleStore {
         Path candidate = operation.resolve("candidate");
         Path sourceManifest = operation.resolve("source-release.json");
         LobbyCopyPlanStore.copyRetained(operation.resolve("copy-plan.json"), plan, candidate,
-            name -> name.equals(VerifiedLobbyBundle.MANIFEST) ? sourceManifest : origin.resolve(name.substring("worlds/".length())),
+            name -> name.equals(VerifiedLobbyBundle.MANIFEST) ? sourceManifest
+                : name.startsWith("inventory/") ? releases.metadataRoot().resolve(name)
+                : origin.resolve(name.substring("worlds/".length())),
             cancellation, checkpoint);
         VerifiedLobbyBundle.open(candidate, intent.saveOwnerId(), intent.identity(), pins, cancellation)
             .verifyForInstallation(cancellation);

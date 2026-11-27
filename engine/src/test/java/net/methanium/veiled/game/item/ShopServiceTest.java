@@ -8,6 +8,7 @@ import net.methanium.veiled.game.session.random.GameRandom;
 import net.methanium.veiled.game.session.random.RandomDomain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -218,6 +219,69 @@ class ShopServiceTest {
         assertEquals(fulfillment.createdItems().getFirst(), first.deliveries().getFirst().id());
         assertEquals(new net.methanium.veiled.game.items.item.model.ItemLocation.Contained(fulfillment.createdItems().getFirst(), 0),
             systems.items().require(fulfillment.createdItems().getLast()).location());
+    }
+
+    @Test
+    void morningPreparationRetainsInputsAcrossSingleOperationSlices() {
+        UUID player = UUID.randomUUID();
+        var systems = new net.methanium.veiled.game.items.item.MatchItemSystems(UUID.randomUUID(), EconomyConfig.defaults(), 1,
+            Set.of(player), 88, new GameRandom(RandomDomain.FORENSICS.seed(88)),
+            new GameRandom(RandomDomain.ECONOMY.seed(88)), new MemoryPhotoRepository());
+        int price = price(systems.shop(), player, "camera", 1);
+        var order = systems.shop().placeOrder(player, UUID.randomUUID(), "camera", 1, true, price);
+        var preparation = systems.prepareMorning(2, 20, Map.of(player, false));
+        assertFalse(preparation.advance(new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(0)));
+        assertThrows(ShopPurchaseException.class, () -> systems.shop().cancelOrder(player, order.orderId()));
+        assertEquals(preparation, systems.prepareMorning(2, 99, Map.of(player, true)));
+        int slices = 0;
+        while (!preparation.advance(new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(1))) {
+            assertTrue(++slices < 100);
+        }
+        var result = preparation.completedValue();
+        int balance = systems.wallets().balance(player);
+        assertEquals(1, result.deliveries().size());
+        assertEquals(ShopOrderStatus.PREPARED, systems.shop().order(order.orderId()).status());
+        assertTrue(preparation.advance(new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(0)));
+        assertEquals(balance, systems.wallets().balance(player));
+        assertEquals(result, preparation.completedValue());
+        systems.close();
+        assertFalse(preparation.advance(new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(1)));
+    }
+
+    @Test
+    void materializationObligationSurvivesCustodyChangesAndRejectsStaleAcknowledgement() {
+        UUID player = UUID.randomUUID();
+        var systems = new net.methanium.veiled.game.items.item.MatchItemSystems(UUID.randomUUID(), EconomyConfig.defaults(), 1,
+            Set.of(player), 88, new GameRandom(88), new GameRandom(89), new MemoryPhotoRepository());
+        var receipt = systems.shop().placeOrder(player, UUID.randomUUID(), "notebook", 1, true,
+            price(systems.shop(), player, "notebook", 1));
+        var delivery = systems.beginMorning(2, 20, Map.of(player, false)).deliveries().getFirst();
+        systems.retainMaterialization(delivery);
+        var held = systems.items().moveFromSystem(delivery.id(), new ItemLocation.Held(player, 0), 21);
+        assertEquals(delivery.id(), systems.fulfillment().pollMaterialization());
+        systems.onItemMaterialized(delivery);
+        assertEquals(ShopOrderStatus.PREPARED, systems.shop().order(receipt.orderId()).status());
+        assertEquals(delivery.id(), systems.fulfillment().pollMaterialization());
+        var moved = systems.items().moveFromSystem(held.id(), new ItemLocation.Held(player, 1), 22);
+        systems.onItemMaterialized(held);
+        assertEquals(ShopOrderStatus.PREPARED, systems.shop().order(receipt.orderId()).status());
+        systems.onItemMaterialized(moved);
+        systems.onItemMaterialized(moved);
+        assertEquals(ShopOrderStatus.DELIVERED, systems.shop().order(receipt.orderId()).status());
+        assertEquals(null, systems.fulfillment().pollMaterialization());
+    }
+
+    @Test
+    void morningAndMaterializationShareOneAllowancePerLogicalTick() {
+        UUID player = UUID.randomUUID();
+        var systems = new net.methanium.veiled.game.items.item.MatchItemSystems(UUID.randomUUID(), EconomyConfig.defaults(), 1,
+            Set.of(player), 88, new GameRandom(88), new GameRandom(89), new MemoryPhotoRepository());
+        var allowance = systems.allowanceForTick(20);
+        int spent = 0;
+        while (allowance.trySpend()) spent++;
+        assertEquals(16, spent);
+        assertFalse(systems.allowanceForTick(20).trySpend());
+        assertTrue(systems.allowanceForTick(21).trySpend());
     }
 
     @Test

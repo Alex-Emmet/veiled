@@ -22,6 +22,7 @@ import java.util.function.ToIntFunction;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.CartographyRows;
+import net.methanium.veiled.map.cartography.model.CartographyWeight;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
 import net.methanium.veiled.map.cartography.model.MapElement;
 import net.methanium.veiled.map.cartography.model.MapHotspot;
@@ -37,7 +38,7 @@ public final class CartographyArchive {
     public static final int FORMAT = CartographyArchiveRef.FORMAT;
     private static final int MAGIC = CartographyArchiveRef.MAGIC;
     private static final int TILE_SIDE = CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE;
-    static final int RECORD_BYTES = 16 * 1024;
+    static final int RECORD_BYTES = CartographyWeight.MAX_ROW_BYTES;
     private static final int SLOT_BYTES = Long.BYTES + 2 * Integer.BYTES;
     private static final int ID_SLOT_BYTES = CartographyLimits.ID_LENGTH + Integer.BYTES;
 
@@ -331,6 +332,11 @@ public final class CartographyArchive {
             this.end = end;
             this.decode = decode;
             this.identity = identity;
+        }
+
+        @Override public CartographyWeight accountingWeight() {
+            return new CartographyWeight(end - data, count,
+                Math.multiplyExact(count, (long) CartographyLimits.POLYGON_VERTICES));
         }
 
         @Override public int size() {

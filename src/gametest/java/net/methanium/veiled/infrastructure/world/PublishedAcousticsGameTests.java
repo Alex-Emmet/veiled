@@ -289,12 +289,12 @@ public final class PublishedAcousticsGameTests {
                                      var context = net.methanium.veiled.spatial.SpatialContextId.create();
                                      var lease = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(server).open(context);
                                      return host.createLobbyWorldAsync(map, context).thenCompose(runtime -> host.prepareLobbyWorld(runtime, release, lease.sink()))
-                                         .thenAccept(prepared -> {
+                                         .thenCompose(prepared -> {
                                              helper.assertTrue(prepared.navigation() != null, "Lobby must load its required graph");
                                              helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Lobby runtime must omit authoring markers");
                                              helper.assertTrue(prepared.world().purpose() == WorldPurpose.LOBBY, "Lobby must not use a match lease");
                                              host.releasePreparation(prepared.world());
-                                             host.release(prepared.world()); host.release(editor);
+                                             return host.retire(prepared.world()).thenCompose(ignoredRelease -> host.retire(editor));
                                          }).whenComplete((completed, failure) -> lease.close());
                                  }, server);
                          }
@@ -303,21 +303,27 @@ public final class PublishedAcousticsGameTests {
                              helper.assertTrue(runtime.definition().revision() == 2 && runtime.definition().artifactRevision() == 1,
                                  "Runtime clone lost the metadata-only artifact reference");
                             // Inspect the clone before prepareMatchWorld can run any compatibility cleanup.
-                            return new WorldPreparationService().prepareMatch(runtime.level(), map).future().thenCompose(loaded -> {
+                            var inspection = new WorldPreparationService();
+                            helper.onEachTick(() -> inspection.tick(server.getTickCount()));
+                            long markerChunk = net.minecraft.world.level.ChunkPos.pack(marker.getX() >> 4, marker.getZ() >> 4);
+                            return inspection.prepareRequiredChunks(runtime.level(), java.util.Set.of(markerChunk)).future().thenCompose(loaded -> {
                                 try { helper.assertTrue(runtime.level().getBlockState(marker).isAir(), "Template clone must already omit markers before preparation"); }
                                 finally { loaded.release(); }
-                                return host.prepareMatchWorld(runtime);
+                                return inspection.close().thenCompose(released -> host.prepareMatchWorld(runtime));
                             });
                          }).thenCompose(prepared -> {
                              helper.assertTrue(prepared.world().level().getBlockState(marker).isAir(), "Match clone must omit editor markers");
                              helper.assertTrue(prepared.acoustics().topology().paged(), "Match runtime must open the published acoustic pages");
                              var transfer = prepared.navigation();
                              helper.assertTrue((transfer != null) == (sharing && mode != net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED), "Sharing controls runtime transfer only");
-                             host.release(prepared.world());
-                             artifacts.navigationArtifacts().delete(id, 1);
-                              return host.createMatchWorldAsync(metadata, MatchId.create()).thenCompose(host::prepareMatchWorld).thenAccept(warm -> {
-                                 helper.assertTrue(warm.navigation() == transfer, "Warm startup reuses the exact transfer without reading or encoding");
-                                 host.release(warm.world()); host.release(editor);
+                             return host.retire(prepared.world()).thenCompose(ignoredRelease -> {
+                                 artifacts.navigationArtifacts().delete(id, 1);
+                                 return host.createMatchWorldAsync(metadata, MatchId.create()).thenCompose(host::prepareMatchWorld)
+                                     .thenCompose(warm -> {
+                                         helper.assertTrue(warm.navigation() == transfer,
+                                             "Warm startup reuses the exact transfer without reading or encoding");
+                                         return host.retire(warm.world()).thenCompose(ignoredWarm -> host.retire(editor));
+                                     });
                              });
                         });
                     });
@@ -343,18 +349,17 @@ public final class PublishedAcousticsGameTests {
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 1).thenCompose(editor ->
             host.prepareEditorWorld(editor).thenApply(ignored -> editor)).thenCompose(editor -> {
                 host.publishEditorWorld(editor, map);
-                host.release(editor);
-                return host.createMatchWorldAsync(map, MatchId.create());
+                return host.retire(editor).thenCompose(ignoredRelease -> host.createMatchWorldAsync(map, MatchId.create()));
             }).thenCompose(host::prepareMatchWorld).thenCompose(first -> {
                 var topology = first.acoustics().topology();
                 helper.assertTrue(host.diagnostics().acousticJobs() == 0, "First match must not create compiler jobs");
-                host.release(first.world());
-                // A second disk read would now fail. The live server must retain the revision topology.
-                artifacts.delete(id, 7);
-                return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(host::prepareMatchWorld).thenAccept(second -> {
-                    helper.assertTrue(second.acoustics().topology() == topology, "Second match must reuse the loaded revision topology");
-                    helper.assertTrue(host.diagnostics().acousticJobs() == 0, "Second match must not create compiler jobs");
-                    host.release(second.world());
+                return host.retire(first.world()).thenCompose(ignoredRelease -> {
+                    artifacts.delete(id, 7);
+                    return host.createMatchWorldAsync(map, MatchId.create()).thenCompose(host::prepareMatchWorld).thenCompose(second -> {
+                        helper.assertTrue(second.acoustics().topology() == topology, "Second match must reuse the loaded revision topology");
+                        helper.assertTrue(host.diagnostics().acousticJobs() == 0, "Second match must not create compiler jobs");
+                        return host.retire(second.world());
+                    });
                 });
             }).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
                 host.shutdown();

@@ -38,6 +38,27 @@ final class PublicationBlobReferences {
         install(staged, receipt.blob(), connection -> register(connection, intent, kind, receipt));
     }
 
+    void reuseArtifact(Intent intent, ArtifactKind kind, Receipt receipt) throws IOException, SQLException {
+        var connection = database.acquire(false);
+        try (connection) {
+            Pin lease;
+            synchronized (this) {
+                if (!receipt.blob().equals(live(connection, receipt.blob().digest())))
+                    throw new IOException("Reused blob is unavailable");
+                lease = pin(List.of(receipt.blob()));
+            }
+            try (lease) {
+                PublicationFiles.verify(files.path(receipt.blob().digest()), receipt.blob());
+                files.forceInstalled(receipt.blob());
+                synchronized (this) {
+                    register(connection, intent, kind, receipt);
+                }
+            }
+        } finally {
+            database.release(false);
+        }
+    }
+
     static void register(Connection connection, Intent intent, ArtifactKind kind, Receipt receipt) throws SQLException {
         H2Transactions.write(connection, tx -> {
             SourceEdits.lock(tx, intent.source().mapId());
@@ -182,6 +203,15 @@ final class PublicationBlobReferences {
         return Jdbc.rows(connection, """
             SELECT digest, byte_length, media_kind FROM publication_blob b WHERE
             """ + REACHABLE + " ORDER BY b.digest", row -> new Blob(digest(row.getBytes(1)), row.getLong(2), row.getString(3)));
+    }
+
+    static List<Blob> reachablePage(Connection connection, Digest after, int max) throws SQLException {
+        byte[] cursor = after == null ? null : bytes(after);
+        return Jdbc.rows(connection, """
+            SELECT digest, byte_length, media_kind FROM publication_blob b
+            WHERE (? IS NULL OR b.digest > ?) AND
+            """ + REACHABLE + " ORDER BY b.digest FETCH FIRST ? ROWS ONLY",
+            row -> new Blob(digest(row.getBytes(1)), row.getLong(2), row.getString(3)), cursor, cursor, max);
     }
 
     synchronized Pin pin(Collection<Blob> blobs) {

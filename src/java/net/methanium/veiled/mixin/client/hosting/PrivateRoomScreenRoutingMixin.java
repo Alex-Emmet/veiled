@@ -33,6 +33,7 @@ public abstract class PrivateRoomScreenRoutingMixin {
     private void veiled$recordScreenChange(Screen requested, CallbackInfo ci) {
         net.methanium.veiled.client.session.ClientVeiledInventory.screenChanged(((Gui)(Object)this).screen());
         net.methanium.veiled.client.observer.ClientObserverInventory.screenChanged(((Gui)(Object)this).screen());
+        net.methanium.veiled.client.photography.ClientPhotoViewer.screenChanged(((Gui)(Object)this).screen());
         RoomNavigation.screenChanged(((Gui)(Object)this).screen());
         net.methanium.veiled.client.onboarding.ClientOnboarding.screenChanged(((Gui)(Object)this).screen());
         net.methanium.veiled.client.diagnostics.ClientUiOpening.installed(((Gui)(Object)this).screen());

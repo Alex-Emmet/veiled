@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.notebook;
 
 import net.methanium.veiled.client.network.ClientParticipantRequests;
+import net.methanium.veiled.client.network.ClientItemRequestIds;
 import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload.Family;
 import java.util.HashMap;
 import java.util.Map;
@@ -75,14 +76,16 @@ public final class ClientNotebookSession {
             && !value.getValue().navigation()).findFirst().orElse(null);
         if (entry == null || !outcomeUnknown(page)) return;
         var request = entry.getValue();
-        pending.put(entry.getKey(), new Pending(key, request.pageId(), request.savedText(), false, request.generation(),
-            request.revision(), request.destinationSlot(), System.nanoTime()));
-        if (request.savedText() != null) {
-            ClientParticipantRequests.send(Family.DOCUMENT_EDIT, key.match(), entry.getKey(), new EditDocumentPayload(key.match(), entry.getKey(), key.notebook(), key.page(),
-                request.revision(), request.savedText()));
-        } else {
-            ClientParticipantRequests.send(Family.DOCUMENT_TEAR, key.match(), entry.getKey(), new TearOutPagePayload(key.match(), entry.getKey(), key.notebook(), key.page(),
-                request.destinationSlot(), request.revision()));
+        boolean edit = request.savedText() != null;
+        var payload = edit
+            ? new EditDocumentPayload(key.match(), entry.getKey(), key.notebook(), key.page(),
+                request.revision(), request.savedText())
+            : new TearOutPagePayload(key.match(), entry.getKey(), key.notebook(), key.page(),
+                request.destinationSlot(), request.revision());
+        if (ClientParticipantRequests.send(edit ? Family.DOCUMENT_EDIT : Family.DOCUMENT_TEAR,
+                key.match(), entry.getKey(), payload).submitted()) {
+            entry.setValue(new Pending(key, request.pageId(), request.savedText(), false, request.generation(),
+                request.revision(), request.destinationSlot(), System.nanoTime()));
         }
     }
 
@@ -106,15 +109,35 @@ public final class ClientNotebookSession {
         if (current.equals(tearIntent) && target != page.page()) tearIntent = null;
         UUID request = UUID.randomUUID();
         Key key = new Key(page.matchId(), page.notebookId(), target);
-        pending.put(request, new Pending(key, null, null, true, ++navigation, 0, -1, System.nanoTime()));
-        ClientParticipantRequests.send(Family.DOCUMENT_READ, page.matchId(), request, new RequestDocumentPayload(page.matchId(), request, page.notebookId(), target));
+        long intent = ++navigation;
+        var submission = ClientParticipantRequests.send(Family.DOCUMENT_READ, page.matchId(), request,
+            new RequestDocumentPayload(page.matchId(), request, page.notebookId(), target), () -> pending.remove(request));
+        if (submission.submitted())
+            pending.put(request, new Pending(key, null, null, true, intent, 0, -1, System.nanoTime()));
     }
 
-    public static void mutation(UUID request, DocumentViewPayload page, String savedText, int destinationSlot) {
+    public static void save(Draft draft) {
+        submitMutation(draft, draft.text, -1);
+    }
+
+    private static void submitMutation(Draft draft, String savedText, int destinationSlot) {
+        var page = draft.page;
+        var request = ClientItemRequestIds.create();
+        boolean edit = savedText != null;
+        var payload = edit
+            ? new EditDocumentPayload(page.matchId(), request, page.notebookId(), page.page(), page.revision(), savedText)
+            : new TearOutPagePayload(page.matchId(), request, page.notebookId(), page.page(), destinationSlot, page.revision());
+        var submission = ClientParticipantRequests.send(edit ? Family.DOCUMENT_EDIT : Family.DOCUMENT_TEAR,
+            page.matchId(), request, payload);
+        draft.failed = !submission.submitted();
+        if (draft.failed) {
+            tearIntent = null;
+            return;
+        }
+
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
-        Draft draft = drafts.get(key);
-        if (draft != null) draft.failed = false;
-        pending.put(request, new Pending(key, page.pageId(), savedText, false, navigation, page.revision(), destinationSlot, System.nanoTime()));
+        pending.put(request, new Pending(key, page.pageId(), savedText, false, navigation, page.revision(),
+            destinationSlot, System.nanoTime()));
     }
 
     public static void tear(Draft draft) {
@@ -129,18 +152,14 @@ public final class ClientNotebookSession {
             tearIntent = null;
             return;
         }
-        UUID request = net.methanium.veiled.client.network.ClientItemRequestIds.create();
         if (draft.dirty()) {
-            mutation(request, draft.page, draft.text, -1);
-            ClientParticipantRequests.send(Family.DOCUMENT_EDIT, key.match(), request, new EditDocumentPayload(key.match(), request, key.notebook(), key.page(),
-                draft.page.revision(), draft.text));
+            save(draft);
             return;
         }
         int slot = -1;
         for (int i = 0; i < 9; i++) if (client.player.getInventory().getItem(i).isEmpty()) { slot = i; break; }
         if (slot < 0) { draft.failed = true; tearIntent = null; return; }
-        mutation(request, draft.page, null, slot);
-        ClientParticipantRequests.send(Family.DOCUMENT_TEAR, key.match(), request, new TearOutPagePayload(key.match(), request, key.notebook(), key.page(), slot, draft.page.revision()));
+        submitMutation(draft, null, slot);
     }
 
     public static void receive(Minecraft client, DocumentViewPayload page) {

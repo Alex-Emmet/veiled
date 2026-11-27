@@ -19,10 +19,38 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 
 public final class AcousticTopology implements AcousticGeometryView, AutoCloseable {
     private static final long PAGE_CACHE_BYTES = 8L * 1024 * 1024;
-    private record Pages(PagedAcousticFile source, PagedAcousticView view, Path staging) implements AutoCloseable {
+    private static final class Pages implements AutoCloseable {
+        private final PagedAcousticFile source;
+        private final PagedAcousticView view;
+        private final Path staging;
+        private boolean sourceClosed, stagingDeleted, closing;
+
+        Pages(PagedAcousticFile source, PagedAcousticView view, Path staging) {
+            this.source = source;
+            this.view = view;
+            this.staging = staging;
+        }
+
+        PagedAcousticFile source() { return source; }
+        PagedAcousticView view() { return view; }
+        Path staging() { return staging; }
+
         @Override public void close() throws IOException {
-            try (source) {
-                if (staging != null) Files.deleteIfExists(staging);
+            synchronized (this) {
+                if (closing) throw new IOException("Acoustic page disposal already running");
+                closing = true;
+            }
+            try {
+                if (!sourceClosed) {
+                    source.close();
+                    sourceClosed = true;
+                }
+                if (!stagingDeleted) {
+                    if (staging != null) Files.deleteIfExists(staging);
+                    stagingDeleted = true;
+                }
+            } finally {
+                synchronized (this) { closing = false; }
             }
         }
     }

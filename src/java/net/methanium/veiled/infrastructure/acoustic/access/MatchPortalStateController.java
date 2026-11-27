@@ -38,7 +38,17 @@ public final class MatchPortalStateController {
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
     private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
     private final Set<BlockPos> maintained = new java.util.HashSet<>();
+    private long policyRevision;
     private final Set<BlockPos> breachedDoors = new java.util.HashSet<>();
+    private final Map<BlockPos, java.util.List<BlockPos>> units = new HashMap<>();
+    private final Map<BlockPos, BlockPos> unitByCell = new HashMap<>();
+    private final Map<Long, Set<BlockPos>> unitsByChunk = new HashMap<>();
+    private final Set<BlockPos> verifiedUnits = new java.util.HashSet<>();
+    private final PortalRepairQueue<BlockPos> repairs;
+    private boolean released;
+    private boolean preparing;
+    private java.util.Iterator<Map.Entry<BlockPos, PortalDescriptor>> preparation;
+    private Map.Entry<BlockPos, PortalDescriptor> preparationCell;
     private Map<BlockPos, BlockState> authorizedChanges = Map.of();
     private ServerPlayer temporaryBypassPlayer;
     private BlockPos temporaryBypassDoor;
@@ -56,7 +66,18 @@ public final class MatchPortalStateController {
 
     public MatchPortalStateController(ServerLevel level, RoomOwnership ownership, Set<AcousticRoomId> publishedHouseRooms,
             MatchPortalGeometryValidator.Plan plan) {
+        this(level, ownership, publishedHouseRooms, plan, false);
+    }
+
+    public static MatchPortalStateController prepare(ServerLevel level, RoomOwnership ownership,
+            Set<AcousticRoomId> publishedHouseRooms, MatchPortalGeometryValidator.Plan plan) {
+        return new MatchPortalStateController(level, ownership, publishedHouseRooms, plan, true);
+    }
+
+    private MatchPortalStateController(ServerLevel level, RoomOwnership ownership, Set<AcousticRoomId> publishedHouseRooms,
+            MatchPortalGeometryValidator.Plan plan, boolean preparing) {
         this.level = level;
+        this.preparing = preparing;
         for (var entrance : plan.entrances()) {
             var portal = entrance.portal();
             var connected = entrance.connected();
@@ -70,52 +91,113 @@ public final class MatchPortalStateController {
                     connected, ownership.owners());
                 throw new IllegalStateException("Invalid published owned entrance at " + portal.position());
             }
-            var state = level.getBlockState(portal.position());
-            if (AcousticClassifier.portalKind(state) != portal.kind())
-                throw new IllegalStateException("Published entrance is missing at " + portal.position());
             entrances.put(portal.position(), portal);
-            initialStates.put(portal.position(), state);
+            if (!preparing && available(portal.position())) capturePublished(portal);
         }
+        for (var portal : java.util.List.copyOf(entrances.values())) {
+            BlockPos base = portal.kind() == net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR
+                && portal.doorHalf() == DoubleBlockHalf.UPPER ? portal.position().below() : portal.position();
+            var cells = portal.kind() == net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind.DOOR
+                ? java.util.List.of(base, base.above()) : java.util.List.of(base);
+            units.putIfAbsent(base, cells);
+            for (var cell : cells) {
+                unitByCell.put(cell, base);
+                unitsByChunk.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(cell.getX() >> 4, cell.getZ() >> 4),
+                    ignored -> new java.util.HashSet<>()).add(base);
+                if (!entrances.containsKey(cell)) {
+                    entrances.put(cell, new PortalDescriptor(cell, portal.kind(), portal.referenceFace(), portal.medium(),
+                        cell.equals(base) ? DoubleBlockHalf.LOWER : DoubleBlockHalf.UPPER, portal.classification(), portal.closedPanelFace()));
+                }
+            }
+        }
+        repairs = new PortalRepairQueue<>(units.keySet().stream().sorted(java.util.Comparator.comparingLong(BlockPos::asLong)).toList());
+        preparation = preparing ? entrances.entrySet().iterator() : java.util.Collections.emptyIterator();
         if (ACTIVE.putIfAbsent(level, this) != null) throw new IllegalStateException("World already owns portal locks");
         net.methanium.veiled.Veiled.LOGGER.info("Registered {} protected portal cells in {}", entrances.size(), level.dimension().identifier());
     }
 
+    public boolean prepareStep(int allowance) {
+        if (!preparing || released || allowance < 1) throw new IllegalStateException("Portal preparation is unavailable");
+        for (int count = 0; count < allowance; count++) {
+            if (preparationCell == null) {
+                if (!preparation.hasNext()) break;
+                preparationCell = preparation.next();
+            }
+            var portal = preparationCell.getValue();
+            if (!available(portal.position())) return false;
+            capturePublished(portal);
+            preparationCell = null;
+        }
+        if (locked && preparationCell == null && !preparation.hasNext()) repairs.advance(allowance, 0, this::repairUnit);
+        return readyForAdoption();
+    }
+
+    private void capturePublished(PortalDescriptor portal) {
+        var state = level.getBlockState(portal.position());
+        if (AcousticClassifier.portalKind(state) != portal.kind())
+            throw new IllegalStateException("Published entrance is missing at " + portal.position());
+        initialStates.put(portal.position(), state);
+    }
+
+    public long preparationCompleted() { return initialStates.size() + (long) verifiedUnits.size(); }
+    public long preparationTotal() { return entrances.size() + (locked ? (long) units.size() : 0); }
+
+    public boolean readyForAdoption() {
+        return !released && preparationCell == null && !preparation.hasNext()
+            && (!locked || verifiedUnits.size() == units.size());
+    }
+
+    public void adoptPrepared() {
+        if (!preparing || !readyForAdoption()) throw new IllegalStateException("Portal preparation is incomplete");
+        preparing = false;
+    }
+
     public void synchronize(MatchPhase phase) {
-        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY) breachedDoors.clear();
-        boolean night = phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
+        if (released) return;
+        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY && !breachedDoors.isEmpty()) {
+            breachedDoors.clear();
+            policyRevision = Math.incrementExact(policyRevision);
+        }
+        boolean night = phase == MatchPhase.STARTING || phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
         boolean leaving = !night && locked;
         if (entering) {
-            var targets = new HashMap<BlockPos, BlockState>();
-            for (var portal : entrances.values()) {
-                var state = level.getBlockState(portal.position());
-                if (maintained.contains(portal.position()) && (AcousticClassifier.portalKind(state) != portal.kind()
-                    || state.getBlock() instanceof DoorBlock && (!DoorGeometry.closesBoundaryAxis(state, portal.referenceFace())
-                            || DoorGeometry.closedPanelFace(state) != portal.closedPanelFace()
-                            || state.getValue(DoorBlock.HALF) != portal.doorHalf()))) {
-                    // Maintenance is temporary. Restore the published physical boundary rather than changing night topology.
-                    state = initialStates.get(portal.position());
-                    net.methanium.veiled.Veiled.LOGGER.info("Restoring administratively edited entrance at {} for night", portal.position());
-                }
-                if (AcousticClassifier.portalKind(state) != portal.kind())
-                    throw new IllegalStateException("Published entrance is missing at " + portal.position());
-                state = switch (portal.kind()) {
-                    case DOOR -> closedDoorState(state, portal);
-                    case TRAPDOOR -> TrapdoorGeometry.boundaryState(state, portal.referenceFace())
-                        .setValue(BlockStateProperties.WATERLOGGED, portal.medium() == AcousticMedium.WATER);
-                    case FENCE_GATE -> state.setValue(BlockStateProperties.OPEN, false);
-                };
-                targets.put(portal.position(), state.setValue(BlockStateProperties.POWERED, false));
-            }
             boundaryStates.clear();
-            boundaryStates.putAll(targets);
+            verifiedUnits.clear();
             locked = true;
-            reconcilePhysicalStates();
+            repairs.changedAll();
+            if (!preparing) repairs.advance(units.size(), 0, this::repairUnit);
         } else {
             locked = night;
-            if (leaving) boundaryStates.clear();
+            if (leaving) {
+                boundaryStates.clear();
+                verifiedUnits.clear();
+                repairs.clear();
+            }
         }
         this.phase = phase;
+    }
+
+    private boolean available(BlockPos position) {
+        return level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) != null;
+    }
+
+    private BlockState targetState(PortalDescriptor portal) {
+        var state = level.getBlockState(portal.position());
+        initialStates.putIfAbsent(portal.position(), state);
+        if (maintained.contains(portal.position()) && (AcousticClassifier.portalKind(state) != portal.kind()
+                || state.getBlock() instanceof DoorBlock && (!DoorGeometry.closesBoundaryAxis(state, portal.referenceFace())
+                    || DoorGeometry.closedPanelFace(state) != portal.closedPanelFace()
+                    || state.getValue(DoorBlock.HALF) != portal.doorHalf()))) state = initialStates.get(portal.position());
+        if (AcousticClassifier.portalKind(state) != portal.kind())
+            throw new IllegalStateException("Published entrance is missing at " + portal.position());
+        state = switch (portal.kind()) {
+            case DOOR -> closedDoorState(state, portal);
+            case TRAPDOOR -> TrapdoorGeometry.boundaryState(state, portal.referenceFace())
+                .setValue(BlockStateProperties.WATERLOGGED, portal.medium() == AcousticMedium.WATER);
+            case FENCE_GATE -> state.setValue(BlockStateProperties.OPEN, false);
+        };
+        return state.setValue(BlockStateProperties.POWERED, false);
     }
 
     private static BlockState closedDoorState(BlockState state, PortalDescriptor portal) {
@@ -129,6 +211,8 @@ public final class MatchPortalStateController {
 
     public boolean isNightLocked(BlockPos pos) { return locked && entrances.containsKey(pos); }
 
+    public long policyRevision() { return policyRevision; }
+
     public boolean isBreached(BlockPos position) {
         if (!(level.getBlockState(position).getBlock() instanceof DoorBlock)) return false;
         BlockPos base = normalizeDoor(position);
@@ -139,7 +223,9 @@ public final class MatchPortalStateController {
         if (phase != MatchPhase.FREE_DAY || locked) return false;
         BlockPos base = normalizeDoor(position);
         if (doorDescriptor(base) == null) return false;
-        return breachedDoors.add(base);
+        if (!breachedDoors.add(base)) return false;
+        policyRevision = Math.incrementExact(policyRevision);
+        return true;
     }
 
     public boolean mayOperate(ServerPlayer player, BlockPos position, MatchPortalAccessService access) {
@@ -253,13 +339,29 @@ public final class MatchPortalStateController {
 
     /** Reject external writes before redstone or neighbor updates can briefly open a locked boundary. */
     public static boolean permitsChange(ServerLevel level, BlockPos pos, BlockState state) {
-        if (net.methanium.veiled.server.observer.ObserverMaintenancePolicy.authorizedActor(level) != null) return true;
         var controller = ACTIVE.get(level);
         if (controller == null || !controller.entrances.containsKey(pos)) return true;
+        if (controller.preparing && !state.equals(level.getBlockState(pos))
+                && !state.equals(controller.authorizedChanges.get(pos))) return false;
+        if (net.methanium.veiled.server.observer.ObserverMaintenancePolicy.authorizedActor(level) != null) {
+            controller.captureInitial(pos);
+            return true;
+        }
         var current = level.getBlockState(pos);
-        if (state.equals(current) || state.equals(controller.authorizedChanges.get(pos))) return true;
+        if (state.equals(current)) return true;
+        if (state.equals(controller.authorizedChanges.get(pos))) {
+            controller.captureInitial(pos);
+            return true;
+        }
         if (controller.locked || controller.phase == MatchPhase.FREE_DAY) return false;
         return preservesDoorGeometry(current, state);
+    }
+
+    private void captureInitial(BlockPos cell) {
+        var unit = unitByCell.get(cell);
+        for (var member : units.get(unit)) {
+            if (available(member)) initialStates.putIfAbsent(member, level.getBlockState(member));
+        }
     }
 
     private static boolean preservesDoorGeometry(BlockState current, BlockState replacement) {
@@ -271,22 +373,81 @@ public final class MatchPortalStateController {
     }
 
     public void reconcilePhysicalStates() {
-        if (!locked) return;
-        for (var entry : boundaryStates.entrySet()) writeState(entry.getKey(), entry.getValue());
+        if (!locked || released) return;
+        repairs.advance(32, 4, this::repairUnit);
     }
 
-    private void writeState(BlockPos pos, BlockState target) {
-        if (level.getBlockState(pos).equals(target)) return;
+    public boolean physicallySettled(BlockPos cell) {
+        BlockPos unit = unitByCell.get(cell);
+        return !released && (!locked || unit != null && verifiedUnits.contains(unit));
+    }
+
+    private boolean repairUnit(BlockPos unit) {
+        if (released || !locked) return true;
+        var cells = units.get(unit);
+        if (cells.stream().anyMatch(cell -> !available(cell))) {
+            verifiedUnits.remove(unit);
+            cells.forEach(boundaryStates::remove);
+            return true;
+        }
+        var targets = new HashMap<BlockPos, BlockState>();
+        for (var cell : cells) {
+            var target = boundaryStates.get(cell);
+            if (target == null) target = targetState(entrances.get(cell));
+            targets.put(cell, target);
+        }
+        boundaryStates.putAll(targets);
         var previous = authorizedChanges;
-        authorizedChanges = Map.of(pos, target);
+        authorizedChanges = Map.copyOf(targets);
+        boolean written = true;
         try {
-            level.setBlock(pos, target, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+            for (var cell : cells) {
+                var target = targets.get(cell);
+                if (!level.getBlockState(cell).equals(target)) {
+                    initialStates.putIfAbsent(cell, level.getBlockState(cell));
+                    if (!level.setBlock(cell, target, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)) written = false;
+                    if (released) return true;
+                }
+            }
         } finally {
-            authorizedChanges = previous;
+            authorizedChanges = released ? Map.of() : previous;
+        }
+        if (released) return true;
+        boolean verified = written && cells.stream().allMatch(cell -> level.getBlockState(cell).equals(targets.get(cell)));
+        if (verified) verifiedUnits.add(unit);
+        else verifiedUnits.remove(unit);
+        return verified;
+    }
+
+    public static void committedChange(ServerLevel level, BlockPos cell) {
+        var controller = ACTIVE.get(level);
+        if (controller == null || controller.released) return;
+        BlockPos unit = controller.unitByCell.get(cell);
+        if (unit == null) return;
+        controller.verifiedUnits.remove(unit);
+        controller.repairs.changed(unit);
+    }
+
+    public static void chunkChanged(ServerLevel level, int x, int z, boolean loaded) {
+        var controller = ACTIVE.get(level);
+        if (controller == null || controller.released) return;
+        for (var unit : controller.unitsByChunk.getOrDefault(net.minecraft.world.level.ChunkPos.pack(x, z), Set.of())) {
+            controller.verifiedUnits.remove(unit);
+            if (loaded) controller.repairs.changed(unit);
+            else {
+                controller.repairs.unavailable(unit);
+                controller.units.get(unit).forEach(controller.boundaryStates::remove);
+            }
         }
     }
 
     public void release() {
+        released = true;
+        repairs.clear();
+        verifiedUnits.clear();
+        units.clear();
+        unitByCell.clear();
+        unitsByChunk.clear();
         locked = false;
         phase = null;
         ACTIVE.remove(level, this);
@@ -294,7 +455,10 @@ public final class MatchPortalStateController {
         boundaryStates.clear();
         initialStates.clear();
         maintained.clear();
-        breachedDoors.clear();
+        if (!breachedDoors.isEmpty()) {
+            breachedDoors.clear();
+            policyRevision = Math.incrementExact(policyRevision);
+        }
         authorizedChanges = Map.of();
         temporaryBypassPlayer = null;
         temporaryBypassDoor = null;

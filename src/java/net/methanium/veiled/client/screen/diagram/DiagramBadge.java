@@ -167,9 +167,7 @@ enum DiagramBadge {
             if (action.id().equals("adder_poison") && (!player.player().alive() || badges.contains(ADDER_KILL))) continue;
             badges.add(fromId(ActionPresentationRegistry.badgeIdForAbility(action.id())));
         }
-        var history = net.methanium.veiled.client.history.ClientMatchHistory.status(view.matchId());
-        var latestGrimoire = (history == net.methanium.veiled.client.history.ClientMatchHistory.Status.CURRENT
-                ? view.knowledge().stream() : java.util.stream.Stream.<net.methanium.veiled.network.view.gameplay.participant.KnowledgeView>empty())
+        var latestGrimoire = view.knowledge().stream()
             .filter(knowledge -> knowledge.value().type() == InformationValueType.GRIMOIRE)
             .reduce((previous, current) -> current);
         latestGrimoire.ifPresent(knowledge -> knowledge.value().grimoire().stream()

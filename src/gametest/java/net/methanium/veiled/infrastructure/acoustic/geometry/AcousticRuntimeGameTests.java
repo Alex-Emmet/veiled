@@ -51,6 +51,10 @@ public final class AcousticRuntimeGameTests {
             var runtime = AcousticRuntime.forLobby(level, topology, AcousticSearchMode.SYNCHRONOUS_INDEXED,
                 Runnable::run, context, voice.sink());
             try {
+                var required = java.util.stream.Stream.of(door.west(), door, destination)
+                    .map(pos -> ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4)).distinct().iterator();
+                helper.assertFalse(runtime.portalState(door).valid(), "Portal state must wait for required membership");
+                helper.assertTrue(runtime.prepareMembership(required), "The required lobby chunks must prepare before admission");
                 helper.assertTrue(runtime.portalState(door).valid(), "Portal state must be initialized before scene admission");
                 runtime.tick(List.of(speaker, listener), AcousticMode.DAY);
                 helper.assertTrue(registry.snapshot().proximity(speaker, listener) == SpatialVoiceSnapshot.Decision.ALLOW,
@@ -114,7 +118,9 @@ public final class AcousticRuntimeGameTests {
         var id = "acoustic-routing-" + UUID.randomUUID();
         var backend = RuntimeBackendGameTestFixture.backend(server, RuntimeBackendGameTestFixture.root(id));
         var level = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
-        var preparation = new WorldPreparationService().prepareRequiredChunks(level, Set.of(ChunkPos.pack(0, 0))).future();
+        var chunks = new WorldPreparationService();
+        helper.onEachTick(() -> chunks.tick(server.getTickCount()));
+        var preparation = chunks.prepareRequiredChunks(level, Set.of(ChunkPos.pack(0, 0))).future();
         helper.startSequence().thenWaitUntil(() ->
             helper.assertTrue(preparation.isDone(), "Waiting for acoustic test chunk")).thenExecute(() -> {
                 var source = new BlockPos(2, 80, 2);

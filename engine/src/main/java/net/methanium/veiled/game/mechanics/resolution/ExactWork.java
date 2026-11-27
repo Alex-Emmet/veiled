@@ -250,10 +250,15 @@ public interface ExactWork<T> {
         return then(value -> completed(next.apply(value)));
     }
 
-    default T finish() {
+    default T finishBlocking() {
         if (!advance(ResolutionWorkBudget.synchronous())) {
             throw new IllegalStateException("Exact work exhausted its synchronous allowance");
         }
         return completedValue();
+    }
+
+    @Deprecated
+    default T finish() {
+        return finishBlocking();
     }
 }

@@ -56,17 +56,23 @@ public final class CollaborativeEditorGameTests {
                             helper.assertTrue(definition != null && manager.maps.get(id) == null, "Incomplete draft must remain unpublished");
                             manager.editorWorlds.cancel(second);
                             helper.assertTrue(manager.editorRuntimes.get(second.getUUID()) == null, "Final departure must detach the runtime");
-                            manager.worldHost.createEditorWorldAsync(definition, UUID.randomUUID()).whenCompleteAsync((restored, restoreFailure) -> {
-                                if (restoreFailure != null) { helper.fail("Reopen failed: " + restoreFailure); return; }
-                                try {
-                                    helper.assertTrue(restored.level().getBlockState(marker).is(Blocks.GOLD_BLOCK), "Reopened draft must restore checkpoint blocks");
-                                    helper.assertTrue(definition.displayName().equals("Shared checkpoint"), "Reopened draft must restore metadata");
-                                    helper.succeed();
-                                } finally {
-                                    manager.worldHost.release(restored);
-                                    first.discard(); second.discard();
-                                }
-                            }, helper.getLevel().getServer());
+                            helper.startSequence()
+                                .thenWaitUntil(() -> helper.assertFalse(manager.editorWorlds.hasDeferredCleanup(), "Editor retirement is pending"))
+                                .thenExecute(() -> manager.worldHost.createEditorWorldAsync(definition, UUID.randomUUID())
+                                    .whenCompleteAsync((restored, restoreFailure) -> helper.runAfterDelay(1, () -> {
+                                        if (restoreFailure != null) { helper.fail("Reopen failed: " + restoreFailure); return; }
+                                        var retired = manager.worldHost.retire(restored);
+                                        try {
+                                            helper.assertTrue(restored.level().getBlockState(marker).is(Blocks.GOLD_BLOCK),
+                                                "Reopened draft must restore checkpoint blocks");
+                                            helper.assertTrue(definition.displayName().equals("Shared checkpoint"), "Reopened draft must restore metadata");
+                                            helper.startSequence().thenWaitUntil(() -> helper.assertTrue(retired.isDone(),
+                                                "Reopened editor retirement is pending")).thenSucceed();
+                                        } finally {
+                                            first.discard();
+                                            second.discard();
+                                        }
+                                    }), helper.getLevel().getServer()));
                         } catch (Throwable error) { helper.fail(String.valueOf(error)); }
                     }, helper.getLevel().getServer());
                 } catch (Throwable error) { helper.fail(String.valueOf(error)); }

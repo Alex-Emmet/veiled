@@ -450,6 +450,7 @@ public final class DeferredChoiceService {
         for (var choice : obligations.values()) {
             if (choice.state == State.RESOLVED || choice.commitment == null) continue;
             var commitment = choice.commitment.value();
+            if (!session.actionExecutions().canRecordCancellation(commitment.executionId())) continue;
             session.ledger().actionResolution(session.factContext(), new ActionResolutionRecord(commitment.executionId(),
                 choice.owner(), choice.capability.instanceId(), commitment.abilityId(), commitment.selectedAt().round(),
                 commitment.selectedAt().phase(), ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));

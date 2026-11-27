@@ -53,6 +53,9 @@ public final class NavigationSurfaceRenderer {
     private static long resources;
     private static long uploadedBytes;
     private static int pendingRetirement;
+    private static final java.util.Map<Buffers, java.util.concurrent.CompletableFuture<Void>> retiring = new java.util.concurrent.ConcurrentHashMap<>();
+    private static java.util.concurrent.CompletableFuture<Void> shutdown;
+    private static boolean stopping;
     private static long retainedBytes;
     private static NavigationSurfaceCache.Key uploadedKey;
     private static Buffers routeBuffers;
@@ -80,12 +83,28 @@ public final class NavigationSurfaceRenderer {
         }
     }
 
-    private record Buffers(GpuBuffer vertices, GpuBuffer indices, long bytes) {
+    private static final class Buffers {
+        private final GpuBuffer vertices, indices;
+        private final long bytes;
+        private boolean verticesClosed, indicesClosed;
+
+        Buffers(GpuBuffer vertices, GpuBuffer indices, long bytes) {
+            this.vertices = vertices;
+            this.indices = indices;
+            this.bytes = bytes;
+        }
+
         void close() {
             try {
-                vertices.close();
+                if (!verticesClosed) {
+                    vertices.close();
+                    verticesClosed = true;
+                }
             } finally {
-                indices.close();
+                if (!indicesClosed) {
+                    indices.close();
+                    indicesClosed = true;
+                }
             }
         }
     }
@@ -121,11 +140,25 @@ public final class NavigationSurfaceRenderer {
                 });
             }
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            cache.close();
-            releaseMeshes();
-            if (uniforms != null) uniforms.close();
-        });
+    }
+
+    static java.util.concurrent.CompletableFuture<Void> shutdown() {
+        if (shutdown != null) return shutdown.copy();
+        stopping = true;
+        resources++;
+        var geometry = cache.retire();
+        releaseMeshes();
+        java.util.concurrent.CompletableFuture<Void> uniformsClosed = new java.util.concurrent.CompletableFuture<>();
+        try {
+            if (uniforms != null) {
+                uniforms.close();
+                uniforms = null;
+            }
+            uniformsClosed.complete(null);
+        } catch (RuntimeException failure) { uniformsClosed.completeExceptionally(failure); }
+        shutdown = java.util.concurrent.CompletableFuture.allOf(geometry, uniformsClosed,
+            java.util.concurrent.CompletableFuture.allOf(retiring.values().toArray(java.util.concurrent.CompletableFuture[]::new)));
+        return shutdown.copy();
     }
 
     static void invalidateGeometry() { cache.invalidate(); }
@@ -136,6 +169,7 @@ public final class NavigationSurfaceRenderer {
     }
 
     private static Frame extractFrame(LevelExtractionContext context, CapturePurpose purpose) {
+        if (stopping) return null;
         var client = Minecraft.getInstance();
         var level = context.level();
         var player = client.player;
@@ -175,11 +209,13 @@ public final class NavigationSurfaceRenderer {
                 for (int i = mesh.firstSectionEndingAtOrAfter(progress); i < mesh.sections().size() && progress <= limit; i++) {
                     var section = mesh.sections().get(i);
                     if (section.start() > limit) break;
+                    double from = mesh.visibleFrom(section, progress);
+                    if (from > Math.min(section.end(), limit)) continue;
                     intersectsInterval = true;
                     if (distanceSquared(section.bounds(), body) > visibility * visibility) continue;
                     distanceVisible = true;
                     if (camera.cullFrustum != null && !camera.cullFrustum.isVisible(section.bounds().inflate(.001))) continue;
-                    draws.add(new Draw(section.origin(), section.start(), Math.max(0, progress - section.start()),
+                    draws.add(new Draw(section.origin(), section.start(), Math.max(0, from - section.start()),
                         Math.min(section.end(), limit) - section.start(),
                         camera.pos.distanceToSqr(section.bounds().getCenter()), 0, 0, section.firstIndex(), section.indexCount()));
                 }
@@ -352,14 +388,19 @@ public final class NavigationSurfaceRenderer {
     }
 
     private static void retire(Buffers buffers) {
+        var receipt = new java.util.concurrent.CompletableFuture<Void>();
+        if (retiring.putIfAbsent(buffers, receipt) != null) return;
         pendingRetirement++;
-        RenderSystem.queueFencedTask(() -> {
-            try {
-                buffers.close();
-            } finally {
-                pendingRetirement--;
-                retainedBytes -= buffers.bytes;
-            }
-        });
+        try {
+            RenderSystem.queueFencedTask(() -> {
+                try {
+                    buffers.close();
+                    pendingRetirement--;
+                    retainedBytes -= buffers.bytes;
+                    retiring.remove(buffers);
+                    receipt.complete(null);
+                } catch (RuntimeException | Error failure) { receipt.completeExceptionally(failure); }
+            });
+        } catch (RuntimeException | Error failure) { receipt.completeExceptionally(failure); }
     }
 }

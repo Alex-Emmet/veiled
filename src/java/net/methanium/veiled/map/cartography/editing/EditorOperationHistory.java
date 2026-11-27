@@ -11,8 +11,20 @@ public final class EditorOperationHistory {
     private final Map<UUID, Receipt> outcomes = new LinkedHashMap<>();
     private final BitSet seen = new BitSet(BITS);
     private long latestRevision;
+    private UUID pending;
+
+    public boolean begin(UUID id) {
+        if (pending != null || get(id) != null) return false;
+        pending = id;
+        return true;
+    }
+
+    public boolean pending(UUID id) {
+        return id.equals(pending);
+    }
 
     public Outcome get(UUID id) {
+        if (pending(id)) return null;
         var receipt = outcomes.get(id);
         if (receipt != null) return receipt.outcome();
         for (int bit : bits(id)) if (!seen.get(bit)) return null;
@@ -30,6 +42,7 @@ public final class EditorOperationHistory {
 
     public Outcome complete(UUID id, boolean accepted, long revision, String fingerprint) {
         var previous = get(id); if (previous != null) return previous;
+        if (pending(id)) pending = null;
         latestRevision = Math.max(latestRevision, revision);
         for (int bit : bits(id)) seen.set(bit);
         var outcome = new Outcome(accepted, revision);

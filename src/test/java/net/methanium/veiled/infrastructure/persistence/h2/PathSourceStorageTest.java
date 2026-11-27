@@ -175,8 +175,16 @@ class PathSourceStorageTest {
                 source.close().join();
             }
         }
+        UUID migration = UUID.randomUUID();
+        var preparedMigration = NativeMigrationPreparation.prepare(storage, migration, "native");
+        assertTrue(preparedMigration.predecessor().legacyActivated());
+        NativeGenerationMigration.activate(storage, migration);
         source = PathSourceStorage.open(storage, 1, 4);
         try {
+            assertTrue(source.activated());
+            assertTrue(source.imported("village"));
+            assertEquals(publication, source.published("village").orElseThrow().operationId());
+            assertEquals(committed, source.outcome("village", originalEdit).completion().join().orElseThrow().committed().orElseThrow());
             var maps = new MapRepository(new MapStore(legacy), new MapValidationService(), source);
             var expected = maps.prepareRetirement("village");
             var stale = new PathSourceStorage.Retirement(expected.name(), originalEdit.expected(), expected.publication(),

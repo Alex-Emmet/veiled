@@ -37,6 +37,7 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
         this(roles, abilities, presets, blockers, Map.of());
     }
     public ContentCatalog {
+        ContentValidator.validatePublicRoleExpansions(roles);
         winBlockers = java.util.List.copyOf(winBlockers);
         winEvidence = Map.copyOf(winEvidence);
         acquisitionPolicies = Map.copyOf(acquisitionPolicies);

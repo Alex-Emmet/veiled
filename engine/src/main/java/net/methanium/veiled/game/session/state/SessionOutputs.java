@@ -27,6 +27,8 @@ final class SessionOutputs {
     void sealRecapHistory() {
         if (historySealed()) { prepareNarrative(); return; }
         if (session.phase() != MatchPhase.GAME_END) throw new IllegalStateException("Cannot seal recap before match end");
+        if (!session.actionExecutions().terminalPrepared() || !session.resolution().terminalCleanupSettled())
+            throw new IllegalStateException("Action finalisation is pending");
         if (session.outcome() != null && !session.resolution().stable())
             throw new IllegalStateException("Recap requested before stable finalisation");
         finalHistory = captureHistory();

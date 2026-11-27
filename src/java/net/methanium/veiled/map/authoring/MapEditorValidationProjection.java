@@ -17,11 +17,11 @@ import java.util.Map;
 import java.util.UUID;
 
 final class MapEditorValidationProjection {
-    private final MapEditorService owner;
     private final MapRepository maps;
     private final EditorRuntimeRegistry editorWorlds;
-    MapEditorValidationProjection(MapEditorService owner, MapRepository maps, EditorRuntimeRegistry editorWorlds) {
-        this.owner = owner; this.maps = maps; this.editorWorlds = editorWorlds;
+    MapEditorValidationProjection(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
+        this.maps = maps;
+        this.editorWorlds = editorWorlds;
     }
     record CachedValidation(long draftRevision, long worldRevision, RuntimeMap runtime, long checkedTick,
             MapDefinition definition, List<ValidationIssue> compilationIssues,
@@ -32,44 +32,39 @@ final class MapEditorValidationProjection {
     private final Map<UUID, CachedValidation> validationCache = new HashMap<>();
     private final Map<UUID, CheckedCartography> checkedCartographies = new HashMap<>();
 
-    void remove(UUID actor) { validationCache.remove(actor); }
-    void forgetWorkspace(UUID workspace) { checkedCartographies.remove(workspace); }
-    CachedValidation cached(UUID actor) { return validationCache.get(actor); }
-
-    ValidationReport validation(MapDefinition definition, UUID administrator) {
-        return validation(definition, administrator, owner.workspaceFor(administrator));
+    void forgetWorkspace(UUID workspace) {
+        checkedCartographies.remove(workspace);
+        validationCache.remove(workspace);
     }
 
-    ValidationReport recordCartography(MapDefinition definition, UUID administrator, MapEditorWorkspace workspace, ValidationReport report) {
+    ValidationReport recordCartography(MapDefinition definition, MapEditorWorkspace workspace, ValidationReport report) {
         var document = workspace.document();
         var stamp = new ValidationStamp(document.draftRevision(), editorWorlds.worldRevision(workspace.runtime()), document.cartographyRevision());
         checkedCartographies.put(workspace.id(), new CheckedCartography(definition.cartography(), stamp, report));
-        UUID actor = owner.workspaceFor(administrator) == workspace ? administrator : null;
-        return validation(definition, actor, workspace);
+        return validation(definition, workspace).report();
     }
 
-    private ValidationReport validation(MapDefinition definition, UUID administrator, MapEditorWorkspace workspace) {
-        RuntimeMap runtime = workspace == null ? null : workspace.runtime();
-        long draftRevision = workspace == null ? -1 : workspace.document().draftRevision();
+    CachedValidation validation(MapDefinition definition, MapEditorWorkspace workspace) {
+        RuntimeMap runtime = workspace.runtime();
+        long draftRevision = workspace.document().draftRevision();
         long worldRevision = editorWorlds.worldRevision(runtime);
-        long cartographyRevision = workspace == null ? -1 : workspace.document().cartographyRevision();
-        var cartography = workspace == null ? null : checkedCartographies.get(workspace.id());
+        long cartographyRevision = workspace.document().cartographyRevision();
+        var cartography = checkedCartographies.get(workspace.id());
         if (cartography != null && (cartography.definition() != definition.cartography()
                 || cartography.stamp().cartographyRevision() != cartographyRevision)) {
             checkedCartographies.remove(workspace.id());
             cartography = null;
         }
-        var compilation = workspace == null ? List.<ValidationIssue>of()
-            : workspace.compilationIssues(draftRevision, worldRevision);
-        var compilationState = workspace == null ? null : workspace.compilationDiagnostics();
+        var compilation = workspace.compilationIssues(draftRevision, worldRevision);
+        var compilationState = workspace.compilationDiagnostics();
         long tick = runtime == null ? 0 : runtime.level().getServer().getTickCount();
-        var previous = validationCache.get(administrator);
+        var previous = validationCache.get(workspace.id());
         if (previous != null && previous.draftRevision() == draftRevision
                 && previous.runtime() == runtime && previous.worldRevision() == worldRevision
                 && previous.cartography() == cartography
                 && previous.definition().equals(definition) && previous.compilationIssues().equals(compilation)
                 && java.util.Objects.equals(previous.compilationState(), compilationState)
-                && tick - previous.checkedTick() < 200) return previous.report();
+                && tick - previous.checkedTick() < 200) return previous;
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE)) {
             var issues = new java.util.ArrayList<ValidationIssue>();
@@ -101,10 +96,11 @@ final class MapEditorValidationProjection {
                 ? ValidationPass.UNKNOWN : compilationState.source());
             var report = new ValidationReport(issues);
             var evidence = new EditorValidationEvidence(stamp, completed, sources,
-                workspace == null ? -1 : workspace.document().positionalGeneration());
-            if (administrator != null) validationCache.put(administrator, new CachedValidation(draftRevision, worldRevision, runtime, tick,
-                definition, compilation, compilationState, cartography, report, evidence));
-            return report;
+                workspace.document().positionalGeneration());
+            var cached = new CachedValidation(draftRevision, worldRevision, runtime, tick,
+                definition, compilation, compilationState, cartography, report, evidence);
+            validationCache.put(workspace.id(), cached);
+            return cached;
         }
     }
 }

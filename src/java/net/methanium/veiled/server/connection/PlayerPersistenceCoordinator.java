@@ -3,6 +3,7 @@ package net.methanium.veiled.server.connection;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -11,12 +12,19 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.Veiled;
 
 public final class PlayerPersistenceCoordinator {
     private static final int MAX_REQUIRED_CHECKPOINTS = 64;
+    private static final int MAX_VANILLA_LANES = 256;
+    private static final long MAX_VANILLA_BYTES = 128L * 1024 * 1024;
+    private static final int MAX_FINAL_SAVES = 64;
+    private static final long MAX_FINAL_BYTES = 128L * 1024 * 1024;
+    private static final long FINAL_ADMISSION_WAIT = TimeUnit.SECONDS.toNanos(5);
+    private static final int WRITERS = 2;
 
-    public enum SavePurpose { VANILLA, RELEASE }
+    public enum SavePurpose { VANILLA, FINAL, RELEASE }
 
     public record PlayerSaveIdentity(UUID playerId, long connectionGeneration, long saveSequence) {}
 
@@ -51,22 +59,38 @@ public final class PlayerPersistenceCoordinator {
         Save writing;
         Save failed;
         boolean drainRetried;
+        int vanillaSaves;
     }
 
     private final Map<UUID, Lane> lanes = new HashMap<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(2, task -> {
+    private final LinkedHashSet<Lane> ready = new LinkedHashSet<>();
+    private final ExecutorService executor = Executors.newFixedThreadPool(WRITERS, task -> {
         var thread = new Thread(task, "Veiled-Player-IO");
         thread.setDaemon(true);
         return thread;
     });
     private final Writer writer;
+    private final int maximumVanillaLanes;
+    private final long maximumVanillaBytes;
     private long sequence;
+    private long vanillaBytes;
+    private int vanillaLanes;
+    private long finalBytes;
+    private int finalSaves;
     private int required;
     private int running;
     private CompletableFuture<Void> drain;
 
     PlayerPersistenceCoordinator(Writer writer) {
+        this(writer, MAX_VANILLA_LANES, MAX_VANILLA_BYTES);
+    }
+
+    PlayerPersistenceCoordinator(Writer writer, int maximumVanillaLanes, long maximumVanillaBytes) {
+        if (maximumVanillaLanes <= 0 || maximumVanillaBytes <= 0)
+            throw new IllegalArgumentException("Invalid vanilla player save budget");
         this.writer = writer;
+        this.maximumVanillaLanes = maximumVanillaLanes;
+        this.maximumVanillaBytes = maximumVanillaBytes;
     }
 
     public synchronized void repairBeforeUse(Runnable repair) {
@@ -76,25 +100,86 @@ public final class PlayerPersistenceCoordinator {
 
     public Optional<PlayerSaveReceipt> submit(DetachedPlayerTag data, long generation, SavePurpose purpose) {
         Save save;
-        Save superseded = null;
+        Save superseded;
         synchronized (this) {
-            if (drain != null) throw new IllegalStateException("Player storage is stopping");
-            if (purpose == SavePurpose.RELEASE && !canSubmitRelease()) return Optional.empty();
-            var lane = lanes.computeIfAbsent(data.playerId(), id -> new Lane());
-            save = new Save(new PlayerSaveIdentity(data.playerId(), generation, ++sequence), data, purpose);
-            var tail = lane.queue.peekLast();
-            if (purpose == SavePurpose.VANILLA && tail != null && tail.purpose == SavePurpose.VANILLA) {
-                superseded = lane.queue.removeLast();
+            long started = purpose == SavePurpose.FINAL ? System.nanoTime() : 0;
+            Lane lane;
+            Save obsoleteFailure;
+            for (;;) {
+                if (drain != null) throw new IllegalStateException("Player storage is stopping");
+                lane = lanes.get(data.playerId());
+                var tail = lane == null ? null : lane.queue.peekLast();
+                superseded = tail != null && purpose != SavePurpose.RELEASE
+                        && (tail.purpose == SavePurpose.VANILLA || purpose == SavePurpose.FINAL && tail.purpose == SavePurpose.FINAL)
+                    ? tail : null;
+                obsoleteFailure = lane != null && lane.failed != null && lane.failed.purpose != SavePurpose.RELEASE
+                    ? lane.failed : null;
+                long reclaimed = bytes(superseded, purpose) + bytes(obsoleteFailure, purpose);
+                if (canAdmit(data, purpose, lane, reclaimed)) break;
+                if (purpose != SavePurpose.FINAL || !waitForFinalCapacity(data, started)) return Optional.empty();
             }
-            if (purpose == SavePurpose.RELEASE) required++;
+
+            if (lane == null) {
+                lane = new Lane();
+                lanes.put(data.playerId(), lane);
+            }
+            if (superseded != null) {
+                lane.queue.removeLast();
+                releaseBudget(lane, superseded);
+            }
+            if (obsoleteFailure != null) {
+                lane.failed = null;
+                releaseBudget(lane, obsoleteFailure);
+            }
+            save = new Save(new PlayerSaveIdentity(data.playerId(), generation, ++sequence), data, purpose);
+            switch (purpose) {
+                case VANILLA -> {
+                    if (lane.vanillaSaves++ == 0) vanillaLanes++;
+                    vanillaBytes += data.estimatedBytes();
+                }
+                case FINAL -> {
+                    finalSaves++;
+                    finalBytes += data.estimatedBytes();
+                }
+                case RELEASE -> required++;
+            }
+
             lane.queue.addLast(save);
-            schedule(lane);
+            markReady(lane);
+            dispatch();
+            notifyAll();
         }
         if (superseded != null) {
-            superseded.committed.completeExceptionally(new CancellationException("Replaced by a newer vanilla save"));
+            superseded.committed.completeExceptionally(new CancellationException("Replaced by a newer player save"));
             superseded.finished.complete(null);
         }
         return Optional.of(save.receipt());
+    }
+
+    private boolean waitForFinalCapacity(DetachedPlayerTag data, long started) {
+        long remaining = FINAL_ADMISSION_WAIT - (System.nanoTime() - started);
+        if (data.estimatedBytes() > MAX_FINAL_BYTES || remaining <= 0 || running == 0) return false;
+        try {
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private boolean canAdmit(DetachedPlayerTag data, SavePurpose purpose, Lane lane, long reclaimed) {
+        return switch (purpose) {
+            case VANILLA -> (vanillaLanes < maximumVanillaLanes || lane != null && lane.vanillaSaves > 0)
+                && data.estimatedBytes() <= maximumVanillaBytes - vanillaBytes + reclaimed;
+            case FINAL -> (finalSaves < MAX_FINAL_SAVES || reclaimed > 0)
+                && data.estimatedBytes() <= MAX_FINAL_BYTES - finalBytes + reclaimed;
+            case RELEASE -> required < MAX_REQUIRED_CHECKPOINTS;
+        };
+    }
+
+    private static long bytes(Save save, SavePurpose purpose) {
+        return save != null && save.purpose == purpose ? save.data.estimatedBytes() : 0;
     }
 
     public synchronized boolean canSubmitRelease() {
@@ -124,17 +209,39 @@ public final class PlayerPersistenceCoordinator {
         var retry = new Save(failed.identity, failed.data, failed.purpose);
         lane.failed = null;
         lane.queue.addFirst(retry);
-        schedule(lane);
+        markReady(lane);
+        dispatch();
         return retry;
     }
 
-    private void schedule(Lane lane) {
+    private void markReady(Lane lane) {
         if (lane.writing != null || lane.queue.isEmpty()) return;
         if (lane.failed != null && lane.failed.purpose == SavePurpose.RELEASE) return;
-        var save = lane.queue.removeFirst();
-        lane.writing = save;
-        running++;
-        executor.execute(() -> write(lane, save));
+        ready.add(lane);
+    }
+
+    private void dispatch() {
+        while (running < WRITERS && !ready.isEmpty()) {
+            var lane = ready.removeFirst();
+            var save = lane.queue.removeFirst();
+            lane.writing = save;
+            running++;
+            executor.execute(() -> write(lane, save));
+        }
+    }
+
+    private void releaseBudget(Lane lane, Save save) {
+        switch (save.purpose) {
+            case VANILLA -> {
+                vanillaBytes -= save.data.estimatedBytes();
+                if (--lane.vanillaSaves == 0) vanillaLanes--;
+            }
+            case FINAL -> {
+                finalSaves--;
+                finalBytes -= save.data.estimatedBytes();
+            }
+            case RELEASE -> required--;
+        }
     }
 
     private void write(Lane lane, Save save) {
@@ -148,13 +255,15 @@ public final class PlayerPersistenceCoordinator {
 
         synchronized (this) {
             lane.writing = null;
-            lane.failed = failure == null ? null : save;
-            if (failure == null && save.purpose == SavePurpose.RELEASE) required--;
-            if (drain != null && failure != null) retryDuringDrain(lane);
-            schedule(lane);
+            boolean retainFailure = failure != null && (save.purpose == SavePurpose.RELEASE || lane.queue.isEmpty());
+            if (retainFailure) lane.failed = save;
+            else releaseBudget(lane, save);
+            if (drain != null && retainFailure) retryDuringDrain(lane);
+            markReady(lane);
             if (lane.writing == null && lane.queue.isEmpty() && lane.failed == null) {
                 lanes.remove(save.identity.playerId(), lane);
             }
+            notifyAll();
         }
         if (failure == null) save.committed.complete(null);
         else save.committed.completeExceptionally(failure);
@@ -162,7 +271,9 @@ public final class PlayerPersistenceCoordinator {
 
         synchronized (this) {
             running--;
+            dispatch();
             finishDrain();
+            notifyAll();
         }
     }
 
@@ -173,12 +284,13 @@ public final class PlayerPersistenceCoordinator {
                 if (lane.failed != null && lane.writing == null) retryDuringDrain(lane);
             }
             finishDrain();
+            notifyAll();
         }
         return drain.minimalCompletionStage();
     }
 
     private void retryDuringDrain(Lane lane) {
-        if (!lane.drainRetried && lane.failed.purpose == SavePurpose.VANILLA && lane.queue.isEmpty()) {
+        if (!lane.drainRetried && lane.failed.purpose != SavePurpose.RELEASE && lane.queue.isEmpty()) {
             lane.drainRetried = true;
             retryFailed(lane);
         }

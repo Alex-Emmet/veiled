@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.server.lobby.inventory.LobbyArtifactInventory;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.server.lobby.codec.DecodedLobbyRelease;
@@ -64,6 +65,7 @@ public final class LobbyReleaseCodec {
                 case LobbyRelease.PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV4(expectedId, object);
                 case LobbyRelease.BOUND_PATH_SOURCE_FORMAT -> LobbyReleaseContentCodec.readV5(expectedId, object);
                 case LobbyRelease.PUBLICATION_FORMAT -> LobbyReleaseContentCodec.readV6(expectedId, object);
+                case LobbyRelease.PAGED_INVENTORY_FORMAT -> LobbyReleaseContentCodec.readV8(expectedId, object);
                 case LobbyRelease.CARTOGRAPHY_ARCHIVE_FORMAT -> LobbyReleaseContentCodec.readV7(expectedId, object);
                 default -> throw new RepublishingRequired("Unsupported lobby release format " + format);
             };
@@ -81,7 +83,18 @@ public final class LobbyReleaseCodec {
 
     static boolean sameSealedContent(Document stored, Document requested) {
         return stored.decoded.sealedContent().equals(requested.decoded.sealedContent())
-            && byPath(stored.release().artifacts()).equals(byPath(requested.release().artifacts()));
+            && sameInventory(stored.release().inventory(), requested.release().inventory());
+    }
+
+    private static boolean sameInventory(LobbyArtifactInventory left,
+            LobbyArtifactInventory right) {
+        if (left instanceof LobbyArtifactInventory.Paged a
+                && right instanceof LobbyArtifactInventory.Paged b)
+            return a.contentSha256().equals(b.contentSha256()) && a.entries() == b.entries() && a.totalBytes() == b.totalBytes();
+        if (left instanceof LobbyArtifactInventory.Inline a
+                && right instanceof LobbyArtifactInventory.Inline b)
+            return byPath(a.rows()).equals(byPath(b.rows()));
+        return false;
     }
 
     private static HashMap<String, LobbyRelease.Artifact> byPath(List<LobbyRelease.Artifact> artifacts) {

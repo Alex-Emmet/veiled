@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import net.methanium.veiled.map.authoring.MapEditorDocument.CartographyChange;
+import net.methanium.veiled.map.authoring.MapEditorDocument.CartographyInput;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -60,8 +62,6 @@ final class MapEditorCartographyCommands {
             case MapEditorAction.SetMapPalette value -> editCartography(admin, book -> new CartographyDefinition(
                 book.basePageId(), book.automaticPageSelection(), book.fallback(), book.pages(), value.colors()));
             case MapEditorAction.SetPageProjection value -> editPage(admin, value.pageId(), page -> CartographyEdits.projection(page, value.projection()));
-            case MapEditorAction.SetPageDimensions value -> editCartography(admin, book -> CartographyEdits.resize(book, value));
-            case MapEditorAction.EditPageWindow value -> editCartography(admin, book -> CartographyEdits.editWindow(book, value));
             case MapEditorAction.AddMapElement value -> editPage(admin, value.pageId(), page -> CartographyEdits.editElement(page, value.element().id(), value.element(), false));
             case MapEditorAction.PaintMapPixels value -> editPage(admin, value.pageId(), page -> CartographyEdits.drawing(page,
                 new MapDrawing(page.drawing().pixels().paint(value.spans(), page.width(), page.height()), page.drawing().elements())));
@@ -102,6 +102,21 @@ final class MapEditorCartographyCommands {
             case MapEditorAction.CaptureMapCorner value -> captureMapCorner(admin, value);
             default -> throw new IllegalArgumentException("Not a cartography action");
         }
+    }
+
+    static CartographyChange transform(CartographyInput input, MapEditorAction action) {
+        var source = input.current().cartography();
+        if (source == null) throw CartographyValidator.invalid("pages");
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+        var result = switch (action) {
+            case MapEditorAction.SetPageDimensions value -> CartographyEdits.resize(source, value);
+            case MapEditorAction.EditPageWindow value -> CartographyEdits.editWindow(source, value);
+            default -> throw new IllegalArgumentException("Not a cartography transform");
+        };
+        CartographyValidator.requireValidMutation(source, result);
+        if (source.equals(result)) return null;
+        var replacement = input.current().withCartography(result);
+        return new CartographyChange(replacement, !replacement.equals(input.clean()));
     }
     private record CapturedCorner(UUID sessionId, String pageId, String regionId, net.minecraft.core.BlockPos position) {}
     private final Map<UUID, CapturedCorner> cartographyCorners = new HashMap<>();

@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+
 import net.methanium.veiled.server.lifecycle.DrainOutcome;
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 
@@ -22,6 +24,10 @@ public interface DynamicDimensionBackend {
     default java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
         return java.util.concurrent.CompletableFuture.completedFuture(cloneWorld(source, targetId));
     }
+    default java.util.concurrent.CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId,
+            java.util.function.Consumer<IoProgress> progress) {
+        return cloneWorldAsync(source, targetId);
+    }
     boolean ownsRuntime(String id, ServerLevel level);
     void saveWorld(String id);
     void deleteWorld(String id);
@@ -29,7 +35,7 @@ public interface DynamicDimensionBackend {
         deleteWorld(id);
         return true;
     }
-    default void rollbackClone(String runtimeId) { deleteWorld(runtimeId); }
+    default void rollbackClone(String runtimeId, ServerLevel level) { deleteWorld(runtimeId); }
     default boolean hasMatchTemplate(String templateId, long revision) { return false; }
     default java.util.concurrent.CompletableFuture<Void> publishMatchTemplateAsync(String templateId, long revision, String sourceRuntimeId) {
         return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException("Match variants are unavailable"));

@@ -22,6 +22,7 @@ import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.map.spatial.TriggerVolume;
+import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 
 public final class MapDraft {
     private final String id;
@@ -65,6 +66,7 @@ public final class MapDraft {
         this.worldTemplateId = worldTemplateId;
         this.playArea = playArea;
         this.gameDefaults = gameDefaults;
+        boundaryCompilerVersion = kind == MapKind.MATCH ? BoundaryGeometryContract.V2.compilerVersion() : null;
     }
 
     public static MapDraft from(MapDefinition map) {
@@ -216,12 +218,15 @@ public final class MapDraft {
         requireMatch();
         meetingArea = editDestination(meetingArea, value, "meeting-area");
     }
-    public void addPlayerSlot() { requireMatch(); playerSlots.add(new PlayerSlot(null, null)); }
+    public void addPlayerSlot() {
+        requireMatch();
+        playerSlots.add(new PlayerSlot(null, null, UUID.randomUUID()));
+    }
     public void insertPlayerSlot(int index) {
         requireMatch();
         if (index < 0 || index > playerSlots.size()) throw new IllegalArgumentException("Slot index out of range: " + index);
         identifyHomes();
-        playerSlots.add(index, new PlayerSlot(null, null));
+        playerSlots.add(index, new PlayerSlot(null, null, UUID.randomUUID()));
     }
     public void swapPlayerSlots(int first, int second) {
         requireMatch();
@@ -241,12 +246,13 @@ public final class MapDraft {
     public void setSlotHouse(int index, PositionRegion value) {
         requireMatch();
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
-        playerSlots.set(index, new PlayerSlot(editDestination(old.house(), value, "home/" + index), old.meetingSeat()));
+        playerSlots.set(index, new PlayerSlot(editDestination(old.house(), value, "home/" + index),
+            old.meetingSeat(), old.rowId()));
     }
     public void setSlotMeetingSeat(int index, PositionRegion value) {
         requireMatch();
         PlayerSlot old = playerSlots.get(requireIndex(playerSlots, index));
-        playerSlots.set(index, new PlayerSlot(old.house(), value));
+        playerSlots.set(index, new PlayerSlot(old.house(), value, old.rowId()));
     }
     public void moveSlot(int from, int to) {
         requireMatch();
@@ -298,7 +304,7 @@ public final class MapDraft {
         for (int i = 0; i < playerSlots.size(); i++) {
             var slot = playerSlots.get(i);
             var house = identifyDestination(slot.house(), mapId, "home/" + i);
-            if (house != slot.house()) playerSlots.set(i, new PlayerSlot(house, slot.meetingSeat()));
+            if (house != slot.house()) playerSlots.set(i, new PlayerSlot(house, slot.meetingSeat(), slot.rowId()));
         }
     }
 
@@ -330,9 +336,14 @@ public final class MapDraft {
             daySpawn, playerSlots, executionPositions, gameDefaults, revision, meetingArea, cartography, revision, kind, spatial, panorama, paths, boundaryCompilerVersion);
     }
 
-    public net.methanium.veiled.position.boundary.BoundaryGeometryContract boundaryContract() {
-        return boundaryCompilerVersion == null ? net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1
-            : net.methanium.veiled.position.boundary.BoundaryGeometryContract.V2;
+    public void migrateBoundaryV2() {
+        if (kind != MapKind.MATCH || !boundaryContract().equals(BoundaryGeometryContract.V1))
+            throw new IllegalArgumentException("Boundary migration requires a V1 match draft");
+        boundaryCompilerVersion = BoundaryGeometryContract.V2.compilerVersion();
+    }
+
+    public BoundaryGeometryContract boundaryContract() {
+        return boundaryCompilerVersion == null ? BoundaryGeometryContract.V1 : BoundaryGeometryContract.V2;
     }
 
     public MapDefinition build() { return build(0L); }

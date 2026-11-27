@@ -178,7 +178,8 @@ public final class GameManager {
     public record FailedStartCleanupStatus(MatchId matchId, String runtimeId, int failures,
             long queuedTicks, long nextRetryTicks, String lastFailure) {}
     public record AncillaryCleanupStatus(MatchId matchId, int failures, long queuedTicks,
-            long nextRetryTicks, List<String> pendingSteps, String lastFailure) {}
+            long nextRetryTicks, List<String> pendingSteps, String lastFailure,
+            net.methanium.veiled.game.session.state.DetachedMatchCleanup.JournalStatus journal) {}
 
     private LobbySetupAccessPublisher lobbySetupAccess;
     private net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor supervisor;

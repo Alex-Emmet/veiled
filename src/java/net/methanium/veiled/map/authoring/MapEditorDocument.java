@@ -12,6 +12,9 @@ import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 
 public final class MapEditorDocument {
+    record CartographyInput(long revision, MapDraftState current, MapDraftState clean) {}
+    record CartographyChange(MapDraftState replacement, boolean dirty) {}
+
     private interface RetainedHistory {
         long bytes();
         long sequence();
@@ -118,7 +121,26 @@ public final class MapEditorDocument {
 
         if (next.equals(previous)) return false;
 
-        boolean cartographyChanged = !Objects.equals(previous.cartography(), next.cartography());
+        commitMutation(previous, next, author, !Objects.equals(previous.cartography(), next.cartography()));
+        updateDirty();
+        return true;
+    }
+
+    CartographyInput captureCartography() {
+        return new CartographyInput(draftRevision, draft.snapshot(), cleanState);
+    }
+
+    boolean owns(CartographyInput input) {
+        return draftRevision == input.revision() && cleanState == input.clean();
+    }
+
+    void commitCartography(CartographyInput input, CartographyChange change, String author) {
+        if (!owns(input)) throw new IllegalStateException("Cartography input changed before commit");
+        commitMutation(input.current(), change.replacement(), author, true);
+        dirty = change.dirty();
+    }
+
+    private void commitMutation(MapDraftState previous, MapDraftState next, String author, boolean cartographyChanged) {
         long bytes = HistorySizes.draft(previous);
         var previousCartography = cartographyChanged ? retain(previous.cartography()) : null;
         var previousHistory = retain(previous, author, bytes);
@@ -128,15 +150,17 @@ public final class MapEditorDocument {
         if (cartographyChanged) {
             push(cartographyUndo, previousCartography);
             clearHistory(cartographyRedo);
-            cartographyRevision++;
         }
         push(undo, previousHistory);
         clearHistory(redo);
+        recordHistoryChange(cartographyChanged);
+    }
+
+    private void recordHistoryChange(boolean cartographyChanged) {
         trimHistory();
         draftRevision++;
+        if (cartographyChanged) cartographyRevision++;
         viewRevision++;
-        updateDirty();
-        return true;
     }
 
     public boolean undo() { return moveHistory(undo, redo); }
@@ -154,14 +178,12 @@ public final class MapEditorDocument {
         release(entry);
         if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
         positionalGeneration++;
-        if (!Objects.equals(previousCartography, draft.cartography())) {
+        boolean cartographyChanged = !Objects.equals(previousCartography, draft.cartography());
+        if (cartographyChanged) {
             clearHistory(cartographyUndo);
             clearHistory(cartographyRedo);
-            cartographyRevision++;
         }
-        trimHistory();
-        draftRevision++;
-        viewRevision++;
+        recordHistoryChange(cartographyChanged);
         updateDirty();
         return true;
     }
@@ -185,20 +207,20 @@ public final class MapEditorDocument {
 
         push(undo, replacementHistory);
         clearHistory(redo);
-        trimHistory();
-        draftRevision++;
-        cartographyRevision++;
-        viewRevision++;
+        recordHistoryChange(true);
         updateDirty();
         return true;
     }
 
     public void markSaved(long revision) {
+        markSaved(revision, draft.snapshot());
+    }
+
+    public void markSaved(long revision, MapDraftState savedState) {
+        cleanState = Objects.requireNonNull(savedState);
         baseMapRevision = revision;
         persisted = true;
-        cleanState = draft.snapshot();
-        discardHistory();
-        dirty = false;
+        updateDirty();
         viewRevision++;
     }
 
@@ -208,18 +230,6 @@ public final class MapEditorDocument {
         clearHistory(cartographyUndo);
         clearHistory(cartographyRedo);
         historyBytes = 0;
-    }
-
-    public void markSaved(long revision, MapDraftState savedState) {
-        if (draft.snapshot().equals(savedState)) {
-            markSaved(revision);
-            return;
-        }
-        baseMapRevision = revision;
-        persisted = true;
-        cleanState = savedState;
-        updateDirty();
-        viewRevision++;
     }
 
     private void updateDirty() {

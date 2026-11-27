@@ -119,7 +119,7 @@ public final class PotentialManAbilities {
                             @Override
                             public PreparedInformationDomain prepare(GameSession session,
                                     ObservationRequest request, PreparedInformationDomain previous) {
-                                return beginPreparation(session, request, previous).finish();
+                                return beginPreparation(session, request, previous).finishBlocking();
                             }
                         };
                     }

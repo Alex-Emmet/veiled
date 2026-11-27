@@ -89,7 +89,6 @@ public final class MinecraftMatchHost implements MatchHost {
         new net.methanium.veiled.server.item.physical.MatchItemCoordinator(this);
     private final net.methanium.veiled.server.item.physical.LanternLightManager lanternLights =
         new net.methanium.veiled.server.item.physical.LanternLightManager();
-    private static final int DELIVERY_ATTEMPTS_PER_TICK = 16;
     private final Map<PositionRegion, java.util.List<net.minecraft.core.BlockPos>> deliveryFloors = new java.util.HashMap<>();
     private final Map<UUID, PlayerSaveReceipt> participantCheckpoints = new java.util.HashMap<>();
     private long nextPreparationAttempt;
@@ -102,29 +101,26 @@ public final class MinecraftMatchHost implements MatchHost {
         if (cartography == null) cartography = new MatchCartography(this, session);
         cartography.tick();
         lanternLights.tick(session, runtimeLevel(), this::player);
-        publishShopEvents(session);
         retryShopPreparation(session);
+        retryMaterializationAcknowledgements(session);
         retryItemDeliveries(session);
+        drainShopEvents(session);
         shopViews.tick(session, server);
     }
 
-    @Override
-    public void deliverMatchItems(GameSession session, java.util.List<MatchItem> items) {
-        for (MatchItem item : items) deliverMatchItem(session, item);
-    }
+    @Override public void publishShopEvents(GameSession session) {}
 
-    @Override public void publishShopEvents(GameSession session) {
-        var delivered = new java.util.ArrayList<net.methanium.veiled.game.items.economy.ShopOrderEvent>();
-        for (var event : session.shop().events()) {
+    private void drainShopEvents(GameSession session) {
+        if (session.paused() || session.itemSystems().closing()) return;
+        session.shop().publishEvents(session.itemSystems().allowanceForTick(session.currentTick()), event -> {
             ServerPlayer recipient = player(event.buyer());
-            if (recipient == null) continue;
+            if (recipient == null) return false;
             net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(recipient,
                 new net.methanium.veiled.network.payload.gameplay.shop.ShopNotificationPayload(
                     session.matchId().value(), event.definitionId(),
                     event.status().name().toLowerCase(java.util.Locale.ROOT), event.amount()));
-            delivered.add(event);
-        }
-        session.shop().acknowledgeEvents(delivered);
+            return true;
+        });
     }
 
     @Override public void restoreMatchInventory(GameSession session, UUID playerId) {
@@ -157,9 +153,10 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void retryItemDeliveries(GameSession session) {
-        if (session.paused()) return;
+        if (session.paused() || session.itemSystems().closing() || session.itemSystems().preparingMorning()) return;
         long now = session.currentTick();
-        for (int attempt = 0; attempt < DELIVERY_ATTEMPTS_PER_TICK; attempt++) {
+        var budget = session.itemSystems().allowanceForTick(now);
+        for (int attempt = 0; attempt < 8 && budget.trySpend(); attempt++) {
             var item = session.items().pollDelivery(now);
             if (item == null) return;
             try {
@@ -170,13 +167,38 @@ public final class MinecraftMatchHost implements MatchHost {
         }
     }
 
+    private void retryMaterializationAcknowledgements(GameSession session) {
+        if (session.paused() || session.itemSystems().closing()) return;
+        var budget = session.itemSystems().allowanceForTick(session.currentTick());
+        var visited = new java.util.HashSet<UUID>();
+        for (int attempt = 0; attempt < 4 && budget.trySpend(); attempt++) {
+            UUID itemId = session.itemSystems().fulfillment().pollMaterialization();
+            if (itemId == null || !visited.add(itemId)) return;
+            MatchItem current = session.items().require(itemId);
+            if (!current.matchId().equals(session.matchId().value())) continue;
+            net.minecraft.world.item.ItemStack represented = null;
+            if (current.location() instanceof ItemLocation.Held held) {
+                ServerPlayer recipient = player(held.playerId());
+                if (recipient != null) represented = recipient.getInventory().getItem(held.slot());
+            } else if (current.location() instanceof ItemLocation.Ground ground) {
+                var entity = runtimeLevel().getEntity(ground.entityId());
+                if (entity instanceof net.minecraft.world.entity.item.ItemEntity dropped) represented = dropped.getItem();
+            }
+            if (represented != null
+                    && current.id().toString().equals(represented.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE))
+                    && java.util.Objects.equals(current.revision(), represented.get(net.methanium.veiled.item.VeiledItems.ITEM_REVISION))) {
+                session.itemSystems().onItemMaterialized(current);
+            }
+        }
+    }
+
     private void retryShopPreparation(GameSession session) {
-        if (session.paused()) return;
+        if (session.paused() || session.itemSystems().closing()) return;
         long now = server.getTickCount();
         if (now < nextPreparationAttempt) return;
         nextPreparationAttempt = now + 20;
         try {
-            session.host().deliverMatchItems(session, session.itemSystems().retryShopPreparation(session.currentTick()));
+            session.itemSystems().retryShopPreparation(session.currentTick());
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error("Shop order preparation retry failed for match {}",
                 session.matchId().value(), failure);
@@ -184,7 +206,8 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void deliverMatchItem(GameSession session, MatchItem item) {
-        if (session.paused()) return;
+        if (session.paused() || session.itemSystems().closing()) return;
+        if (!session.items().require(item.id()).equals(item)) return;
         if (!(item.location() instanceof ItemLocation.Delivery delivery)) return;
         ServerPlayer recipient = player(delivery.recipientId());
         if (recipient != null) {
@@ -213,12 +236,12 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void deliverToSlot(GameSession session, MatchItem item, ServerPlayer recipient, int slot) {
+        session.itemSystems().retainMaterialization(item);
         MatchItem moved = session.items().moveFromSystem(item.id(),
             new ItemLocation.Held(recipient.getUUID(), slot), session.currentTick());
         recipient.getInventory().setItem(slot, itemStacks.create(moved));
         recipient.getInventory().setChanged();
-        session.itemSystems().onItemMaterialized(item.id());
-        publishShopEvents(session);
+        session.itemSystems().onItemMaterialized(moved);
     }
 
     private int findItemSlot(ServerPlayer player, UUID itemId) {
@@ -240,6 +263,7 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void dropAt(GameSession session, MatchItem item, net.minecraft.world.phys.Vec3 position) {
+        session.itemSystems().retainMaterialization(item);
         UUID entityId = deliveryEntityId(item.id());
         var level = runtimeLevel();
         var entity = level.getEntity(entityId);
@@ -249,8 +273,7 @@ public final class MinecraftMatchHost implements MatchHost {
         }
         MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
         ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
-        session.itemSystems().onItemMaterialized(item.id());
-        publishShopEvents(session);
+        session.itemSystems().onItemMaterialized(moved);
     }
 
     private static UUID deliveryEntityId(UUID itemId) {
@@ -373,6 +396,11 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     public long currentTick() { return server.getTickCount(); }
+
+    @Override
+    public void requireOwnerThread() {
+        if (!server.isSameThread()) throw new IllegalStateException("Match mutations require the server thread");
+    }
 
     private RuntimeMap runtimeMap() { return runtime.world(); }
     public net.methanium.veiled.map.model.MapDefinition runtimeDefinition() { return runtime.world().definition(); }

@@ -73,6 +73,7 @@ public final class SourceGenerationActivation {
 
     private static Path activateLocked(Path root, Path staged, String name, Path legacy, Path worlds, Path transactions)
             throws IOException, SQLException {
+        NativeMigrationPreparation.requireSettled(root);
         Path selected = root.resolve(SELECTED);
         if (!Files.notExists(selected, LinkOption.NOFOLLOW_LINKS)) {
             var existing = read(selected, Selection.class);

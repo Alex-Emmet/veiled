@@ -21,6 +21,7 @@ import net.methanium.veiled.network.payload.spatial.BoundaryPagePayload;
 import net.methanium.veiled.network.payload.spatial.BoundaryPayload;
 import net.methanium.veiled.network.payload.spatial.BoundaryResyncPayload;
 import net.methanium.veiled.position.PositionState;
+import net.methanium.veiled.position.PreparedPositionChange;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
 import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
@@ -56,22 +57,36 @@ public final class SpatialBoundaryService {
 
     public interface Projector {
         // Null when no boundary policy governs the player. A state override projects a prospective placement.
-        Projection project(ServerPlayer player, Optional<PositionState> override);
+        PreparedProjection prepare(ServerPlayer player, PositionRequest request);
         void acceptedMovement(ServerPlayer player);
         List<ServerPlayer> governed();
     }
 
+    public record PositionRequest(boolean current, PositionState state) {
+        public static PositionRequest currentState() { return new PositionRequest(true, null); }
+        public static PositionRequest proposed(PositionState state) { return new PositionRequest(false, Objects.requireNonNull(state)); }
+        public static PositionRequest released() { return new PositionRequest(false, null); }
+    }
+
+    public interface PreparedProjection {
+        Projection projection();
+        void requireCurrent();
+        void install();
+    }
+
     // Bound to the exact player object and connection, so a reconnect never inherits a delivery or checkpoint.
     private record Binding(Object connection, ServerLevel level, BoundaryUpdate update, PlayerMovementPlan plan,
-            CompiledMovementPlan compiled, long planRevision,
+            CompiledMovementPlan compiled, CompiledBoundaryVolume mapBoundary, long planRevision,
             PublishedRoomCollision room) {}
 
     private static final class Delivery {
         final Future<BoundaryGeometryTransfer> encoding;
+        final BoundaryUpdate update;
         int nextPage;
         boolean manifestSent;
 
         Delivery(BoundaryUpdate update) {
+            this.update = update;
             encoding = ENCODER.submit(() -> BoundaryGeometryTransfer.encode(update));
         }
     }
@@ -95,58 +110,92 @@ public final class SpatialBoundaryService {
     }
 
     public void refresh(ServerPlayer player) {
+        try (var prepared = prepare(player, PositionRequest.currentState())) {
+            prepared.requireCurrent();
+            prepared.install();
+        }
+    }
+
+    public void refreshAll() {
+        var current = Collections.newSetFromMap(new IdentityHashMap<ServerPlayer, Boolean>());
+        current.addAll(projector.governed());
+        for (var player : server.getPlayerList().getPlayers())
+            if (contexts.hasAttachment(player)) current.add(player);
+        var prepared = new java.util.ArrayList<PreparedPositionChange>();
+        try {
+            for (var player : current) prepared.add(prepare(player, PositionRequest.currentState()));
+            prepared.forEach(PreparedPositionChange::requireCurrent);
+            prepared.forEach(PreparedPositionChange::install);
+            for (var player : List.copyOf(bindings.keySet())) if (!current.contains(player)) release(player);
+        } finally {
+            prepared.forEach(PreparedPositionChange::close);
+        }
+    }
+
+    public PreparedPositionChange prepare(ServerPlayer player, PositionRequest request) {
         requireServerThread();
-        var projection = projector.project(player, Optional.empty());
+        var projected = projector.prepare(player, request);
+        var projection = projected.projection();
         if (projection == null) {
             var context = contexts.current(player).context().orElse(null);
             if (context != null && context.dimension().equals(player.level().dimension().identifier().toString()))
                 projection = new Projection(context, player.level(), PlayerMovementPlan.UNRESTRICTED);
         }
-        if (projection == null || player.level() != projection.level()) {
-            release(player);
-            return;
-        }
-        if (BoundaryGeometryContract.V2.equals(projection.plan().snapshot().contract()) && !supportsV2(player)) {
-            if (player.connection.isAcceptingMessages())
-                player.connection.disconnect(Component.translatable("disconnect.veiled.boundary_protocol"));
-            return;
-        }
-        install(player, contexts.attach(player, projection.context()), projection);
-    }
-
-    // End-of-mutation diff pass for policy changes that do not pass through an assignment.
-    public void refreshAll() {
-        var governed = projector.governed();
-        var current = Collections.newSetFromMap(new IdentityHashMap<ServerPlayer, Boolean>());
-        current.addAll(governed);
-        for (var player : server.getPlayerList().getPlayers())
-            if (contexts.hasAttachment(player)) current.add(player);
-        current.forEach(this::refresh);
-        for (var player : List.copyOf(bindings.keySet())) if (!current.contains(player)) release(player);
-    }
-
-    private void install(ServerPlayer player, SpatialContextUpdate attached, Projection projection) {
-        var plan = projection.plan();
-        var view = attached.context().orElseThrow();
         var previous = bindings.get(player);
-        var old = previous == null ? null : previous.update();
-        boolean sameAttachment = old != null && previous.connection() == player.connection
-            && old.contextId().equals(view.id()) && old.contextSequence() == attached.contextSequence();
-        boolean changed = !sameAttachment || !old.snapshot().equals(plan.snapshot());
-        long revision = !sameAttachment ? 1 : changed ? Math.incrementExact(old.boundaryRevision()) : old.boundaryRevision();
-        var update = changed ? new BoundaryUpdate(view.id(), attached.contextSequence(), revision, plan.snapshot()) : old;
-        // Legacy guards and position revisions change the plan even when wire geometry is equal.
-        boolean planChanged = !sameAttachment || previous.level() != player.level() || !previous.plan().equals(plan)
-            || !Objects.equals(previous.room(), projection.room());
-        if (!planChanged && !changed) return;
-        var compiled = old != null && old.snapshot().equals(plan.snapshot())
-            ? previous.compiled() : BoundaryCompiler.compileSnapshot(plan.snapshot(), projection.mapBoundary());
-        long planRevision = planChanged ? ++planRevisions : previous.planRevision();
-        bindings.put(player, new Binding(player.connection, player.level(), update, plan, compiled, planRevision, projection.room()));
-        if (changed) {
-            cancelDelivery(player);
-            pending.add(player);
+        var connection = player.connection;
+        var level = player.level();
+        var attachment = projection == null || level != projection.level() ? null
+            : contexts.prepareAttachment(player, projection.context());
+        Binding next = null;
+        boolean changed = false;
+        long nextPlanRevision = planRevisions;
+        if (attachment != null) {
+            var plan = projection.plan();
+            if (BoundaryGeometryContract.V2.equals(plan.snapshot().contract()) && !supportsV2(player)) {
+                if (player.connection.isAcceptingMessages())
+                    player.connection.disconnect(Component.translatable("disconnect.veiled.boundary_protocol"));
+                throw new IllegalStateException("Player does not support the required boundary protocol");
+            }
+            var attached = attachment.update();
+            var view = attached.context().orElseThrow();
+            var old = previous == null ? null : previous.update();
+            boolean sameAttachment = old != null && previous.connection() == connection
+                && old.contextId().equals(view.id()) && old.contextSequence() == attached.contextSequence();
+            changed = !sameAttachment || !old.snapshot().equals(plan.snapshot());
+            long revision = !sameAttachment ? 1 : changed ? Math.incrementExact(old.boundaryRevision()) : old.boundaryRevision();
+            var update = changed ? new BoundaryUpdate(view.id(), attached.contextSequence(), revision, plan.snapshot()) : old;
+            boolean planChanged = !sameAttachment || previous.level() != level
+                || previous.mapBoundary() != projection.mapBoundary() || !previous.plan().equals(plan)
+                || !Objects.equals(previous.room(), projection.room());
+            var compiled = old != null && previous.mapBoundary() == projection.mapBoundary() && old.snapshot().equals(plan.snapshot())
+                ? previous.compiled() : BoundaryCompiler.compileSnapshot(plan.snapshot(), projection.mapBoundary());
+            if (planChanged) nextPlanRevision = Math.incrementExact(planRevisions);
+            next = new Binding(connection, level, update, plan, compiled, projection.mapBoundary(),
+                planChanged ? nextPlanRevision : previous.planRevision(), projection.room());
         }
+        var replacement = next;
+        boolean publish = changed;
+        long preparedRevision = nextPlanRevision;
+        return PreparedPositionChange.once(() -> {
+            requireServerThread();
+            if (bindings.get(player) != previous || player.connection != connection || player.level() != level
+                    || server.getPlayerList().getPlayer(player.getUUID()) != player)
+                throw new IllegalStateException("Boundary changed during preparation");
+            projected.requireCurrent();
+            if (attachment != null) attachment.requireCurrent();
+        }, () -> {
+            projected.install();
+            if (attachment != null) attachment.install();
+            if (replacement == null) bindings.remove(player);
+            else bindings.put(player, replacement);
+            planRevisions = Math.max(planRevisions, preparedRevision);
+            if (publish) pending.add(player);
+            if (replacement == null) pending.remove(player);
+        }, installed -> {
+            if (!installed || !publish && replacement != null) return;
+            try { cancelDelivery(player); }
+            catch (RuntimeException failure) { Veiled.LOGGER.warn("Boundary delivery cleanup failed", failure); }
+        });
     }
 
     private void release(ServerPlayer player) {
@@ -156,10 +205,11 @@ public final class SpatialBoundaryService {
     }
 
     private void cancelDelivery(ServerPlayer player) {
-        var delivery = deliveries.remove(player);
+        var delivery = deliveries.get(player);
         if (delivery == null) return;
         assets.cancel(delivery);
         if (delivery.encoding.cancel(true)) ENCODER.purge();
+        deliveries.remove(player, delivery);
     }
 
     public void flush() {
@@ -187,6 +237,10 @@ public final class SpatialBoundaryService {
 
     private void sendPages(ServerPlayer player, BoundaryUpdate update) {
         var delivery = deliveries.get(player);
+        if (delivery != null && delivery.update != update) {
+            cancelDelivery(player);
+            return;
+        }
         if (delivery == null) {
             if (deliveries.size() >= ACTIVE_DELIVERIES) return;
             deliveries.put(player, new Delivery(update));
@@ -259,12 +313,12 @@ public final class SpatialBoundaryService {
 
     // The prospective plan once the assignment is placed and activated, without installing it.
     public Optional<CompiledMovementPlan> prospective(ServerPlayer player, PositionState state) {
-        var projection = projector.project(player, Optional.of(state));
+        var projection = projector.prepare(player, PositionRequest.proposed(state)).projection();
         if (projection == null) return Optional.empty();
 
         var snapshot = projection.plan().snapshot();
         var previous = bindings.get(player);
-        if (previous != null && previous.update().snapshot().equals(snapshot)) return Optional.of(previous.compiled());
+        if (previous != null && previous.mapBoundary() == projection.mapBoundary() && previous.update().snapshot().equals(snapshot)) return Optional.of(previous.compiled());
         return Optional.of(BoundaryCompiler.compileSnapshot(snapshot, projection.mapBoundary()));
     }
 

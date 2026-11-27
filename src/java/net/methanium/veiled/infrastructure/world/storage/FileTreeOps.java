@@ -45,12 +45,21 @@ public final class FileTreeOps {
     }
 
     public static void copyTree(Path source, Path target, BooleanSupplier cancelled, CopyOutput outputs) throws IOException {
-        var cancellation = new IoCancellation(cancelled);
+        copyTree(source, target, new IoCancellation(cancelled), outputs);
+    }
+
+    public static void copyTree(Path source, Path target, IoCancellation cancellation) throws IOException {
+        copyTree(source, target, cancellation,
+            path -> Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE));
+    }
+
+    private static void copyTree(Path source, Path target, IoCancellation cancellation, CopyOutput outputs) throws IOException {
         byte[] buffer = new byte[64 * 1024];
         Files.walkFileTree(source, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
                 cancellation.check();
                 Files.createDirectories(target.resolve(source.relativize(directory)));
+                cancellation.advance("copy", IoProgress.Unit.ENTRIES, 1);
                 return FileVisitResult.CONTINUE;
             }
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
@@ -62,6 +71,7 @@ public final class FileTreeOps {
                         var output = outputs.open(destination)) {
                     copyBytes(input, output, buffer, cancellation);
                 }
+                cancellation.advance("copy", IoProgress.Unit.ENTRIES, 1);
                 return FileVisitResult.CONTINUE;
             }
         });
@@ -72,6 +82,7 @@ public final class FileTreeOps {
         for (int count; (count = input.read(buffer)) != -1;) {
             cancellation.check();
             output.write(buffer, 0, count);
+            cancellation.advance("copy", IoProgress.Unit.BYTES, count);
         }
     }
 

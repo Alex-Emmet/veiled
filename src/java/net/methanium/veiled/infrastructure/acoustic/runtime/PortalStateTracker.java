@@ -110,15 +110,6 @@ public final class PortalStateTracker {
         return true;
     }
 
-    void initializeRequired() {
-        if (paged != null) return;
-        for (long chunk : byChunk.keySet()) {
-            if (!available.test(chunk)) throw new IllegalStateException("A required lobby portal chunk is unavailable: "
-                + ChunkPos.getX(chunk) + "," + ChunkPos.getZ(chunk));
-        }
-        updateDirty();
-    }
-
     public void tick() {
         if (paged != null) pumpChunkRead();
         int budget = MAX_RECONCILIATION_PER_TICK;

@@ -39,7 +39,6 @@ import net.methanium.veiled.map.persistence.PathSourceRepository.HeadConflict;
 import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
-import net.methanium.veiled.network.view.cartography.PathSourceRef;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -59,7 +58,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class MapEditorViewPublisher implements MapEditorListener {
     private record Report(UUID id, net.methanium.veiled.network.view.cartography.MapEditorView view,
             PathNetworkDefinition paths, long baseRevision, PathNetworkDefinition basePaths, EditorRuntimeRegistry runtimes,
-            EditorInspectionWorlds worker) {}
+            EditorInspectionWorlds worker, net.methanium.veiled.network.view.cartography.MapEditorIssueIndex issues) {}
     private static final java.util.Map<ServerPlayer, Report> reports = new java.util.WeakHashMap<>();
     private static final java.util.Map<ServerPlayer, PathSourceDelivery> pathTransfers = new java.util.WeakHashMap<>();
     private static final java.util.Map<ServerPlayer, Integer> lastPathPageTick = new java.util.WeakHashMap<>();
@@ -150,7 +149,7 @@ public final class MapEditorViewPublisher implements MapEditorListener {
                 || !report.view().sessionId().equals(request.sessionId()) || request.offset() < 0
                 || request.offset() % 256 != 0 || request.offset() > report.view().issues().size()) return;
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload(
-            report.view().issuePage(report.id(), request.offset(), request.query(), request.severity(), request.category(), request.translatedCodes()),
+            report.issues().page(request.offset(), request.query(), request.severity(), request.category(), request.translatedCodes()),
             request.query(), request.severity(), request.category(), request.translatedCodes()));
     }
     private final MinecraftServer server;
@@ -255,12 +254,10 @@ public final class MapEditorViewPublisher implements MapEditorListener {
         String levelId = runtime.level().dimension().identifier().toString();
         var maps = net.methanium.veiled.server.ServerRuntime.get(server).maps();
         var published = maps.get(status.definition().id());
-        var source = maps.pathSourceHead(status.definition().id()).orElse(null);
-        var paths = source == null ? status.definition().paths() : null;
-        var pathRef = source == null ? new PathSourceRef(status.pathSourceRevision(), paths)
-            : new PathSourceRef(status.pathSourceRevision(), 0, 0, 0, source.ordinal());
+        var paths = status.nativeSource() == null ? status.definition().paths() : null;
         var view = MapEditorViewProjector.project(status, levelId, published == null
-            || !java.util.Objects.equals(published.cartography(), status.definition().cartography()), pathRef);
+            || !java.util.Objects.equals(published.cartography(), status.definition().cartography()));
+        var pathRef = view.pathSource();
         var reportId = UUID.randomUUID();
         var prior = reports.get(player);
         long baseRevision = -1;
@@ -275,8 +272,9 @@ public final class MapEditorViewPublisher implements MapEditorListener {
                 pathTransfers.remove(player);
             }
         }
-        reports.put(player, new Report(reportId, view, paths, baseRevision, basePaths, runtimes, worker));
-        ServerPlayNetworking.send(player, new MapEditorViewPayload(view.issuePage(reportId, 0)));
+        var issues = new net.methanium.veiled.network.view.cartography.MapEditorIssueIndex(view, reportId);
+        reports.put(player, new Report(reportId, view, paths, baseRevision, basePaths, runtimes, worker, issues));
+        ServerPlayNetworking.send(player, new MapEditorViewPayload(issues.page(0, "", "", "", java.util.List.of())));
 
         long world = view.evidence().current().worldRevision();
         var workspace = net.methanium.veiled.server.ServerRuntime.get(server).mapAdmin().workspaceFor(administrator);

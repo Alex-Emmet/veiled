@@ -234,7 +234,7 @@ final class LobbySceneController {
                     || !attempt.workersFinished.isDone() || !attempt.artifactCleanup.isDone())) return false;
             if (attempt.preparation != null) attempt.artifactCleanup.join();
             if (attempt.world != null) {
-                worlds.release(attempt.world);
+                if (!worlds.advanceRelease(attempt.world)) return false;
                 attempt.world = null;
             }
             if (attempt.pin != null) {

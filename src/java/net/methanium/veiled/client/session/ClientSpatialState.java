@@ -26,6 +26,7 @@ public final class ClientSpatialState {
         }
         if (acceptance != SpatialContextCursor.Acceptance.CHANGED) return;
         closeScope();
+        ClientPortalPolicyState.contextChanged();
         if (context.context().isPresent()) {
             scope = ClientFeatureLifecycles.newScope();
             scope.own("NavigationGraphReceiver", NavigationGraphReceiver::clear);

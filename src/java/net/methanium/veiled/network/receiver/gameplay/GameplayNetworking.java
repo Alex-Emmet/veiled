@@ -63,6 +63,10 @@ public final class GameplayNetworking {
     private GameplayNetworking() {}
 
     public static void registerTypes() {
+        PayloadTypeRegistry.clientboundPlay().register(PortalProjectionPayload.Header.TYPE, PortalProjectionPayload.Header.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PortalProjectionPayload.Page.TYPE, PortalProjectionPayload.Page.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PortalProjectionPayload.Request.TYPE, PortalProjectionPayload.Request.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(PortalProjectionPayload.Installed.TYPE, PortalProjectionPayload.Installed.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GameplayRequestProtocol.Control.TYPE, GameplayRequestProtocol.Control.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Scope.TYPE, GameplayRequestProtocol.Scope.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Window.TYPE, GameplayRequestProtocol.Window.CODEC);
@@ -92,6 +96,8 @@ public final class GameplayNetworking {
             net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.TYPE,
             net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload.TYPE,
+            net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE,
             net.methanium.veiled.network.payload.match.MatchClientReadyPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchClockPayload.TYPE,
@@ -159,6 +165,7 @@ public final class GameplayNetworking {
     }
 
     public static void registerServer() {
+        net.methanium.veiled.infrastructure.acoustic.access.PortalProjectionTransport.registerReceivers();
         ServerPlayNetworking.registerGlobalReceiver(GameplayRequestProtocol.Control.TYPE, (payload, context) ->
             ServerRuntime.get(context.server()).participantNetwork().control(context.server(), context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(KnockDoorPayload.TYPE, (payload, context) -> {

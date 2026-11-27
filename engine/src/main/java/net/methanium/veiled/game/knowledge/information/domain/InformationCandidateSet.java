@@ -271,7 +271,7 @@ public final class InformationCandidateSet {
         return new AbstractList<>() {
             @Override
             public InformationValue get(int index) {
-                return beginReadOrdinal(BigInteger.valueOf(index)).finish();
+                return beginReadOrdinal(BigInteger.valueOf(index)).finishBlocking();
             }
 
             @Override

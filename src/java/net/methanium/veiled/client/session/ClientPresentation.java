@@ -31,6 +31,7 @@ final class ClientPresentation {
                 || !previous.roleState().adderPoisonPlayers().equals(current.roleState().adderPoisonPlayers())
                 || !previous.roleState().adderKillPlayers().equals(current.roleState().adderKillPlayers())) changes.add(UiDomain.DIAGRAM);
         if (!previous.abilities().equals(current.abilities()) || !previous.prompts().equals(current.prompts())
+                || !previous.roleState().observedLunaticDecisions().equals(current.roleState().observedLunaticDecisions())
                 || previous.round() != current.round() || previous.phase() != current.phase() || previous.alive() != current.alive()
                 || previous.nightReady() != current.nightReady() || previous.deadYesVotesRemaining() != current.deadYesVotesRemaining()
                 || !Objects.equals(previous.vote(), current.vote())

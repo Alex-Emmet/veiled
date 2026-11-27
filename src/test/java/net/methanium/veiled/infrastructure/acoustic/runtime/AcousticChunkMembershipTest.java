@@ -16,8 +16,9 @@ class AcousticChunkMembershipTest {
         var changes = new ArrayList<Long>();
         try (var tracker = new AcousticChunkMembership<>(-1, 0, 0, 0,
                 (x, z) -> available.get(ChunkPos.pack(x, z)), changes::add)) {
-            tracker.bootstrap();
+            assertEquals(2, tracker.bootstrap(2));
             var before = tracker.synchronizePending();
+            changes.clear();
             assertEquals(Set.of(first), before.loaded());
             assertSame(before.loaded(), tracker.synchronizePending().loaded());
             assertEquals(2, tracker.probes());
@@ -48,6 +49,7 @@ class AcousticChunkMembershipTest {
         var changes = new ArrayList<Long>();
         var tracker = new AcousticChunkMembership<>(0, 0, 0, 0, (x, z) -> chunk, changes::add);
         tracker.bootstrap();
+        changes.clear();
         var before = tracker.synchronizePending();
 
         tracker.unavailable(0, 0, chunk);
@@ -106,5 +108,72 @@ class AcousticChunkMembershipTest {
             tracker.mayBeAvailable(0, 0, second, true);
             assertEquals(Set.of(ChunkPos.pack(0, 0)), tracker.synchronizePending().loaded());
         }
+    }
+
+    @Test void emptyCoordinatesConsumeAllowanceAndEndpointsDoNotWrap() {
+        try (var tracker = new AcousticChunkMembership<>(Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1,
+                Integer.MAX_VALUE, Integer.MAX_VALUE, (x, z) -> null, ignored -> {})) {
+            assertEquals(AcousticChunkMembership.Status.UNKNOWN, tracker.status(ChunkPos.pack(Integer.MAX_VALUE, Integer.MAX_VALUE)));
+            assertEquals(2, tracker.bootstrap(2));
+            assertEquals(AcousticChunkMembership.Status.UNAVAILABLE, tracker.status(ChunkPos.pack(Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1)));
+            assertEquals(AcousticChunkMembership.Status.UNKNOWN, tracker.status(ChunkPos.pack(Integer.MAX_VALUE, Integer.MAX_VALUE)));
+            assertEquals(2, tracker.probes());
+            assertFalse(tracker.bootstrapComplete());
+            assertEquals(2, tracker.bootstrap(2));
+            assertTrue(tracker.bootstrapComplete());
+            assertEquals(0, tracker.bootstrap(2));
+        }
+    }
+
+    @Test void unloadBeforeDiscoveryCannotBeUndoneByTheCursor() {
+        Object chunk = new Object();
+        try (var tracker = new AcousticChunkMembership<>(0, 0, 0, 0, (x, z) -> chunk, ignored -> {})) {
+            tracker.unavailable(0, 0, chunk);
+            tracker.bootstrap(1);
+            assertTrue(tracker.synchronizePending().loaded().isEmpty());
+            tracker.mayBeAvailable(0, 0, chunk, true);
+            assertEquals(Set.of(ChunkPos.pack(0, 0)), tracker.synchronizePending().loaded());
+        }
+    }
+
+    @Test void pendingReconciliationRotatesWithinItsAllowance() {
+        var available = new HashMap<Long, Object>();
+        try (var tracker = new AcousticChunkMembership<>(0, 0, 2, 0,
+                (x, z) -> available.get(ChunkPos.pack(x, z)), ignored -> {})) {
+            for (int x = 0; x < 3; x++) {
+                Object chunk = new Object();
+                available.put(ChunkPos.pack(x, 0), chunk);
+                tracker.mayBeAvailable(x, 0, chunk, false);
+            }
+            assertEquals(1, tracker.synchronizePending(1).loaded().size());
+            assertEquals(1, tracker.probes());
+            assertEquals(2, tracker.synchronizePending(1).loaded().size());
+            assertEquals(3, tracker.synchronizePending(1).loaded().size());
+        }
+    }
+
+    @Test void backgroundDiscoveryReusesMembershipVerifiedDuringAdmission() {
+        Object required = new Object();
+        long key = ChunkPos.pack(0, 0);
+        try (var tracker = new AcousticChunkMembership<>(0, 0, 1, 0, (x, z) -> x == 0 ? required : null, ignored -> {})) {
+            tracker.mayBeAvailable(0, 0, required, false);
+            tracker.discoverRequired(key);
+
+            assertEquals(1, tracker.bootstrap(1));
+            assertEquals(Set.of(key), tracker.synchronizePending().loaded());
+            assertEquals(1, tracker.probes());
+            assertEquals(1, tracker.bootstrap(1));
+            assertEquals(2, tracker.probes());
+        }
+    }
+
+    @Test void retirementStopsDiscoveryAndEventAdoption() {
+        Object chunk = new Object();
+        var tracker = new AcousticChunkMembership<>(0, 0, 2, 0, (x, z) -> chunk, ignored -> {});
+        tracker.close();
+        assertEquals(0, tracker.bootstrap(64));
+        tracker.mayBeAvailable(0, 0, chunk, true);
+        assertTrue(tracker.synchronizePending().loaded().isEmpty());
+        assertEquals(0, tracker.probes());
     }
 }

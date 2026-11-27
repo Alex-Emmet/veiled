@@ -111,6 +111,8 @@ final class ShardedPathCompilerTest {
                     cancelled.set(cancel);
                     io.removeFirst().run();
                     if (cancel) {
+                        assertFalse(compilation.isDone());
+                        io.removeFirst().run();
                         var failure = assertThrows(CompletionException.class, compilation::join);
                         assertTrue(failure.getCause() instanceof CancellationException);
                         try (var staged = Files.list(scratch)) {

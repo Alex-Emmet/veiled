@@ -39,6 +39,7 @@ public final class KnownPlayerDirectory {
         private static final int PAGE_SIZE = 256;
         private final H2ProfileDatabase database;
         private final IOException unavailable;
+        private List<Identity> unresolvedWrite = List.of();
 
         Store(Path path, List<Identity> legacyRosterNames) throws IOException {
             database = new H2ProfileDatabase(path.getParent(), "known-players", SCHEMA, connection -> {
@@ -64,13 +65,52 @@ public final class KnownPlayerDirectory {
             }
         }
 
-        public void write(List<Identity> identities) throws IOException {
+        public synchronized void write(List<Identity> identities) throws IOException {
             if (identities.isEmpty()) return;
             if (unavailable != null) throw new IOException("Participant profiles are unavailable", unavailable);
-            database.run(connection -> {
-                write(connection, identities);
-                return null;
+            if (!unresolvedWrite.isEmpty()) reconcileWrite();
+            try {
+                database.run(connection -> {
+                    write(connection, identities);
+                    return null;
+                });
+            } catch (H2ProfileDatabase.UnknownCommitException failure) {
+                unresolvedWrite = List.copyOf(identities);
+                try {
+                    if (reconcileWrite()) {
+                        Veiled.LOGGER.warn("Reconciled participant profiles after an uncertain commit", failure);
+                        return;
+                    }
+                } catch (IOException | RuntimeException readFailure) {
+                    failure.addSuppressed(readFailure);
+                }
+                throw failure;
+            }
+        }
+
+        private boolean reconcileWrite() throws IOException {
+            boolean persisted = database.run(connection -> {
+                try (var select = connection.prepareStatement("""
+                        SELECT last_known_name, last_seen_millis FROM participant_profile WHERE player_id = ?
+                        """)) {
+                    boolean present = true;
+                    for (var identity : unresolvedWrite) {
+                        select.setObject(1, identity.playerId());
+                        try (var row = select.executeQuery()) {
+                            if (!row.next()) {
+                                present = false;
+                                continue;
+                            }
+                            long lastSeen = row.getLong(2);
+                            if (lastSeen < identity.lastSeenMillis() || lastSeen == identity.lastSeenMillis()
+                                    && !row.getString(1).equals(identity.name())) present = false;
+                        }
+                    }
+                    return present;
+                }
             });
+            unresolvedWrite = List.of();
+            return persisted;
         }
 
         private static List<Identity> load(Connection connection) throws SQLException {

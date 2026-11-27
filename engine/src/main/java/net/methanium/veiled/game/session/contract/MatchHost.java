@@ -13,6 +13,8 @@ import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.game.items.photography.PhotographRepository;
 
 public interface MatchHost {
+    default void requireOwnerThread() {}
+
     net.methanium.veiled.game.history.output.MatchHistoryOutput createJournal(GameSession session);
     default void openJournal(GameSession session, net.methanium.veiled.game.history.output.MatchHistoryOutput journal) {}
     default net.methanium.veiled.game.mechanics.resolution.ResolutionObserver resolutionObserver(UUID matchId) {

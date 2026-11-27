@@ -16,6 +16,7 @@ import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
 import net.methanium.veiled.game.mechanics.event.AutomaticDispatchCursor;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.history.action.ActionInterruption;
 
 public final class RuleResolutionCoordinator {
     private final GameSession session;
@@ -38,9 +39,13 @@ public final class RuleResolutionCoordinator {
     private Application application;
     private record PendingEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {}
     private final Deque<PendingEvaluation> pendingEvaluations = new ArrayDeque<>();
+    private final Deque<Runnable> terminalCleanup = new ArrayDeque<>();
+    private Long cleanupTick;
 
     public void enqueueResolutions(List<AbilityResolution> results, DeathCause cause) {
         if (abandoned || results.isEmpty() || status == ResolutionStatus.FAILED) return;
+        var context = session.factContext();
+        for (var result : results) session.actionExecutions().evaluated(result, context);
         pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
         unsettled();
     }
@@ -51,8 +56,7 @@ public final class RuleResolutionCoordinator {
         promptCandidates.clear();
         cancelApplication();
         cancelEvaluations();
-        if (cursor != null) cursor.cancel();
-        cursor = null;
+        cancelCursor();
         promptCursor = null;
         external = null;
         session.choices().synchronizeInputDeadlines(session.currentTick());
@@ -108,16 +112,12 @@ public final class RuleResolutionCoordinator {
         enqueueChoiceEvaluation(work, () -> {});
     }
     public void abandonForGameEnd() {
+        session.actionExecutions().terminate(ActionInterruption.Cause.MATCH_ENDED, null);
         session.nightContinuations().clear();
         session.nightResponses().clear();
-        for (var pending : pendingEffects) for (var result : pending.results()) {
-            session.ledger().actionResolution(session.factContext(), result.history(session,
-                net.methanium.veiled.game.history.action.ActionResolutionStatus.CANCELLED_AT_MATCH_END, List.of()));
-        }
         cancelPendingResolutions();
         status = ResolutionStatus.STABLE;
         failure = null;
-        incidentId = null;
         settled = true;
     }
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
@@ -334,6 +334,7 @@ public final class RuleResolutionCoordinator {
     public void pump() { pumpForTick(session.currentTick()); }
 
     public void pumpForTick(long tick) {
+        session.host().requireOwnerThread();
         session.choices().synchronizeInputDeadlines(tick);
         if (abandoned || external != null || driving || pumping || notifying || blocked()) return;
         driving = true;
@@ -483,7 +484,8 @@ public final class RuleResolutionCoordinator {
         status = ResolutionStatus.FAILED;
         failure = reason;
         incidentId = java.util.UUID.randomUUID();
-        if (cursor != null) cursor.cancel();
+        session.actionExecutions().terminate(ActionInterruption.Cause.RESOLUTION_FAILED, incidentId);
+        cancelCursor();
         external = null;
         cancelApplication();
         cancelEvaluations();
@@ -513,13 +515,45 @@ public final class RuleResolutionCoordinator {
     }
 
     private void cancelEvaluations() {
-        for (var pending : pendingEvaluations) pending.work().cancel();
-        pendingEvaluations.clear();
+        while (!pendingEvaluations.isEmpty()) cancelTerminalWork(pendingEvaluations.removeFirst().work()::cancel);
     }
 
     private void cancelApplication() {
-        if (application != null) application.work().cancel();
+        var pending = application;
         application = null;
+        if (pending != null) cancelTerminalWork(pending.work()::cancel);
+    }
+
+    private void cancelCursor() {
+        var pending = cursor;
+        cursor = null;
+        if (pending != null) cancelTerminalWork(pending::cancel);
+    }
+
+    public void cancelTerminalWork(Runnable cancel) {
+        try {
+            cancel.run();
+        } catch (RuntimeException failure) {
+            terminalCleanup.addLast(cancel);
+            session.audit("resolution_cleanup_failed", failure.toString());
+        }
+    }
+
+    public boolean terminalCleanupSettled() { return terminalCleanup.isEmpty(); }
+
+    public void advanceTerminalCleanup(long tick) {
+        if (terminalCleanup.isEmpty() || java.util.Objects.equals(cleanupTick, tick)) return;
+        cleanupTick = tick;
+        retryTerminalCleanup(() -> true);
+    }
+
+    public void retryTerminalCleanup(java.util.function.BooleanSupplier mayStart) {
+        int attempts = Math.min(16, terminalCleanup.size());
+        while (attempts-- > 0 && mayStart.getAsBoolean()) {
+            var cancel = terminalCleanup.removeFirst();
+            try { cancel.run(); }
+            catch (RuntimeException failure) { terminalCleanup.addLast(cancel); }
+        }
     }
 
     private void beginApplication(List<AbilityResolution> results, DeathCause cause, Runnable committed) {

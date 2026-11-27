@@ -101,6 +101,18 @@ final class LobbyReleaseCommitterTest {
         candidate = store.seals().prepare("first", definition, host, content);
     }
 
+    @Test void stagesPagedInventoryWithoutChangingTheHistoricalSealIdentity() throws IOException {
+        byte[] historical = candidate.bytes();
+        var staging = Files.createDirectory(root.resolve("paged-staging"));
+        var inventory = store.stagePagedInventory(candidate, staging, new IoCancellation());
+        assertEquals(candidate.release().artifacts().size(), inventory.entries());
+        assertTrue(Files.isRegularFile(staging.resolve(inventory.locator())));
+        assertArrayEquals(historical, candidate.bytes());
+        assertFalse(Files.exists(target));
+        assertFalse(pins.activelyPinned(candidate.identity().templateId(), candidate.identity().artifactRevision()));
+        assertEquals(LobbyRelease.BOUND_PATH_SOURCE_FORMAT, candidate.release().format());
+    }
+
     private static HostContentSnapshot.Definition content() {
         return new HostContentSnapshot.Definition("1".repeat(64), "", Set.of());
     }
@@ -161,6 +173,20 @@ final class LobbyReleaseCommitterTest {
         region.position(sector * 2);
         region.putInt(raw.size() + 1).put((byte) 3).put(raw.toByteArray());
         Files.write(file, region.array());
+    }
+
+    @Test void sealingUsesDeploymentScannerAdmission() {
+        String property = "veiled.package.maximumFiles";
+        String previous = System.getProperty(property);
+        try {
+            System.setProperty(property, "1");
+            var failure = assertThrows(IOException.class,
+                () -> store.seals().prepare("limited", candidate.release().definition(), host, content));
+            assertTrue(failure.getMessage().contains("Lobby storage file limit"));
+        } finally {
+            if (previous == null) System.clearProperty(property);
+            else System.setProperty(property, previous);
+        }
     }
 
     @Test void productionSealingPersistsOnlyLobbyMetadataAndUsedContent() throws IOException {

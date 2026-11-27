@@ -19,7 +19,8 @@ record SurfaceTriangle(List<Vec3> points, Vec3 normal, AABB bounds) {
         if (!bounds.inflate(CONTACT_EPSILON).intersects(other.bounds.inflate(CONTACT_EPSILON))) return false;
         var shared = new ArrayList<Vec3>(2);
         for (var point : points) {
-            if (other.points.contains(point)) shared.add(point);
+            if (other.points.stream().anyMatch(otherPoint -> point.distanceToSqr(otherPoint)
+                    <= CONTACT_EPSILON * CONTACT_EPSILON)) shared.add(point);
         }
         if (shared.size() == 3) return true;
 

@@ -52,6 +52,16 @@ final class MapEditCommands {
                 (manager, player) -> manager.mapAdmin().clearExecutionPositions(player),
                 (manager, player, index, radius) -> manager.mapAdmin().setExecutionPosition(player, index, radius),
                 (manager, player, index) -> manager.mapAdmin().removeExecutionPosition(player, index)).requires(CommandAccess::canModifyEditor));
+        editor.then(Commands.literal("migrate-boundary-v2").requires(CommandAccess::canModifyEditor)
+            .executes(context -> CommandRunner.run(context, "Migrate match boundary", () -> {
+                var source = context.getSource();
+                CommandManagers.require(source).mapOperations().migrateEditorBoundaryV2(source.getPlayerOrException())
+                    .whenCompleteAsync((ignored, failure) -> {
+                        if (failure != null) CommandRunner.reportFailure(source, "Migrate match boundary", failure);
+                        else source.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                            "Draft boundary migrated to V2. Use editor save to validate and publish rebuilt artifacts."), false);
+                    }, source.getServer());
+            })));
         MapMarkerCommands.addTo(editor);
     }
 

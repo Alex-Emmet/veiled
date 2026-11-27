@@ -2,8 +2,8 @@ package net.methanium.veiled.infrastructure.navigation.path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -26,6 +26,7 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
@@ -195,7 +196,7 @@ final class PathJourneyPlannerTest {
         }
     }
 
-    private void assertWindows(SealedRoadChain assets, GuidanceJourney.Window window, RoadAssetKey missing, int edges,
+    private void assertWindows(SealedRoadChain assets, RouteWindow window, RoadAssetKey missing, int edges,
             double edgeLength) throws IOException {
         for (int windows = 1; ; windows++) {
             assertEquals(window.startSegment() * edgeLength, window.startDistance(), 1e-8);
@@ -262,7 +263,7 @@ final class PathJourneyPlannerTest {
         return untilSettled(planner, null, 1);
     }
 
-    private static PathJourneyPlanner.Result untilSettled(PathJourneyPlanner planner, GuidanceJourney.Window window, int budget)
+    private static PathJourneyPlanner.Result untilSettled(PathJourneyPlanner planner, RouteWindow window, int budget)
             throws IOException {
         for (int slice = 0; slice < 500; slice++) {
             var result = planner.advance(budget, window);

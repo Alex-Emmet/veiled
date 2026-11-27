@@ -24,7 +24,7 @@ public sealed interface DomainInputs permits LiteralInputs, PublicNightDomainInp
     }
 
     default List<InformationValue> enumerate() {
-        return beginEnumeration().finish();
+        return beginEnumeration().finishBlocking();
     }
 
     sealed interface Streaming extends DomainInputs permits CopiedPacketInputs, LookoutInputs, NobleInputs,

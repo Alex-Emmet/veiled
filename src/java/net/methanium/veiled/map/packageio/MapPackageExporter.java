@@ -93,14 +93,22 @@ public final class MapPackageExporter {
         MapIds.require(mapId);
         var cancellation = new IoCancellation(cancelled);
         var limits = PackageLimits.deployment();
-        var manifest = PublishedMapFiles.head(repository, sourceMapId);
-        return export(mapId, panoramas, config, minecraftVersion, cancellation, limits,
-            (root, metadata, targetWorlds, scratch) -> {
-                var map = PublishedMapFiles.materialize(repository, manifest, mapId, metadata, targetWorlds, scratch,
-                    cancellation, limits.maximumJsonBytes(), limits.maximumFileBytes());
-                boolean pinned = PackageNavigation.stage(root, map, manifest, pin, scratch, limits, cancellation);
-                return new StagedRelease(map, pinned);
-            }, () -> {});
+        try {
+            var selected = repository.headId(sourceMapId).orElseThrow(() -> new IOException("Map has no immutable publication"));
+            try (var lease = repository.leasePublication(selected)) {
+                var manifest = lease.checked().manifest();
+                if (!manifest.intent().source().mapId().equals(sourceMapId)) throw new IOException("Selected publication identity differs");
+                return export(mapId, panoramas, config, minecraftVersion, cancellation, limits,
+                    (root, metadata, targetWorlds, scratch) -> {
+                        var map = PublishedMapFiles.materialize(repository, manifest, mapId, metadata, targetWorlds, scratch,
+                            cancellation, limits.maximumJsonBytes(), limits.maximumFileBytes());
+                        boolean pinned = PackageNavigation.stage(root, map, manifest, pin, scratch, limits, cancellation);
+                        return new StagedRelease(map, pinned);
+                    }, () -> {});
+            }
+        } catch (java.sql.SQLException failure) {
+            throw new IOException("Could not lease the exported publication", failure);
+        }
     }
 
     private record StagedRelease(MapDefinition map, boolean pinnedNavigation) {}

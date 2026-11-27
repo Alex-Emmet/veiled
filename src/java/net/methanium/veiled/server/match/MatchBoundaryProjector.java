@@ -12,14 +12,12 @@ import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.methanium.veiled.spatial.SpatialContextView;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.position.PositionState;
-import net.methanium.veiled.position.boundary.BoundarySnapshot;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,7 +45,37 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
     }
 
     @Override
-    public SpatialBoundaryService.Projection project(ServerPlayer player, Optional<PositionState> override) {
+    public SpatialBoundaryService.PreparedProjection prepare(ServerPlayer player, SpatialBoundaryService.PositionRequest request) {
+        var session = sessions.get();
+        var phase = session == null ? null : session.phase();
+        var beforeLatchSession = latchSession;
+        var beforeLatched = Set.copyOf(meetingLatched);
+        var beforeState = session == null ? null : session.positionController().state(player.getUUID());
+        var editor = editors.get(player.getUUID());
+        var proposed = new HashSet<UUID>();
+        if (session == latchSession && phase == MatchPhase.MEETING) proposed.addAll(meetingLatched);
+        var projection = project(player, request, proposed);
+        var body = player.getBoundingBox();
+        return new SpatialBoundaryService.PreparedProjection() {
+            public SpatialBoundaryService.Projection projection() { return projection; }
+            public void requireCurrent() {
+                if (sessions.get() != session || session != null && (session.phase() != phase
+                        || session.positionController().state(player.getUUID()) != beforeState)
+                        || latchSession != beforeLatchSession || !meetingLatched.equals(beforeLatched)
+                        || editors.get(player.getUUID()) != editor || !player.getBoundingBox().equals(body)
+                        || !Objects.equals(projection, project(player, request, new HashSet<>(proposed))))
+                    throw new IllegalStateException("Boundary policy changed during preparation");
+            }
+            public void install() {
+                if (latchSession != session || phase != MatchPhase.MEETING) meetingLatched.clear();
+                latchSession = session;
+                if (proposed.contains(player.getUUID())) meetingLatched.add(player.getUUID());
+            }
+        };
+    }
+
+    private SpatialBoundaryService.Projection project(ServerPlayer player, SpatialBoundaryService.PositionRequest request,
+            Set<UUID> proposedLatched) {
         var editor = editors.get(player.getUUID());
         if (editor != null && editor.level() == player.level()) {
             var map = editor.definition();
@@ -57,26 +85,22 @@ public final class MatchBoundaryProjector implements SpatialBoundaryService.Proj
         }
         var session = sessions.get();
         if (session == null || !(session.host() instanceof MinecraftMatchHost host)
-                || player.level() != host.runtimeLevel() && override.isEmpty())
+                || player.level() != host.runtimeLevel() && request.current())
             return lobbyProjection(player);
         var map = host.runtimeDefinition();
         if (observers.find(player.getUUID()).filter(entry -> entry.matchId().equals(session.matchId())).isPresent()) {
             var plan = map.playArea() == null ? PlayerMovementPlan.UNRESTRICTED
-                : new PlayerMovementPlan(new BoundarySnapshot(List.of(PlayerMovementPlan.mapVolume(map)), map.boundaryContract()), null, 0);
+                : PlayerMovementPlan.mapOnly(map);
             return new SpatialBoundaryService.Projection(host.spatialContext(), host.runtimeLevel(), plan, null, host.mapBoundary());
         }
         if (session.findPlayer(player.getUUID()) == null)
             return lobbyProjection(player);
-        if (session != latchSession || session.phase() != MatchPhase.MEETING) {
-            meetingLatched.clear();
-            latchSession = session;
-        }
         UUID id = player.getUUID();
         if (session.phase() == MatchPhase.MEETING && map.meetingArea() != null && player.level() == host.runtimeLevel()
                 && MatchBoundaryPolicy.insideHorizontal(map.meetingArea().horizontalRegion(), player.getBoundingBox(), map.boundaryContract()))
-            meetingLatched.add(id);
-        var state = override.orElseGet(() -> session.positionController().state(id));
-        var plan = MatchBoundaryPolicy.plan(session.phase(), map, state, meetingLatched.contains(id),
+            proposedLatched.add(id);
+        var state = request.current() ? session.positionController().state(id) : request.state();
+        var plan = MatchBoundaryPolicy.plan(session.phase(), map, state, proposedLatched.contains(id),
             MatchBoundaryPolicy.halfWidth(player.getBoundingBox()));
         var room = plan.legacyRoom() == null ? null
             : new net.methanium.veiled.infrastructure.acoustic.geometry.PublishedRoomCollision(host.acoustics().topology(), plan.legacyRoom());
