@@ -148,6 +148,8 @@ dependencies {
 	runtimeOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
 	runtimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
 	clientCompileOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
+	clientRuntimeOnly "maven.modrinth:sodium:${project.sodium_version}"
+	clientRuntimeOnly "maven.modrinth:iris:${project.iris_version}"
 	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
 	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
@@ -336,6 +338,25 @@ tasks.withType(PublishToMavenRepository).configureEach { dependsOn tasks.named('
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 25
+}
+
+def veiledShaderpack = tasks.register('veiledShaderpack', Zip) {
+	archiveFileName = 'Veiled Low Light.zip'
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	from 'shaderpacks/veiled-low-light'
+}
+
+tasks.named('assemble') {
+	dependsOn veiledShaderpack
+}
+
+def installVeiledShaderpack = tasks.register('installVeiledShaderpack', Copy) {
+	from veiledShaderpack
+	into loom.runs.named('client').get().runDirectory.map { it.dir('shaderpacks') }
+}
+
+tasks.named('runClient') {
+	dependsOn installVeiledShaderpack
 }
 
 // Development servers use the same required proximity-only configuration as deployment.
