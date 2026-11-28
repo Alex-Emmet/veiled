@@ -18,8 +18,11 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.block.MountedDeviceEntity;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
+import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.network.receiver.inventory.PlacedItemNetworking;
+import net.methanium.veiled.server.item.audio.MatchAudioDevices;
 import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
 import net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload;
 import net.methanium.veiled.config.model.VeiledTicks;
@@ -34,7 +37,12 @@ public final class PlayerRestrictionHooks {
             return ServerRuntime.get(serverPlayer.level().getServer()).worldAccess().canModifyWorld(serverPlayer);
         });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (!(level instanceof ServerLevel serverLevel)) return InteractionResult.PASS;
+            if (!(level instanceof ServerLevel serverLevel)) {
+                var stack = player.getItemInHand(hand);
+                var kind = VeiledItems.kind(stack.getItem());
+                return stack.has(VeiledItems.ITEM_INSTANCE) && MatchAudioDevices.isMountable(kind)
+                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
+            }
             if (net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protectedForSave(serverLevel)) return InteractionResult.FAIL;
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.get(serverLevel.getServer());
@@ -88,12 +96,15 @@ public final class PlayerRestrictionHooks {
             return InteractionResult.PASS;
         });
         net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
-            if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
+            if (!(player instanceof ServerPlayer serverPlayer))
+                return entity instanceof MountedDeviceEntity ? InteractionResult.SUCCESS : InteractionResult.PASS;
             var manager = ServerRuntime.get(serverPlayer.level().getServer());
             if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.USE_ENTITY) || interactionBlocked(serverPlayer))
                 return InteractionResult.FAIL;
             var expected = manager.session();
             try {
+                if (entity instanceof MountedDeviceEntity device)
+                    return PlacedItemNetworking.useMounted(serverPlayer, hand, device, hit == null ? null : hit.getLocation(), false);
                 return net.methanium.veiled.network.receiver.photography.FingerprintNetworking.investigate(serverPlayer, entity, hand)
                     ? InteractionResult.SUCCESS : InteractionResult.PASS;
             } catch (ItemCommitFailureException failure) {
@@ -106,6 +117,8 @@ public final class PlayerRestrictionHooks {
                 var manager = ServerRuntime.get(serverPlayer.level().getServer());
                 if (LobbyInteractionPolicy.denies(manager, serverPlayer, Action.ATTACK_ENTITY) || interactionBlocked(serverPlayer))
                     return InteractionResult.FAIL;
+                if (entity instanceof MountedDeviceEntity device)
+                    return PlacedItemNetworking.useMounted(serverPlayer, hand, device, null, true);
                 if (manager.observers().adminObserver(player.getUUID()) && entity instanceof ServerPlayer target
                         && manager.session() != null && manager.session().findPlayer(target.getUUID()) != null)
                     return InteractionResult.FAIL;

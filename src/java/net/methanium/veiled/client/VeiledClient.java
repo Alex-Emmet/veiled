@@ -35,6 +35,9 @@ public final class VeiledClient
         ClientTickEvents.END_CLIENT_TICK.register(VeiledDiscordPresence::onClientTick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
+        net.minecraft.client.renderer.entity.EntityRenderers.register(
+            net.methanium.veiled.block.VeiledBlocks.MOUNTED_DEVICE,
+            net.methanium.veiled.client.item.MountedDeviceRenderer::new);
         net.methanium.veiled.client.network.ClientReleaseCompatibility.register();
         net.methanium.veiled.client.recap.ClientMatchRecapStore.settings();
         net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking.registerGlobalReceiver(

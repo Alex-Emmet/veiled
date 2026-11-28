@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.block.MountedDeviceEntity;
 import net.methanium.veiled.block.VeiledBlocks;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
@@ -28,9 +29,9 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 public final class PlacedItemNetworking {
     private record BlockWrite(ServerLevel level, BlockPos position, BlockState state) {}
@@ -54,7 +55,7 @@ public final class PlacedItemNetworking {
             && stack.isEmpty() && player.isShiftKeyDown();
         if (kind == ItemKind.DOOR_WEDGE || wedgeRemoval) {
             if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || portals == null
-                    || !reachable(player, hit)) return InteractionResult.FAIL;
+                    || verifiedHit(player, hit) == null) return InteractionResult.FAIL;
 
             Direction face = portals.wedgeFace(player, hit);
             if (face == null) return InteractionResult.FAIL;
@@ -78,16 +79,25 @@ public final class PlacedItemNetworking {
             return result;
         }
 
-        if (MatchAudioDevices.isBug(kind) || clickedState.is(VeiledBlocks.BUG)) {
-            if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || !reachable(player, hit))
-                return InteractionResult.FAIL;
+        if (MatchAudioDevices.isMountable(kind)) {
+            if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)) return InteractionResult.FAIL;
+            var actual = verifiedHit(player, hit);
             var devices = manager.audioDevices();
-            return devices == null ? InteractionResult.FAIL : useBug(player, level, hand, hit, session, devices, clickedState);
+            var item = MatchAudioDevices.held(player, hand, session, kind);
+            if (actual == null || devices == null || item == null
+                    || MatchAudioDevices.isBug(kind) && !devices.canPlant()) return InteractionResult.FAIL;
+
+            var mount = devices.mounts().prepare(item.id(), player.getUUID(), actual);
+            if (mount == null) return InteractionResult.FAIL;
+
+            var result = move(player, session, item, mount.location(), () -> devices.mounts().install(mount));
+            if (result == InteractionResult.SUCCESS && MatchAudioDevices.isBug(kind)) devices.plant(item, mount);
+            return result;
         }
 
         if (clickedState.is(VeiledBlocks.LANTERN)) {
             if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)
-                    || !reachable(player, hit)) return InteractionResult.FAIL;
+                    || verifiedHit(player, hit) == null) return InteractionResult.FAIL;
 
             ItemLocation.Placed source = placed(level, clicked);
             UUID itemId = session.items().occupant(source);
@@ -102,7 +112,7 @@ public final class PlacedItemNetworking {
         }
 
         if (kind != ItemKind.LANTERN) return InteractionResult.PASS;
-        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || !reachable(player, hit)) {
+        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || verifiedHit(player, hit) == null) {
             return InteractionResult.FAIL;
         }
 
@@ -117,44 +127,28 @@ public final class PlacedItemNetworking {
             blockChange(level, destination, original, VeiledBlocks.LANTERN.defaultBlockState()));
     }
 
-    private static InteractionResult useBug(ServerPlayer player, ServerLevel level, InteractionHand hand,
-            BlockHitResult hit, GameSession session, MatchAudioDevices devices, BlockState clickedState) {
-        var clicked = hit.getBlockPos();
-        var stack = player.getItemInHand(hand);
-        if (clickedState.is(VeiledBlocks.BUG)) {
-            if (!stack.isEmpty()) return InteractionResult.FAIL;
+    public static InteractionResult useMounted(ServerPlayer player, InteractionHand hand, MountedDeviceEntity entity,
+            Vec3 clicked, boolean playback) {
+        var manager = ServerRuntime.get(player.level().getServer());
+        var session = manager.session();
+        var devices = manager.audioDevices();
+        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || devices == null
+                || !player.getItemInHand(hand).isEmpty()) return InteractionResult.FAIL;
 
-            var location = placed(level, clicked, clickedState.getValue(BlockStateProperties.FACING));
-            var id = session.items().occupant(location);
-            if (id == null) return InteractionResult.FAIL;
-            var item = session.items().require(id);
-            if (!MatchAudioDevices.isBug(item.kind())) return InteractionResult.FAIL;
+        var mount = devices.mounts().target(player, entity, clicked);
+        if (mount == null || !mount.item().equals(session.items().occupant(mount.location()))) return InteractionResult.FAIL;
 
-            if (!player.isShiftKeyDown()) return devices.toggle(player, id) ? InteractionResult.SUCCESS : InteractionResult.FAIL;
-            int slot = freeSlot(player, session);
-            if (slot < 0) return InteractionResult.FAIL;
-
-            var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
-                blockChange(level, clicked, clickedState, Blocks.AIR.defaultBlockState()));
-            if (result == InteractionResult.SUCCESS) devices.remove(id);
-            return result;
+        var item = session.items().require(mount.item());
+        if (playback || !player.isShiftKeyDown()) {
+            return devices.useMounted(player, item, mount, playback) ? InteractionResult.SUCCESS : InteractionResult.FAIL;
         }
 
-        var item = MatchAudioDevices.held(player, hand, session, VeiledItems.kind(stack.getItem()));
-        if (item == null || !devices.canPlant()) return InteractionResult.FAIL;
+        int slot = freeSlot(player, session);
+        if (slot < 0) return InteractionResult.FAIL;
 
-        var face = hit.getDirection();
-        var position = clicked.relative(face);
-        if (!clickedState.isFaceSturdy(level, clicked, face) || !level.isInWorldBounds(position)
-                || level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4) == null)
-            return InteractionResult.FAIL;
-        var before = level.getBlockState(position);
-        if (!before.isAir()) return InteractionResult.FAIL;
-
-        var location = placed(level, position, face);
-        var after = VeiledBlocks.BUG.defaultBlockState().setValue(BlockStateProperties.FACING, face);
-        var result = move(player, session, item, location, blockChange(level, position, before, after));
-        if (result == InteractionResult.SUCCESS) devices.plant(item, player.getUUID(), location);
+        var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
+            () -> devices.mounts().remove(mount));
+        if (result == InteractionResult.SUCCESS) devices.remove(item.id());
         return result;
     }
 
@@ -168,16 +162,16 @@ public final class PlacedItemNetworking {
         return state.is(VeiledBlocks.LANTERN) || state.is(VeiledBlocks.BUG);
     }
 
-    private static boolean reachable(ServerPlayer player, BlockHitResult hit) {
-        if (!player.isWithinBlockInteractionRange(hit.getBlockPos(), 0.0)) return false;
+    private static BlockHitResult verifiedHit(ServerPlayer player, BlockHitResult hit) {
+        if (!player.isWithinBlockInteractionRange(hit.getBlockPos(), 0.0)) return null;
         var eye = player.getEyePosition();
         var delta = hit.getLocation().subtract(eye);
         double reach = player.blockInteractionRange();
-        if (!(delta.lengthSqr() <= reach * reach)) return false;
+        if (!(delta.lengthSqr() <= reach * reach)) return null;
         var actual = player.level().clip(new ClipContext(eye, hit.getLocation().add(delta.normalize().scale(0.01)),
             ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
         return actual.getType() == HitResult.Type.BLOCK && actual.getBlockPos().equals(hit.getBlockPos())
-            && actual.getDirection() == hit.getDirection();
+            && actual.getDirection() == hit.getDirection() ? actual : null;
     }
 
     private static BlockChange blockChange(ServerLevel level, BlockPos position, BlockState before, BlockState after) {

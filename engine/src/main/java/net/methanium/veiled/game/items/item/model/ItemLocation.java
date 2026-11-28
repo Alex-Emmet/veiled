@@ -56,7 +56,23 @@ public sealed interface ItemLocation permits ItemLocation.Held, ItemLocation.Con
 
     enum Face { DOWN, UP, NORTH, SOUTH, WEST, EAST }
 
-    record Placed(String worldId, int x, int y, int z, Face face) implements ItemLocation {
+    record Mount(int x, int y, int z) {
+        public static final int RESOLUTION = 4096;
+
+        public Mount {
+            if (!insideCell(x) || !insideCell(y) || !insideCell(z)) throw new IllegalArgumentException("Invalid mount offset");
+        }
+
+        private static boolean insideCell(int axis) {
+            return axis >= 0 && axis < RESOLUTION;
+        }
+    }
+
+    record Placed(String worldId, int x, int y, int z, Face face, Mount mount) implements ItemLocation {
+        public Placed(String worldId, int x, int y, int z, Face face) {
+            this(worldId, x, y, z, face, null);
+        }
+
         public Placed(String worldId, int x, int y, int z) {
             this(worldId, x, y, z, Face.UP);
         }

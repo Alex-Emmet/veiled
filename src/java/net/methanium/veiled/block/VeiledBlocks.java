@@ -4,7 +4,11 @@ import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.methanium.veiled.Veiled;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.references.BlockItemId;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -24,6 +28,13 @@ public final class VeiledBlocks {
     public static final BlockItemId BUG_ID = BlockItemId.create(Veiled.id("bug"), Veiled.id("bug"));
     public static final Block BUG = Registry.register(BuiltInRegistries.BLOCK, BUG_ID.block(),
         new BugBlock(BlockBehaviour.Properties.of().noCollision().noOcclusion().setId(BUG_ID.block())));
+
+    private static final ResourceKey<EntityType<?>> MOUNTED_DEVICE_ID = ResourceKey.create(
+        Registries.ENTITY_TYPE, Veiled.id("mounted_device"));
+    public static final EntityType<MountedDeviceEntity> MOUNTED_DEVICE = Registry.register(
+        BuiltInRegistries.ENTITY_TYPE, MOUNTED_DEVICE_ID,
+        EntityType.Builder.<MountedDeviceEntity>of(MountedDeviceEntity::new, MobCategory.MISC).sized(0, 0)
+            .clientTrackingRange(5).noUpdateInterval().dontTrackDeltas().noSummon().noSave().build(MOUNTED_DEVICE_ID));
 
     public static void initialize() {
         Registry.register(BuiltInRegistries.ITEM, ROOM_BORDER_ID.item(), new EditorOnlyBlockItem(ROOM_BORDER,

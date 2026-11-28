@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
@@ -168,7 +169,7 @@ final class MatchTapeRecorders implements AutoCloseable {
     private final UUID match;
     private final TapeRecordingStore storage;
     private final Map<UUID, Active> active = new HashMap<>();
-    private final Map<UUID, BlockPos> positioned = new HashMap<>();
+    private final Map<UUID, Vec3> positioned = new HashMap<>();
     private final ScheduledThreadPoolExecutor sampler = new ScheduledThreadPoolExecutor(1,
         Thread.ofPlatform().daemon().name("Veiled-Tape-Sampler").factory());
     private final ThreadPoolExecutor encoder = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
@@ -185,7 +186,8 @@ final class MatchTapeRecorders implements AutoCloseable {
 
     boolean use(ServerPlayer player, MatchItem item, boolean playback) {
         if (sampler.isShutdown() || !match.equals(item.matchId()) || item.kind() != ItemKind.TAPE_RECORDER
-                || !(item.location() instanceof ItemLocation.Held held) || !held.playerId().equals(player.getUUID())) {
+                || !(item.location() instanceof ItemLocation.Placed
+                    || item.location() instanceof ItemLocation.Held held && held.playerId().equals(player.getUUID()))) {
             return false;
         }
 
@@ -230,7 +232,8 @@ final class MatchTapeRecorders implements AutoCloseable {
         return true;
     }
 
-    void endpoints(Map<UUID, ServerPlayer> players, GameSession session, Map<UUID, BlockPos> endpoints) {
+    void endpoints(Map<UUID, ServerPlayer> players, GameSession session, DeviceMounts mounts,
+            Function<Vec3, BlockPos> acousticCell, Map<UUID, BlockPos> endpoints) {
         positioned.clear();
         if (sampler.isShutdown()) return;
 
@@ -238,7 +241,11 @@ final class MatchTapeRecorders implements AutoCloseable {
         long now = System.nanoTime();
         for (var running : List.copyOf(active.values())) {
             var operator = running.operator();
-            if (players.get(operator.getUUID()) != operator || !held(operator, session, running)) {
+            var mount = mounts.available(running.item());
+            boolean controlled = mount == null ? held(operator, session, running)
+                : mount.owner().equals(operator.getUUID()) && running.item().equals(session.items().occupant(mount.location()))
+                    && session.items().require(running.item()).revision() == running.itemRevision();
+            if (players.get(operator.getUUID()) != operator || !controlled) {
                 stop(running);
                 continue;
             }
@@ -267,14 +274,15 @@ final class MatchTapeRecorders implements AutoCloseable {
                 }
             }
 
-            BlockPos position = BlockPos.containing(operator.getEyePosition());
-            endpoints.put(running.item(), position);
+            var heldCell = BlockPos.containing(operator.getEyePosition());
+            Vec3 position = mount == null ? Vec3.atCenterOf(heldCell) : mount.audioPoint();
+            endpoints.put(running.item(), mount == null ? heldCell : acousticCell.apply(position));
             positioned.put(running.item(), position);
         }
         publishJobs();
     }
 
-    void routes(Map<UUID, AcousticDeviceAudience> audiences, BiFunction<BlockPos, Set<UUID>, Set<UUID>> whispers,
+    void routes(Map<UUID, AcousticDeviceAudience> audiences, BiFunction<Vec3, Set<UUID>, Set<UUID>> whispers,
             Map<UUID, DeviceVoiceRouting.Route> out) {
         for (var entry : positioned.entrySet()) {
             UUID id = entry.getKey();
@@ -287,7 +295,7 @@ final class MatchTapeRecorders implements AutoCloseable {
                 case Capture capture -> out.put(id, DeviceVoiceRouting.Route.recording(running.routeRevision(),
                     audience.speakers(), whispers.apply(position, audience.speakers()), capture.buffer));
                 case Playback ignored -> out.put(id, DeviceVoiceRouting.Route.playback(running.routeRevision(),
-                    running.operator().getUUID(), audience.listeners(), Vec3.atCenterOf(position),
+                    running.operator().getUUID(), audience.listeners(), position,
                     AcousticListeningProfile.PARTICIPANT.maxCost()));
             }
         }
@@ -320,6 +328,14 @@ final class MatchTapeRecorders implements AutoCloseable {
         running.work().discard();
         DeviceVoiceRouting.revoke(server, running.item());
         active.remove(running.item());
+    }
+
+    void remove(UUID item) {
+        var running = active.get(item);
+        if (running != null) {
+            stop(running);
+            publishJobs();
+        }
     }
 
     private void sample() {
