@@ -114,7 +114,9 @@ final class DeviceVoiceTransport implements AutoCloseable {
     private static boolean sameRoute(BoundRoute before, Route now) {
         if (before == null) return false;
         var old = before.route();
-        if (old.revision() != now.revision() || old.channel() != now.channel() || old.recording() != now.recording()) return false;
+        if (old.revision() != now.revision() || old.recording() != now.recording()) return false;
+        if (old.radio() != null || now.radio() != null)
+            return old.radio() != null && now.radio() != null && old.radio().frequency() == now.radio().frequency();
         if (old.playback() == null || now.playback() == null) return old.playback() == now.playback();
         return old.playback().operator().equals(now.playback().operator());
     }
@@ -161,8 +163,38 @@ final class DeviceVoiceTransport implements AutoCloseable {
         if (previous == null || !previous.routes().containsKey(device)) return;
         var routes = new HashMap<>(previous.routes());
         routes.remove(device);
-        published = bind(previous.snapshot().without(device), previous.api(), previous.at(), previous.listeners(),
-            Map.copyOf(routes), previous.whisperDistance());
+        replaceRoutes(previous, routes);
+    }
+
+    void revokeRadioListener(UUID listener) {
+        var previous = published;
+        if (previous == null) return;
+
+        Map<UUID, BoundRoute> routes = new HashMap<>(previous.routes());
+        boolean changed = false;
+        for (var entry : routes.entrySet()) {
+            var bound = entry.getValue();
+            var route = bound.route();
+            var radio = route.radio();
+            if (radio == null || !radio.listenerClarity().containsKey(listener)) continue;
+
+            var clarity = new HashMap<>(radio.listenerClarity());
+            clarity.remove(listener);
+            var leases = new HashMap<>(bound.listenerLeases());
+            leases.remove(listener);
+            var replacement = Route.radio(route.revision(), radio.frequency(), route.speakers(), route.whisperSpeakers(), clarity);
+            entry.setValue(new BoundRoute(bound.id(), replacement, bound.lease(), Map.copyOf(leases)));
+            changed = true;
+        }
+        if (changed) replaceRoutes(previous, routes);
+    }
+
+    private void replaceRoutes(Published previous, Map<UUID, BoundRoute> routes) {
+        var descriptors = new HashMap<UUID, Route>();
+        routes.forEach((id, bound) -> descriptors.put(id, bound.route()));
+        var snapshot = previous.snapshot();
+        var next = new Snapshot(snapshot.matchId(), snapshot.context(), snapshot.memberEpochs(), descriptors, snapshot.positions());
+        published = bind(next, previous.api(), previous.at(), previous.listeners(), Map.copyOf(routes), previous.whisperDistance());
     }
 
     void microphone(MicrophonePacketEvent event, Object player, SpatialVoiceSnapshot spatial, Endpoint speaker) {
@@ -246,9 +278,12 @@ final class DeviceVoiceTransport implements AutoCloseable {
                 continue;
             }
 
+            var radio = bound.route().radio();
+            if (radio == null) continue;
+
             var stream = streamId(capture.match(), bound, capture.frame().connectionId());
-            var packet = projection.api().createPacket().staticSoundPacketBuilder().channelId(stream).sender(stream)
-                .sequenceNumber(capture.frame().sequence()).opusEncodedData(capture.frame().opus()).build();
+            var opus = capture.frame().opus();
+            var packets = new HashMap<Integer, StaticSoundPacket>();
             for (UUID recipient : requested.listenerLeases().keySet()) {
                 if (recipient.equals(speaker.playerId()) || sent.contains(recipient)) continue;
                 var target = projection.listeners().get(recipient);
@@ -260,6 +295,10 @@ final class DeviceVoiceTransport implements AutoCloseable {
                     continue;
                 }
 
+                int clarity = radio.listenerClarity().get(recipient);
+                var packet = packets.computeIfAbsent(clarity, value -> projection.api().createPacket().staticSoundPacketBuilder()
+                    .channelId(stream).sender(RadioVoiceMetadata.sender(stream, value))
+                    .sequenceNumber(capture.frame().sequence()).opusEncodedData(opus).build());
                 var emission = new Emission(this, projection.api(), packet, recipient, target,
                     capture.match(), requested, capture, null, capture.frame().receivedAtNanos());
                 send(emission, target);
@@ -419,6 +458,10 @@ final class DeviceVoiceTransport implements AutoCloseable {
             return position.getX() == emitter.position().x && position.getY() == emitter.position().y
                 && position.getZ() == emitter.position().z && packet.getDistance() == emitter.distance();
         }
+        var radio = bound.route().radio();
+        if (radio == null || radio.listenerClarity().getOrDefault(emission.recipient, 0)
+                != RadioVoiceMetadata.clarity(emission.packet.getChannelId(), emission.packet.getSender())) return false;
+
         var speaker = frame.endpoint(capture.binding());
         return DeviceVoicePolicy.mayCapture(frame, projection.snapshot(), speaker)
             && sameCaptureSpeaker(capture, speaker) && accepts(bound, speaker.playerId(), capture.whispering())

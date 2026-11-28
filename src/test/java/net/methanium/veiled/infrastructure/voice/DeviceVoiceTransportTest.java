@@ -90,7 +90,8 @@ class DeviceVoiceTransportTest {
         var second = person(Role.PARTICIPANT);
         var listener = person(Role.PARTICIPANT);
         var denied = person(Role.PARTICIPANT);
-        var audience = new Route(2, 4, Set.of(first.id(), second.id()), Set.of(listener.id()));
+        var speakers = Set.of(first.id(), second.id());
+        var audience = Route.radio(2, 897, speakers, speakers, Map.of(listener.id(), 40));
         publish(Map.of(UUID.randomUUID(), audience, UUID.randomUUID(), audience));
 
         microphone(first, 10, false);
@@ -107,6 +108,7 @@ class DeviceVoiceTransportTest {
         assertNotEquals(a.packet().getChannelId(), b.packet().getChannelId());
         assertNotEquals(first.id(), a.packet().getSender());
         assertNotEquals(second.id(), b.packet().getSender());
+        assertEquals(40, RadioVoiceMetadata.clarity(a.packet().getChannelId(), a.packet().getSender()));
         assertEquals(10, a.packet().getSequenceNumber());
         assertEquals(20, b.packet().getSequenceNumber());
         assertTrue(cancelled(api, listener.voice(), a.packet()));
@@ -118,7 +120,7 @@ class DeviceVoiceTransportTest {
         var speaker = person(Role.PARTICIPANT);
         var listener = person(Role.PARTICIPANT);
         var device = UUID.randomUUID();
-        var route = new Route(1, 1, Set.of(speaker.id()), Set.of(listener.id()));
+        var route = clearRadio(1, Set.of(speaker.id()), listener.id());
         publish(Map.of(device, route));
 
         beforeSend = () -> {
@@ -130,7 +132,23 @@ class DeviceVoiceTransportTest {
         assertTrue(next().cancelled());
 
         microphone(speaker, 11, false);
-        assertFalse(next().cancelled());
+        var original = next();
+        assertFalse(original.cancelled());
+
+        var retuned = Route.radio(1, 897, Set.of(speaker.id()), Set.of(speaker.id()), Map.of(listener.id(), 55));
+        beforeSend = () -> {
+            DeviceVoiceRouting.revokeRadioListener(server, listener.id());
+            publish(Map.of(device, retuned));
+            beforeSend = () -> {};
+        };
+        microphone(speaker, 12, false);
+        assertTrue(next().cancelled());
+
+        microphone(speaker, 13, false);
+        var current = next();
+        assertFalse(current.cancelled());
+        assertEquals(original.packet().getChannelId(), current.packet().getChannelId());
+        assertEquals(55, RadioVoiceMetadata.clarity(current.packet().getChannelId(), current.packet().getSender()));
     }
 
     @Test
@@ -145,7 +163,7 @@ class DeviceVoiceTransportTest {
         var point = new Vec3(3, 4, 5);
         publish(Map.of(
             recorder, Route.recording(1, Set.of(speaker.id(), observer.id()), Set.of(), buffer),
-            radio, new Route(1, 1, Set.of(speaker.id(), observer.id()), Set.of(), Set.of(listener.id())),
+            radio, Route.radio(1, 897, Set.of(speaker.id(), observer.id()), Set.of(), Map.of(listener.id(), 100)),
             playback, Route.playback(2, speaker.id(), Set.of(listener.id()), point, 8)));
 
         microphone(observer, 10, false);
@@ -175,7 +193,7 @@ class DeviceVoiceTransportTest {
         var speaker = person(Role.PARTICIPANT);
         var listener = person(Role.PARTICIPANT);
         var radio = UUID.randomUUID();
-        var route = new Route(3, 2, Set.of(speaker.id()), Set.of(listener.id()));
+        var route = clearRadio(3, Set.of(speaker.id()), listener.id());
         publish(Map.of(radio, route));
 
         beforeSend = () -> directory.mute(Set.of(speaker.id()));
@@ -194,7 +212,7 @@ class DeviceVoiceTransportTest {
         var device = UUID.randomUUID();
         var speaker = person(Role.PARTICIPANT);
         var listener = person(Role.PARTICIPANT);
-        var routes = Map.of(device, new Route(3, 2, Set.of(speaker.id()), Set.of(listener.id())));
+        var routes = Map.of(device, clearRadio(3, Set.of(speaker.id()), listener.id()));
         publish(routes);
 
         microphone(speaker, 10, false);
@@ -233,7 +251,7 @@ class DeviceVoiceTransportTest {
         var listener = person(Role.PARTICIPANT);
         var positions = Map.of(speaker.id(), Vec3.ZERO, listener.id(), new Vec3(32, 0, 0));
         var routes = Map.of(
-            radio, new Route(1, 1, Set.of(speaker.id()), Set.of(listener.id())),
+            radio, clearRadio(1, Set.of(speaker.id()), listener.id()),
             playback, Route.playback(2, speaker.id(), Set.of(listener.id()), Vec3.ZERO, 8));
         publish(routes, Map.of(speaker.id(), Set.of(listener.id())), positions);
         microphone(speaker, 10, false);
@@ -253,7 +271,7 @@ class DeviceVoiceTransportTest {
         var speakers = Set.copyOf(people.keySet());
         var routes = new HashMap<UUID, Route>();
         for (var player : players) {
-            routes.put(UUID.randomUUID(), new Route(1, 1, speakers, Set.of(player.id())));
+            routes.put(UUID.randomUUID(), clearRadio(1, speakers, player.id()));
         }
         publish(routes);
         for (int sequence = 0; sequence < 10; sequence++) {
@@ -290,6 +308,10 @@ class DeviceVoiceTransportTest {
                 + " queue high-water %d/256 jobs, %d drops, mean publish %.3f ms%n",
             players.size(), players.size(), routes.size(), expected, metrics.opusBytes() - before.opusBytes(),
             metrics.queueHighWater(), metrics.queueDrops() - before.queueDrops(), publishedNanos / 10_000_000.0);
+    }
+
+    private static Route clearRadio(long revision, Set<UUID> speakers, UUID listener) {
+        return Route.radio(revision, 897, speakers, speakers, Map.of(listener, 100));
     }
 
     private void publish(Map<UUID, Route> routes) {

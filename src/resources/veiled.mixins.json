@@ -65,6 +65,7 @@
     "client.voice.VoiceGeometryMixin",
     "client.voice.VoiceAudioDeviceMixin",
     "client.voice.VoiceSourceMixin",
+    "client.voice.VoiceRadioTuningMixin",
     "client.presentation.LocatorBarMixin",
     "client.observer.ObserverAvatarRenderMixin",
     "client.observer.ObserverTeleportMixin",

@@ -28,37 +28,41 @@ public final class DeviceVoiceRouting {
             routes = Map.copyOf(routes);
             positions = Map.copyOf(positions);
         }
+    }
 
-        Snapshot without(UUID device) {
-            if (!routes.containsKey(device)) return this;
-            var remaining = new java.util.HashMap<>(routes);
-            remaining.remove(device);
-            return new Snapshot(matchId, context, memberEpochs, remaining, positions);
+    public record RadioReception(int frequency, Map<UUID, Integer> listenerClarity) {
+        public RadioReception {
+            listenerClarity = Map.copyOf(listenerClarity);
+            if (frequency <= 0 || listenerClarity.values().stream().anyMatch(value -> value < 1 || value > 100))
+                throw new IllegalArgumentException("Invalid radio reception");
         }
     }
 
-    public record Route(long revision, int channel, Set<UUID> speakers, Set<UUID> whisperSpeakers, Set<UUID> listeners,
-            CaptureBuffer recording, PlaybackEmitter playback) {
+    public record Route(long revision, Set<UUID> speakers, Set<UUID> whisperSpeakers, RadioReception radio,
+            Set<UUID> playbackListeners, CaptureBuffer recording, PlaybackEmitter playback) {
         public Route {
             speakers = Set.copyOf(speakers);
             whisperSpeakers = Set.copyOf(whisperSpeakers);
-            listeners = Set.copyOf(listeners);
+            playbackListeners = Set.copyOf(playbackListeners);
             if (revision < 0 || !speakers.containsAll(whisperSpeakers)) throw new IllegalArgumentException("Invalid capture route");
-            if (playback != null) {
-                if (channel != 0 || recording != null || !speakers.isEmpty()) throw new IllegalArgumentException("Invalid playback route");
-            } else if (recording != null) {
-                if (channel != 0 || !listeners.isEmpty()) throw new IllegalArgumentException("Invalid recording route");
-            } else if (channel < 1 || channel > 8) {
-                throw new IllegalArgumentException("Invalid radio channel");
+            if (radio != null) {
+                if (recording != null || playback != null || !playbackListeners.isEmpty())
+                    throw new IllegalArgumentException("Invalid radio route");
+            } else if (playback != null) {
+                if (recording != null || !speakers.isEmpty()) throw new IllegalArgumentException("Invalid playback route");
+            } else if (recording == null || !playbackListeners.isEmpty()) {
+                throw new IllegalArgumentException("Invalid recording route");
             }
         }
 
-        public Route(long revision, int channel, Set<UUID> speakers, Set<UUID> listeners) {
-            this(revision, channel, speakers, speakers, listeners);
+        public Set<UUID> listeners() {
+            return radio == null ? playbackListeners : radio.listenerClarity().keySet();
         }
 
-        public Route(long revision, int channel, Set<UUID> speakers, Set<UUID> whisperSpeakers, Set<UUID> listeners) {
-            this(revision, channel, speakers, whisperSpeakers, listeners, null, null);
+        public static Route radio(long revision, int frequency, Set<UUID> speakers, Set<UUID> whisperSpeakers,
+                Map<UUID, Integer> listenerClarity) {
+            return new Route(revision, speakers, whisperSpeakers, new RadioReception(frequency, listenerClarity),
+                Set.of(), null, null);
         }
 
         public static Route recording(long revision, Set<UUID> speakers, CaptureBuffer buffer) {
@@ -66,11 +70,11 @@ public final class DeviceVoiceRouting {
         }
 
         public static Route recording(long revision, Set<UUID> speakers, Set<UUID> whisperSpeakers, CaptureBuffer buffer) {
-            return new Route(revision, 0, speakers, whisperSpeakers, Set.of(), Objects.requireNonNull(buffer), null);
+            return new Route(revision, speakers, whisperSpeakers, null, Set.of(), Objects.requireNonNull(buffer), null);
         }
 
         public static Route playback(long revision, UUID operator, Set<UUID> listeners, Vec3 position, float distance) {
-            return new Route(revision, 0, Set.of(), Set.of(), listeners, null, new PlaybackEmitter(operator, position, distance));
+            return new Route(revision, Set.of(), Set.of(), null, listeners, null, new PlaybackEmitter(operator, position, distance));
         }
     }
 
@@ -159,6 +163,11 @@ public final class DeviceVoiceRouting {
     public static void revoke(UUID serverId, UUID deviceId) {
         var transport = SERVERS.get(serverId);
         if (transport != null) transport.revoke(deviceId);
+    }
+
+    public static void revokeRadioListener(UUID serverId, UUID listener) {
+        var transport = SERVERS.get(serverId);
+        if (transport != null) transport.revokeRadioListener(listener);
     }
 
     public static void clear(UUID serverId) {

@@ -8,6 +8,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
+import net.methanium.veiled.game.session.random.RandomDomain;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
@@ -34,25 +35,24 @@ import net.minecraft.world.phys.Vec3;
 public final class MatchAudioDevices {
     public static final int MAX_ENDPOINTS = 16;
     private static final int MAX_BUGS = MAX_ENDPOINTS - MatchTapeRecorders.MAX_ACTIVE;
-    private static final int CHANNELS = 8;
     private static final double RANGE = 32;
     private static final double MIN_AIM = Math.cos(Math.toRadians(30));
     private static final double MAX_WHISPER_CAPTURE_RANGE = 6;
 
-    private record Bug(UUID owner, ItemKind kind, int channel, long revision, boolean active) {
+    private record Bug(UUID owner, ItemKind kind, int frequency, long revision, boolean active) {
         boolean allows(UUID player) {
             return kind == ItemKind.PUBLIC_BUG || owner.equals(player);
         }
     }
 
-    private record Signal(UUID bug, int strength) {}
-    private record Display(int channel, int strength) {}
+    private record Signal(UUID bug, int strength, int clarity) {}
+    private record Display(int frequency, int strength, int clarity) {}
 
     private final GameSession session;
     private final ServerLevel level;
     private final AcousticRuntime acoustics;
     private final UUID serverId;
-    private final Map<UUID, Integer> channels = new HashMap<>();
+    private final Map<UUID, Integer> tuning = new HashMap<>();
     private final Map<UUID, Bug> bugs = new HashMap<>();
     private final Map<UUID, Display> showingSignal = new HashMap<>();
     private final MatchTapeRecorders recorders;
@@ -78,8 +78,11 @@ public final class MatchAudioDevices {
         return mounts;
     }
 
-    public void plant(MatchItem item, DeviceMounts.Mount mount) {
-        bugs.put(item.id(), new Bug(mount.owner(), item.kind(), channel(item.id()), ++revision, true));
+    public void plant(MatchItem item, ServerPlayer planter) {
+        int frequency = session.random(RandomDomain.DEVICE_FREQUENCY)
+            .betweenInclusive(RadioFrequency.MINIMUM, RadioFrequency.MAXIMUM);
+        bugs.put(item.id(), new Bug(planter.getUUID(), item.kind(), frequency, ++revision, true));
+        feedback(planter, "message.veiled.device.bug_active", RadioFrequency.display(frequency));
     }
 
     public void remove(UUID item) {
@@ -96,9 +99,9 @@ public final class MatchAudioDevices {
         if (playback || bug == null) return false;
 
         boolean active = !bug.active();
-        bugs.put(item.id(), new Bug(bug.owner(), bug.kind(), bug.channel(), ++revision, active));
+        bugs.put(item.id(), new Bug(bug.owner(), bug.kind(), bug.frequency(), ++revision, active));
         DeviceVoiceRouting.revoke(serverId, item.id());
-        if (active) feedback(player, "message.veiled.device.bug_active", bug.channel());
+        if (active) feedback(player, "message.veiled.device.bug_active", RadioFrequency.display(bug.frequency()));
         else feedback(player, "message.veiled.device.bug_inactive");
         return true;
     }
@@ -109,14 +112,14 @@ public final class MatchAudioDevices {
             var recorder = held(player, hand, session, kind);
             return recorder != null && recorders.use(player, recorder, player.isShiftKeyDown());
         }
-        if (kind != ItemKind.WAVEWATCHER && !isBug(kind)) return false;
+        if (kind != ItemKind.WAVEWATCHER) return false;
 
         var item = held(player, hand, session, kind);
         if (item == null) return false;
-        int next = channel(item.id()) % CHANNELS + 1;
-        channels.put(item.id(), next);
-        if (kind == ItemKind.WAVEWATCHER) invalidateRoutes();
-        feedback(player, "message.veiled.device.channel", next);
+        int next = RadioFrequency.step(frequency(item.id()), player.isShiftKeyDown());
+        tuning.put(item.id(), next);
+        DeviceVoiceRouting.revokeRadioListener(serverId, player.getUUID());
+        feedback(player, "message.veiled.device.frequency", RadioFrequency.display(next));
         return true;
     }
 
@@ -154,23 +157,23 @@ public final class MatchAudioDevices {
 
         recorders.endpoints(players, session, mounts, this::acousticCell, endpoints);
         var audiences = acoustics.deviceAudience(endpoints, this::invalidateRoutes);
-        var listeners = new HashMap<UUID, Set<UUID>>();
+        var listeners = new HashMap<UUID, Map<UUID, Integer>>();
         var receiving = new HashMap<UUID, Display>();
         for (var player : players.values()) {
             var item = held(player, InteractionHand.MAIN_HAND, session, ItemKind.WAVEWATCHER);
             if (item == null) item = held(player, InteractionHand.OFF_HAND, session, ItemKind.WAVEWATCHER);
             if (item == null) continue;
 
-            int channel = channel(item.id());
-            var signal = bestSignal(player, channel, bugPositions);
+            int frequency = frequency(item.id());
+            var signal = bestSignal(player, frequency, bugPositions);
             if (signal != null) {
-                listeners.computeIfAbsent(signal.bug(), ignored -> new HashSet<>()).add(player.getUUID());
+                listeners.computeIfAbsent(signal.bug(), ignored -> new HashMap<>()).put(player.getUUID(), signal.clarity());
             }
-            var display = new Display(channel, signal == null ? 0 : signal.strength());
+            var display = new Display(frequency, signal == null ? 0 : signal.strength(), signal == null ? 0 : signal.clarity());
             var previous = showingSignal.get(player.getUUID());
-            if (previous == null || previous.channel() != channel || (previous.strength() == 0) != (display.strength() == 0)
+            if (previous == null || previous.frequency() != frequency || previous.clarity() != display.clarity()
                     || session.currentTick() % 10 == 0) {
-                feedback(player, "message.veiled.device.signal", channel, display.strength());
+                feedback(player, "message.veiled.device.signal", RadioFrequency.display(frequency), display.strength(), display.clarity());
             }
             receiving.put(player.getUUID(), display);
         }
@@ -188,7 +191,7 @@ public final class MatchAudioDevices {
             if (audience == null || audience.speakers().isEmpty()) return;
 
             var bug = bugs.get(id);
-            routes.put(id, new DeviceVoiceRouting.Route(bug.revision(), bug.channel(), audience.speakers(),
+            routes.put(id, DeviceVoiceRouting.Route.radio(bug.revision(), bug.frequency(), audience.speakers(),
                 whispers(bugPositions.get(id), audience.speakers(), players), recipients));
         });
         recorders.routes(audiences, (pos, speakers) -> whispers(pos, speakers, players), routes);
@@ -197,19 +200,20 @@ public final class MatchAudioDevices {
             new DeviceVoiceRouting.Snapshot(session.matchId().value(), acoustics.contextId(), epochs, routes, positions));
     }
 
-    private Signal bestSignal(ServerPlayer player, int channel, Map<UUID, Vec3> endpoints) {
+    private Signal bestSignal(ServerPlayer player, int frequency, Map<UUID, Vec3> endpoints) {
         Signal best = null;
         double bestPower = 0;
         var eye = player.getEyePosition();
         var facing = player.getViewVector(1);
         for (var entry : endpoints.entrySet()) {
             var bug = bugs.get(entry.getKey());
-            if (bug == null || bug.channel() != channel || !bug.allows(player.getUUID())) continue;
+            if (bug == null || !bug.allows(player.getUUID())) continue;
 
-            double power = signalPower(eye, facing, entry.getValue());
+            int clarity = RadioFrequency.clarity(frequency, bug.frequency());
+            double power = signalPower(eye, facing, entry.getValue()) * (clarity / 100.0);
             if (power == 0) continue;
             if (power > bestPower || best != null && power == bestPower && entry.getKey().compareTo(best.bug()) < 0) {
-                best = new Signal(entry.getKey(), Math.max(1, (int) Math.round(power * 100)));
+                best = new Signal(entry.getKey(), Math.max(1, (int) Math.round(power * 100)), clarity);
                 bestPower = power;
             }
         }
@@ -278,13 +282,13 @@ public final class MatchAudioDevices {
             recorders.close();
             mounts.close();
             bugs.clear();
-            channels.clear();
+            tuning.clear();
             showingSignal.clear();
         }
     }
 
-    private int channel(UUID item) {
-        return channels.getOrDefault(item, 1);
+    private int frequency(UUID item) {
+        return tuning.getOrDefault(item, RadioFrequency.MINIMUM);
     }
 
     public static boolean isMountable(ItemKind kind) {

@@ -9,7 +9,8 @@ public enum RandomDomain {
     ROLE_TRIGGER("role_trigger"),
     PRESENTATION_DELAY("presentation_delay"),
     ECONOMY("economy"),
-    FORENSICS("forensics");
+    FORENSICS("forensics"),
+    DEVICE_FREQUENCY("device_frequency");
 
     private final String seedName;
     RandomDomain(String seedName) { this.seedName = seedName; }

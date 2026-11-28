@@ -91,7 +91,7 @@ public final class PlacedItemNetworking {
             if (mount == null) return InteractionResult.FAIL;
 
             var result = move(player, session, item, mount.location(), () -> devices.mounts().install(mount));
-            if (result == InteractionResult.SUCCESS && MatchAudioDevices.isBug(kind)) devices.plant(item, mount);
+            if (result == InteractionResult.SUCCESS && MatchAudioDevices.isBug(kind)) devices.plant(item, player);
             return result;
         }
 
