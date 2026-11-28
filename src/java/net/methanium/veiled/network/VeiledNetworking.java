@@ -55,6 +55,7 @@ public final class VeiledNetworking {
         ShopNetworking.registerTypes();
         DocumentNetworking.registerTypes();
         InventoryNetworking.registerTypes();
+        PlacedItemNetworking.registerTypes();
         PhotographyNetworking.registerTypes();
         GameplayNetworking.registerTypes();
         net.methanium.veiled.network.history.HistoryNetworking.registerTypes();
@@ -74,6 +75,7 @@ public final class VeiledNetworking {
         ShopNetworking.registerServer();
         DocumentNetworking.registerServer();
         InventoryNetworking.registerServer();
+        PlacedItemNetworking.registerServer();
         PhotographyNetworking.registerServer();
         GameplayNetworking.registerServer();
         net.methanium.veiled.network.history.HistoryNetworking.registerServer();

@@ -87,7 +87,7 @@ public final class PlayerRestrictionHooks {
             if (manager != null && MatchPhysicalAccess.duringFreeDay(manager, manager.session(), serverPlayer)) {
                 var devices = manager.audioDevices();
                 try {
-                    if (devices != null && devices.use(serverPlayer, hand)) return InteractionResult.SUCCESS;
+                    if (devices != null && devices.useRecorder(serverPlayer, hand)) return InteractionResult.SUCCESS;
                 } catch (ItemCommitFailureException failure) {
                     manager.recordItemCommitFault(manager.session(), failure);
                     return InteractionResult.FAIL;

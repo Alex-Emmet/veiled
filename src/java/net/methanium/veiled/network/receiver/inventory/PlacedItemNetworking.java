@@ -3,6 +3,8 @@ package net.methanium.veiled.network.receiver.inventory;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.block.MountedDeviceEntity;
 import net.methanium.veiled.block.VeiledBlocks;
@@ -15,7 +17,10 @@ import net.methanium.veiled.game.items.item.transaction.PreparedItemWorldChange;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
 import net.methanium.veiled.item.VeiledItems;
+import net.methanium.veiled.network.payload.inventory.TuneWavewatcherPayload;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.connection.network.AdmissionDecision;
+import net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime.Traffic;
 import net.methanium.veiled.server.item.audio.MatchAudioDevices;
 import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
 import net.minecraft.core.BlockPos;
@@ -39,6 +44,25 @@ public final class PlacedItemNetworking {
     private static final ThreadLocal<BlockWrite> AUTHORIZED_BLOCK_WRITE = new ThreadLocal<>();
 
     private PlacedItemNetworking() {}
+
+    public static void registerTypes() {
+        PayloadTypeRegistry.serverboundPlay().register(TuneWavewatcherPayload.TYPE, TuneWavewatcherPayload.CODEC);
+    }
+
+    public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(TuneWavewatcherPayload.TYPE, (payload, context) -> {
+            int steps = payload.steps();
+            if (steps == 0 || steps < -TuneWavewatcherPayload.MAX_STEPS || steps > TuneWavewatcherPayload.MAX_STEPS) return;
+
+            var manager = ServerRuntime.get(context.server());
+            var player = context.player();
+            var devices = manager.audioDevices();
+            if (devices != null && MatchPhysicalAccess.duringFreeDay(manager, manager.session(), player)
+                    && manager.participantNetwork().tryAdmit(context.server(), player, Traffic.CONTROL) instanceof AdmissionDecision.Admitted) {
+                devices.tune(player, payload.item(), payload.revision(), steps);
+            }
+        });
+    }
 
     public static InteractionResult useOnBlock(ServerPlayer player, ServerLevel level,
             InteractionHand hand, BlockHitResult hit) {

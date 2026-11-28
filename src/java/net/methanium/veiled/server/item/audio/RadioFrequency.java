@@ -7,8 +7,8 @@ public final class RadioFrequency {
 
     private RadioFrequency() {}
 
-    public static int step(int frequency, boolean lower) {
-        int offset = frequency - MINIMUM + (lower ? -1 : 1);
+    public static int step(int frequency, int steps) {
+        int offset = frequency - MINIMUM + steps;
         return MINIMUM + Math.floorMod(offset, MAXIMUM - MINIMUM + 1);
     }
 

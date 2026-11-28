@@ -45,16 +45,13 @@ public final class MatchAudioDevices {
         }
     }
 
-    private record Signal(UUID bug, int strength, int clarity) {}
-    private record Display(int frequency, int strength, int clarity) {}
-
     private final GameSession session;
     private final ServerLevel level;
     private final AcousticRuntime acoustics;
     private final UUID serverId;
     private final Map<UUID, Integer> tuning = new HashMap<>();
     private final Map<UUID, Bug> bugs = new HashMap<>();
-    private final Map<UUID, Display> showingSignal = new HashMap<>();
+    private final Map<UUID, Integer> showingFrequency = new HashMap<>();
     private final MatchTapeRecorders recorders;
     private final DeviceMounts mounts;
     private long revision;
@@ -106,21 +103,21 @@ public final class MatchAudioDevices {
         return true;
     }
 
-    public boolean use(ServerPlayer player, InteractionHand hand) {
-        var kind = VeiledItems.kind(player.getItemInHand(hand).getItem());
-        if (kind == ItemKind.TAPE_RECORDER) {
-            var recorder = held(player, hand, session, kind);
-            return recorder != null && recorders.use(player, recorder, player.isShiftKeyDown());
-        }
-        if (kind != ItemKind.WAVEWATCHER) return false;
+    public boolean useRecorder(ServerPlayer player, InteractionHand hand) {
+        var recorder = held(player, hand, session, ItemKind.TAPE_RECORDER);
+        return recorder != null && recorders.use(player, recorder, player.isShiftKeyDown());
+    }
 
-        var item = held(player, hand, session, kind);
-        if (item == null) return false;
-        int next = RadioFrequency.step(frequency(item.id()), player.isShiftKeyDown());
+    public void tune(ServerPlayer player, UUID itemId, long itemRevision, int steps) {
+        var item = receiver(player);
+        if (closed || item == null || !item.id().equals(itemId) || item.revision() != itemRevision) return;
+
+        int current = frequency(item.id());
+        int next = RadioFrequency.step(current, steps);
+        if (next == current) return;
+
         tuning.put(item.id(), next);
         DeviceVoiceRouting.revokeRadioListener(serverId, player.getUUID());
-        feedback(player, "message.veiled.device.frequency", RadioFrequency.display(next));
-        return true;
     }
 
     public void tick() {
@@ -158,32 +155,34 @@ public final class MatchAudioDevices {
         recorders.endpoints(players, session, mounts, this::acousticCell, endpoints);
         var audiences = acoustics.deviceAudience(endpoints, this::invalidateRoutes);
         var listeners = new HashMap<UUID, Map<UUID, Integer>>();
-        var receiving = new HashMap<UUID, Display>();
+        var receiving = new HashMap<UUID, Integer>();
         for (var player : players.values()) {
-            var item = held(player, InteractionHand.MAIN_HAND, session, ItemKind.WAVEWATCHER);
-            if (item == null) item = held(player, InteractionHand.OFF_HAND, session, ItemKind.WAVEWATCHER);
+            var item = receiver(player);
             if (item == null) continue;
 
             int frequency = frequency(item.id());
-            var signal = bestSignal(player, frequency, bugPositions);
-            if (signal != null) {
-                listeners.computeIfAbsent(signal.bug(), ignored -> new HashMap<>()).put(player.getUUID(), signal.clarity());
+            var eye = player.getEyePosition();
+            var facing = player.getViewVector(1);
+            bugPositions.forEach((id, target) -> {
+                var bug = bugs.get(id);
+                if (!bug.allows(player.getUUID())) return;
+
+                int clarity = receptionClarity(eye, facing, target, frequency, bug.frequency());
+                if (clarity > 0) listeners.computeIfAbsent(id, ignored -> new HashMap<>()).put(player.getUUID(), clarity);
+            });
+            var previous = showingFrequency.get(player.getUUID());
+            if (previous == null || previous != frequency || session.currentTick() % 10 == 0) {
+                feedback(player, "message.veiled.device.frequency", RadioFrequency.display(frequency));
             }
-            var display = new Display(frequency, signal == null ? 0 : signal.strength(), signal == null ? 0 : signal.clarity());
-            var previous = showingSignal.get(player.getUUID());
-            if (previous == null || previous.frequency() != frequency || previous.clarity() != display.clarity()
-                    || session.currentTick() % 10 == 0) {
-                feedback(player, "message.veiled.device.signal", RadioFrequency.display(frequency), display.strength(), display.clarity());
-            }
-            receiving.put(player.getUUID(), display);
+            receiving.put(player.getUUID(), frequency);
         }
-        for (UUID previous : showingSignal.keySet()) {
+        for (UUID previous : showingFrequency.keySet()) {
             if (receiving.containsKey(previous)) continue;
             var player = level.getServer().getPlayerList().getPlayer(previous);
             if (player != null) player.connection.send(new ClientboundSetActionBarTextPacket(Component.empty()));
         }
-        showingSignal.clear();
-        showingSignal.putAll(receiving);
+        showingFrequency.clear();
+        showingFrequency.putAll(receiving);
 
         var routes = new HashMap<UUID, DeviceVoiceRouting.Route>();
         listeners.forEach((id, recipients) -> {
@@ -200,24 +199,12 @@ public final class MatchAudioDevices {
             new DeviceVoiceRouting.Snapshot(session.matchId().value(), acoustics.contextId(), epochs, routes, positions));
     }
 
-    private Signal bestSignal(ServerPlayer player, int frequency, Map<UUID, Vec3> endpoints) {
-        Signal best = null;
-        double bestPower = 0;
-        var eye = player.getEyePosition();
-        var facing = player.getViewVector(1);
-        for (var entry : endpoints.entrySet()) {
-            var bug = bugs.get(entry.getKey());
-            if (bug == null || !bug.allows(player.getUUID())) continue;
+    static int receptionClarity(Vec3 eye, Vec3 facing, Vec3 target, int tuned, int broadcast) {
+        int tuningClarity = RadioFrequency.clarity(tuned, broadcast);
+        if (tuningClarity == 0) return 0;
 
-            int clarity = RadioFrequency.clarity(frequency, bug.frequency());
-            double power = signalPower(eye, facing, entry.getValue()) * (clarity / 100.0);
-            if (power == 0) continue;
-            if (power > bestPower || best != null && power == bestPower && entry.getKey().compareTo(best.bug()) < 0) {
-                best = new Signal(entry.getKey(), Math.max(1, (int) Math.round(power * 100)), clarity);
-                bestPower = power;
-            }
-        }
-        return best;
+        double clarity = signalPower(eye, facing, target) * tuningClarity;
+        return clarity <= 0 ? 0 : Math.max(1, (int) Math.round(clarity));
     }
 
     static double signalPower(Vec3 eye, Vec3 facing, Vec3 target) {
@@ -227,7 +214,7 @@ public final class MatchAudioDevices {
         if (distance == 0) return 1;
 
         double aim = facing.dot(delta.scale(1 / distance));
-        return aim < MIN_AIM ? 0 : (1 - distance / RANGE) * aim;
+        return aim <= MIN_AIM ? 0 : (1 - distance / RANGE) * (aim - MIN_AIM) / (1 - MIN_AIM);
     }
 
     private BlockPos acousticCell(Vec3 source) {
@@ -283,12 +270,17 @@ public final class MatchAudioDevices {
             mounts.close();
             bugs.clear();
             tuning.clear();
-            showingSignal.clear();
+            showingFrequency.clear();
         }
     }
 
     private int frequency(UUID item) {
         return tuning.getOrDefault(item, RadioFrequency.MINIMUM);
+    }
+
+    private MatchItem receiver(ServerPlayer player) {
+        var item = held(player, InteractionHand.MAIN_HAND, session, ItemKind.WAVEWATCHER);
+        return item != null ? item : held(player, InteractionHand.OFF_HAND, session, ItemKind.WAVEWATCHER);
     }
 
     public static boolean isMountable(ItemKind kind) {

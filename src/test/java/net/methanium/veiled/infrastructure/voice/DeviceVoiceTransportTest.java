@@ -90,9 +90,12 @@ class DeviceVoiceTransportTest {
         var second = person(Role.PARTICIPANT);
         var listener = person(Role.PARTICIPANT);
         var denied = person(Role.PARTICIPANT);
-        var speakers = Set.of(first.id(), second.id());
-        var audience = Route.radio(2, 897, speakers, speakers, Map.of(listener.id(), 40));
-        publish(Map.of(UUID.randomUUID(), audience, UUID.randomUUID(), audience));
+        var bothSpeakers = Set.of(first.id(), second.id());
+        var firstOnly = Set.of(first.id());
+        var weakerBug = Route.radio(2, 897, bothSpeakers, bothSpeakers, Map.of(listener.id(), 40));
+        var clearerBug = Route.radio(2, 898, firstOnly, firstOnly, Map.of(listener.id(), 80));
+        var weakerDevice = new UUID(0, 1);
+        publish(Map.of(weakerDevice, weakerBug, new UUID(0, 2), clearerBug));
 
         microphone(first, 10, false);
         microphone(second, 20, false);
@@ -108,11 +111,20 @@ class DeviceVoiceTransportTest {
         assertNotEquals(a.packet().getChannelId(), b.packet().getChannelId());
         assertNotEquals(first.id(), a.packet().getSender());
         assertNotEquals(second.id(), b.packet().getSender());
-        assertEquals(40, RadioVoiceMetadata.clarity(a.packet().getChannelId(), a.packet().getSender()));
+        assertEquals(80, RadioVoiceMetadata.clarity(a.packet().getChannelId(), a.packet().getSender()));
+        assertEquals(40, RadioVoiceMetadata.clarity(b.packet().getChannelId(), b.packet().getSender()));
         assertEquals(10, a.packet().getSequenceNumber());
         assertEquals(20, b.packet().getSequenceNumber());
         assertTrue(cancelled(api, listener.voice(), a.packet()));
         assertTrue(cancelled(api, denied.voice(), a.packet()));
+
+        publish(Map.of(weakerDevice, weakerBug));
+        microphone(first, 30, false);
+        var fallback = next();
+        assertFalse(fallback.cancelled());
+        assertEquals(30, fallback.packet().getSequenceNumber());
+        assertEquals(a.packet().getChannelId(), fallback.packet().getChannelId());
+        assertEquals(40, RadioVoiceMetadata.clarity(fallback.packet().getChannelId(), fallback.packet().getSender()));
     }
 
     @Test

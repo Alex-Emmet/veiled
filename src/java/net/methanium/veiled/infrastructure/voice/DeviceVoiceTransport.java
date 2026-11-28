@@ -13,7 +13,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -51,6 +50,7 @@ final class DeviceVoiceTransport implements AutoCloseable {
 
     private record Capture(UUID match, Object binding, Endpoint speaker, VoiceConnection voice, boolean whispering,
             MicrophoneFrame frame, List<BoundRoute> routes) {}
+    private record RadioDelivery(BoundRoute route, int clarity) {}
     private record Playback(UUID match, BoundRoute route, Endpoint operator, long sequence, byte[] opus, long at) {}
 
     private final UUID server;
@@ -263,7 +263,7 @@ final class DeviceVoiceTransport implements AutoCloseable {
         if (!DeviceVoicePolicy.mayCapture(spatial, projection.snapshot(), speaker)
                 || !sameCaptureSpeaker(capture, speaker)) return;
 
-        Set<UUID> sent = new HashSet<>();
+        var deliveries = new HashMap<UUID, RadioDelivery>();
         for (var requested : capture.routes()) {
             var bound = currentRoute(projection, requested);
             if (bound == null || !accepts(bound, speaker.playerId(), capture.whispering())
@@ -281,30 +281,36 @@ final class DeviceVoiceTransport implements AutoCloseable {
             var radio = bound.route().radio();
             if (radio == null) continue;
 
-            var stream = streamId(capture.match(), bound, capture.frame().connectionId());
-            var opus = capture.frame().opus();
-            var packets = new HashMap<Integer, StaticSoundPacket>();
             for (UUID recipient : requested.listenerLeases().keySet()) {
-                if (recipient.equals(speaker.playerId()) || sent.contains(recipient)) continue;
+                if (recipient.equals(speaker.playerId())) continue;
+
+                int clarity = radio.listenerClarity().getOrDefault(recipient, 0);
+                var best = deliveries.get(recipient);
+                if (clarity == 0 || best != null && clarity <= best.clarity()) continue;
+
                 var target = projection.listeners().get(recipient);
                 if (target == null || !currentListener(bound, requested, recipient)) continue;
                 var listener = spatial.endpoint(target.binding());
-                if (!DeviceVoicePolicy.eligible(spatial, projection.snapshot(), listener)) continue;
-                if (hasDirectVoice(spatial, projection, capture, target.binding(), speaker, listener)) {
-                    sent.add(recipient);
-                    continue;
-                }
+                if (!DeviceVoicePolicy.eligible(spatial, projection.snapshot(), listener)
+                        || hasDirectVoice(spatial, projection, capture, target.binding(), speaker, listener)) continue;
 
-                int clarity = radio.listenerClarity().get(recipient);
-                var packet = packets.computeIfAbsent(clarity, value -> projection.api().createPacket().staticSoundPacketBuilder()
-                    .channelId(stream).sender(RadioVoiceMetadata.sender(stream, value))
-                    .sequenceNumber(capture.frame().sequence()).opusEncodedData(opus).build());
-                var emission = new Emission(this, projection.api(), packet, recipient, target,
-                    capture.match(), requested, capture, null, capture.frame().receivedAtNanos());
-                send(emission, target);
-                if (emission.allowed) sent.add(recipient);
+                deliveries.put(recipient, new RadioDelivery(requested, clarity));
             }
         }
+        if (deliveries.isEmpty()) return;
+
+        var stream = radioStreamId(capture.match(), capture.frame().connectionId());
+        var opus = capture.frame().opus();
+        var packets = new HashMap<Integer, StaticSoundPacket>();
+        deliveries.forEach((recipient, delivery) -> {
+            var target = projection.listeners().get(recipient);
+            var packet = packets.computeIfAbsent(delivery.clarity(), clarity -> projection.api().createPacket().staticSoundPacketBuilder()
+                .channelId(stream).sender(RadioVoiceMetadata.sender(stream, clarity))
+                .sequenceNumber(capture.frame().sequence()).opusEncodedData(opus).build());
+            var emission = new Emission(this, projection.api(), packet, recipient, target,
+                capture.match(), delivery.route(), capture, null, capture.frame().receivedAtNanos());
+            send(emission, target);
+        });
     }
 
     private boolean captureStillAllowed(Capture capture, BoundRoute requested) {
@@ -367,6 +373,15 @@ final class DeviceVoiceTransport implements AutoCloseable {
     private static boolean currentListener(BoundRoute current, BoundRoute before, UUID id) {
         Object lease = current.listenerLeases().get(id);
         return lease != null && lease == before.listenerLeases().get(id);
+    }
+
+    private UUID radioStreamId(UUID match, UUID source) {
+        // The microphone sequence stays continuous when another bug becomes the clearest source.
+        ByteBuffer identity = ByteBuffer.allocate(48);
+        for (UUID part : List.of(streamSalt, match, source)) {
+            identity.putLong(part.getMostSignificantBits()).putLong(part.getLeastSignificantBits());
+        }
+        return UUID.nameUUIDFromBytes(identity.array());
     }
 
     private UUID streamId(UUID match, BoundRoute route, UUID source) {

@@ -78,6 +78,7 @@
     "client.presentation.VeiledTitleBackgroundMixin",
     "client.presentation.SlotPositionMixin",
     "client.photography.SpyglassScrollMixin",
+    "client.presentation.WavewatcherScrollMixin",
       "client.photography.SpyglassCameraMixin",
     "client.photography.CameraFlashKeyMixin",
     "client.photography.CameraCaptureMixin",

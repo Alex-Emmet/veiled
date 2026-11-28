@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.TestServerProperties;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.items.item.model.ItemKind;
@@ -12,6 +13,7 @@ import net.methanium.veiled.game.session.random.GameRandom;
 import net.methanium.veiled.game.session.random.RandomDomain;
 import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.network.payload.inventory.TuneWavewatcherPayload;
 import net.methanium.veiled.network.receiver.inventory.PlacedItemNetworking;
 import net.methanium.veiled.server.ObserverTestMatch;
 import net.methanium.veiled.server.ServerRuntime;
@@ -51,29 +53,47 @@ public final class WavewatcherClientGameTest implements FabricClientGameTest {
                 var fixture = station[0];
                 int initial = RadioFrequency.MINIMUM;
                 context.getInput().lookAt(180, 0);
-                context.waitFor(client -> signal(client, initial, 0));
+                context.waitFor(client -> frequency(client, initial));
+                context.getInput().pressKey(options -> options.keyUse);
+                context.waitTicks(8);
+                if (!context.computeOnClient(client -> frequency(client, initial)))
+                    throw new AssertionError("Right-click changed the tuning");
+                context.runOnClient(client -> {
+                    var stack = client.player.getMainHandItem();
+                    ClientPlayNetworking.send(new TuneWavewatcherPayload(
+                        UUID.fromString(stack.get(VeiledItems.ITEM_INSTANCE)), stack.get(VeiledItems.ITEM_REVISION) + 1, 1));
+                });
+                context.waitTicks(8);
+                if (!context.computeOnClient(client -> frequency(client, initial)))
+                    throw new AssertionError("A stale item revision changed the tuning");
 
                 Veiled.LOGGER.info("Wavewatcher frequency capture started");
-                context.waitTicks(24);
                 context.getInput().lookAt(fixture.publicBug());
-                context.waitFor(client -> signal(client, initial, RadioFrequency.clarity(initial, fixture.publicFrequency())));
-                context.takeScreenshot("wavewatcher-detuned");
                 context.waitTicks(24);
-
-                tuneUpTo(context, initial, fixture.publicFrequency(), fixture.publicFrequency());
-                context.takeScreenshot("wavewatcher-on-frequency");
-                context.waitTicks(30);
-
-                context.getInput().lookAt(fixture.privateBug());
-                tuneUpTo(context, fixture.publicFrequency(), fixture.privateFrequency(), 0);
-                context.waitFor(client -> signal(client, fixture.privateFrequency(), 0));
-                for (int tick = 0; tick < 30; tick++) {
-                    context.waitTick();
-                    if (!context.computeOnClient(client -> signal(client, fixture.privateFrequency(), 0)))
-                        throw new AssertionError("The private bug leaked a signal at its own frequency");
+                context.getInput().holdKey(options -> options.keyShift);
+                try {
+                    tuneUpTo(context, initial, fixture.publicFrequency());
+                    context.takeScreenshot("wavewatcher-shift-scroll");
+                    context.waitTicks(18);
+                    context.getInput().scroll(-1);
+                    context.waitFor(client -> frequency(client, RadioFrequency.step(fixture.publicFrequency(), -1)));
+                    context.waitTicks(18);
+                } finally {
+                    context.getInput().releaseKey(options -> options.keyShift);
                 }
 
-                context.getInput().pressKey(options -> options.keyHotbarSlots[1]);
+                context.getInput().lookAt(fixture.privateBug());
+                context.getInput().holdKey(options -> options.keyShift);
+                try {
+                    tuneUpTo(context, RadioFrequency.step(fixture.publicFrequency(), -1), fixture.privateFrequency());
+                } finally {
+                    context.getInput().releaseKey(options -> options.keyShift);
+                }
+                context.waitTicks(15);
+                if (!context.computeOnClient(client -> frequency(client, fixture.privateFrequency())))
+                    throw new AssertionError("The display changed while aiming at the private bug");
+
+                context.getInput().scroll(-1);
                 context.waitFor(client -> VeiledItems.kind(client.player.getMainHandItem().getItem()) != ItemKind.WAVEWATCHER
                     && actionBar(client).getString().isEmpty());
                 context.waitTicks(24);
@@ -146,23 +166,23 @@ public final class WavewatcherClientGameTest implements FabricClientGameTest {
         session.host().reconcileMatchInventory(session, player.getUUID());
     }
 
-    private static void tuneUpTo(ClientGameTestContext context, int from, int to, int audibleFrequency) {
+    private static void tuneUpTo(ClientGameTestContext context, int from, int to) {
         int frequency = from;
         while (frequency != to) {
-            int next = RadioFrequency.step(frequency, false);
-            context.getInput().pressKey(options -> options.keyUse);
-            context.waitFor(client -> signal(client, next, RadioFrequency.clarity(next, audibleFrequency)));
+            int next = RadioFrequency.step(frequency, 1);
+            context.getInput().scroll(1);
+            context.waitFor(client -> frequency(client, next)
+                && VeiledItems.kind(client.player.getMainHandItem().getItem()) == ItemKind.WAVEWATCHER);
             context.waitTicks(8);
             frequency = next;
         }
     }
 
-    private static boolean signal(Minecraft client, int frequency, int clarity) {
+    private static boolean frequency(Minecraft client, int frequency) {
         if (!(actionBar(client).getContents() instanceof TranslatableContents text)
-                || !text.getKey().equals("message.veiled.device.signal")) return false;
+                || !text.getKey().equals("message.veiled.device.frequency")) return false;
         var args = text.getArgs();
-        return RadioFrequency.display(frequency).equals(args[0])
-            && Integer.toString(clarity).equals(String.valueOf(args[2]));
+        return args.length == 1 && RadioFrequency.display(frequency).equals(args[0]);
     }
 
     private static Component actionBar(Minecraft client) {
