@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HexFormat;
 import java.util.UUID;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import org.h2.mvstore.MVMap;
 import org.h2.mvstore.MVStore;
@@ -54,7 +56,9 @@ public final class NavigationScratchIndex implements AutoCloseable {
     }
 
     public void flush() {
-        store.commit();
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_SCRATCH_COMMIT)) {
+            store.commit();
+        }
         changes = 0;
     }
 

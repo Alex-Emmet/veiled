@@ -101,6 +101,7 @@ public final class MinecraftMatchHost implements MatchHost {
         if (cartography == null) cartography = new MatchCartography(this, session);
         cartography.tick();
         lanternLights.tick(session, runtimeLevel(), this::player);
+        if (viewPublisher != null) viewPublisher.publishLanternProxies(lanternLights);
         retryShopPreparation(session);
         retryMaterializationAcknowledgements(session);
         retryItemDeliveries(session);

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class QualityAudit {
     private QualityAudit() {}
@@ -19,7 +20,8 @@ public final class QualityAudit {
         Path baselineOut = options.containsKey("--baseline-out") ? Path.of(options.get("--baseline-out")) : null;
         if (baseline != null && baselineOut != null) throw new IllegalArgumentException("Checking and replacing a baseline must be separate commands");
         JavaLines lexer = new JavaLines();
-        var snapshot = SourceInventory.read(root, lexer);
+        Path exclusions = Path.of(options.getOrDefault("--exclusions", "gradle/quality-inventory-exclusions.txt"));
+        var snapshot = SourceInventory.read(root, lexer, Set.copyOf(Files.readAllLines(exclusions)));
         Files.createDirectories(output);
         List<DuplicateScan.Result> scans = new ArrayList<>();
         for (String scope : List.of("production", "test", "tooling", "production-and-tests", "all-java")) {
@@ -100,7 +102,7 @@ public final class QualityAudit {
         for (int i = 0; i < arguments.length; i++) {
             String key = arguments[i];
             if (List.of("--report-only", "--strict-sizes").contains(key)) result.put(key, "true");
-            else if (List.of("--root", "--out", "--baseline", "--baseline-out").contains(key) && i + 1 < arguments.length) {
+            else if (List.of("--root", "--out", "--baseline", "--baseline-out", "--exclusions").contains(key) && i + 1 < arguments.length) {
                 result.put(key, arguments[++i]);
             } else throw new IllegalArgumentException("Unknown or incomplete argument: " + key);
         }

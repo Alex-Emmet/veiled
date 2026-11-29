@@ -8,6 +8,7 @@ import net.methanium.veiled.game.session.random.TickMath;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.position.PositionAssignments;
+import net.methanium.veiled.position.PositionConstraint;
 import net.methanium.veiled.position.PositionTiming;
 
 final class MatchMovementLifecycle {
@@ -25,9 +26,9 @@ final class MatchMovementLifecycle {
         session.positionController().clearLocks();
     }
 
-    boolean allPlayersAtMeetingSeats() {
-        return session.positionController().allConnectedPlayersInsideTargets(
-            session.players(), player -> session.slot(player).meetingSeat());
+    boolean allPlayersAtMeeting() {
+        var area = new PositionConstraint.Horizontal(session.map().meetingArea().horizontalRegion());
+        return session.positionController().allConnectedPlayersInside(session.players(), area);
     }
 
     void startReturnHome(long tick) {

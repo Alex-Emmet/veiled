@@ -10,6 +10,32 @@ import org.junit.jupiter.api.Test;
 
 class NavigationCompileStepsTest {
     @Test
+    void settledResultWaitsForTheContinuationToReturnAfterDeliveringItsValue() throws Exception {
+        var delivered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var work = new NavigationCompileSteps<Integer>(worker, Runnable::run, () -> {});
+            work.cpu(() -> {
+                work.complete(7);
+                delivered.countDown();
+                try {
+                    if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("Worker was not released");
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("Interrupted before the navigation continuation was released", failure);
+                }
+            });
+            try {
+                assertTrue(delivered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals(7, work.result().join());
+                assertFalse(work.settledResult().isDone(), "Logical completion must not release a sibling's input lease");
+                release.countDown();
+                assertEquals(7, work.settledResult().get(5, java.util.concurrent.TimeUnit.SECONDS));
+            } finally { release.countDown(); }
+        }
+    }
+
+    @Test
     void failedCloseRemainsOwnedForTheNextOwnerAttempt() throws IOException {
         var attempts = new AtomicInteger();
         AutoCloseable resource = () -> {

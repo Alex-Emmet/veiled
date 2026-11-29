@@ -23,6 +23,7 @@ import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -338,6 +339,7 @@ final class H2PathSourceRepositoryTest {
         }
     }
 
+    @Tag("recovery-process")
     @Test
     void recoversAcknowledgedEditsAcrossRepeatedUncleanExits() throws Exception {
         try (var db = H2SourceDatabase.create(directory, 2)) {

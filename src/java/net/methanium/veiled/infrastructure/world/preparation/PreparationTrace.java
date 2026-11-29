@@ -2,12 +2,16 @@ package net.methanium.veiled.infrastructure.world.preparation;
 
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.debug.performance.NavigationCompilationStats;
 import net.methanium.veiled.debug.performance.StartupOutcome;
+import net.minecraft.core.SectionPos;
 
 public final class PreparationTrace {
     public enum Stage {
@@ -33,8 +37,24 @@ public final class PreparationTrace {
     private record Encoding(long queueNanos, long workerNanos) {}
     private Encoding encoding;
     private final PartitionWork acousticPartitions = new PartitionWork();
+    private final NavigationWork navigation = new NavigationWork();
+    private long compilationTotal;
+    private long compilationCompleted;
 
     public PartitionWork acousticPartitions() { return acousticPartitions; }
+    public NavigationWork navigation() { return navigation; }
+
+    public record CompilationProgress(long completed, long total) {}
+
+    public synchronized CompilationProgress compilationProgress() {
+        return new CompilationProgress(compilationCompleted, compilationTotal);
+    }
+
+    public synchronized void beginCompilation(long total) { compilationTotal = total; }
+
+    public synchronized void compiled(long units) {
+        compilationCompleted = Math.min(compilationCompleted + units, compilationTotal);
+    }
 
     public final class PartitionWork {
         private long admissionNanos;
@@ -86,6 +106,105 @@ public final class PreparationTrace {
                 + " totalCpuQueuedNanos=" + cpuQueuedNanos + " totalCpuWallNanos=" + cpuWallNanos + " totalCpuNanos=" + cpuNanos
                 + " totalIoQueuedNanos=" + ioQueuedNanos + " totalIoWallNanos=" + ioWallNanos + " encodedBytes=" + encodedBytes
                 + " peakPendingBytes=" + peakPendingBytes + " mergedPages=" + mergedPages;
+        }
+    }
+
+    public enum NavigationStep {
+        CPU_QUEUE, ARTIFACT_QUEUE, LOAD_WINDOW, DISCOVER_NODES, CHECK_EDGES, FLUSH_ARCS, MERGE_WINDOW,
+        READY_TO_MERGE, FINISH_WRITER, VALIDATE_PHYSICAL, SEAL_WRITE, SEAL_VALIDATE_GRAPH, SEAL_VALIDATE_PATHS, SEAL_HASH
+    }
+
+    public static final class NavigationWork {
+        private record SlowestWindow(SectionPos section, long wallNanos, long nodes, long candidateEdges, long acceptedEdges) {}
+
+        private final EnumMap<NavigationStep, Timing> timings = new EnumMap<>(NavigationStep.class);
+        private int slots;
+        private long admissionNanos;
+        private int peakObservedReadyWindows;
+        private long firstWindowAt = Long.MAX_VALUE;
+        private long lastWindowAt = Long.MIN_VALUE;
+        private long windows, nodes, candidateEdges, acceptedEdges, totalWindowWallNanos;
+        private SlowestWindow slowestWindow;
+
+        public synchronized void admitted(int slots, long nanos) {
+            this.slots = slots;
+            admissionNanos = nanos;
+        }
+
+        public synchronized void readyWindows(int count) {
+            peakObservedReadyWindows = Math.max(peakObservedReadyWindows, count);
+        }
+
+        public synchronized void built(SectionPos section, long began, long finished, NavigationCompilationStats stats) {
+            firstWindowAt = Math.min(firstWindowAt, began);
+            lastWindowAt = Math.max(lastWindowAt, finished);
+            long wall = finished - began;
+            totalWindowWallNanos += wall;
+            windows++;
+            nodes += stats.validNodes();
+            candidateEdges += stats.candidateEdges();
+            acceptedEdges += stats.acceptedEdges();
+            if (slowestWindow == null || slowestWindow.wallNanos() < wall) {
+                slowestWindow = new SlowestWindow(section, wall, stats.validNodes(), stats.candidateEdges(), stats.acceptedEdges());
+            }
+        }
+
+        public void waited(NavigationStep step, long nanos) { record(step, nanos, -1); }
+
+        public Executor trackedExecutor(NavigationStep step, Executor executor) {
+            return task -> {
+                long queued = System.nanoTime();
+                executor.execute(() -> {
+                    waited(step, System.nanoTime() - queued);
+                    task.run();
+                });
+            };
+        }
+
+        public static Measurement measure(NavigationWork work, NavigationStep step) {
+            return work == null ? null : work.new Measurement(step);
+        }
+
+        public final class Measurement implements AutoCloseable {
+            private final NavigationStep step;
+            private final long began = System.nanoTime();
+            private final long cpu = cpuTime();
+
+            private Measurement(NavigationStep step) { this.step = step; }
+
+            @Override public void close() {
+                long wall = System.nanoTime() - began;
+                long used = cpu < 0 ? -1 : cpuTime() - cpu;
+                record(step, wall, used);
+            }
+        }
+
+        private synchronized void record(NavigationStep step, long wall, long cpu) {
+            timings.computeIfAbsent(step, ignored -> new Timing()).add(wall, cpu);
+        }
+
+        private static final class Timing {
+            private long count, totalNanos, maxNanos, cpuNanos;
+
+            private void add(long elapsed, long cpu) {
+                count++;
+                totalNanos += elapsed;
+                maxNanos = Math.max(maxNanos, elapsed);
+                cpuNanos = cpu < 0 || cpuNanos < 0 ? -1 : cpuNanos + cpu;
+            }
+
+            @Override public String toString() {
+                return "[count=" + count + ", totalNanos=" + totalNanos + ", maxNanos=" + maxNanos + ", cpuNanos=" + cpuNanos + "]";
+            }
+        }
+
+        private synchronized String summary() {
+            if (timings.isEmpty() && slots == 0) return "unmeasured";
+            return "slots=" + slots + " admissionNanos=" + admissionNanos + " windows=" + windows
+                + " peakObservedReadyWindows=" + peakObservedReadyWindows
+                + " windowBuildSpanNanos=" + (windows == 0 ? 0 : lastWindowAt - firstWindowAt)
+                + " totalWindowWallNanos=" + totalWindowWallNanos + " windowNodes=" + nodes + " windowCandidateEdges=" + candidateEdges
+                + " windowAcceptedEdges=" + acceptedEdges + " slowestWindow=" + slowestWindow + " timings=" + timings;
         }
     }
 
@@ -175,7 +294,8 @@ public final class PreparationTrace {
     }
 
     public synchronized void finish(StartupOutcome outcome) {
-        Veiled.LOGGER.info("Map preparation operation={} started={} wallNanos={} outcome={} capture={} encoding={} acousticPartitions=[{}] omittedSpans={} spans={}",
-            operation, unixMillis, now(), outcome, capture, encoding, acousticPartitions.summary(), omittedSpans, List.copyOf(spans));
+        Veiled.LOGGER.info("Map preparation operation={} started={} wallNanos={} outcome={} capture={} encoding={} acousticPartitions=[{}] navigation=[{}] omittedSpans={} spans={}",
+            operation, unixMillis, now(), outcome, capture, encoding, acousticPartitions.summary(), navigation.summary(), omittedSpans,
+            List.copyOf(spans));
     }
 }

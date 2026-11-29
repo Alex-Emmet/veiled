@@ -8,9 +8,12 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.methanium.veiled.client.VeiledClientActions;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.client.editor.EditorOperationTracker;
 import net.methanium.veiled.client.editor.navigation.PathEditorGeometry.DestinationStatus;
+import net.methanium.veiled.client.session.ClientHandState;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.navigation.DestinationKey;
@@ -76,8 +79,6 @@ public final class PathEditorTool {
     public static void setEnabled(boolean enabled) {
         state.setEnabled(enabled && ClientMapEditorState.view() != null);
         if (!state.enabled()) pointPicker = null;
-        var client = Minecraft.getInstance();
-        if (client != null) PathEditorInput.reconcile(client);
     }
 
     public static void screenOpened() {
@@ -92,12 +93,16 @@ public final class PathEditorTool {
 
     public static void pickPoint(Consumer<UUID> result) {
         startEdit(Mode.LINK);
-        if (enabled()) pointPicker = result;
+        if (ClientMapEditorState.view() != null) pointPicker = result;
     }
 
     public static void startEdit(Mode mode) {
-        setEnabled(true);
-        if (enabled()) state.setMode(mode);
+        var client = Minecraft.getInstance();
+        if (!inEditor(client)) return;
+        state.setMode(mode);
+        if (ClientHandState.get(client.player.getUUID()) != HandState.POINTING) {
+            VeiledClientActions.toggleHand(HandState.POINTING);
+        }
     }
 
     public static boolean scrollSource(Minecraft client, double scroll) {
@@ -110,9 +115,17 @@ public final class PathEditorTool {
     }
 
     public static boolean active(Minecraft client) {
+        return enabled() && pointing(client) && client.isWindowActive()
+            && client.gui.screen() == null && client.gui.overlay() == null;
+    }
+
+    private static boolean pointing(Minecraft client) {
+        return inEditor(client) && ClientHandState.get(client.player.getUUID()) == HandState.POINTING;
+    }
+
+    private static boolean inEditor(Minecraft client) {
         var view = ClientMapEditorState.view();
-        return enabled() && view != null && client.player != null && client.isWindowActive()
-            && client.gui.screen() == null && client.gui.overlay() == null && client.level != null
+        return view != null && client.player != null && client.level != null
             && client.level.dimension().identifier().toString().equals(view.levelId());
     }
 
@@ -241,12 +254,14 @@ public final class PathEditorTool {
     }
 
     public static void tick(Minecraft client) {
+        boolean pointing = pointing(client);
+        if (pointing != enabled()) setEnabled(pointing);
         PathEditorInput.reconcile(client);
         var selected = state.source();
         ClientPathSource.tick(client, selected instanceof PathEditorHit.Point point ? point.id() : null,
             selected instanceof PathEditorHit.Destination destination ? destination.id() : null, destinations);
         durableEdits.tick(client, ClientMapEditorState.view(), state);
-        if (active(client) && ClientPathSource.source(ClientMapEditorState.view()) != null)
+        if (inEditor(client) && ClientPathSource.source(ClientMapEditorState.view()) != null)
             preview.tick(client.gameRenderer.mainCamera().position());
         if (pending == null || System.nanoTime() < pending.retryAt()) return;
         ClientPlayNetworking.send(pending.payload());
@@ -336,16 +351,20 @@ public final class PathEditorTool {
     }
 
     static Overlay overlay(Minecraft client, CameraRenderState camera) {
-        if (!active(client) || ClientPathSource.source(ClientMapEditorState.view()) == null
-                || pointPicker != null && ClientPathSource.changingPointPage()) return null;
-        var direction = new Vector3f(0, 0, -1).rotate(camera.orientation).normalize();
-        double tolerance = 2.0 * PICK_RADIUS_PIXELS / (Math.max(1, client.getWindow().getHeight()) * camera.projectionMatrix.m11());
-        var ray = new PathEditorPicker.Ray(camera.pos, new Vec3(direction.x, direction.y, direction.z), Math.clamp(tolerance, 0.001, 0.05));
-        Predicate<Vec3> supported = feet -> !invalidBoundary && PathPointPlacement.supported(client.level, boundary, vertical, feet);
+        if (!inEditor(client) || ClientPathSource.source(ClientMapEditorState.view()) == null) return null;
         var compiled = preview.installed() ? preview : null;
         var range = new AABB(camera.pos, camera.pos).inflate(2 * PathPointPlacement.RANGE);
         Predicate<AABB> visible = bounds -> range.intersects(bounds)
             && (camera.cullFrustum == null || camera.cullFrustum.isVisible(bounds));
+        if (!active(client) || pointPicker != null && ClientPathSource.changingPointPage()) {
+            state.invalidateHover();
+            return new Overlay(sourceGeometry, compiled, null, null, null, null, visible);
+        }
+
+        var direction = new Vector3f(0, 0, -1).rotate(camera.orientation).normalize();
+        double tolerance = 2.0 * PICK_RADIUS_PIXELS / (Math.max(1, client.getWindow().getHeight()) * camera.projectionMatrix.m11());
+        var ray = new PathEditorPicker.Ray(camera.pos, new Vec3(direction.x, direction.y, direction.z), Math.clamp(tolerance, 0.001, 0.05));
+        Predicate<Vec3> supported = feet -> !invalidBoundary && PathPointPlacement.supported(client.level, boundary, vertical, feet);
         var hit = state.placing() ? PathEditorPicker.pickTerrain(client.level, ray, supported)
             : pointPicker != null ? PathEditorPicker.pickPoint(client.level, sourceGeometry, ray, visible)
                 : PathEditorPicker.pick(client.level, sourceGeometry, compiled == null ? null : compiled::query, ray, supported, visible);

@@ -123,11 +123,6 @@ public final class VeiledKeyMappings {
     private static void nominate(Minecraft client) {
         if (ClientAudienceState.observing()) return;
         if (client.player == null) return;
-        var editor = ClientMapEditorState.view();
-        if (editor != null && client.level != null && client.level.dimension().identifier().toString().equals(editor.levelId())) {
-            ClientMapEditorState.togglePathTool();
-            return;
-        }
         VeiledClientActions.toggleHand(HandState.POINTING);
     }
 

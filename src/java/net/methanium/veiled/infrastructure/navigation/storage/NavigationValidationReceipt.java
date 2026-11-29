@@ -18,6 +18,7 @@ public record NavigationValidationReceipt(String contentHash, String movementPro
         int validatorVersion) {
     private static final int HISTORICAL_VALIDATOR = 4;
     private static final int STABLE_DESTINATION_VALIDATOR = 5;
+    private static final int DESTINATION_HINTS_VALIDATOR = 6;
     private static final int DESTINATION_DIGEST_VERSION = 3;
 
     static NavigationValidationReceipt forSource(NavigationMetadata metadata, NavigationValidationInput input) {
@@ -46,8 +47,12 @@ public record NavigationValidationReceipt(String contentHash, String movementPro
     }
 
     private static int validatorVersion(int format) {
-        return format == PagedNavigationFile.STABLE_DESTINATION_FORMAT
-            ? STABLE_DESTINATION_VALIDATOR : HISTORICAL_VALIDATOR;
+        return switch (format) {
+            case PagedNavigationFile.DESTINATION_HINTS_FORMAT, PagedNavigationFile.ROUTING_HIERARCHY_FORMAT,
+                PagedNavigationFile.CROSSING_HIERARCHY_FORMAT -> DESTINATION_HINTS_VALIDATOR;
+            case PagedNavigationFile.STABLE_DESTINATION_FORMAT -> STABLE_DESTINATION_VALIDATOR;
+            default -> HISTORICAL_VALIDATOR;
+        };
     }
 
     private static Compatibility publicationCompatibility(int format, String movementProfile, String destinationDigest,

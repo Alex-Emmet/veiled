@@ -53,6 +53,9 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
             case 6 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5 || navigationFormat == 7;
             case 7 -> navigationFormat == 3 || navigationFormat == 4 || navigationFormat == 5;
             case 9 -> navigationFormat == 8;
+            case 10 -> navigationFormat == 8 || navigationFormat == 9;
+            case 11 -> navigationFormat == 8 || navigationFormat == 9 || navigationFormat == 10;
+            case 12 -> navigationFormat >= 8 && navigationFormat <= 11;
             default -> false;
         };
     }

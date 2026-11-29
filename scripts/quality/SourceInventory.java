@@ -16,16 +16,11 @@ public final class SourceInventory {
         public int entries() { return files + folders; }
     }
     public record Snapshot(List<Source> files, List<Directory> folders) {}
-    // Generated outputs and local caches are not maintained project entries.
-    private static final Set<String> EXCLUDED_ROOTS = Set.of(
-        ".git", ".gradle", ".idea", ".vscode", ".direnv", ".envrc", ".fabric", "bin", "build",
-        "journals", "logs", "out", "run", "runs", "result", "server.log", "state");
-
     private SourceInventory() {}
-    public static Snapshot read(Path root, JavaLines lexer) throws IOException {
+    public static Snapshot read(Path root, JavaLines lexer, Set<String> exclusions) throws IOException {
         List<Path> javaFiles = new ArrayList<>();
         List<Directory> directories = new ArrayList<>();
-        walk(root, root, javaFiles, directories);
+        walk(root, root, javaFiles, directories, exclusions);
         javaFiles.sort(Comparator.comparing(p -> relative(root, p)));
         List<Source> sources = new ArrayList<>();
         for (Path file : javaFiles) {
@@ -35,16 +30,17 @@ public final class SourceInventory {
         directories.sort(Comparator.comparing(Directory::path));
         return new Snapshot(List.copyOf(sources), List.copyOf(directories));
     }
-    private static void walk(Path root, Path directory, List<Path> javaFiles, List<Directory> dirs) throws IOException {
+    private static void walk(Path root, Path directory, List<Path> javaFiles, List<Directory> dirs,
+            Set<String> exclusions) throws IOException {
         List<Path> children;
         try (var stream = Files.list(directory)) {
-            children = stream.filter(p -> !excluded(root, p)).sorted().toList();
+            children = stream.filter(p -> !exclusions.contains(relative(root, p))).sorted().toList();
         }
         int files = 0, folders = 0;
         for (Path child : children) {
             if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
                 folders++;
-                walk(root, child, javaFiles, dirs);
+                walk(root, child, javaFiles, dirs, exclusions);
             } else if (Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS)) {
                 files++;
                 if (child.toString().endsWith(".java")) javaFiles.add(child);
@@ -67,14 +63,6 @@ public final class SourceInventory {
             if (path.startsWith(module + "/src/test/java/")) return "test";
         }
         throw new IllegalArgumentException("Classify the new Java source root explicitly: " + path);
-    }
-    private static boolean excluded(Path root, Path candidate) {
-        String path = relative(root, candidate);
-        if (EXCLUDED_ROOTS.contains(path)) return true;
-        for (String module : List.of("shared-hosting", "relay-server", "telemetry", "services", "engine", "buildSrc", "gradle/h2")) {
-            if (path.equals(module + "/build") || path.equals(module + "/.gradle")) return true;
-        }
-        return false;
     }
     private static String relative(Path root, Path path) {
         return root.relativize(path).toString().replace('\\', '/');

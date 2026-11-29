@@ -65,7 +65,8 @@ public final class VeiledHud {
             var room = net.methanium.veiled.client.setup.ClientRoomState.view();
             var player = client.player.getUUID();
             if (net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.available(room, player)) {
-                renderText(graphics, net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.compact(room, player));
+                var status = net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.compact(room, player);
+                if (status != null) renderText(graphics, status);
             }
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);

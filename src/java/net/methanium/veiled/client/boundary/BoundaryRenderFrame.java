@@ -15,6 +15,7 @@ public record BoundaryRenderFrame(
     float bodyMaxX, float bodyMaxY, float bodyMaxZ,
     int viewportWidth, int viewportHeight,
     boolean firstPerson,
+    boolean fadeFromFeet,
     CapturePurpose purpose,
     BoundaryPresentationSettings presentation,
     float animationSeconds

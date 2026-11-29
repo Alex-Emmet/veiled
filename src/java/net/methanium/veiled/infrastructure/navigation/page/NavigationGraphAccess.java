@@ -1,7 +1,10 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
 import java.io.IOException;
+import java.util.function.ToDoubleFunction;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
+import net.minecraft.world.phys.Vec3;
 
 public interface NavigationGraphAccess {
     interface Sharded extends NavigationGraphAccess {
@@ -32,4 +35,6 @@ public interface NavigationGraphAccess {
     }
 
     default NavigationGoalCursor goalsIn(PositionRegion target) { return new NavigationGoalCursor(target); }
+
+    default ToDoubleFunction<Vec3> remainingCost(PositionTarget target) { return ignored -> 0; }
 }

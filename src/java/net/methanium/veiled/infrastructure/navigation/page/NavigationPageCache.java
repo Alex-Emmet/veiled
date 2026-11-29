@@ -3,12 +3,12 @@ package net.methanium.veiled.infrastructure.navigation.page;
 import java.util.LinkedHashMap;
 
 public final class NavigationPageCache implements AutoCloseable {
-    private static final int MAX_RESIDENT_SHARDS = 64;
+    private static final int MAX_RESIDENT_SHARDS = 256;
     private static final long MAX_RESIDENT_UNITS = 2_000_000;
     private final int residentShards;
     private final long residentUnits;
     private final LinkedHashMap<ShardedNavigationPage.Key,
-        LinkedHashMap<ShardedNavigationPage.Key, NavigationPageLookup>> shards = new LinkedHashMap<>(16, .75f, true);
+        LinkedHashMap<ShardedNavigationPage.Key, NavigationPageLookup>> shards = new LinkedHashMap<>();
     private long units;
 
     public NavigationPageCache() { this(MAX_RESIDENT_SHARDS, MAX_RESIDENT_UNITS); }
@@ -25,16 +25,23 @@ public final class NavigationPageCache implements AutoCloseable {
     }
 
     public NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
-        var shard = shards.get(shard(key));
+        var shardKey = shard(key);
+        var shard = shards.get(shardKey);
         var result = shard == null ? null : shard.get(key);
+        if (result == null) return new NavigationPageLookup.Missing(key.coordinate());
+
+        shard.putLast(key, result);
+        shards.putLast(shardKey, shard);
         if (result instanceof NavigationPageLookup.Available available)
             return new NavigationPageLookup.Available(available.lease().retain());
-        return result == null ? new NavigationPageLookup.Missing(key.coordinate()) : result;
+        return result;
     }
 
     public void put(ShardedNavigationPage.Key key, NavigationPageLookup lookup) {
-        var shard = shards.computeIfAbsent(shard(key), ignored -> new LinkedHashMap<>(16, .75f, true));
-        release(shard.put(key, lookup));
+        var shardKey = shard(key);
+        var shard = shards.computeIfAbsent(shardKey, ignored -> new LinkedHashMap<>());
+        shards.putLast(shardKey, shard);
+        release(shard.putLast(key, lookup));
         units += units(lookup);
         while (shards.size() > residentShards || units > residentUnits) {
             if (shards.size() == 1) {
@@ -44,6 +51,25 @@ public final class NavigationPageCache implements AutoCloseable {
                 shards.pollFirstEntry().getValue().values().forEach(this::release);
             }
         }
+    }
+
+    public void putPrefetched(ShardedNavigationPage.Key key, NavigationPageLookup lookup) {
+        var shardKey = shard(key);
+        var shard = shards.get(shardKey);
+        var previous = shard == null ? null : shard.get(key);
+        long additionalUnits = units(lookup) - (previous == null ? 0 : units(previous));
+        if (previous instanceof NavigationPageLookup.Available || previous instanceof NavigationPageLookup.Absent
+                || shard == null && shards.size() >= residentShards || units + additionalUnits > residentUnits) {
+            close(lookup);
+            return;
+        }
+
+        if (shard == null) {
+            shard = new LinkedHashMap<>();
+            shards.putFirst(shardKey, shard);
+        }
+        release(shard.putFirst(key, lookup));
+        units += units(lookup);
     }
 
     private static ShardedNavigationPage.Key shard(ShardedNavigationPage.Key key) {

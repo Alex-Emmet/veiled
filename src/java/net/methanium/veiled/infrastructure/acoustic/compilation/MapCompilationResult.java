@@ -124,6 +124,11 @@ public final class MapCompilationResult implements AutoCloseable {
     public void discard() { discard(cleanupAdmission); }
 
     void discard(java.util.function.Consumer<AutoCloseable> admission) {
+        try {
+            if (disposal.transferTo(admission)) return;
+        } catch (RuntimeException rejected) {
+            Veiled.LOGGER.warn("Map compilation cleanup admission failed. Closing retained products", rejected);
+        }
         try { close(); }
         catch (IOException failure) {
             disposal.retainAfterFailure(failure, admission);

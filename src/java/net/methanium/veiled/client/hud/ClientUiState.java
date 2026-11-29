@@ -4,6 +4,8 @@ import net.methanium.veiled.game.session.random.*;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.navigation.ClientNavigationService;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -295,10 +297,19 @@ public final class ClientUiState {
         var position = view == null ? null : view.requiredPosition();
         if (needsPositionGuidance(position)) {
             Component message = positionMessage(position.kind());
-            if (net.methanium.veiled.client.navigation.ClientNavigationService.noRouteAvailable())
-                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation.no_route"));
-            else if (net.methanium.veiled.client.navigation.ClientNavigationService.routePending())
-                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation.pending"));
+            String guidance = switch (ClientNavigationService.status()) {
+                case NONE -> null;
+                case FINDING -> "pending";
+                case LOADING -> "loading";
+                case REROUTING -> "rerouting";
+                case CONTINUING -> "continuing";
+                case UNREACHABLE -> "no_route";
+                case UNAVAILABLE -> "unavailable";
+                case ASCEND -> "ascend";
+                case DESCEND -> "descend";
+            };
+            if (guidance != null)
+                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation." + guidance));
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;
@@ -310,6 +321,11 @@ public final class ClientUiState {
         Component prompt = PointingNomination.actionBarPrompt();
         if (prompt != null) {
             showOwnedActionBar(minecraft, prompt);
+            return;
+        }
+        Component editorSave = ClientMapEditorState.nextSaveActionBarText();
+        if (editorSave != null) {
+            showOwnedActionBar(minecraft, editorSave);
             return;
         }
         clearActionBar(minecraft);
@@ -352,6 +368,7 @@ public final class ClientUiState {
     private static Component positionMessage(PositionKind kind) {
         return switch (kind) {
             case HOUSE -> Component.translatable("hud.veiled.position.house");
+            case MEETING_AREA -> Component.translatable("hud.veiled.position.meeting_area");
             case MEETING_SEAT -> Component.translatable("hud.veiled.position.meeting_seat");
             case EXECUTION_SLOT -> Component.translatable("hud.veiled.position.execution_slot");
             case FREE -> Component.empty();

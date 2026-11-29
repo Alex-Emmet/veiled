@@ -127,6 +127,7 @@ public final class ServerRuntime {
                     net.methanium.veiled.infrastructure.world.runtime.Minecraft263PrimaryLobbyAdapter.initializeBeforeAdmission(server);
                 var manager = net.methanium.veiled.server.assembly.GameManagerAssembly.create(server, context);
                 MANAGERS.put(server, manager);
+                manager.atmosphere().bootstrap();
                 manager.startHostedAdvertisement();
                 manager.publicLobby().start();
                 manager.waitingVoice.refresh();
@@ -181,6 +182,7 @@ public final class ServerRuntime {
 
                 if (manager != null) {
                     manager.participantNetwork().join(handler.getPlayer(), ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection());
+                    manager.atmosphere().sendTo(handler.getPlayer());
                     manager.connections().queuePlayerInitialization(handler.getPlayer());
                 }
             }

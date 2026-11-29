@@ -17,6 +17,7 @@ final class JsonOutput {
         if (value instanceof Number || value instanceof Boolean) return value.toString();
         if (value instanceof Map<?, ?> map) {
             return "{" + String.join(",", map.entrySet().stream()
+                .sorted(java.util.Comparator.comparing(e -> e.getKey().toString()))
                 .map(e -> quoted(e.getKey().toString()) + ":" + encode(e.getValue())).toList()) + "}";
         }
         if (value instanceof Iterable<?> values) {

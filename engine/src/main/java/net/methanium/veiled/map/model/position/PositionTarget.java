@@ -14,4 +14,10 @@ public record PositionTarget(PositionAnchor anchor, double horizontalRadius, dou
     public boolean contains(double x, double y, double z) {
         return horizontalRegion().contains(x, z) && Math.abs(y - anchor.y()) <= verticalTolerance;
     }
+
+    public double distanceTo(double x, double y, double z) {
+        double horizontal = Math.max(0, Math.hypot(x - anchor.x(), z - anchor.z()) - horizontalRadius);
+        double vertical = Math.max(0, Math.abs(y - anchor.y()) - verticalTolerance);
+        return Math.hypot(horizontal, vertical);
+    }
 }

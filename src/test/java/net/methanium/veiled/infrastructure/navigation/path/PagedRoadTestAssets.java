@@ -7,12 +7,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class PagedRoadTestAssets implements PathGraphAccess {
     private final Map<RoadAssetKey, RoadIndex.Page> pages;
     private final AtomicInteger leases = new AtomicInteger();
+    private int reads;
 
     PagedRoadTestAssets(Map<RoadAssetKey, RoadIndex.Page> pages) {
         this.pages = pages;
     }
 
     int activeLeases() { return leases.get(); }
+    int reads() { return reads; }
 
     @Override public boolean hasCatalogue() { return true; }
     @Override public boolean pagedRoads() { return true; }
@@ -20,6 +22,7 @@ final class PagedRoadTestAssets implements PathGraphAccess {
     @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) { throw new UnsupportedOperationException(); }
 
     @Override public Asset<RoadIndex.Page> page(RoadAssetKey key) {
+        reads++;
         var page = pages.get(key);
         if (page == null) return new Asset.Missing<>();
         leases.incrementAndGet();

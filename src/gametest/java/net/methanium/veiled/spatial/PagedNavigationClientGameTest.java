@@ -21,6 +21,9 @@ import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
@@ -78,26 +81,46 @@ import net.minecraft.world.phys.Vec3;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class PagedNavigationClientGameTest implements FabricClientGameTest {
-    private static final String MAP = "paged-navigation-test";
+    static final String MAP = "paged-navigation-test";
     private static final String REPLACEMENT_TARGET = "paged-replacement-goal";
-    private static final long REVISION = 1;
-    private static final Runnable CHECKPOINT = () -> {};
+    static final long REVISION = 1;
+    static final Runnable CHECKPOINT = () -> {};
 
-    private record Fixture(Vec3 start, Vec3 crossing, Vec3 goal, Path root) {}
-    private record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence) {}
+    record Fixture(Vec3 start, Vec3 crossing, Vec3 goal, Path root) {}
+    record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence) {}
 
     @Override public void runTest(ClientGameTestContext test) {
+        if (System.getenv("VEILED_BENCHMARK_PHYSICAL_NAVIGATION") != null) {
+            try {
+                for (int sample = 1; sample <= 3; sample++) RoughPhysicalNavigationBenchmark.run(test, sample);
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            return;
+        }
         verifyGuidance(test, false, true, false);
         verifyGuidance(test, true, false, false);
         verifyGuidance(test, true, true, false);
         verifyGuidance(test, true, true, true);
     }
 
+    static UUID readyPlayer(ClientGameTestContext test) {
+        test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
+        return test.computeOnClient(client -> client.player.getUUID());
+    }
+
+    static void faceCourse(ClientGameTestContext test) {
+        test.runOnClient(client -> {
+            client.player.setYRot(-90);
+            client.player.setXRot(42);
+        });
+    }
+
     private static void verifyGuidance(ClientGameTestContext test, boolean authored, boolean sharded, boolean longRoute) {
         try (var world = test.worldBuilder().createServer(TestServerProperties.ephemeralPort()); var connection = world.connect()) {
-            test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
-            UUID id = test.computeOnClient(client -> client.player.getUUID());
+            UUID id = readyPlayer(test);
             var baseline = test.computeOnClient(client -> NavigationGraphReceiver.usage());
+            long preloaded = test.computeOnClient(client -> preloadCount());
             var fixture = world.computeOnServer(server -> prepareTerrain(server, server.getPlayerList().getPlayer(id)));
             var store = new NavigationArtifactStore(fixture.root());
             var artifactPath = store.path(MAP, REVISION);
@@ -123,6 +146,8 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             try (var worker = new WorldIoExecutor("paged-navigation-test", 4);
                  var source = store.loadSource(MAP, REVISION, new NavigationValidationInput(destinations, paths), accounting, CHECKPOINT, null);
                  var artifact = PagedNavigationFile.open(artifactPath, CHECKPOINT)) {
+                if (longRoute && source.metadata().encodedBytes() <= NavigationTransferData.PRELOAD_PAGE_BYTES)
+                    throw new AssertionError("Long route fixture needs multiple preload pages");
                 var mounted = world.computeOnServer(server -> mount(server, id, fixture, paths, new NavigationTransferData(source, worker, accounting)));
                 try {
                     test.waitFor(client -> ClientSpatialState.context() != null
@@ -133,10 +158,8 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                         return guidance != null && guidance.target().contextId().equals(mounted.context())
                             && guidance.route().waypoints().equals(expectedRoute);
                     });
-                    test.runOnClient(client -> {
-                        client.player.setYRot(-90);
-                        client.player.setXRot(42);
-                    });
+                    test.waitFor(client -> preloadCount() > preloaded);
+                    faceCourse(test);
                     test.waitFor(client -> surfacesVisible());
                     if (authored && sharded && !longRoute && System.getenv("VEILED_CAPTURE_NAVIGATION") != null) captureSurfaces(test, roadBend);
                     test.runOnClient(client -> {
@@ -146,6 +169,29 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                         if ((usage.pathUnits() > baseline.pathUnits()) != authored)
                             throw new AssertionError("Unexpected authored path asset residency");
                     });
+
+                    if (!authored) {
+                        var offset = fixture.start().add(0, 0, .9);
+                        var before = PerformanceRegistry.shared.snapshot();
+                        world.runOnServer(server -> {
+                            var player = server.getPlayerList().getPlayer(id);
+                            MinecraftPlayerAdapter.teleport(player, player.level(),
+                                new PositionRegion(offset.x, offset.y, offset.z, -90, 42, .2));
+                        });
+                        test.waitFor(client -> PerformanceRegistry.shared.snapshot().wall().get(PerformanceStage.NAVIGATION_REJOIN_DRAW).count()
+                            > before.wall().get(PerformanceStage.NAVIGATION_REJOIN_DRAW).count());
+                        var after = PerformanceRegistry.shared.snapshot();
+                        if (after.counters().get(PerformanceCounter.NAVIGATION_DIRECT_REJOINS)
+                                <= before.counters().get(PerformanceCounter.NAVIGATION_DIRECT_REJOINS))
+                            throw new AssertionError("Sidestep fell back to a route search");
+                        double acceptance = latencySince(before, after, PerformanceStage.NAVIGATION_LOCAL_REJOIN);
+                        double drawWait = latencySince(before, after, PerformanceStage.NAVIGATION_ROUTE_DRAW_WAIT);
+                        double total = latencySince(before, after, PerformanceStage.NAVIGATION_REJOIN_DRAW);
+                        if (drawWait <= 0 || Math.abs(acceptance + drawWait - total) > .000001)
+                            throw new AssertionError("Route acceptance and draw timings do not add up to total rejoin latency");
+                        Veiled.LOGGER.info("Navigation sidestep: acceptance={} ms, draw wait={} ms, total={} ms",
+                            acceptance, drawWait, total);
+                    }
 
                     if (longRoute) {
                         var initial = test.computeOnClient(client -> renderedGuidance());
@@ -261,7 +307,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             && NavigationSurfaceRenderer.diagnostics().route().equals("no valid route");
     }
 
-    private static boolean surfacesVisible() {
+    static boolean surfacesVisible() {
         var diagnostics = NavigationSurfaceRenderer.diagnostics();
         return diagnostics.route().equals("visible") && diagnostics.destination().equals("visible")
             && diagnostics.drawRanges() >= 2;
@@ -420,7 +466,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         return new NavigationPage.Arc(target, TraversalType.WALK, from.position().distanceTo(to.position()), List.of(to.position()), List.of());
     }
 
-    private static Mounted mount(MinecraftServer server, UUID id, Fixture fixture,
+    static Mounted mount(MinecraftServer server, UUID id, Fixture fixture,
             PathNetworkDefinition paths, NavigationTransferData transfer) {
         var manager = ServerRuntime.get(server);
         var previews = compiledPreviews(manager.previews());
@@ -429,10 +475,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         var spawn = region(fixture.start());
         var goal = region(fixture.goal());
         var spatial = new SpatialMetadata(List.of(new NamedLocation("paged-goal", "veiled.tutorial.status.active", goal)), List.of());
-        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, MAP, "Paged navigation", MAP,
-            new CircularPlayArea(fixture.start().x, fixture.start().z, 6),
-            new VerticalPlayBounds((int) fixture.start().y - 1, (int) fixture.start().y + 3),
-            spawn, List.of(), List.of(), GameConfigs.standard(), REVISION, null, null, REVISION, MapKind.LOBBY, spatial, null, paths);
+        var definition = definition(fixture, paths);
         var metadata = transfer.metadata();
         var release = new LobbyRelease(MAP, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
             List.of(new LobbyRelease.Artifact("navigation.bin", metadata.encodedBytes(), metadata.contentHash())));
@@ -460,7 +503,18 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         }
     }
 
-    private static void unmount(MinecraftServer server, UUID id, Mounted mounted) {
+    static MapDefinition definition(Fixture fixture, PathNetworkDefinition paths) {
+        var spawn = region(fixture.start());
+        var spatial = new SpatialMetadata(List.of(new NamedLocation("paged-goal", "veiled.tutorial.status.active", region(fixture.goal()))), List.of());
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, MAP, "Paged navigation", MAP,
+            fixture.start().distanceTo(fixture.goal()) > 10
+                ? new CircularPlayArea((fixture.start().x + fixture.goal().x) / 2, fixture.start().z, 32)
+                : new CircularPlayArea(fixture.start().x, fixture.start().z, 6),
+            new VerticalPlayBounds((int) fixture.start().y - 1, (int) fixture.start().y + 3),
+            spawn, List.of(), List.of(), GameConfigs.standard(), REVISION, null, null, REVISION, MapKind.LOBBY, spatial, null, paths);
+    }
+
+    static void unmount(MinecraftServer server, UUID id, Mounted mounted) {
         var manager = ServerRuntime.get(server);
         compiledPreviews(manager.previews()).remove(MAP, mounted.runtime());
         var player = server.getPlayerList().getPlayer(id);
@@ -471,7 +525,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         mounted.runtime().prepared().acoustics().release();
     }
 
-    private static PositionRegion region(Vec3 point) {
+    static PositionRegion region(Vec3 point) {
         return new PositionRegion(new PositionTarget(new PositionAnchor(point.x, point.y, point.z, 0, 0), .2, .2));
     }
 
@@ -486,7 +540,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         }
     }
 
-    private static GuidanceRoute renderedGuidance() {
+    static GuidanceRoute renderedGuidance() {
         try {
             var field = NavigationPathRenderer.class.getDeclaredField("spatialGuidance");
             field.setAccessible(true);
@@ -501,11 +555,34 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var owner = ClientNavigationService.class.getDeclaredField("paged");
             owner.setAccessible(true);
             var paged = owner.get(null);
-            var window = paged.getClass().getDeclaredField(continuation ? "acceptedRoad" : "window");
-            window.setAccessible(true);
-            return window.get(paged) != null;
+            if (paged == null) return false;
+            if (continuation) {
+                var producerField = paged.getClass().getDeclaredField("acceptedProducer");
+                producerField.setAccessible(true);
+                var producer = producerField.get(paged);
+                if (producer == null) return false;
+                var roads = producer.getClass().getDeclaredMethod("roads");
+                roads.setAccessible(true);
+                return roads.invoke(producer) != null;
+            }
+
+            var playbackField = paged.getClass().getDeclaredField("playback");
+            playbackField.setAccessible(true);
+            var playback = playbackField.get(paged);
+            var current = playback.getClass().getDeclaredField("current");
+            current.setAccessible(true);
+            return current.get(playback) != null;
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);
         }
+    }
+
+    static double latencySince(net.methanium.veiled.debug.performance.PerformanceSnapshot before,
+            net.methanium.veiled.debug.performance.PerformanceSnapshot after, PerformanceStage stage) {
+        return (after.wall().get(stage).totalNanos() - before.wall().get(stage).totalNanos()) / 1_000_000.0;
+    }
+
+    private static long preloadCount() {
+        return PerformanceRegistry.shared.snapshot().wall().get(PerformanceStage.NAVIGATION_MAP_PRELOAD).count();
     }
 }

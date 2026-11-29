@@ -34,7 +34,7 @@ final class ParallelMapCompilation {
     private final java.util.function.Consumer<AutoCloseable> cleanupAdmission;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final Task<Acoustics> acoustic;
-    private final Task<IndexedSource> sourceIndex;
+    private final Task<IndexedSource> navigationInput;
     private final Task<MapCompilationResult.NavigationProduct> navigation;
     private final CompletableFuture<AcousticCompilationJob.Compiled> result;
     private final CompletableFuture<Void> finished;
@@ -55,31 +55,49 @@ final class ParallelMapCompilation {
         long queuedAt = trace.now();
         var geometry = new CapturedMapGeometry(definition, sections);
         acoustic = partitions == null ? new Task<>() : null;
-        sourceIndex = source == null || mode == NavigationPublicationMode.DISABLED ? null : new Task<>();
+        boolean buildsNavigation = mode != NavigationPublicationMode.DISABLED;
+        navigationInput = buildsNavigation && (source != null || partitions != null) ? new Task<>() : null;
         navigation = new Task<>();
+        trace.beginCompilation(1 + (acoustic == null ? sections.sectionCount() : 0)
+            + (buildsNavigation ? 1 : 0) + (navigationInput != null ? sections.sectionCount() : 0));
         var acousticResult = acoustic == null ? new CompletableFuture<Outcome<Acoustics>>() : acoustic.result;
-        var navigationResult = sourceIndex == null ? navigation.result : sourceIndex.result.thenCompose(indexed -> {
+        var navigationResult = navigationInput == null ? navigation.result : navigationInput.result.thenCompose(indexed -> {
             if (indexed.failure() != null) {
                 return CompletableFuture.completedFuture(new Outcome<MapCompilationResult.NavigationProduct>(
                     null, indexed.failure(), indexed.queueNanos(), indexed.wallNanos()));
             }
             var input = indexed.value();
             long physicalStarted = System.nanoTime();
-            return trace.await(Stage.NAVIGATION_PHYSICAL, Stage.NAVIGATION_SOURCE_INDEX,
-                () -> navigationStore.preparePhysical(input, worker, artifactIo, this::checkpoint, cleanupAdmission))
+            return trace.await(Stage.NAVIGATION_PHYSICAL, input == null ? Stage.CAPTURE : Stage.NAVIGATION_SOURCE_INDEX,
+                () -> navigationStore.preparePhysical(geometry, input, worker, artifactIo, this::checkpoint,
+                    cleanupAdmission, partitions, trace))
                 .handle((physical, failure) -> {
                     long physicalWall = System.nanoTime() - physicalStarted;
                     if (failure != null) {
                         var cause = failure instanceof CompletionException wrapped ? wrapped.getCause() : failure;
                         return failedNavigation(mode, cause, 0, physicalWall);
                     }
-                    return compileWitnesses(worker, artifactIo, navigationStore, input, physical, mode, sections, trace)
-                        .thenApply(compiled -> release(physical, compiled, 0, physicalWall));
+                    if (input == null) {
+                        long sealQueued = trace.now();
+                        navigation.submit(worker, () -> compileNavigation(mode, sections, trace, Stage.NAVIGATION_SEAL, sealQueued,
+                            () -> navigationStore.sealPrepared(physical, this::checkpoint), Stage.NAVIGATION_PHYSICAL));
+                    }
+                    var sealed = input == null ? navigation.result
+                        : compileWitnesses(worker, artifactIo, navigationStore, input, physical, mode, sections, trace);
+                    return sealed.thenApply(compiled -> release(physical, compiled, 0, physicalWall));
                 }).thenCompose(compiled -> compiled)
                 .thenApply(compiled -> release(input, compiled, indexed.queueNanos(), indexed.wallNanos()));
         });
         result = new CompletableFuture<>();
-        finished = acousticResult.thenCombine(navigationResult, Pair::new).thenCompose(pair ->
+        var acousticsDone = acousticResult.thenApply(outcome -> {
+            if (outcome.failure() == null) trace.compiled(1);
+            return outcome;
+        });
+        var navigationDone = navigationResult.thenApply(outcome -> {
+            if (buildsNavigation && outcome.failure() == null) trace.compiled(1);
+            return outcome;
+        });
+        finished = acousticsDone.thenCombine(navigationDone, Pair::new).thenCompose(pair ->
             spool.retireAsync().handle((ignored, retirementFailure) -> {
                 var acousticOutput = pair.acoustic().value();
                 var navigationOutput = pair.navigation().value();
@@ -113,8 +131,9 @@ final class ParallelMapCompilation {
         } else acoustic.submit(worker, () -> compileAcoustics(acousticStore, definition, bounds, sections, trace, queuedAt));
         if (mode == NavigationPublicationMode.DISABLED) {
             navigation.result.complete(new Outcome<>(MapCompilationResult.NavigationProduct.absent(), null, 0, 0));
-        } else if (sourceIndex != null) {
-            sourceIndex.submit(artifactIo, () -> {
+        } else if (navigationInput != null) {
+            navigationInput.submit(artifactIo, () -> {
+                if (source == null) return null;
                 try (var span = trace.enter(Stage.NAVIGATION_SOURCE_INDEX, queuedAt, Stage.CAPTURE)) {
                     var indexed = navigationStore.indexSource(geometry, source, this::checkpoint);
                     span.complete(1, 0);
@@ -196,13 +215,15 @@ final class ParallelMapCompilation {
     private Outcome<MapCompilationResult.NavigationProduct> release(AutoCloseable resource,
             Outcome<MapCompilationResult.NavigationProduct> compiled, long queueNanos, long wallNanos) {
         var failure = compiled.failure();
-        try {
-            resource.close();
-        } catch (Throwable cleanup) {
-            if (failure == null) failure = cleanup;
-            else if (failure != cleanup) failure.addSuppressed(cleanup);
-            new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(java.util.List.of(resource))
-                .retainAfterFailure(failure, cleanupAdmission);
+        if (resource != null) {
+            try {
+                resource.close();
+            } catch (Throwable cleanup) {
+                if (failure == null) failure = cleanup;
+                else if (failure != cleanup) failure.addSuppressed(cleanup);
+                new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(java.util.List.of(resource))
+                    .retainAfterFailure(failure, cleanupAdmission);
+            }
         }
         return new Outcome<>(compiled.value(), failure, queueNanos + compiled.queueNanos(), wallNanos + compiled.wallNanos());
     }
@@ -255,7 +276,7 @@ final class ParallelMapCompilation {
         cancelled.set(true);
         if (acoustic != null) acoustic.cancelBeforeEntry();
         // Once indexed geometry is queued, its worker owns releasing the index and pin.
-        if (sourceIndex != null) sourceIndex.cancelBeforeEntry();
+        if (navigationInput != null) navigationInput.cancelBeforeEntry();
         else navigation.cancelBeforeEntry();
     }
 

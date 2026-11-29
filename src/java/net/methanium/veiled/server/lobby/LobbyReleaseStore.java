@@ -392,7 +392,7 @@ public final class LobbyReleaseStore {
                 throw new LobbyArtifactIntegrityException("Invalid pinned lobby navigation for publication " + publicationId, invalid);
             }
         }
-        if (format == PagedNavigationFile.STABLE_DESTINATION_FORMAT) {
+        if (PagedNavigationFile.stableDestinations(format)) {
             throw new LobbyReleaseCodec.RepublishingRequired("Lobby navigation format " + format + " requires its exact pinned source");
         }
         return null;

@@ -7,6 +7,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
@@ -72,7 +73,7 @@ final class LocalConnectorStore implements AutoCloseable {
         ready();
         try {
             settled.put(key(node), new byte[0]);
-            scratch.flush();
+            scratch.changed();
         } catch (RuntimeException failure) { throw fail(failure); }
     }
 
@@ -99,25 +100,38 @@ final class LocalConnectorStore implements AutoCloseable {
         try {
             frontier.put(priority(node, label.cost()), visit.toByteArray());
             labels.put(key(node), bytes.toByteArray());
-            scratch.flush();
+            scratch.changed();
         } catch (RuntimeException failure) { throw fail(failure); }
     }
 
     LocalConnectorSearch.Frontier peek() throws IOException {
         ready();
         try {
-            if (frontier.isEmpty()) return null;
-            try (var input = new DataInputStream(new ByteArrayInputStream(frontier.get(frontier.firstKey())))) {
-                return new LocalConnectorSearch.Frontier(ref(input), input.readDouble());
-            }
+            return frontier.isEmpty() ? null : frontierEntry(frontier.firstKey());
         } catch (RuntimeException failure) { throw fail(failure); }
+    }
+
+    List<LocalConnectorSearch.Frontier> leadingEntries(int limit) throws IOException {
+        ready();
+        try {
+            var result = new ArrayList<LocalConnectorSearch.Frontier>(limit);
+            var keys = frontier.keyIterator(null);
+            while (result.size() < limit && keys.hasNext()) result.add(frontierEntry(keys.next()));
+            return result;
+        } catch (RuntimeException failure) { throw fail(failure); }
+    }
+
+    private LocalConnectorSearch.Frontier frontierEntry(String key) throws IOException {
+        try (var input = new DataInputStream(new ByteArrayInputStream(frontier.get(key)))) {
+            return new LocalConnectorSearch.Frontier(ref(input), input.readDouble());
+        }
     }
 
     void remove() throws IOException {
         ready();
         try {
             frontier.remove(frontier.firstKey());
-            scratch.flush();
+            scratch.changed();
         } catch (RuntimeException failure) { throw fail(failure); }
     }
 

@@ -2,6 +2,7 @@ package net.methanium.veiled.client.navigation;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
@@ -20,7 +21,7 @@ final class RouteSurface {
 
     record Vertex(Vec3 position, double distance, float across) {}
     record Section(Vec3 origin, double start, double end, AABB bounds, int firstIndex, int indexCount,
-                   int sourceSegment, double sourceStart, double sourceEnd) {}
+                   int sourceSegment, double sourceStart, double sourceEnd, Orientation orientation) {}
     record Orientation(Vec3 tangent, Vec3 lateral) {}
     record Continuation(Orientation orientation, Edge start, double foldTrim, Retrace retrace) {}
     record Diagnostics(int narrowedJoins, int foldedJoins, int pinchedJoins) {}
@@ -91,6 +92,10 @@ final class RouteSurface {
             var side = lateral.scale(width);
             return new Edge(center.add(side), center.subtract(side));
         }
+
+        Edge lerp(Edge end, double fraction) {
+            return new Edge(left.lerp(end.left, fraction), right.lerp(end.right, fraction));
+        }
     }
 
     enum JoinKind { SHARED_SEAM, PLANAR_BEVEL, FOLD, PINCHED_CUSP }
@@ -152,7 +157,7 @@ final class RouteSurface {
         int repairs = 0;
         var pinches = new boolean[Math.max(0, spans.size() - 1)];
         var widths = new double[spans.size()];
-        for (int i = 0; i < spans.size(); i++) widths[i] = Math.min(halfWidth, spans.get(i).length * .2);
+        Arrays.fill(widths, halfWidth);
         while (true) {
             bodies.clear();
             Join before = null;
@@ -210,7 +215,7 @@ final class RouteSurface {
         for (int i = 0; i < bodies.size(); i++) {
             var body = bodies.get(i);
             var span = body.span;
-            int extra = Math.max(0, MAX_SECTIONS - builder.sections.size() - 3 * (spans.size() - i));
+            int extra = Math.max(0, MAX_SECTIONS - builder.sections.size() - 4 * (spans.size() - i));
             int parts = 1 + (int) Math.min(extra, Math.ceil(span.length / SECTION_LENGTH) - 1);
             var slices = slices(body, parts);
             for (int j = 1; j < slices.size(); j++) {
@@ -219,8 +224,7 @@ final class RouteSurface {
 
             var after = body.after;
             if (after == null) continue;
-            if (widths[i] < Math.min(halfWidth, span.length * .2)
-                    || widths[i + 1] < Math.min(halfWidth, spans.get(i + 1).length * .2)) narrowed++;
+            if (widths[i] < halfWidth || widths[i + 1] < halfWidth) narrowed++;
             if (after.kind == JoinKind.PLANAR_BEVEL) {
                 builder.bevel(span, distances[span.index + 1], after.incoming, after.outgoing);
             }
@@ -343,14 +347,17 @@ final class RouteSurface {
         if (last < 1) {
             end = Edge.crossSection(span.from.lerp(span.to, last), span.lateral, body.after.trim * .25);
         }
-        boolean doublePinch = pinched(start) && pinched(end);
-        if (doublePinch) parts = Math.max(2, parts + parts % 2);
+        Edge middle = null;
+        if (first > 0 || last < 1 || pinched(start) && pinched(end)) {
+            parts = Math.max(2, parts + parts % 2);
+            middle = Edge.crossSection(span.from.lerp(span.to, (first + last) * .5), span.lateral, body.width);
+        }
         for (int i = 1; i < parts; i++) {
             double t = i / (double) parts;
             double fraction = first + (last - first) * t;
             var point = span.from.lerp(span.to, fraction);
-            var edge = doublePinch ? Edge.crossSection(point, span.lateral, body.width * (1 - Math.abs(2 * t - 1)))
-                : new Edge(start.left.lerp(end.left, t), start.right.lerp(end.right, t));
+            var edge = middle == null ? start.lerp(end, t)
+                : t <= .5 ? start.lerp(middle, 2 * t) : middle.lerp(end, 2 * t - 1);
             result.add(new Slice(fraction, point, edge));
         }
         if (last < 1) {
@@ -368,7 +375,7 @@ final class RouteSurface {
         section(start.center, s0, s1, span.index, start.fraction, end.fraction, List.of(
             new Vertex(start.edge.left, s0, 0), new Vertex(start.center, s0, .5f), new Vertex(start.edge.right, s0, 1),
             new Vertex(end.edge.left, s1, 0), new Vertex(end.center, s1, .5f), new Vertex(end.edge.right, s1, 1)),
-            BODY_INDICES);
+            new Orientation(span.tangent, span.lateral), BODY_INDICES);
     }
 
     private void bevel(Span span, double distance, Edge in, Edge out) {
@@ -376,7 +383,7 @@ final class RouteSurface {
         var points = bevelPoints(center, in, out);
         float across = in.left.equals(out.left) ? 1 : 0;
         section(center, distance, distance, span.index, 1, 1, List.of(new Vertex(center, distance, .5f),
-            new Vertex(points.get(1), distance, across), new Vertex(points.get(2), distance, across)), BEVEL_INDICES);
+            new Vertex(points.get(1), distance, across), new Vertex(points.get(2), distance, across)), null, BEVEL_INDICES);
     }
 
     private static List<Vec3> bevelPoints(Vec3 center, Edge in, Edge out) {
@@ -384,7 +391,7 @@ final class RouteSurface {
     }
 
     private void section(Vec3 origin, double start, double end, int sourceSegment, double sourceStart,
-                         double sourceEnd, List<Vertex> points, int... triangles) {
+                         double sourceEnd, List<Vertex> points, Orientation orientation, int... triangles) {
         int first = indices.size();
         int firstVertex = vertices.size();
         for (int i = 0; i < triangles.length; i += 3) {
@@ -402,6 +409,6 @@ final class RouteSurface {
             vertices.add(new Vertex(at.subtract(origin), vertex.distance - start, vertex.across));
         }
         sections.add(new Section(origin, start, end, bounds, first, indices.size() - first,
-            sourceSegment, sourceStart, sourceEnd));
+            sourceSegment, sourceStart, sourceEnd, orientation));
     }
 }

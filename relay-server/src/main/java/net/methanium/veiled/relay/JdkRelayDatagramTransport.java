@@ -15,6 +15,8 @@ final class JdkRelayDatagramTransport implements RelayDatagramTransport {
         socket = new DatagramSocket(address);
     }
 
+    InetSocketAddress localAddress() { return (InetSocketAddress) socket.getLocalSocketAddress(); }
+
     @Override public Outcome receive(DatagramPacket destination) throws IOException {
         try {
             socket.receive(destination);

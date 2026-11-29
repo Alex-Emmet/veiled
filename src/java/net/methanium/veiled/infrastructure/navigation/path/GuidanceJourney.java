@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
+import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindowBuilder;
@@ -8,13 +9,19 @@ import net.methanium.veiled.infrastructure.navigation.search.RouteWindowBuilder;
 public final class GuidanceJourney {
     private final NavigationRoute entry;
     private final JourneyPassages passages;
-    private int entryEdge, piece, pointOffset;
+    private final RoadDetour.Replacement detour;
+    private int entryEdge, piece, pointOffset, detourEdge;
     private long passageIndex, chunk = -1;
     private RouteWindow preceding;
 
     GuidanceJourney(NavigationRoute entry, JourneyPassages passages) {
+        this(entry, passages, null);
+    }
+
+    GuidanceJourney(NavigationRoute entry, JourneyPassages passages, RoadDetour.Replacement detour) {
         this.entry = entry;
         this.passages = passages;
+        this.detour = detour;
     }
 
     long retainedUnits() {
@@ -24,14 +31,14 @@ public final class GuidanceJourney {
     final class WindowBuilder {
         private final RouteWindowBuilder display;
         private PathPassage passage;
-        private PathAssetKey awaiting;
+        private Set<PathAssetKey> awaiting;
 
         WindowBuilder(RouteWindow previous) {
             if (previous != preceding) throw new IllegalArgumentException("Stale journey window");
             display = new RouteWindowBuilder(entry.waypoints().getFirst(), previous);
         }
 
-        PathAssetKey awaiting() { return awaiting; }
+        Set<PathAssetKey> awaiting() { return awaiting; }
         long retainedUnits() { return display.retainedUnits(); }
 
         RouteWindow advance(PathGraphAccess assets, PathWork work) throws IOException {
@@ -48,18 +55,30 @@ public final class GuidanceJourney {
                         piece = passage.firstOffset();
                     }
                 }
+                if (detour != null && detour.replaces(passage)) {
+                    var route = detour.route();
+                    if (!display.end().equals(route.waypoints().get(detourEdge)))
+                        throw new IOException("Discontinuous road detour");
+                    while (detourEdge < route.segments().size() && !display.full() && work.take()) {
+                        display.append(route.waypoints().get(detourEdge + 1), route.segments().get(detourEdge));
+                        detourEdge++;
+                    }
+                    if (detourEdge < route.segments().size()) return display.full() ? finish(false) : null;
+
+                    detourEdge = 0;
+                    finishPassage();
+                    continue;
+                }
                 if (chunk == passage.chunks()) {
                     if (!work.take()) break;
-                    passageIndex++;
-                    passage = null;
-                    chunk = -1;
+                    finishPassage();
                     continue;
                 }
                 if (display.full()) return finish(false);
                 if (!work.available()) return null;
                 try (var lease = passage.acquire(assets, chunk)) {
                     if (lease == null) {
-                        awaiting = passage.key(chunk);
+                        awaiting = passages.requestedGeometry(assets, passageIndex, chunk);
                         return null;
                     }
                     var pieces = lease.value();
@@ -82,6 +101,12 @@ public final class GuidanceJourney {
 
             boolean last = entryEdge == entry.segments().size() && passageIndex == passages.size();
             return last || display.full() && entryEdge < entry.segments().size() ? finish(last) : null;
+        }
+
+        private void finishPassage() {
+            passageIndex++;
+            passage = null;
+            chunk = -1;
         }
 
         private RouteWindow finish(boolean last) {

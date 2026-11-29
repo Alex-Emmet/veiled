@@ -21,7 +21,7 @@ public final class NavigationGuidancePolicy {
     public static boolean active(PositionKind kind, MatchPhase phase) {
         return switch (kind) {
             case HOUSE -> phase == MatchPhase.RETURN_HOME;
-            case MEETING_SEAT, EXECUTION_SLOT -> phase == MatchPhase.MEETING;
+            case MEETING_AREA, MEETING_SEAT, EXECUTION_SLOT -> phase == MatchPhase.MEETING;
             case FREE -> false;
         };
     }

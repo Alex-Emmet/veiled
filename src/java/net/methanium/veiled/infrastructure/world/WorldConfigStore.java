@@ -57,7 +57,7 @@ public final class WorldConfigStore {
                 Long.parseLong(values.getProperty("preparationParticipantNanosPerTick", "2000000")),
                 Integer.parseInt(values.getProperty("preparationBorderBlocksPerTick", "128")),
                 Long.parseLong(values.getProperty("preparationBorderNanosPerTick", "2000000")),
-                Integer.parseInt(values.getProperty("geometryWorkers", "2")),
+                Integer.parseInt(values.getProperty("geometryWorkers", Integer.toString(PreparationLimits.DEFAULT.geometryWorkers()))),
                 Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")),
                 Integer.parseInt(values.getProperty("preparationChunkPageSize", "128")),
                 Integer.parseInt(values.getProperty("preparationChunkCandidateBudget", "1024")),

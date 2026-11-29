@@ -3,7 +3,6 @@ package net.methanium.veiled.relay;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -60,19 +59,19 @@ class CataloguePublicationTest {
             assertThrows(IOException.class, () -> store.importRelease(damaged)).getMessage());
         store.importRelease(source);
         var config = configuration();
-        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null); var client = HttpClient.newHttpClient()) {
             String identity = release.preview().sha256();
-            byte[] raw = getBytes(client, config.port(), "/v1/map-previews/" + identity).body();
+            byte[] raw = getBytes(client, server.localAddress().getPort(), "/v1/map-previews/" + identity).body();
             assertEquals(identity, PackageHashes.sha256(raw));
             var index = CartographyPreviewPages.decode(raw);
             String pages = "/v1/map-preview-pages/" + identity + "?page=";
-            var block = getBytes(client, config.port(), pages + "2");
+            var block = getBytes(client, server.localAddress().getPort(), pages + "2");
             assertEquals(200, block.statusCode());
             assertArrayEquals(java.util.Arrays.copyOfRange(contents, 2 * CartographyPreviewPages.BLOCK_BYTES,
                 3 * CartographyPreviewPages.BLOCK_BYTES), CartographyPreviewPages.verify(index, 2, block.body()));
             assertThrows(IOException.class, () -> CartographyPreviewPages.verify(index, 1, block.body()));
-            assertEquals(404, getBytes(client, config.port(), pages + "4").statusCode());
-            assertEquals(404, getBytes(client, config.port(), pages + "01").statusCode());
+            assertEquals(404, getBytes(client, server.localAddress().getPort(), pages + "4").statusCode());
+            assertEquals(404, getBytes(client, server.localAddress().getPort(), pages + "01").statusCode());
             block.body()[0] ^= 1;
             assertThrows(IOException.class, () -> CartographyPreviewPages.verify(index, 2, block.body()));
 
@@ -81,7 +80,7 @@ class CataloguePublicationTest {
                 modified.seek(2L * CartographyPreviewPages.BLOCK_BYTES);
                 modified.write(contents[2 * CartographyPreviewPages.BLOCK_BYTES] ^ 1);
             }
-            assertEquals(500, getBytes(client, config.port(), pages + "2").statusCode());
+            assertEquals(500, getBytes(client, server.localAddress().getPort(), pages + "2").statusCode());
         }
     }
 
@@ -119,12 +118,12 @@ class CataloguePublicationTest {
         var reopened = new CatalogueStore(root);
         assertEquals(active, reopened.activationId());
         var config = configuration();
-        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null); var client = HttpClient.newHttpClient()) {
             var listing = net.methanium.veiled.hosting.catalogue.json.MapReleaseIndexJson.decode(
-                StrictJson.parseDocument(get(client, config.port(), "/v2/maps", null).body().getBytes(StandardCharsets.UTF_8)));
+                StrictJson.parseDocument(get(client, server.localAddress().getPort(), "/v2/maps", null).body().getBytes(StandardCharsets.UTF_8)));
             assertEquals(List.of(selected, legacy), listing);
-            assertEquals(originalDescriptor, get(client, config.port(), "/v1/map-releases/legacy", null).body());
-            assertEquals(selected, decodeFamilies(get(client, config.port(), "/v5/map-families", null))
+            assertEquals(originalDescriptor, get(client, server.localAddress().getPort(), "/v1/map-releases/legacy", null).body());
+            assertEquals(selected, decodeFamilies(get(client, server.localAddress().getPort(), "/v5/map-families", null))
                 .getFirst().releases().getFirst().release());
         }
 
@@ -156,80 +155,80 @@ class CataloguePublicationTest {
         }
         String id = publishFixture(families, releases);
         var config = configuration();
-        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null); var client = HttpClient.newHttpClient()) {
             assertTrue(server.ready());
-            var all = get(client, config.port(), "/v2/maps", null);
+            var all = get(client, server.localAddress().getPort(), "/v2/maps", null);
             assertEquals(200, all.statusCode());
             assertTrue(all.body().contains("\"legacy\""));
             assertTrue(all.body().contains("\"modern\""));
             assertFalse(all.body().contains("\"unlisted\""));
-            assertFalse(get(client, config.port(), "/v1/maps", null).body().contains("\"modern\""));
-            assertTrue(get(client, config.port(), "/v3/map-families", null).body().contains("\"modern\""));
-            var firstPage = get(client, config.port(), "/v4/map-families", null);
+            assertFalse(get(client, server.localAddress().getPort(), "/v1/maps", null).body().contains("\"modern\""));
+            assertTrue(get(client, server.localAddress().getPort(), "/v3/map-families", null).body().contains("\"modern\""));
+            var firstPage = get(client, server.localAddress().getPort(), "/v4/map-families", null);
             assertEquals(200, firstPage.statusCode());
             var cursor = firstPage.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
             assertEquals(families.subList(0, 16), decodeFamilies(firstPage));
-            var secondPage = get(client, config.port(), "/v4/map-families?cursor=" + cursor, null);
+            var secondPage = get(client, server.localAddress().getPort(), "/v4/map-families?cursor=" + cursor, null);
             assertEquals(families.subList(16, 17), decodeFamilies(secondPage));
             assertTrue(secondPage.headers().firstValue("Veiled-Next-Cursor").isEmpty());
-            assertEquals(409, get(client, config.port(), "/v4/map-families?cursor=" + "f".repeat(64) + ".16", null).statusCode());
-            assertEquals(List.of(family), decodeFamilies(get(client, config.port(), "/v4/map-release-family/modern", null)));
-            assertEquals(404, get(client, config.port(), "/v4/map-release-family/unlisted", null).statusCode());
-            assertEquals(304, get(client, config.port(), "/v2/maps", all.headers().firstValue("ETag").orElseThrow()).statusCode());
-            assertEquals(400, get(client, config.port(), "/v2/maps?compatibility=invalid", null).statusCode());
+            assertEquals(409, get(client, server.localAddress().getPort(), "/v4/map-families?cursor=" + "f".repeat(64) + ".16", null).statusCode());
+            assertEquals(List.of(family), decodeFamilies(get(client, server.localAddress().getPort(), "/v4/map-release-family/modern", null)));
+            assertEquals(404, get(client, server.localAddress().getPort(), "/v4/map-release-family/unlisted", null).statusCode());
+            assertEquals(304, get(client, server.localAddress().getPort(), "/v2/maps", all.headers().firstValue("ETag").orElseThrow()).statusCode());
+            assertEquals(400, get(client, server.localAddress().getPort(), "/v2/maps?compatibility=invalid", null).statusCode());
 
             String compatibility = java.net.URLEncoder.encode(StrictJson.GSON.toJson(modern.compatibility()), StandardCharsets.UTF_8);
-            assertEquals(all.body(), get(client, config.port(), "/v2/maps?compatibility=" + compatibility, null).body());
+            assertEquals(all.body(), get(client, server.localAddress().getPort(), "/v2/maps?compatibility=" + compatibility, null).body());
             String summaries = "/v6/map-families?compatibility=" + compatibility;
-            var firstSummary = get(client, config.port(), summaries, null);
+            var firstSummary = get(client, server.localAddress().getPort(), summaries, null);
             assertEquals(families.subList(0, 16), decodeFamilies(firstSummary));
             var nextSummary = firstSummary.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
-            var lastSummary = get(client, config.port(), summaries + "&cursor=" + nextSummary, null);
+            var lastSummary = get(client, server.localAddress().getPort(), summaries + "&cursor=" + nextSummary, null);
             assertEquals(families.subList(16, 17), decodeFamilies(lastSummary));
             assertTrue(lastSummary.headers().firstValue("Veiled-Next-Cursor").isEmpty());
             assertTrue(lastSummary.headers().firstValue("Veiled-Previous-Cursor").isEmpty());
-            var versions = get(client, config.port(), "/v6/map-versions?compatibility=" + compatibility, null);
+            var versions = get(client, server.localAddress().getPort(), "/v6/map-versions?compatibility=" + compatibility, null);
             String versionCursor = versions.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
-            var lastVersion = get(client, config.port(), "/v6/map-versions?compatibility=" + compatibility + "&cursor=" + versionCursor, null);
+            var lastVersion = get(client, server.localAddress().getPort(), "/v6/map-versions?compatibility=" + compatibility + "&cursor=" + versionCursor, null);
             assertEquals(16, decodeVersions(versions).size());
             assertEquals(List.of(family), decodeVersions(lastVersion));
             assertTrue(lastVersion.headers().firstValue("Veiled-Next-Cursor").isEmpty());
-            assertEquals(409, get(client, config.port(), "/v6/map-versions?cursor=" + versionCursor, null).statusCode());
-            assertEquals(List.of(family), decodeVersions(get(client, config.port(), "/v6/map-versions/modern", null)));
-            assertEquals(404, get(client, config.port(), "/v6/map-versions/legacy", null).statusCode());
-            assertEquals(200, get(client, config.port(), "/v6/map-releases/legacy", null).statusCode());
-            assertEquals(404, get(client, config.port(), "/v6/map-releases/unlisted", null).statusCode());
-            assertEquals(404, get(client, config.port(), "/v2/map-releases/unlisted", null).statusCode());
-            var unmatched = get(client, config.port(), "/v6/map-versions?search=unmatched", null);
+            assertEquals(409, get(client, server.localAddress().getPort(), "/v6/map-versions?cursor=" + versionCursor, null).statusCode());
+            assertEquals(List.of(family), decodeVersions(get(client, server.localAddress().getPort(), "/v6/map-versions/modern", null)));
+            assertEquals(404, get(client, server.localAddress().getPort(), "/v6/map-versions/legacy", null).statusCode());
+            assertEquals(200, get(client, server.localAddress().getPort(), "/v6/map-releases/legacy", null).statusCode());
+            assertEquals(404, get(client, server.localAddress().getPort(), "/v6/map-releases/unlisted", null).statusCode());
+            assertEquals(404, get(client, server.localAddress().getPort(), "/v2/map-releases/unlisted", null).statusCode());
+            var unmatched = get(client, server.localAddress().getPort(), "/v6/map-versions?search=unmatched", null);
             assertTrue(decodeVersions(unmatched).isEmpty());
             String unmatchedCursor = unmatched.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
-            var exhausted = get(client, config.port(), "/v6/map-versions?search=unmatched&cursor=" + unmatchedCursor, null);
+            var exhausted = get(client, server.localAddress().getPort(), "/v6/map-versions?search=unmatched&cursor=" + unmatchedCursor, null);
             assertTrue(decodeVersions(exhausted).isEmpty());
             assertTrue(exhausted.headers().firstValue("Veiled-Next-Cursor").isEmpty());
-            assertEquals(409, get(client, config.port(), "/v6/map-versions?search=Map&cursor=" + unmatchedCursor, null).statusCode());
+            assertEquals(409, get(client, server.localAddress().getPort(), "/v6/map-versions?search=Map&cursor=" + unmatchedCursor, null).statusCode());
             String familyFilter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(family.key()), StandardCharsets.UTF_8);
-            assertEquals(List.of(family), decodeVersions(get(client, config.port(), "/v6/map-versions?family=" + familyFilter, null)));
+            assertEquals(List.of(family), decodeVersions(get(client, server.localAddress().getPort(), "/v6/map-versions?family=" + familyFilter, null)));
             String changedId = publishFixture(families.subList(1, families.size()), releases);
             long revisionDeadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-            while (!get(client, config.managementPort(), "/ready", null).body().contains(changedId)) {
+            while (!get(client, server.managementLocalAddress().getPort(), "/ready", null).body().contains(changedId)) {
                 assertTrue(System.nanoTime() < revisionDeadline, "Relay did not switch catalogue generation");
                 Thread.sleep(20);
             }
             assertNotEquals(id, changedId);
-            assertEquals(409, get(client, config.port(), "/v6/map-versions?compatibility=" + compatibility + "&cursor=" + versionCursor, null).statusCode());
+            assertEquals(409, get(client, server.localAddress().getPort(), "/v6/map-versions?compatibility=" + compatibility + "&cursor=" + versionCursor, null).statusCode());
 
             Files.writeString(root.resolve("active-generation"), "f".repeat(64) + "\n");
             long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
             HttpResponse<String> ready;
             do {
-                ready = get(client, config.managementPort(), "/ready", null);
+                ready = get(client, server.managementLocalAddress().getPort(), "/ready", null);
                 if (ready.body().contains("\"catalogueReloadFailed\":true")) break;
                 Thread.sleep(20);
             } while (System.nanoTime() < deadline);
             assertEquals(200, ready.statusCode());
             assertTrue(ready.body().contains("\"catalogueReloadFailed\":true"));
             assertTrue(ready.body().contains(changedId));
-            assertEquals(all.body(), get(client, config.port(), "/v2/maps", null).body());
+            assertEquals(all.body(), get(client, server.localAddress().getPort(), "/v2/maps", null).body());
         }
     }
 
@@ -252,28 +251,30 @@ class CataloguePublicationTest {
         publishFixture(List.of(new MapFamily(key, "Map", versions)), releases);
 
         var config = configuration();
-        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
+        var reload = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, reload::set);
+                var client = HttpClient.newHttpClient()) {
             var compatible = releases.getFirst().compatibility();
             String filter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible), StandardCharsets.UTF_8);
-            var summary = decodeFamilies(get(client, config.port(), "/v6/map-families?compatibility=" + filter, null));
+            var summary = decodeFamilies(get(client, server.localAddress().getPort(), "/v6/map-families?compatibility=" + filter, null));
             assertEquals(List.of(versions.get(3)), summary.getFirst().releases());
             filter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible.withNavigationFormat(100)), StandardCharsets.UTF_8);
-            var fallback = decodeFamilies(get(client, config.port(), "/v6/map-families?compatibility=" + filter, null));
+            var fallback = decodeFamilies(get(client, server.localAddress().getPort(), "/v6/map-families?compatibility=" + filter, null));
             assertEquals(List.of(versions.getLast()), fallback.getFirst().releases());
 
             String family = java.net.URLEncoder.encode(StrictJson.GSON.toJson(key), StandardCharsets.UTF_8);
             String history = "/v6/map-family-versions?family=" + family;
-            var first = get(client, config.port(), history, null);
+            var first = get(client, server.localAddress().getPort(), history, null);
             assertEquals(16, decodeVersions(first).size());
             assertEquals(20, decodeVersions(first).stream().mapToLong(row -> row.releases().getFirst().publicationSequence()).min().orElseThrow());
-            var second = get(client, config.port(), history + "&cursor=" + first.headers().firstValue("Veiled-Next-Cursor").orElseThrow(), null);
+            var second = get(client, server.localAddress().getPort(), history + "&cursor=" + first.headers().firstValue("Veiled-Next-Cursor").orElseThrow(), null);
             assertEquals(16, decodeVersions(second).size());
-            var last = get(client, config.port(), history + "&cursor=" + second.headers().firstValue("Veiled-Next-Cursor").orElseThrow(), null);
+            var last = get(client, server.localAddress().getPort(), history + "&cursor=" + second.headers().firstValue("Veiled-Next-Cursor").orElseThrow(), null);
             assertEquals(3, decodeVersions(last).size());
             assertTrue(last.headers().firstValue("Veiled-Next-Cursor").isEmpty());
-            assertEquals(second.body(), get(client, config.port(),
+            assertEquals(second.body(), get(client, server.localAddress().getPort(),
                 history + "&cursor=" + last.headers().firstValue("Veiled-Previous-Cursor").orElseThrow(), null).body());
-            assertEquals(first.body(), get(client, config.port(),
+            assertEquals(first.body(), get(client, server.localAddress().getPort(),
                 history + "&cursor=" + second.headers().firstValue("Veiled-Previous-Cursor").orElseThrow(), null).body());
 
             Path input = Files.createDirectory(root.resolve("newest"));
@@ -281,14 +282,11 @@ class CataloguePublicationTest {
             var store = new CatalogueStore(root);
             store.importRelease(input);
             String active = store.activationId();
-            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-            while (!get(client, config.managementPort(), "/ready", null).body().contains(active)) {
-                assertTrue(System.nanoTime() < deadline, "Relay did not activate the indexed import");
-                Thread.sleep(20);
-            }
+            reload.get().run();
+            assertTrue(get(client, server.managementLocalAddress().getPort(), "/ready", null).body().contains(active));
             var oldCursor = first.headers().firstValue("Veiled-Next-Cursor").orElseThrow();
-            assertEquals(409, get(client, config.port(), history + "&cursor=" + oldCursor, null).statusCode());
-            var current = decodeVersions(get(client, config.port(), history, null));
+            assertEquals(409, get(client, server.localAddress().getPort(), history + "&cursor=" + oldCursor, null).statusCode());
+            var current = decodeVersions(get(client, server.localAddress().getPort(), history, null));
             assertTrue(current.stream().anyMatch(row -> row.releases().getFirst().release().equals(newest)
                 && row.releases().getFirst().publicationSequence() == 36));
         }
@@ -301,19 +299,19 @@ class CataloguePublicationTest {
         store.importRelease(input);
 
         var config = configuration();
-        try (var server = new CatalogueServer(config); var client = HttpClient.newHttpClient()) {
-            assertEquals(404, get(client, config.port(), "/v2/map-releases/streamed", null).statusCode());
-            var modern = get(client, config.port(), "/v3/map-releases/streamed", null);
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null); var client = HttpClient.newHttpClient()) {
+            assertEquals(404, get(client, server.localAddress().getPort(), "/v2/map-releases/streamed", null).statusCode());
+            var modern = get(client, server.localAddress().getPort(), "/v3/map-releases/streamed", null);
             assertEquals(200, modern.statusCode());
             assertEquals(release, VersionedCatalogueJson.decodeRelease(StrictJson.parse(modern.body().getBytes(StandardCharsets.UTF_8))));
-            var historical = get(client, config.port(), "/v4/map-families", null);
-            var aware = get(client, config.port(), "/v5/map-families", null);
+            var historical = get(client, server.localAddress().getPort(), "/v4/map-families", null);
+            var aware = get(client, server.localAddress().getPort(), "/v5/map-families", null);
             assertEquals(406, historical.statusCode());
-            assertEquals(406, get(client, config.port(), "/v2/maps", null).statusCode());
+            assertEquals(406, get(client, server.localAddress().getPort(), "/v2/maps", null).statusCode());
             var families = net.methanium.veiled.hosting.catalogue.json.MapFamilyJson.decode(StrictJson.parse(aware.body().getBytes(StandardCharsets.UTF_8)));
             assertEquals(release, families.getFirst().releases().getFirst().release());
             String hash = release.selection().archiveSha256();
-            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + config.port() + "/v1/map-packages/" + hash)).build();
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.localAddress().getPort() + "/v1/map-packages/" + hash)).build();
             var packageBody = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(hash, PackageHashes.sha256(packageBody.body()));
         }
@@ -333,9 +331,9 @@ class CataloguePublicationTest {
         var config = configuration();
         var workersStarted = new CountDownLatch(1);
         var releaseWorkers = new CountDownLatch(1);
-        try (var server = new CatalogueServer(config);
-                var first = new Socket("127.0.0.1", config.port());
-                var second = new Socket("127.0.0.1", config.port());
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null);
+                var first = new Socket("127.0.0.1", server.localAddress().getPort());
+                var second = new Socket("127.0.0.1", server.localAddress().getPort());
                 var client = HttpClient.newHttpClient()) {
             var content = CatalogueServer.class.getDeclaredField("content");
             content.setAccessible(true);
@@ -355,12 +353,12 @@ class CataloguePublicationTest {
             assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
                 while (permits.availablePermits() != 0) Thread.sleep(5);
             });
-            try (var overflow = new Socket("127.0.0.1", config.port())) {
+            try (var overflow = new Socket("127.0.0.1", server.localAddress().getPort())) {
                 overflow.setSoTimeout(2_000);
                 assertEquals(-1, overflow.getInputStream().read());
             }
-            assertEquals(200, get(client, config.managementPort(), "/ready", null).statusCode());
-            assertEquals(404, get(client, config.managementPort(), "/v2/maps", null).statusCode());
+            assertEquals(200, get(client, server.managementLocalAddress().getPort(), "/ready", null).statusCode());
+            assertEquals(404, get(client, server.managementLocalAddress().getPort(), "/v2/maps", null).statusCode());
         } finally {
             releaseWorkers.countDown();
         }
@@ -376,16 +374,16 @@ class CataloguePublicationTest {
         }
         String hash = PackageHashes.sha256(archive);
         Files.move(archive, packages.resolve(hash));
-        var config = new RelayConfiguration("127.0.0.1", port(), root, 2, 1, port(), port(), port(), 4, 8,
-            RelayTransportPolicy.load(new Properties()), false, "127.0.0.1", port());
-        try (var server = new CatalogueServer(config); var slow = new Socket(); var fast = HttpClient.newHttpClient()) {
+        var config = new RelayConfiguration("127.0.0.1", 8080, root, 2, 1, 25570, 25571, 25572, 4, 8,
+            RelayTransportPolicy.load(new Properties()), false, "127.0.0.1", 8081);
+        try (var server = new CatalogueServer(config, CatalogueObservations.NONE, 0, 0, null); var slow = new Socket(); var fast = HttpClient.newHttpClient()) {
             slow.setReceiveBufferSize(1024);
             slow.setSoTimeout(2_000);
-            slow.connect(new java.net.InetSocketAddress("127.0.0.1", config.port()));
+            slow.connect(new java.net.InetSocketAddress("127.0.0.1", server.localAddress().getPort()));
             slow.getOutputStream().write(("GET /v1/map-packages/" + hash + " HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII));
             assertEquals("HTTP/1.1 200 OK", new String(slow.getInputStream().readNBytes(15), StandardCharsets.US_ASCII));
-            var result = get(fast, config.port(), "/v6/map-versions", null);
+            var result = get(fast, server.localAddress().getPort(), "/v6/map-versions", null);
             assertEquals(200, result.statusCode());
             assertTrue(decodeVersions(result).isEmpty());
         }
@@ -503,19 +501,15 @@ class CataloguePublicationTest {
         return store.activationId();
     }
 
-    private RelayConfiguration configuration() throws IOException {
-        return new RelayConfiguration("127.0.0.1", port(), root, 1, 1, port(), port(), port(), 4, 8,
-            RelayTransportPolicy.load(new Properties()), false, "127.0.0.1", port());
+    private RelayConfiguration configuration() {
+        return new RelayConfiguration("127.0.0.1", 8080, root, 1, 1, 25570, 25571, 25572, 4, 8,
+            RelayTransportPolicy.load(new Properties()), false, "127.0.0.1", 8081);
     }
 
     private static MapRelease release(String id, String description, int version) {
         var compatibility = new MapCompatibility("26.3", 1, 1, 1, "movement", "build", "registry", List.of("minecraft:overworld"));
         return new MapRelease(id, "Map", description, 4,
             new InstalledMapSelection("0".repeat(64), "map", 1, "world", 1), 100, compatibility, null, null, version);
-    }
-
-    private static int port() throws IOException {
-        try (var socket = new ServerSocket(0)) { return socket.getLocalPort(); }
     }
 
     private static HttpResponse<String> get(HttpClient client, int port, String path, String etag) throws Exception {

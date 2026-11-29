@@ -1,7 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.List;
@@ -65,13 +67,41 @@ final class LocalConnectorSearchTest {
     }
 
     @Test
+    void canRejectDistantConnectorsWithinTheWorkBoundOfAKnownJourney() throws IOException {
+        var first = point(0, ORIGIN);
+        var distant = point(1, ORIGIN.add(2, 0, 0));
+        var graph = new Pages(first, distant);
+        graph.available = true;
+        try (var search = search(graph, Set.of())) {
+            var candidates = List.of(first, distant);
+            var available = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
+                search.advance(candidates, new PathWork(40), true, Double.POSITIVE_INFINITY));
+            assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0)), available.attachments());
+            assertFalse(available.exhausted());
+
+            var work = new PathWork(2);
+            var bounded = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, search.advance(candidates, work, false, 1));
+            assertEquals(available.attachments(), bounded.attachments());
+            assertFalse(bounded.exhausted());
+            assertEquals(1, work.remaining());
+
+            var widened = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
+                search.advance(candidates, new PathWork(2), false, 2));
+            assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0),
+                new LocalConnectorSearch.Attachment(distant, 2)), widened.attachments());
+            assertTrue(widened.exhausted());
+        }
+    }
+
+    @Test
     void rejectsASeedAcrossAForbiddenDoor() throws IOException {
         var first = point(0, ORIGIN);
         var other = point(1, ORIGIN.add(1, 0, 0));
         var graph = new Pages(first, other);
         graph.available = true;
         try (var search = search(graph, Set.of(new BlockPos(1, 1, 0)))) {
-            var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, List.of(other)));
+            var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
+                search.advance(List.of(other), new PathWork(128), true, Double.POSITIVE_INFINITY));
             assertEquals(List.of(), complete.attachments());
         }
     }

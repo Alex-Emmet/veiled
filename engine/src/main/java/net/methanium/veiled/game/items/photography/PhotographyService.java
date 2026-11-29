@@ -124,6 +124,10 @@ public final class PhotographyService {
 
     public void openDevelopmentWindow(long tick) { development.openDevelopmentWindow(tick); }
 
+    public boolean developInstantly(UUID player, UUID developerId, UUID cassetteId, long tick) {
+        return development.developInstantly(player, developerId, cassetteId, tick);
+    }
+
     public void developEligiblePhotographs(long tick) {
         advanceDevelopment(tick, new net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget(Long.MAX_VALUE));
     }

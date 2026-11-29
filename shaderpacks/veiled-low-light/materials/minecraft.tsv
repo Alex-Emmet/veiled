@@ -1,0 +1,20 @@
+# key	faces	transmission	palette	emission	fullCube	rank	glow	blocks	optional light origin
+0	63	0	0	0	1	4	0	minecraft:stone minecraft:deepslate minecraft:cobblestone minecraft:stone_bricks minecraft:bricks minecraft:dirt minecraft:grass_block minecraft:sand minecraft:gravel minecraft:bedrock minecraft:obsidian minecraft:oak_planks minecraft:spruce_planks minecraft:dark_oak_planks minecraft:iron_block minecraft:gold_block
+1	0	0	1	14	0	5	1	minecraft:wall_torch
+2	0	0	1	15	0	5	1	minecraft:lantern minecraft:fire
+3	0	0	2	10	0	5	1	minecraft:soul_wall_torch minecraft:soul_lantern minecraft:soul_fire
+4	63	0	1	15	1	6	2	minecraft:glowstone minecraft:shroomlight minecraft:redstone_lamp:lit=true minecraft:ochre_froglight
+5	63	0	2	15	1	6	2	minecraft:sea_lantern minecraft:verdant_froglight
+6	63	0	3	15	1	6	2	minecraft:pearlescent_froglight
+7	0	0	1	15	0	5	2	minecraft:lava
+8	0	0	0	0	0	3	0	minecraft:glass minecraft:glass_pane minecraft:white_stained_glass minecraft:white_stained_glass_pane
+9	0	2	0	0	0	3	0	minecraft:blue_stained_glass minecraft:cyan_stained_glass minecraft:light_blue_stained_glass minecraft:blue_stained_glass_pane minecraft:cyan_stained_glass_pane minecraft:light_blue_stained_glass_pane minecraft:water
+10	0	3	0	0	0	3	0	minecraft:red_stained_glass minecraft:red_stained_glass_pane
+11	0	1	0	0	0	3	0	minecraft:oak_leaves minecraft:spruce_leaves minecraft:birch_leaves minecraft:oak_fence minecraft:spruce_fence minecraft:iron_bars
+12	63	0	0	0	0	4	0	minecraft:tinted_glass minecraft:redstone_lamp:lit=false
+13	0	1	1	7	0	5	0	minecraft:redstone_torch:lit=true minecraft:redstone_wall_torch:lit=true
+14	0	1	1	1	0	5	0	minecraft:brown_mushroom
+15	0	0	0	0	0	3	0	minecraft:wheat minecraft:carrots minecraft:potatoes minecraft:beetroots
+16	0	0	0	0	0	3	0	minecraft:short_grass minecraft:tall_grass minecraft:fern minecraft:large_fern minecraft:dandelion minecraft:poppy minecraft:dead_bush
+17	0	0	1	14	0	5	1	minecraft:torch	floorTorch
+18	0	0	2	10	0	5	1	minecraft:soul_torch	floorTorch

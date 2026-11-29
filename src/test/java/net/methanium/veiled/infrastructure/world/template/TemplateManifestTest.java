@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -53,6 +54,7 @@ class TemplateManifestTest {
         }
     }
 
+    @Tag("large-fixture")
     @Test
     void streamedManifestRejectsUndeclaredFilesAndCorruptInventory() throws IOException {
         arrangeTemplate();

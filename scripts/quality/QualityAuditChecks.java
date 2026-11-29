@@ -58,7 +58,8 @@ public final class QualityAuditChecks {
         Path generated = inventoryRoot.resolve("build/generated/Generated.java");
         Files.createDirectories(generated.getParent());
         Files.writeString(generated, "class Generated {}\n");
-        var inventory = SourceInventory.read(inventoryRoot, new JavaLines());
+        var exclusions = java.util.Set.copyOf(Files.readAllLines(Path.of(args[1])));
+        var inventory = SourceInventory.read(inventoryRoot, new JavaLines(), exclusions);
         require(inventory.files().size() == 1 && inventory.files().getFirst().path().endsWith("NamedBuild.java"), "path-scoped exclusions");
         System.out.println("Quality checks passed: " + checks);
     }

@@ -6,6 +6,7 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.infrastructure.navigation.storage.PathPreviewStore;
 import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
 import net.methanium.veiled.map.navigation.CompiledPathPreview;
+import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -133,11 +134,12 @@ public final class MapEditorWorkspace {
             net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Outcome.RUNNING,
             net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Finalization.NOT_TERMINAL, null);
     }
-    public boolean progressPhase(UUID operation, net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase phase) {
+    public boolean progressPhase(UUID operation, EditorSaveProgress.Phase phase, EditorSaveProgress.Units compilation) {
         if (progress == null || !progress.operationId().equals(operation)
-                || progress.outcome() != net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Outcome.RUNNING || progress.phase() == phase) return false;
-        progress = new net.methanium.veiled.map.authoring.progress.EditorSaveProgress(operation, ++progressSequence, progress.purpose(), progress.origin(),
-            phase, progress.outcome(), progress.finalization(), null);
+                || progress.outcome() != EditorSaveProgress.Outcome.RUNNING
+                || progress.phase() == phase && java.util.Objects.equals(progress.compilation(), compilation)) return false;
+        progress = new EditorSaveProgress(operation, ++progressSequence, progress.purpose(), progress.origin(),
+            phase, progress.outcome(), progress.finalization(), null, compilation);
         return true;
     }
     public void finishProgress(UUID operation, net.methanium.veiled.map.publication.PublicationOutcome outcome) {

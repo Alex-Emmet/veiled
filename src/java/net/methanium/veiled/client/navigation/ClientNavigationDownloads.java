@@ -12,6 +12,10 @@ import java.util.function.Predicate;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentAssembler;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
@@ -36,6 +40,7 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     }
 
     private static final class Request<T> {
+        final long started = System.nanoTime();
         int attempts, deadline, length;
         NavigationFragmentAssembler assembler;
         WorldIoExecutor.CancellableSubmission<T> decode;
@@ -57,22 +62,33 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
     private final NavigationAccounting accounting;
     private final WorldIoExecutor worker;
     private final int capacity;
+    private final PerformanceStage stage;
+    private final PerformanceCounter requests;
     private final Function<K, NavigationTransferAddress> address;
     private final Decoder<K, T> decoder;
     private final Consumer<T> release;
+    private final Runnable decoded;
     private final LinkedHashMap<K, Request<T>> outstanding = new LinkedHashMap<>();
     private final ArrayDeque<Completion<K, T>> completed = new ArrayDeque<>();
     private boolean closed;
 
     ClientNavigationDownloads(NavigationManifestPayload manifest, NavigationAccounting accounting, WorldIoExecutor worker,
-            int capacity, Function<K, NavigationTransferAddress> address, Decoder<K, T> decoder, Consumer<T> release) {
+            int capacity, PerformanceStage stage, PerformanceCounter requests, Function<K, NavigationTransferAddress> address,
+            Decoder<K, T> decoder, Consumer<T> release, Runnable decoded) {
         this.manifest = manifest;
         this.accounting = accounting;
         this.worker = worker;
         this.capacity = capacity;
+        this.stage = stage;
+        this.requests = requests;
         this.address = address;
         this.decoder = decoder;
         this.release = release;
+        this.decoded = decoded;
+    }
+
+    synchronized boolean pending(Predicate<K> matches) {
+        return outstanding.keySet().stream().anyMatch(matches);
     }
 
     synchronized void request(Set<K> keys, int tick, Predicate<K> cached, BiConsumer<K, Throwable> failed) {
@@ -82,11 +98,29 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
             if (outstanding.containsKey(key) || cached.test(key)) continue;
             var request = new Request<T>();
             outstanding.put(key, request);
+            PerformanceRegistry.shared.add(requests, 1);
             send(key, request, tick, failed);
         }
     }
 
     synchronized void tick(int tick, BiConsumer<K, T> installed, BiConsumer<K, Throwable> failed) {
+        installDecoded(tick, installed, failed);
+        for (var entry : List.copyOf(outstanding.entrySet())) {
+            var request = entry.getValue();
+            if (request.decode != null || tick < request.deadline) continue;
+            request.releaseAssembly();
+            if (request.attempts >= MAX_ATTEMPTS) {
+                var failure = new NavigationAssetException(NavigationAssetException.Kind.TRANSIENT_TRANSFER,
+                    "Navigation asset transfer exhausted its retries", null);
+                fail(entry.getKey(), failure, failed);
+            } else {
+                PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PAGE_TRANSFER_RETRIES, 1);
+                send(entry.getKey(), request, tick, failed);
+            }
+        }
+    }
+
+    synchronized void installDecoded(int tick, BiConsumer<K, T> installed, BiConsumer<K, Throwable> failed) {
         while (!completed.isEmpty()) {
             var outcome = completed.removeFirst();
             var request = outcome.request();
@@ -103,19 +137,7 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
             } else {
                 outstanding.remove(outcome.key());
                 installed.accept(outcome.key(), outcome.value());
-            }
-        }
-
-        for (var entry : List.copyOf(outstanding.entrySet())) {
-            var request = entry.getValue();
-            if (request.decode != null || tick < request.deadline) continue;
-            request.releaseAssembly();
-            if (request.attempts >= MAX_ATTEMPTS) {
-                var failure = new NavigationAssetException(NavigationAssetException.Kind.TRANSIENT_TRANSFER,
-                    "Navigation asset transfer exhausted its retries", null);
-                fail(entry.getKey(), failure, failed);
-            } else {
-                send(entry.getKey(), request, tick, failed);
+                PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - request.started);
             }
         }
     }
@@ -153,8 +175,10 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
         var assembler = request.assembler;
         request.assembler = null;
         var cancellation = new IoCancellation();
+        long submitted = System.nanoTime();
         var work = worker.submitCancellable(() -> {
-            try (var encoded = assembler.finish()) {
+            PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
+            try (var ignored = PerformanceTimer.start(stage); var encoded = assembler.finish()) {
                 return decoder.decode(key, encoded.copy(0, encoded.length()), cancellation::check);
             }
         }, cancellation::request, release);
@@ -168,9 +192,15 @@ final class ClientNavigationDownloads<K, T> implements AutoCloseable {
         });
     }
 
-    private synchronized void publish(Completion<K, T> completion) {
-        if (!closed && outstanding.get(completion.key()) == completion.request()) completed.addLast(completion);
-        else discard(completion.value());
+    private void publish(Completion<K, T> completion) {
+        synchronized (this) {
+            if (closed || outstanding.get(completion.key()) != completion.request()) {
+                discard(completion.value());
+                return;
+            }
+            completed.addLast(completion);
+        }
+        decoded.run();
     }
 
     private void fail(K key, Throwable failure, BiConsumer<K, Throwable> failed) {

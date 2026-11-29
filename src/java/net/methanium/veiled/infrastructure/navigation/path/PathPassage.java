@@ -79,7 +79,7 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
         private PathPassage passage;
         private Vec3 position;
         private double cost;
-        private long chunk, pieces;
+        private long chunk, pieces, segments;
         private int offset;
         private PathAssetKey awaiting;
 
@@ -89,9 +89,15 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
         }
 
         PathAssetKey awaiting() { return awaiting; }
+        long chunk() { return chunk; }
         double cost() { return cost; }
+        long segments() { return segments; }
 
         Availability check(PathPassage request, PathWork work) throws IOException {
+            return check(request, work, Long.MAX_VALUE);
+        }
+
+        Availability check(PathPassage request, PathWork work, long requiredSegments) throws IOException {
             awaiting = null;
             if (!request.equals(passage)) {
                 passage = request;
@@ -100,23 +106,25 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
                 pieces = request.firstPiece();
                 offset = request.firstOffset();
                 cost = 0;
+                segments = 0;
                 if (!context.allows(position, List.of(), List.of())) return finish(false);
             }
             while (chunk < request.chunks()) {
-                if (!work.available()) return Availability.INCOMPLETE;
+                if (segments >= requiredSegments || !work.available()) return Availability.INCOMPLETE;
                 try (var lease = request.acquire(assets, chunk)) {
                     if (lease == null) {
                         awaiting = request.key(chunk);
                         return Availability.MISSING;
                     }
                     var loaded = lease.value();
-                    while (offset < loaded.size() && work.take()) {
+                    while (offset < loaded.size() && segments < requiredSegments && work.take()) {
                         var piece = loaded.get(offset++);
                         if (++pieces > request.pieces() || !position.equals(piece.from()))
                             throw new IOException("Discontinuous path passage");
                         if (!context.allows(position, piece.passage(), piece.portals())) return finish(false);
                         position = piece.to();
                         cost += piece.cost();
+                        segments = Math.addExact(segments, piece.passage().size());
                     }
                     if (offset < loaded.size()) return Availability.INCOMPLETE;
                 }

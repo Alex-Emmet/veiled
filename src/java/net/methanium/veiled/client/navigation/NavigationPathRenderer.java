@@ -1,13 +1,15 @@
 package net.methanium.veiled.client.navigation;
 
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.participant.PositionView;
-import net.methanium.veiled.spatial.GuidanceTarget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
@@ -20,11 +22,14 @@ public final class NavigationPathRenderer {
     private static long geometryRevision;
     private static int routeSegment;
     private static double routeFraction;
-    private static GuidanceTarget boundTarget;
-    private static ClientLevel targetLevel;
+    private static int blockedSegment = -1;
+    private static Connector connector;
+    private static final AtomicReference<FirstDraw> firstDraw = new AtomicReference<>();
 
     record Accepted(NavigationSurfaceCache.GeometryKey key, RouteSupportSnapshot support, long startSegment,
-                    double base, int segment, double fraction, boolean arrived) {}
+                    double base, int segment, double fraction, Connector connector, int blockedSegment, boolean arrived) {}
+    record Connector(Vec3 from, List<Vec3> passage, double fraction) {}
+    private record FirstDraw(long context, long generation, long started, long acceptedAt, PerformanceStage stage) {}
 
     private NavigationPathRenderer() {}
 
@@ -54,6 +59,8 @@ public final class NavigationPathRenderer {
         acceptedLevel = Minecraft.getInstance().level;
         routeSegment = 0;
         routeFraction = 0;
+        connector = null;
+        blockedSegment = -1;
     }
 
     public static void progress(int segmentIndex) { progress(segmentIndex, 0); }
@@ -64,11 +71,31 @@ public final class NavigationPathRenderer {
         routeSegment = segmentIndex;
     }
 
+    static void connector(Connector next) { connector = next; }
+
+    static void clipAt(int segment) { blockedSegment = segment; }
+
+    static void trackFirstDraw(long context, long generation, long started, long acceptedAt, PerformanceStage stage) {
+        firstDraw.set(new FirstDraw(context, generation, started, acceptedAt, stage));
+    }
+
+    static void routeDrawn(NavigationSurfaceCache.GeometryKey key) {
+        var pending = firstDraw.get();
+        if (pending != null && pending.context() == key.context() && pending.generation() == key.acceptedRoute()
+                && firstDraw.compareAndSet(pending, null)) {
+            long drawnAt = System.nanoTime();
+            PerformanceRegistry.shared.recordWall(pending.stage(), drawnAt - pending.started());
+            PerformanceRegistry.shared.recordWall(PerformanceStage.NAVIGATION_ROUTE_DRAW_WAIT, drawnAt - pending.acceptedAt());
+        }
+    }
+
     public static void clear() {
+        firstDraw.set(null);
         guidance = null;
         spatialGuidance = null;
         support = null;
         acceptedLevel = null;
+        connector = null;
         NavigationSurfaceRenderer.invalidateGeometry();
     }
 
@@ -81,8 +108,8 @@ public final class NavigationPathRenderer {
             if (!dimension.equals(route.dimension()) || !ClientSpatialState.matches(route.target().contextId(), route.contextSequence())
                     || !route.target().equals(ClientSpatialState.target())) return null;
             return new Accepted(new NavigationSurfaceCache.GeometryKey(connection, context, route.generation(), geometryRevision,
-                RouteSurface.HALF_WIDTH), support, route.startSegment(), route.startDistance(), routeSegment, routeFraction,
-                route.target().destination().contains(body.x, body.y, body.z));
+                RouteSurface.HALF_WIDTH), support, route.startSegment(), route.startDistance(), routeSegment, routeFraction, connector,
+                blockedSegment, route.target().destination().contains(body.x, body.y, body.z));
         }
         var legacy = guidance;
         if (context != 0 || legacy == null || !dimension.equals(legacy.destination().levelId())
@@ -93,23 +120,7 @@ public final class NavigationPathRenderer {
         boolean arrived = dx * dx + dz * dz <= destination.radius() * destination.radius()
             && Math.abs(body.y - destination.y()) <= PositionRegion.DEFAULT_VERTICAL_TOLERANCE;
         return new Accepted(new NavigationSurfaceCache.GeometryKey(connection, context, geometryRevision, geometryRevision,
-            RouteSurface.HALF_WIDTH), support, 0, 0, routeSegment, routeFraction, arrived);
-    }
-
-    static PositionTarget destination(ClientLevel level, String dimension) {
-        var context = ClientSpatialState.context();
-        var target = ClientSpatialState.target();
-        if (boundTarget != target) {
-            boundTarget = target;
-            targetLevel = target == null ? null : level;
-        }
-        return context != null && target != null && targetLevel == level && context.dimension().equals(dimension)
-            ? target.destination() : null;
-    }
-
-    static void clearTarget() {
-        boundTarget = null;
-        targetLevel = null;
+            RouteSurface.HALF_WIDTH), support, 0, 0, routeSegment, routeFraction, null, -1, arrived);
     }
 
     public static boolean matches(NavigationRoutePayload payload, PlayerGameView view) {

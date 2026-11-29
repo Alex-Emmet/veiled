@@ -119,7 +119,7 @@ public final class NavigationArtifactStore {
             var path = path(template, revision);
             file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
             int format = format(file);
-            if (format == PagedNavigationFile.STABLE_DESTINATION_FORMAT)
+            if (PagedNavigationFile.stableDestinations(format))
                 throw new InvalidNavigationArtifactException("Stable navigation destinations require their pinned source receipt");
             if (format != PagedNavigationFile.SHARDED_ROUTED_FORMAT
                     && !input.boundary().equals(net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1))
@@ -254,10 +254,17 @@ public final class NavigationArtifactStore {
 
     public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(IndexedSource indexed, Executor cpu, Executor io,
             Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+        return preparePhysical(indexed.geometry, indexed, cpu, io, checkpoint, cleanupAdmission, null, null);
+    }
+
+    public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(CapturedMapGeometry geometry, IndexedSource indexed,
+            Executor cpu, Executor io, Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission,
+            net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow partitions,
+            net.methanium.veiled.infrastructure.world.preparation.PreparationTrace trace) {
         try {
             checkpoint.run();
-            return StagedShardedPhysicalNavigation.prepareAsync(stagingDirectory(), indexed.geometry,
-                indexed.anchors, cpu, io, checkpoint, cleanupAdmission);
+            return StagedShardedPhysicalNavigation.prepareAsync(stagingDirectory(), geometry,
+                indexed == null ? null : indexed.anchors, cpu, io, checkpoint, cleanupAdmission, partitions, trace);
         } catch (IOException | RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -281,6 +288,10 @@ public final class NavigationArtifactStore {
     public StagedNavigationArtifact sealIndexed(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
             RoadWitnessSpool witnesses, Runnable checkpoint) throws IOException {
         return seal(stagingDirectory(), indexed, physical, witnesses, checkpoint);
+    }
+
+    public StagedNavigationArtifact sealPrepared(StagedShardedPhysicalNavigation physical, Runnable checkpoint) throws IOException {
+        return seal(stagingDirectory(), null, physical, null, checkpoint);
     }
 
     private StagedNavigationArtifact prepareStaged(CapturedMapGeometry geometry, IndexedSource indexed, Runnable checkpoint)

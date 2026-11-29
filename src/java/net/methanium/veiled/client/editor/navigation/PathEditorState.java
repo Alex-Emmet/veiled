@@ -25,7 +25,7 @@ final class PathEditorState {
     void setEnabled(boolean value) {
         if (enabled == value) return;
         enabled = value;
-        setMode(PathEditorTool.Mode.LINK);
+        if (!value) setMode(PathEditorTool.Mode.LINK);
     }
 
     void setMode(PathEditorTool.Mode next) {

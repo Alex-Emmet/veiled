@@ -3,7 +3,9 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
@@ -22,13 +24,18 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class LocalConnectorSearch implements AutoCloseable {
+    private static final int PAGE_BATCH_SIZE = 8;
+
     record Attachment(CompiledPathNetwork.Point point, double cost) {}
+    private record Direct(Attachment attachment, NavigationSeedValidator.Seed seed) {}
     sealed interface Step {
         record Found(NavigationRoute route, Set<BlockPos> portals) implements Step {}
-        record AwaitingPage(Key page) implements Step {}
+        record AwaitingPage(Set<Key> pages) implements Step {
+            Key page() { return pages.iterator().next(); }
+        }
         record Incomplete() implements Step {}
         record LimitReached() implements Step {}
-        record Complete(List<Attachment> attachments) implements Step {}
+        record Complete(List<Attachment> attachments, boolean exhausted) implements Step {}
     }
 
     record Frontier(NavigationNodeRef node, double cost) {}
@@ -48,6 +55,8 @@ final class LocalConnectorSearch implements AutoCloseable {
     private long seedShard, edgeOffset, edgeCount;
     private Frontier expanding;
     private Extracting extracting;
+    private Direct direct;
+    private CompiledPathNetwork.Point exactSeed;
 
     LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy) {
         this.graph = graph;
@@ -59,22 +68,96 @@ final class LocalConnectorSearch implements AutoCloseable {
         seedPages.addAll(NavigationSeedValidator.candidatePages(context.origin()));
     }
 
+    LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy,
+            CompiledPathNetwork.Point start) {
+        this(graph, context, policy);
+        seedPages.clear();
+        exactSeed = start;
+    }
+
     Step advance(List<CompiledPathNetwork.Point> candidates, PathWork work) throws IOException {
+        return advance(candidates, work, false, Double.POSITIVE_INFINITY);
+    }
+
+    Step advance(List<CompiledPathNetwork.Point> candidates, PathWork work, boolean first, double upperBound) throws IOException {
         try {
-            return advanceAvailable(candidates, work);
+            return advanceAvailable(candidates, work, first, upperBound);
         } catch (NavigationPagePending pending) {
-            return new Step.AwaitingPage(pending.key());
+            return awaitExpansion(pending.key());
         }
     }
 
-    private Step advanceAvailable(List<CompiledPathNetwork.Point> candidates, PathWork work) throws IOException {
+    private Step awaitExpansion(Key required) throws IOException {
+        var missing = new LinkedHashSet<Key>();
+        missing.add(required);
+        // An adjacency transfer can include neighboring nodes' adjacency pages from the same shard.
+        var requestedAdjacencyShards = new HashSet<Key>();
+        if (required.kind() != ShardedNavigationPage.Kind.NODES && required.firstOrdinal() == 0)
+            requestedAdjacencyShards.add(Key.nodes(required.coordinate(), required.shard()));
+        for (var entry : store.leadingEntries(PAGE_BATCH_SIZE)) {
+            if (missing.size() == PAGE_BATCH_SIZE) break;
+            var node = entry.node();
+            if (store.settled(node) || store.get(node).cost() != entry.cost()) continue;
+
+            var key = Key.nodes(node.page(), node.shard());
+            switch (graph.acquire(key)) {
+                case NavigationPageLookup.Available(var lease) -> {
+                    try (lease) {
+                        if (!requestedAdjacencyShards.contains(key) && node.localId() < lease.nodeCount()
+                                && lease.node(node.localId()).outgoing() > 0
+                                && addMissing(missing, Key.adjacency(node, ShardedNavigationPage.Kind.OUTGOING, 0)))
+                            requestedAdjacencyShards.add(key);
+                    }
+                }
+                case NavigationPageLookup.Missing ignored -> missing.add(key);
+                default -> {}
+            }
+        }
+        return new Step.AwaitingPage(Collections.unmodifiableSet(missing));
+    }
+
+    private boolean addMissing(Set<Key> missing, Key key) {
+        if (missing.contains(key)) return false;
+        return switch (graph.acquire(key)) {
+            case NavigationPageLookup.Available(var lease) -> {
+                lease.close();
+                yield false;
+            }
+            case NavigationPageLookup.Missing ignored -> missing.add(key);
+            default -> false;
+        };
+    }
+
+    private Step advanceAvailable(List<CompiledPathNetwork.Point> candidates, PathWork work, boolean first,
+            double upperBound) throws IOException {
+        if (first && seedPage < seedPages.size() && work.available() && !context.climbing()) {
+            for (var point : candidates) {
+                if (point.position().equals(context.origin())) continue;
+                var connector = seeds.to(point.position());
+                if (connector == null) continue;
+
+                try {
+                    var node = graph.requireNode(point.binding()).geometry();
+                    if (node.kind() != NavigationNodeKind.GROUND || !node.position().equals(point.position()))
+                        throw new IOException("Compiled path point binding mismatch");
+                } catch (NavigationPagePending pending) {
+                    return new Step.AwaitingPage(Set.of(pending.key()));
+                }
+                work.take();
+                direct = new Direct(new Attachment(point, connector.cost()), connector);
+                return new Step.Complete(List.of(direct.attachment()), false);
+            }
+        }
         var seed = seed(work);
         if (seed != null) return seed;
-        if (allSettled(candidates)) return complete(candidates);
+        var attachments = attachments(candidates);
+        if (attachments.size() == candidates.size()) return new Step.Complete(attachments, true);
+        if (first && !attachments.isEmpty()) return new Step.Complete(attachments, false);
         while (work.available()) {
             if (expanding == null) {
                 var next = store.peek();
-                if (next == null) return complete(candidates);
+                if (next == null) return new Step.Complete(attachments(candidates), true);
+                if (next.cost() > upperBound) return new Step.Complete(attachments(candidates), false);
 
                 if (store.settled(next.node()) || next.cost() != store.get(next.node()).cost()) {
                     work.take();
@@ -94,7 +177,11 @@ final class LocalConnectorSearch implements AutoCloseable {
                 work.take();
                 store.remove();
                 store.settle(ref);
-                if (allSettled(candidates)) return complete(candidates);
+                if (candidates.stream().anyMatch(point -> point.binding().equals(ref))) {
+                    attachments = attachments(candidates);
+                    if (attachments.size() == candidates.size()) return new Step.Complete(attachments, true);
+                    if (first) return new Step.Complete(attachments, false);
+                }
             }
 
             if (edgeOffset == edgeCount) {
@@ -119,12 +206,24 @@ final class LocalConnectorSearch implements AutoCloseable {
     }
 
     private Step seed(PathWork work) throws IOException {
+        if (exactSeed != null) {
+            if (!work.take()) return new Step.Incomplete();
+            var parent = new Parent(null, List.of(), List.of(), TraversalType.WALK);
+            offer(exactSeed.binding(), new Label(0, exactSeed.position(), parent));
+            exactSeed = null;
+        }
         while (seedPage < seedPages.size()) {
             if (!work.available()) return new Step.Incomplete();
             var page = seedPages.get(seedPage);
             var key = Key.nodes(page, seedShard);
             switch (graph.acquire(key)) {
-                case NavigationPageLookup.Missing ignored -> { return new Step.AwaitingPage(key); }
+                case NavigationPageLookup.Missing ignored -> {
+                    var missing = new LinkedHashSet<Key>();
+                    missing.add(key);
+                    for (int i = seedPage + 1; i < seedPages.size() && missing.size() < PAGE_BATCH_SIZE; i++)
+                        addMissing(missing, Key.nodes(seedPages.get(i), 0));
+                    return new Step.AwaitingPage(Collections.unmodifiableSet(missing));
+                }
                 case NavigationPageLookup.Absent ignored -> {
                     work.take();
                     seedPage++;
@@ -175,26 +274,33 @@ final class LocalConnectorSearch implements AutoCloseable {
         return true;
     }
 
-    private boolean allSettled(List<CompiledPathNetwork.Point> candidates) throws IOException {
-        for (var candidate : candidates) {
-            if (!store.settled(candidate.binding())) return false;
-        }
-        return true;
-    }
-
-    private Step complete(List<CompiledPathNetwork.Point> candidates) throws IOException {
+    List<Attachment> attachments(List<CompiledPathNetwork.Point> candidates) throws IOException {
         var attachments = new ArrayList<Attachment>(candidates.size());
         for (var point : candidates) {
-            if (!store.settled(point.binding())) continue;
+            boolean directPoint = direct != null && direct.attachment().point().equals(point);
+            if (!store.settled(point.binding())) {
+                if (directPoint) attachments.add(direct.attachment());
+                continue;
+            }
             var label = store.get(point.binding());
             if (!label.position().equals(point.position()))
                 throw new IOException("Compiled path point binding mismatch");
-            attachments.add(new Attachment(point, label.cost()));
+            attachments.add(directPoint && direct.attachment().cost() < label.cost()
+                ? direct.attachment() : new Attachment(point, label.cost()));
         }
-        return new Step.Complete(List.copyOf(attachments));
+        return List.copyOf(attachments);
     }
 
     Step extract(NavigationNodeRef target, PathWork work) throws IOException {
+        if (direct != null && direct.attachment().point().binding().equals(target)
+                && (!store.settled(target) || direct.attachment().cost() <= store.get(target).cost())) {
+            var seed = direct.seed();
+            var points = new ArrayList<Vec3>(seed.passage().size() + 1);
+            points.add(context.origin());
+            points.addAll(seed.passage());
+            var route = new NavigationRoute(points, Collections.nCopies(seed.passage().size(), seed.traversal()));
+            return new Step.Found(route, Set.copyOf(seed.portals()));
+        }
         if (extracting == null) extracting = new Extracting(target);
         while (extracting.current != null && work.take()) {
             var parent = store.get(extracting.current).parent();
@@ -221,6 +327,7 @@ final class LocalConnectorSearch implements AutoCloseable {
 
     long retainedUnits() {
         long units = store.retainedUnits() + seedPages.size();
+        if (direct != null) units += 4L + direct.seed().passage().size() + direct.seed().portals().size();
         if (extracting != null) units += extracting.points.size() + extracting.types.size() + extracting.portals.size();
         return units;
     }

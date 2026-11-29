@@ -25,7 +25,7 @@ public record PublishedNavigationInput(PinnedNavigationIdentity identity, Source
         int format = receipt.compatibility().formatVersion();
         var movement = NavigationGraph.STANDARD_PLAYER;
         var legacy = NavigationValidationReceipt.publicationCompatibility(format, movement, NavigationValidationInput.from(definition));
-        if (format != PagedNavigationFile.STABLE_DESTINATION_FORMAT && receipt.compatibility().equals(legacy)) return null;
+        if (!PagedNavigationFile.stableDestinations(format) && receipt.compatibility().equals(legacy)) return null;
 
         if (pin == null || !PagedNavigationFile.shardedPaths(format)) {
             throw new InvalidNavigationArtifactException("Pinned navigation source is unavailable");

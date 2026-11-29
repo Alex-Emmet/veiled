@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import net.methanium.veiled.map.cartography.raster.ColoredPixelStroke;
 import net.methanium.veiled.map.cartography.raster.PixelStroke;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 class CartographyAuthoringTest {
@@ -124,6 +125,7 @@ class CartographyAuthoringTest {
         });
         assertEquals(List.of(3, 2, 1, 0, 4), samples);
     }
+    @Tag("large-fixture")
     @Test void brushesRejectCellsBeyondTheirPixelBudget() {
         var plain = new PixelStroke(513, 512, 1, 0xFFFFFFFF);
         var colored = new ColoredPixelStroke(513, 512, 1);

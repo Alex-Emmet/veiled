@@ -11,6 +11,7 @@ import net.methanium.veiled.client.editor.cartography.EditorCartographyPreview;
 import net.methanium.veiled.client.screen.cartography.viewer.CartographyViewSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
 import java.util.function.BooleanSupplier;
@@ -26,6 +27,7 @@ import java.util.UUID;
 import net.methanium.veiled.client.editor.navigation.ClientPathSource;
 
 import net.methanium.veiled.network.view.cartography.MapEditorView;
+import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
 import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.authoring.target.EditorTargetKind;
 
@@ -273,12 +275,23 @@ public final class ClientMapEditorState {
         capturedRegion(null, null, 0);
     }
     private static MapEditorView view;
-    private static net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress;
-    public static net.methanium.veiled.map.authoring.progress.EditorSaveProgress saveProgress() { return saveProgress; }
-    public static void acceptSaveProgress(UUID sessionId, net.methanium.veiled.map.authoring.progress.EditorSaveProgress incoming) {
+    private static EditorSaveProgress saveProgress;
+    private static final EditorSaveActionBar saveActionBar = new EditorSaveActionBar();
+
+    public static EditorSaveProgress saveProgress() { return saveProgress; }
+
+    public static void acceptSaveProgress(UUID sessionId, EditorSaveProgress incoming) {
         if (view == null || !view.sessionId().equals(sessionId)) return;
-        if (saveProgress == null || incoming.sequence() > saveProgress.sequence()) saveProgress = incoming;
+        if (saveProgress == null || incoming.sequence() > saveProgress.sequence()) {
+            saveProgress = incoming;
+            saveActionBar.accept(incoming);
+        }
     }
+
+    public static Component nextSaveActionBarText() {
+        return EditorSavePresentation.text(saveActionBar.nextVisible());
+    }
+
     private static EditorTarget selectedTarget;
     private record IssueSelection(String code, String path, EditorTarget target,
             net.methanium.veiled.map.cartography.editing.CartographyIssueTarget cartography,
@@ -347,11 +360,6 @@ public final class ClientMapEditorState {
 
     public static EditorTarget selectedTarget() { return selectedTarget; }
     public static void select(EditorTarget target) { selectedTarget = target; }
-    public static void togglePathTool() {
-        net.methanium.veiled.client.editor.navigation.PathEditorTool.setEnabled(
-            !net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled());
-    }
-
     public static void acceptIssuePage(net.methanium.veiled.network.payload.cartography.MapEditorIssuePagePayload payload) {
         MapEditorView incoming = payload.view();
         if (!validation.query().equals(payload.query()) || !validation.severityId().equals(payload.severity()) || !validation.categoryId().equals(payload.category())
@@ -370,8 +378,12 @@ public final class ClientMapEditorState {
                 || incoming.pathSource().revision() == view.pathSource().revision()
                     && incoming.pathSource().repositoryRevision() == view.pathSource().repositoryRevision()
                     && !incoming.pathSource().equals(view.pathSource()))) return;
-        if (newSession) { clearCartography(); validation.clear(); saveProgress = null; }
-        else if (incoming.cartography().revision() != view.cartography().revision()) {
+        if (newSession) {
+            clearCartography();
+            validation.clear();
+            saveProgress = null;
+            saveActionBar.clear();
+        } else if (incoming.cartography().revision() != view.cartography().revision()) {
             pendingStroke = java.util.List.of();
             cartographyPages.clear();
             cartographyOverlays.clear();
@@ -401,7 +413,10 @@ public final class ClientMapEditorState {
     }
 
     public static void close(UUID sessionId) {
-        if (view != null && view.sessionId().equals(sessionId)) resetAttachment();
+        if (view != null && view.sessionId().equals(sessionId)) {
+            saveActionBar.detach();
+            resetAttachment();
+        }
     }
 
     private static void resetAttachment() {
@@ -422,6 +437,7 @@ public final class ClientMapEditorState {
     }
 
     public static void clear() {
+        saveActionBar.clear();
         resetAttachment();
         hiddenOverlays.clear();
         hiddenOverlays.addAll(java.util.Set.of("order", "pairing"));

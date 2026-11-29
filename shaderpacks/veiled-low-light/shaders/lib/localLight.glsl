@@ -1,0 +1,30 @@
+#ifndef VEILED_LOCALLIGHT_GLSL
+#define VEILED_LOCALLIGHT_GLSL
+
+uniform int heldItemId;
+uniform int heldItemId2;
+uniform int heldBlockLightValue;
+uniform int heldBlockLightValue2;
+uniform int veiledHeldLanternProxyHands;
+uniform bool firstPersonCamera;
+uniform bool isSpectator;
+
+const vec3 blockLightColor = vec3(0.73, 0.86, 1.02);
+
+float heldLight(int item, int level, float distanceToLight) {
+    float strength = item == 10001 ? 1.0 : clamp(float(level) / 15.0, 0.0, 1.0);
+    float falloff = max(1.0 - distanceToLight / (4.0 + 4.0 * strength), 0.0);
+    return strength * falloff * falloff;
+}
+
+vec3 heldIrradiance(vec3 viewPosition) {
+    if (!firstPersonCamera || isSpectator) return vec3(0.0);
+
+    float main = heldItemId == 10001 && (veiledHeldLanternProxyHands & 1) != 0 ? 0.0 : heldLight(heldItemId, heldBlockLightValue,
+        length(viewPosition - vec3(0.28, -0.42, 0.0)));
+    float other = heldItemId2 == 10001 && (veiledHeldLanternProxyHands & 2) != 0 ? 0.0 : heldLight(heldItemId2, heldBlockLightValue2,
+        length(viewPosition - vec3(-0.28, -0.42, 0.0)));
+    return blockLightColor * (main + other);
+}
+
+#endif

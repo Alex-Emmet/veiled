@@ -53,7 +53,7 @@ class ClientMapEditorStateTest {
         UUID first = UUID.randomUUID();
         ClientMapEditorState.update(view(first, 0));
         ClientMapEditorState.select(EditorTarget.daySpawn());
-        ClientMapEditorState.togglePathTool();
+        PathEditorTool.setEnabled(true);
         ClientMapEditorState.cartographyPage("bridge");
         ClientMapEditorState.pendingStroke(List.of(new net.methanium.veiled.map.cartography.model.MapPoint(1, 2)));
         ClientMapEditorState.capturedRegion("region", "bridge", 1);

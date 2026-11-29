@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.minecraft.world.phys.Vec3;
 
@@ -57,6 +60,23 @@ final class JourneyPassages implements Closeable {
         var to = readPosition();
         return new PathPassage((flags & 1) != 0, id, from, to, record.getDouble(), pieces, chunks,
             (flags & 2) != 0, firstPiece);
+    }
+
+    Set<PathAssetKey> requestedGeometry(PathGraphAccess assets, long index, long chunk) throws IOException {
+        var requests = new LinkedHashSet<PathAssetKey>();
+        var passage = get(index);
+        requests.add(passage.key(chunk));
+
+        int remaining = RoadPages.REQUEST_BATCH_SIZE - 1;
+        for (long ordinal = chunk + 1; remaining > 0; ordinal = passage.firstChunk()) {
+            while (ordinal < passage.chunks() && remaining > 0) {
+                RoadPages.requestIfMissing(assets, requests, passage.key(ordinal++));
+                remaining--;
+            }
+            if (remaining == 0 || ++index == size) break;
+            passage = get(index);
+        }
+        return Collections.unmodifiableSet(requests);
     }
 
     private void putPosition(Vec3 position) {

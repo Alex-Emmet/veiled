@@ -11,6 +11,8 @@ import net.methanium.veiled.game.items.item.model.ItemKind;
 
 public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogPolicy catalog,
         int maximumPendingOrders, Map<String, ShopProduct> products) {
+    private static final String INSTANT_DEVELOPER = "instant_developer";
+
     public EconomyConfig {
         if (startingCoins < 0 || maximumPendingOrders < 1) throw new IllegalArgumentException("Invalid economy configuration");
         Objects.requireNonNull(income);
@@ -40,7 +42,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
             Map.entry("camera", 350), Map.entry("camera_case", 120), Map.entry("film_bw", 30),
             Map.entry("film_color", 40), Map.entry("flashbulb", 15), Map.entry("crowbar", 140),
             Map.entry("lockpick", 75), Map.entry("fingerprint_powder", 35), Map.entry("lantern", 80),
-            Map.entry("telephoto", 65), Map.entry("long", 100));
+            Map.entry("telephoto", 65), Map.entry("long", 100), Map.entry(INSTANT_DEVELOPER, 35));
         var common = new StockPolicy(2, 0, 5, 8, 1, 3, 1);
         var consumable = new StockPolicy(3, 1, 5, 12, 2, 5, 1);
         var limited = new StockPolicy(1, 1, 5, 4, 0, 1, 3);
@@ -55,7 +57,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
             ItemKind kind = definitions.require(definitionId).kind();
             String group = switch (id) {
                 case "notebook", "seal", "document_folder" -> "documents";
-                case "camera", "film_bw", "film_color" -> "photography";
+                case "camera", "film_bw", "film_color", INSTANT_DEVELOPER -> "photography";
                 case "telephoto", "long" -> "lenses";
                 case "camera_case" -> "camera_accessories";
                 case "crowbar", "lockpick", "door_wedge" -> "tools";
@@ -66,7 +68,7 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
             StockPolicy stock = switch (id) {
                 case "camera", "camera_case", "lantern" -> limited;
                 case "telephoto", "long", "crowbar", "lockpick" -> rare;
-                case "film_bw", "film_color", "flashbulb", "fingerprint_powder" -> consumable;
+                case "film_bw", "film_color", "flashbulb", "fingerprint_powder", INSTANT_DEVELOPER -> consumable;
                 default -> common;
             };
             ShopPricePolicy price = id.equals("camera")
@@ -78,9 +80,12 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
             "lenses", 1, "camera_accessories", 1, "tools", 1, "investigation", 1, "lighting", 1)),
             8, products);
     }
+
     public EconomyConfig withDefaultDevices() {
         var defaultProducts = defaults().products();
         var previousDefaults = new LinkedHashMap<>(defaultProducts);
+        if (!products.containsKey(INSTANT_DEVELOPER)) previousDefaults.remove(INSTANT_DEVELOPER);
+
         previousDefaults.values().removeIf(product -> switch (product.kind()) {
             case DOOR_WEDGE, PUBLIC_BUG, PRIVATE_BUG, WAVEWATCHER, TAPE_RECORDER -> true;
             default -> false;
@@ -90,4 +95,13 @@ public record EconomyConfig(int startingCoins, IncomePolicy income, ShopCatalogP
         return new EconomyConfig(startingCoins, income, catalog, maximumPendingOrders, defaultProducts);
     }
 
+    public EconomyConfig withCurrentDefaultProducts() {
+        if (products.containsKey(INSTANT_DEVELOPER)) return this;
+
+        var defaultProducts = defaults().products();
+        if (products.size() != defaultProducts.size() - 1
+                || !defaultProducts.entrySet().containsAll(products.entrySet())) return this;
+
+        return new EconomyConfig(startingCoins, income, catalog, maximumPendingOrders, defaultProducts);
+    }
 }

@@ -4,16 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
-import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
-import net.methanium.veiled.infrastructure.acoustic.compilation.CapturedAcousticSections;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
@@ -22,12 +18,13 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedArcSpool;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
+import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
 import net.minecraft.world.phys.Vec3;
 
 public final class ShardedPhysicalCompiler {
-    private static final int TRAVERSAL_BATCH = 256;
+    static final int TRAVERSAL_BATCH = 256;
 
     private ShardedPhysicalCompiler() {}
 
@@ -71,86 +68,20 @@ public final class ShardedPhysicalCompiler {
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
             PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
             java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
-        var work = new NavigationCompileSteps<String>(cpu, io, checkpoint, cleanupAdmission);
-        var compilation = new PhysicalCompilation(geometry, target, anchors, work, checkpoint);
-        work.io(compilation::open);
-        return work.result();
+        return compileAsync(geometry, target, anchors, cpu, io, checkpoint, cleanupAdmission, null);
     }
 
-    private static final class PhysicalCompilation {
-        private final CapturedMapGeometry source;
-        private final Path target;
-        private final PinnedSamplingAnchors anchors;
-        private final NavigationCompileSteps<String> work;
-        private final Runnable checkpoint;
-        private Iterator<SectionPos> sections;
-        private ShardedNavigationFile.PageWriter writer;
-        private ShardedArcSpool arcs;
-        private WindowOutput output;
-        private NavigationGraphCompiler.WindowTraversal traversal;
+    public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
+            PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions) {
+        return compileAsync(geometry, target, anchors, cpu, io, checkpoint, cleanupAdmission, partitions, null);
+    }
 
-        PhysicalCompilation(CapturedMapGeometry source, Path target, PinnedSamplingAnchors anchors,
-                NavigationCompileSteps<String> work, Runnable checkpoint) {
-            this.source = source;
-            this.target = target;
-            this.anchors = anchors;
-            this.work = work;
-            this.checkpoint = checkpoint;
-        }
-
-        private void open() throws IOException {
-            writer = work.own(ShardedNavigationFile.openWriter(target, checkpoint));
-            sections = source.sections() instanceof CapturedAcousticSections
-                ? source.sections().keySet().stream().map(SectionPos::of).iterator()
-                : PagedNavigationCompiler.orderedSections(source).iterator();
-            loadWindow();
-        }
-
-        private void loadWindow() throws IOException {
-            if (!sections.hasNext()) {
-                String identity = writer.finish();
-                work.close(writer);
-                work.complete(identity);
-                return;
-            }
-
-            var window = new NavigationCompileWindow(sections.next());
-            // The section ring includes both the traversal halo and its collision padding.
-            var snapshots = new HashMap<Long, AcousticSectionSnapshot>();
-            for (long key : window.sections(source)) {
-                checkpoint.run();
-                snapshots.put(key, source.sections().get(key));
-            }
-            var geometry = new CapturedMapGeometry(source.definition(), snapshots);
-            var windowAnchors = anchors.window(window);
-            arcs = work.own(new ShardedArcSpool(target.getParent()));
-            output = new WindowOutput(window, arcs, checkpoint);
-            work.cpu(() -> {
-                traversal = NavigationGraphCompiler.startWindow(geometry, window, windowAnchors, checkpoint, output);
-                buildBatch();
-            });
-        }
-
-        private void buildBatch() {
-            boolean complete = traversal.advance(TRAVERSAL_BATCH);
-            work.io(() -> writeBatch(complete));
-        }
-
-        private void writeBatch(boolean complete) throws IOException {
-            output.flush();
-            if (!complete) {
-                work.cpu(this::buildBatch);
-                return;
-            }
-
-            traversal = null;
-            output.write(writer);
-            output = null;
-            work.close(arcs);
-            arcs = null;
-            loadWindow();
-        }
-
+    public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
+            PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
+        return new PhysicalNavigationCompilation(geometry, target, anchors, cpu, io, checkpoint,
+            cleanupAdmission, partitions, trace).start();
     }
 
     private static final class OwnedNode {
@@ -166,7 +97,7 @@ public final class ShardedPhysicalCompiler {
         }
     }
 
-    private static final class WindowOutput implements NavigationGraphCompiler.WindowOutput {
+    static final class WindowOutput implements NavigationGraphCompiler.WindowOutput {
         private record Arc(OwnedNode source, OwnedNode target, NavigationNodeRef predecessor, NavigationPage.Arc outgoing) {}
 
         private final NavigationCompileWindow window;

@@ -39,7 +39,7 @@ public record MatchParameters(int generalDeadlineDay, RoleRuleValues roleRules,
         if (roster.possibleRoleIds().contains("demagogue")
                 && values.get(CoreRoleRuleSettings.DEMAGOGUE_EXECUTION_THRESHOLD) < 1)
             throw new IllegalArgumentException("Demagogue threshold must be positive");
-        return new MatchParameters(Math.max(1, deadline), values, config.economy());
+        return new MatchParameters(Math.max(1, deadline), values, config.economy().withCurrentDefaultProducts());
     }
 
     public static RoleRuleValues resolveRoleRules(GameConfig config, RosterConfiguration roster) {

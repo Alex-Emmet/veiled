@@ -5,6 +5,8 @@ import static net.methanium.veiled.infrastructure.navigation.storage.NavigationS
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchIndex;
@@ -82,6 +84,16 @@ final class PagedNavigationFrontier implements AutoCloseable {
 
     NavigationNodeRef firstDirty() {
         return dirtyOrder == null || dirtyOrder.isEmpty() ? null : readNode(ByteBuffer.wrap(dirtyOrder.get(dirtyOrder.firstKey())));
+    }
+
+    List<NavigationNodeRef> leadingDirty(int limit) {
+        if (dirtyOrder == null || dirtyOrder.isEmpty()) return List.of();
+
+        var nodes = new ArrayList<NavigationNodeRef>(limit);
+        var keys = dirtyOrder.keyIterator(null);
+        while (nodes.size() < limit && keys.hasNext())
+            nodes.add(readNode(ByteBuffer.wrap(dirtyOrder.get(keys.next()))));
+        return nodes;
     }
 
     void dirty(NavigationNodeRef ref) throws IOException {

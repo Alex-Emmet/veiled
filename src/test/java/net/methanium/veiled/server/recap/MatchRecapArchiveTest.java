@@ -199,7 +199,7 @@ class MatchRecapArchiveTest {
         var room = UUID.randomUUID();
         var key = new RecapKey(room, UUID.randomUUID());
         try (var archive = new MatchRecapArchive(directory)) {
-            var entry = archive.capture(key, recap(key.matchId(), player, 1), Set.of(player));
+            var entry = archive.capture(key, recap(key.matchId(), player, 64), Set.of(player));
             advanceUntil(archive, () -> entry.state() == MatchRecapArchive.State.READY);
         }
         long archiveBytes;

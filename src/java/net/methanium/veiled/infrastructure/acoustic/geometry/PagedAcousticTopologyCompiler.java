@@ -381,6 +381,7 @@ public final class PagedAcousticTopologyCompiler {
                     pages++;
                     cells = Math.addExact(cells, page.cells());
                 }
+                trace.compiled(slots.size());
             } finally {
                 work.ioRan(trace.now() - started);
                 slots.clear();

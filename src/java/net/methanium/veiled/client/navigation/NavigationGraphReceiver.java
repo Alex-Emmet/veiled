@@ -104,7 +104,6 @@ public final class NavigationGraphReceiver {
 
     private NavigationGraphReceiver() {}
     public static void register() {
-        ClientNavigationService.register();
         net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> {
             var commands = net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("veiled-client-performance");
             commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("reset").executes(context -> {
@@ -151,6 +150,8 @@ public final class NavigationGraphReceiver {
             if (pageTransfers != null && current(manifest)) pageTransfers.tick(ticks);
             if (manifest != null && !manifest.paged() && !ready && activeDecode == null && ticks >= retryAt && retries < 3 && current(manifest)) request();
         });
+        // Let the route search see decoded pages on the tick that installs them.
+        ClientNavigationService.register();
     }
     private static void receive(NavigationManifestPayload next) {
         if (stopping) return;
@@ -168,7 +169,7 @@ public final class NavigationGraphReceiver {
         if (owner == null) return;
         if (next.paged()) {
             try {
-                pageTransfers = new ClientNavigationPages(next, accounting, worker);
+                pageTransfers = new ClientNavigationPages(next, accounting, worker, cache);
                 ClientNavigationService.installPaged(next, pageTransfers, accounting);
                 ready = true;
                 applyPagedAccess();
@@ -186,7 +187,7 @@ public final class NavigationGraphReceiver {
         retries++;
         retryAt = ticks + 400;
         try {
-            transfer = new NavigationFragmentAssembler(manifest.length(), manifest.fragments(),
+            transfer = new NavigationFragmentAssembler(Math.toIntExact(manifest.length()), manifest.fragments(),
                 accounting);
             ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.contextSequence(), manifest.hash()));
         } catch (java.io.IOException | IllegalArgumentException failure) {
@@ -250,10 +251,10 @@ public final class NavigationGraphReceiver {
         if (manifest == null || !current(manifest) || manifest.contextSequence() != payload.contextSequence()
                 || !manifest.matchId().equals(payload.matchId()) || !manifest.hash().equals(payload.hash())) return;
         if (manifest.paged()) {
-            if (pageTransfers != null && payload.page() != -1) pageTransfers.fragment(payload, ticks);
+            if (pageTransfers != null) pageTransfers.fragment(payload, ticks);
             return;
         }
-        if (payload.page() != -1 || transfer == null || ready) return;
+        if (payload.page() != -1 || payload.address().preloadPage() >= 0 || transfer == null || ready) return;
         var owner = net.methanium.veiled.client.session.SpatialWorkOwner.capture(Minecraft.getInstance());
         if (owner == null) return;
         try {

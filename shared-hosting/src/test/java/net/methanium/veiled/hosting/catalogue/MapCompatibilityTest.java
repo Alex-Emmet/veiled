@@ -46,6 +46,23 @@ class MapCompatibilityTest {
             assertTrue(published.canLoadOn(sharded));
             assertTrue(published.mismatches(sharded).isEmpty());
         }
+
+        var compiledHints = routed.withNavigationFormat(10);
+        for (int version : List.of(8, 9)) {
+            var published = routed.withNavigationFormat(version);
+            assertTrue(published.canLoadOn(compiledHints));
+            assertFalse(compiledHints.canLoadOn(published));
+        }
+
+        for (int format : List.of(11, 12)) {
+            var physicalHints = routed.withNavigationFormat(format);
+            for (int version = 8; version < format; version++) {
+                var published = routed.withNavigationFormat(version);
+                assertTrue(published.canLoadOn(physicalHints));
+                assertTrue(published.mismatches(physicalHints).isEmpty());
+                assertFalse(physicalHints.canLoadOn(published));
+            }
+        }
     }
 
     @Test

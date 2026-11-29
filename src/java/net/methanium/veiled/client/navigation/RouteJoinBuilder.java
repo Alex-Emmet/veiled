@@ -17,7 +17,6 @@ final class RouteJoinBuilder {
     }
 
     static Join join(Span in, Span out, double width) {
-        width = Math.min(width, out.length() * .2);
         var center = in.to();
         var tip = new Edge(center, center);
         if (center.distanceToSqr(out.from()) > 0 || in.tangent().dot(out.tangent()) <= OPPOSING_DOT)
@@ -58,8 +57,9 @@ final class RouteJoinBuilder {
         if (lateral.lengthSqr() < DIRECTION_EPSILON * DIRECTION_EPSILON)
             return new Join(tip, tip, JoinKind.PINCHED_CUSP, 0);
 
-        var crease = Edge.crossSection(center, unit(lateral), width * .25);
-        return new Join(crease, crease, JoinKind.FOLD, width);
+        double trim = Math.min(width, Math.min(in.length(), out.length()) * .2);
+        var crease = Edge.crossSection(center, unit(lateral), trim * .25);
+        return new Join(crease, crease, JoinKind.FOLD, trim);
     }
 
     private static double seamLimit(Vec3 direction, Span in, Span out, double width) {

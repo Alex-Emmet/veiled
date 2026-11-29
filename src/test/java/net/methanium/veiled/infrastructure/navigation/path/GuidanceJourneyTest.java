@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.IntStream;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
@@ -39,7 +40,7 @@ final class GuidanceJourneyTest {
             var following = journey.new WindowBuilder(first);
             assertNull(following.advance(assets, new PathWork(300)));
             assertEquals(0, assets.leases);
-            assertEquals(new PathAssetKey.ConnectionChunk(0, 1), following.awaiting());
+            assertEquals(Set.of(new PathAssetKey.ConnectionChunk(0, 1)), following.awaiting());
 
             assets.loaded = true;
             var last = following.advance(assets, new PathWork(300));

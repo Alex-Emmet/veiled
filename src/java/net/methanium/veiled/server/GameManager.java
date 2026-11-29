@@ -32,6 +32,7 @@ import net.methanium.veiled.server.admin.*;
 import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.server.match.*;
 import net.methanium.veiled.server.observer.*;
+import net.methanium.veiled.server.presentation.ShaderAtmosphereService;
 import net.methanium.veiled.server.presentation.*;
 import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.server.setup.*;
@@ -118,6 +119,9 @@ public final class GameManager {
     HostedMapService hostedMaps;
     private net.methanium.veiled.map.persistence.PanoramaStore panoramas;
     private PanoramaService panoramaService;
+    private final ShaderAtmosphereService atmosphere;
+    ShaderAtmosphereService atmosphere() { return atmosphere; }
+
     private AssetSendScheduler assetSendScheduler;
     public AssetSendScheduler assetSendScheduler() { return assetSendScheduler; }
     public PanoramaService panoramaService() { return panoramaService; }
@@ -240,6 +244,7 @@ public final class GameManager {
         if ((serverOwners.hostedContext() == null) != (roomOwners.hostedMaps() == null))
             throw new IllegalArgumentException("Hosted context and map owner must be present together");
         this.server = serverOwners.server();
+        this.atmosphere = serverOwners.atmosphere();
         this.hostedContext = serverOwners.hostedContext();
         this.stopping = serverOwners.stopping();
         this.packetSender = serverOwners.packetSender();
@@ -449,6 +454,7 @@ public final class GameManager {
         var deadline = shutdownDeadline;
         var cleanup = shutdownOwner;
         var bootstrap = PrimaryLobbyBootstrap.find(server);
+        var atmosphereDrain = atmosphere.close();
 
         var approvalsAdmission = cleanup.run("approved-player admission", () -> detachedApprovals =
             new DetachedStorageDrain("approved-player storage", HostedAdmissions.beginStorageShutdown(server)));
@@ -562,6 +568,7 @@ public final class GameManager {
         }
         var dependencies = new java.util.ArrayList<CompletableFuture<Void>>();
         dependencies.add(detachedApprovals.settled());
+        dependencies.add(atmosphereDrain);
         if (detachedLobby != null) dependencies.add(detachedLobby.settled());
         if (detachedMatch != null) dependencies.add(detachedMatch.settled());
         if (detachedRecaps != null) dependencies.add(detachedRecaps.settled());

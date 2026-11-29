@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "rendererAbi": 2,
+  "booleanDefaults": {
+    "VEILED_LPV": false,
+    "VEILED_DIRECT_BLOCK_LIGHTS": false,
+    "VEILED_TAA": false,
+    "VEILED_FILTERED_BLOOM": false,
+    "VEILED_LAYERED_ATMOSPHERE": false
+  },
+  "profiles": {
+    "BASE": {},
+    "COMPATIBILITY": { "VEILED_LPV": true },
+    "VEILED_MAP": { "VEILED_LPV": true, "VEILED_TAA": true }
+  },
+  "volumeSizes": [32, 48, 64],
+  "shadowFilterQualities": [0, 1, 2]
+}

@@ -1,0 +1,208 @@
+ext.generateVeiledMaterials = { File source, File shaders ->
+    Map<Integer, Map> records = [:]
+    def air = [shape: 'air', transmission: [1.0, 1.0, 1.0], emissionColor: [0.0, 0.0, 0.0],
+        reflectance: [0.0, 0.0, 0.0], fullCube: false, glow: 0, sourceHeight: 0.5,
+        supported: true, blocks: ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']]
+    def shapes = ['unknown', 'air', 'opaqueCube', 'boundaryPlane', 'crossPlane', 'transmittingVolume',
+        'slabApproximation', 'stairApproximation', 'invisibleLight', 'waterloggedLight', 'unsupported']
+    def transmission = [[1.0, 1.0, 1.0], [0.85, 0.85, 0.85], [0.52, 0.73, 0.89], [0.85, 0.35, 0.28]]
+    def palettes = [[0.73, 0.86, 1.02], [1.0, 0.63, 0.32], [0.48, 0.80, 1.0], [1.0, 0.54, 0.85]]
+    def unknown = air + [shape: 'unknown', transmission: [0.0, 0.0, 0.0], emissionColor: palettes[0],
+        supported: false, blocks: []]
+    def fields = [Faces: [0, 6], DescriptorIndex: [6, 10], EmissionLevel: [16, 4], DynamicFlags: [20, 8],
+        Priority: [28, 4]]
+    def pack = { Map values ->
+        long word = 0
+        fields.each { name, range ->
+            int value = values[name]
+            int maximum = (1 << range[1]) - 1
+            if (value < 0 || value > maximum) throw new GradleException("Optical word ${name} out of range: ${value}")
+            word |= (long) value << range[0]
+        }
+        word
+    }
+    def descriptorWord = { int faces, int descriptor, int level, int priority ->
+        pack([Faces: faces, DescriptorIndex: descriptor, EmissionLevel: level, DynamicFlags: 0, Priority: priority])
+    }
+    def descriptors = [0: air + [word: 0L], 1: unknown + [word: descriptorWord(63, 1, 0, 2)]]
+    Set<String> mappings = [] as Set
+    def add = { int key, int faces, int optical, int palette, int level, int cube, int rank, int glow, List<String> blocks,
+            boolean floorTorch = false, String family = 'unsupported' ->
+        if (key < 0 || key > 999 || records.containsKey(key) || faces < 0 || faces > 63
+                || optical < 0 || optical > 3 || palette < 0 || palette > 3
+                || level < 0 || level > 15 || cube < 0 || cube > 1 || rank < 1 || rank > 7
+                || glow < 0 || glow > 2
+                || blocks.any { !it.matches('[a-z0-9_]+:[a-z0-9_]+(?::[a-z0-9_]+=[a-z0-9_]+)*') || !mappings.add(it) }) {
+            throw new GradleException("Invalid or duplicate shader material ${key}: ${blocks}")
+        }
+        String shape = family
+        if (shape == 'unsupported' && cube == 1) shape = 'opaqueCube'
+        boolean reflecting = shape in ['opaqueCube', 'boundaryPlane']
+        boolean supported = reflecting || shape in ['crossPlane', 'transmittingVolume', 'invisibleLight']
+        int index = key + 2
+        long word = descriptorWord(faces, index, level, rank)
+        descriptors[index] = [shape: shape, transmission: faces == 63 ? [0.0, 0.0, 0.0] : transmission[optical],
+            emissionColor: palettes[palette], reflectance: reflecting ? [0.35, 0.35, 0.35] : [0.0, 0.0, 0.0],
+            fullCube: cube == 1, glow: glow, sourceHeight: floorTorch ? 0.7 : 0.5, supported: supported,
+            blocks: blocks, word: word]
+        records[key] = [word: word, blocks: blocks]
+    }
+
+    ['minecraft.tsv', 'veiled.tsv'].each { name ->
+        new File(source, name).readLines('UTF-8').findAll { it && !it.startsWith('#') }.each { line ->
+            def columns = line.split('\t', -1)
+            if (columns.length != 9 && (columns.length != 10 || columns[9] != 'floorTorch')) {
+                throw new GradleException("Invalid shader material row in ${name}: ${line}")
+            }
+            def numbers = columns[0..7].collect { it as int }
+            List<String> blocks = columns[8].split(' ') as List
+            if (numbers[0] == 16) {
+                def validated = ['minecraft:short_grass', 'minecraft:fern', 'minecraft:dandelion',
+                    'minecraft:poppy', 'minecraft:dead_bush']
+                add(*numbers, blocks.intersect(validated), false, 'crossPlane')
+                add(19, *numbers[1..7], blocks - validated, false, 'unsupported')
+            } else if (numbers[0] in [8, 9, 10]) {
+                def panes = blocks.findAll { it.contains('_pane') }
+                add(*numbers, blocks - panes, false, 'transmittingVolume')
+                add(20 + numbers[0] - 8, *numbers[1..7], panes)
+            } else {
+                add(*numbers, blocks, columns.length == 10)
+            }
+        }
+    }
+
+    def wood = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry',
+        'bamboo', 'crimson', 'warped', 'pale_oak', 'iron', 'copper', 'exposed_copper', 'weathered_copper',
+        'oxidized_copper', 'waxed_copper', 'waxed_exposed_copper', 'waxed_weathered_copper', 'waxed_oxidized_copper']
+    def directions = ['east', 'south', 'west', 'north']
+    def faceIndices = [1, 5, 0, 4]
+    def doorStates = [[], [], [], [], [], []]
+    directions.eachWithIndex { facing, int index ->
+        wood.each { type ->
+            String door = "minecraft:${type}_door:facing=${facing}"
+            String trapdoor = "minecraft:${type}_trapdoor"
+            doorStates[faceIndices[index]].add("${door}:open=false".toString())
+            doorStates[faceIndices[(index + 1) % 4]].add("${door}:open=true:hinge=left".toString())
+            doorStates[faceIndices[(index + 3) % 4]].add("${door}:open=true:hinge=right".toString())
+            doorStates[faceIndices[index]].add("${trapdoor}:open=true:facing=${facing}".toString())
+            if (index == 0) {
+                doorStates[2].add("${trapdoor}:open=false:half=top".toString())
+                doorStates[3].add("${trapdoor}:open=false:half=bottom".toString())
+            }
+        }
+    }
+    doorStates.eachWithIndex { blocks, int face ->
+        def trapdoors = blocks.findAll { it.contains('_trapdoor') }
+        add(80 + face, 1 << face, 0, 0, 0, 0, 4, 0, blocks.collect {
+            it in trapdoors ? "${it}:waterlogged=false".toString() : it
+        }, false, 'boundaryPlane')
+        add(96 + face, 1 << face, 0, 0, 0, 0, 4, 0,
+            trapdoors.collect { "${it}:waterlogged=true".toString() })
+    }
+    def slabs = (wood.take(12) - ['bamboo']) + ['bamboo', 'bamboo_mosaic'] + ['stone', 'smooth_stone', 'cobblestone', 'stone_brick', 'brick',
+        'deepslate_brick', 'cobbled_deepslate', 'polished_deepslate', 'sandstone', 'red_sandstone',
+        'quartz', 'nether_brick', 'blackstone', 'prismarine', 'purpur']
+    [['top', 4, 0], ['bottom', 8, 0], ['double', 63, 1]].eachWithIndex { variant, int index ->
+        def (type, faces, cube) = variant
+        add(90 + index, faces, 0, 0, 0, cube, 4, 0, slabs.collect { "minecraft:${it}_slab:type=${type}".toString() }, false, 'slabApproximation')
+    }
+    add(94, 0, 1, 0, 0, 0, 4, 0, ((wood.take(12) - ['bamboo']) + ['bamboo', 'bamboo_mosaic'] + ['cobblestone', 'stone', 'stone_brick', 'brick',
+        'deepslate_brick', 'cobbled_deepslate', 'sandstone', 'quartz', 'nether_brick', 'blackstone'])
+        .collect { "minecraft:${it}_stairs".toString() }, false, 'stairApproximation')
+
+    (0..15).each { level ->
+        String light = "minecraft:light:level=${level}"
+        add(128 + level, 0, 0, 0, level, 0, 6, 0, ["${light}:waterlogged=false".toString()], false, 'invisibleLight')
+        add(144 + level, 0, 0, 0, level, 0, 6, 0, ["${light}:waterlogged=true".toString()], false, 'waterloggedLight')
+    }
+
+    String blockProperties = records.collect { id, entry ->
+        "block.${11000 + id}=${entry.blocks.join(' ')}"
+    }.join('\n') + '\n'
+    new File(shaders, 'block.properties').setText(blockProperties, 'UTF-8')
+
+    String cases = records.collect { id, entry ->
+        "        case ${11000 + id}: return ${entry.word}u;"
+    }.join('\n')
+    descriptors.each { index, descriptor ->
+        ['transmission', 'reflectance', 'emissionColor'].each { field ->
+            if (descriptor[field].any { !Double.isFinite(it as double) || it < 0 || (field != 'emissionColor' && it > 1) }) {
+                throw new GradleException("Invalid optical descriptor ${index} ${field}: ${descriptor[field]}")
+            }
+        }
+        if (!(descriptor.shape in shapes)) throw new GradleException("Unknown optical shape for descriptor ${index}")
+    }
+    int schemaVersion = 2
+    def manifest = [schemaVersion: schemaVersion, fields: fields, descriptors: descriptors.collect { index, descriptor ->
+        [index: index, materialId: index < 2 ? null : index + 10998] + descriptor
+    }]
+    new File(shaders, 'optical-catalogue.json').setText(groovy.json.JsonOutput.prettyPrint(
+        groovy.json.JsonOutput.toJson(manifest)) + '\n', 'UTF-8')
+
+    def vector = { List components -> "vec3(${components.join(', ')})" }
+    def descriptorAccessor = { String name, String type, Closure encode ->
+        String branches = descriptors.findAll { index, descriptor -> index != 1 && encode(descriptor) != encode(unknown) }
+            .groupBy { index, descriptor -> encode(descriptor) }.collect { value, matches ->
+                matches.keySet().collect { "        case ${it}u:" }.join('\n') + " return ${value};"
+            }.join('\n')
+        """${type} material${name}(uint word) {
+    switch (materialDescriptorIndex(word)) {
+${branches}
+        default: return ${encode(unknown)};
+    }
+}"""
+    }
+    String accessorSource = fields.collect { name, range ->
+        "uint material${name}(uint word) { return (word >> ${range[0]}u) & ${(1 << range[1]) - 1}u; }"
+    }.join('\n')
+    String shapeConstants = shapes.withIndex().collect { shape, index ->
+        "const uint OPTICAL_${shape.replaceAll(/([a-z])([A-Z])/, '$1_$2').toUpperCase(Locale.ROOT)} = ${index}u;"
+    }.join('\n')
+    int emissionShift = fields.EmissionLevel[0]
+    int priorityShift = fields.Priority[0]
+    File catalogue = new File(shaders, 'lib/lpv/catalogue.glsl')
+    catalogue.parentFile.mkdirs()
+    catalogue.setText("""#ifndef VEILED_MATERIAL_CATALOGUE_GLSL
+#define VEILED_MATERIAL_CATALOGUE_GLSL
+
+#ifdef LPV_SIZE
+uint lpvMaterialStamp() {
+    return (${schemaVersion}u << 16u) | uint(LPV_SIZE);
+}
+#endif
+
+${shapeConstants}
+
+uint materialRecord(int id) {
+    switch (id) {
+${cases}
+        default: return ${descriptors[1].word}u;
+    }
+}
+
+${accessorSource}
+
+${descriptorAccessor('Shape', 'uint') { shapes.indexOf(it.shape) + 'u' }}
+${descriptorAccessor('SupportsDirect', 'bool') { it.supported }}
+${descriptorAccessor('FullCube', 'bool') { it.fullCube }}
+${descriptorAccessor('Glow', 'uint') { it.glow + 'u' }}
+${descriptorAccessor('Reflectance', 'vec3') { vector(it.reflectance) }}
+${descriptorAccessor('SourceHeight', 'float') { it.sourceHeight }}
+${descriptorAccessor('Transmission', 'vec3') { vector(it.transmission) }}
+${descriptorAccessor('EmissionColor', 'vec3') { vector(it.emissionColor) }}
+
+bool materialIsInvisibleLight(uint word) {
+    uint shape = materialShape(word);
+    return shape == OPTICAL_INVISIBLE_LIGHT || shape == OPTICAL_WATERLOGGED_LIGHT;
+}
+
+uint materialWithRuntimeEmission(uint word, uint emission) {
+    if (materialIsInvisibleLight(word)) return word;
+    uint priority = materialPriority(word) | (emission == 0u ? 0u : 8u);
+    uint payload = word & ~((15u << ${emissionShift}u) | (15u << ${priorityShift}u));
+    return payload | (emission << ${emissionShift}u) | (priority << ${priorityShift}u);
+}
+
+#endif
+""", 'UTF-8')
+}

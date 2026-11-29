@@ -3,12 +3,13 @@
 
 layout(std140) uniform NavigationInfo {
     vec4 NavigationTint;
-    // Texture repeats per block, phase, contrast, distance cutoff.
+    // Texture repeats per distance unit, phase, contrast, distance cutoff.
     vec4 Pattern;
     // Player position relative to the section origin, clipped route-distance start.
     vec4 PlayerAndProgress;
-    // Outer radius (zero for strips), band width, circumference, clipped route-distance end.
-    vec4 Shape;
+    // Clipped route-distance end and connector displacement.
+    vec4 RouteEnd;
+    vec4 TextureTangent;
 };
 
 #endif

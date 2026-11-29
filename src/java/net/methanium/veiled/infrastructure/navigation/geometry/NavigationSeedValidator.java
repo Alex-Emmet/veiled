@@ -56,18 +56,35 @@ public final class NavigationSeedValidator {
         } else {
             passage = (climbing ? evaluator.climb(origin, point) : evaluator.walk(origin, point)).orElse(null);
         }
-        if (passage == null || !geometry.obstacles().allows(origin, passage)
-                || !NavigationBoundaryClearance.allows(boundary, origin, passage)) return null;
+        return validate(passage, climbing ? TraversalType.CLIMB : TraversalType.WALK);
+    }
+
+    public boolean canRejoinTraversal(Vec3 point) {
+        return point.distanceToSqr(origin) <= RADIUS * RADIUS && validate(List.of(point), TraversalType.JUMP) != null;
+    }
+
+    public boolean allowsPassage(Vec3 from, List<Vec3> passage) {
+        return allowedPortals(from, passage) != null;
+    }
+
+    private Seed validate(List<Vec3> passage, TraversalType traversal) {
+        if (passage == null) return null;
+        var portals = allowedPortals(origin, passage);
+        if (portals == null) return null;
+        double cost = passage.isEmpty() ? 0 : traversal.passageCost(origin, passage);
+        return new Seed(passage, List.copyOf(portals), traversal, cost);
+    }
+
+    private Set<BlockPos> allowedPortals(Vec3 from, List<Vec3> passage) {
+        if (!geometry.obstacles().allows(from, passage) || !NavigationBoundaryClearance.allows(boundary, from, passage))
+            return null;
         var portals = new LinkedHashSet<BlockPos>();
-        var from = origin;
-        if (passage.isEmpty() && !collectPortals(origin, origin, portals)) return null;
+        if (passage.isEmpty() && !collectPortals(from, from, portals)) return null;
         for (var next : passage) {
             if (!collectPortals(from, next, portals)) return null;
             from = next;
         }
-        var traversal = climbing ? TraversalType.CLIMB : TraversalType.WALK;
-        double cost = passage.isEmpty() ? 0 : traversal.passageCost(origin, passage);
-        return new Seed(passage, List.copyOf(portals), traversal, cost);
+        return portals;
     }
 
     private boolean collectPortals(Vec3 from, Vec3 to, Set<BlockPos> portals) {

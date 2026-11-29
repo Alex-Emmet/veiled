@@ -22,7 +22,7 @@ public record NavigationGraphRequestPayload(UUID matchId, long contextSequence, 
 
     public long page() { return address.value(); }
 
-    public static final Type<NavigationGraphRequestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_request_v5"));
+    public static final Type<NavigationGraphRequestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_request_v7"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationGraphRequestPayload> CODEC = StreamCodec.of(
         (buf, value) -> NavigationWireSource.writePage(buf, value.matchId(), value.contextSequence(), value.hash(), value.address()),
         buf -> {

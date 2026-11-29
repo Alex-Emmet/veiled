@@ -82,6 +82,7 @@ public final class VeiledItems {
                 net.methanium.veiled.block.VeiledBlocks.LANTERN, properties.useBlockDescriptionPrefix());
             case PHOTOGRAPH -> new PhotographItem(properties);
             case CAMERA -> new CameraItem(properties);
+            case INSTANT_DEVELOPER -> new InstantDeveloperItem(properties);
             default -> new Item(properties);
         };
         item = Registry.register(BuiltInRegistries.ITEM, key, item);

@@ -35,6 +35,7 @@ import net.methanium.veiled.infrastructure.world.WorldHost;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.voice.VoicePolicyService;
 import net.methanium.veiled.game.session.state.*;
+import net.methanium.veiled.server.presentation.ShaderAtmosphereService;
 import net.methanium.veiled.server.presentation.*;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
@@ -65,7 +66,8 @@ public final class GameManagerComposition {
             CommandVisibilitySynchronizer commandVisibility,
             net.methanium.veiled.server.spatial.PlayerSpatialContexts spatialContexts,
             SpatialAssetRequests spatialAssets,
-            AssetSendScheduler assetSendScheduler) {
+            AssetSendScheduler assetSendScheduler,
+            ShaderAtmosphereService atmosphere) {
         ServerOwners {
             java.util.Objects.requireNonNull(server);
             java.util.Objects.requireNonNull(stopping);
@@ -78,6 +80,7 @@ public final class GameManagerComposition {
             java.util.Objects.requireNonNull(spatialContexts);
             java.util.Objects.requireNonNull(spatialAssets);
             java.util.Objects.requireNonNull(assetSendScheduler);
+            java.util.Objects.requireNonNull(atmosphere);
         }
     }
     record MatchOwners(
@@ -254,6 +257,9 @@ public final class GameManagerComposition {
         java.util.Objects.requireNonNull(server);
         var hostedContext = context;
         var matchRuntime = java.util.Objects.requireNonNull(runtime);
+        var atmosphere = new ShaderAtmosphereService(server, net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getConfigDir().resolve("veiled/shader-atmosphere.properties"));
+        rollback.own(() -> atmosphere.close().isDone());
         var assetSendScheduler = new AssetSendScheduler(server);
         rollback.own(() -> { assetSendScheduler.close(); return true; });
         var shutdown = new MatchShutdownCoordinator();
@@ -400,7 +406,8 @@ public final class GameManagerComposition {
         var startup = new MatchStartupCoordinator(new MatchStartupCoordinator.Runtime(server, worldHost, matchRuntime,
             matchMapSources, sessions, locatorPolicy, roomPresence, waitingVoice, scenes,
             waitingAccess::require, eligibleForNextMatch, shutdown,
-            configuration::markBookReferenceDirty, nextMatchRoles::consume, automaticObservers::activated));
+            configuration::markBookReferenceDirty, nextMatchRoles::consume, automaticObservers::activated,
+            atmosphere::prepare, atmosphere::publish));
         var observerInteractions = new net.methanium.veiled.server.observer.ObserverInteractionServices(server, roomPresence::epoch, matchAccess::session,
             observers, matchAccess::activeLevel, observerCoordinator::pendingEvacuation, shutdown::terminationRequested);
         var portalsOwner = matchPortals;
@@ -523,7 +530,7 @@ public final class GameManagerComposition {
             waitingAccess::waiting, configuration, routedPacketSender));
             return new GameManager(
             new ServerOwners(
-                server, hostedContext, stopping, packetSender, routedPacketSender, nextTick, participantNetwork, diagnostics, runtimeDiagnostics, supervisor, commandVisibility, spatialContexts, spatialAssets, assetSendScheduler),
+                server, hostedContext, stopping, packetSender, routedPacketSender, nextTick, participantNetwork, diagnostics, runtimeDiagnostics, supervisor, commandVisibility, spatialContexts, spatialAssets, assetSendScheduler, atmosphere),
             new MatchOwners(
                 matchRuntime, matchAccess, startup, matchPortals, shutdown, matchActions, locatorPolicy, observers, visibility, observerCoordinator, observerInteractions, tabs, hands, itemThrows, voice, sessions, recaps, matchAdministration),
             new RoomOwners(

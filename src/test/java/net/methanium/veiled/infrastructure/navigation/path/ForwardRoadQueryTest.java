@@ -1,11 +1,14 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -140,6 +143,72 @@ final class ForwardRoadQueryTest {
         }
     }
 
+    @Test
+    void lowerBoundsCutPageReadsInBranchingNetworkAndKeepTheLockedDoorDetour() throws IOException {
+        var start = point(0);
+        var alternate = point(1);
+        var end = point(3);
+        var door = new BlockPos(2, 1, 0);
+        var shortcut = road(1, start, end.id(), end.position(), 3, List.of(door));
+        var detour = road(2, start, alternate.id(), alternate.position(), 1, List.of());
+        var onward = road(3, alternate, end.id(), end.position(), 3, List.of());
+        var finish = approach(4, end, end, 0);
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        pages.put(new RoadAssetKey.Approach(start.id(), DESTINATION), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Approach(alternate.id(), DESTINATION), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Outgoing(alternate.id(), 0), new RoadIndex.Outgoing(List.of(onward), false));
+        pages.put(new RoadAssetKey.Approach(end.id(), DESTINATION), new RoadIndex.Approach(finish));
+        pages.put(new RoadAssetKey.Outgoing(end.id(), 0), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Dependencies(shortcut.id(), 0), new RoadIndex.Dependencies(List.of(door), false));
+        var roads = new ArrayList<>(List.of(shortcut, detour));
+        var hints = new ArrayList<>(List.of(new RoadIndex.DestinationHint(start.id(), 3, shortcut.id(), false, end.id(), 0),
+            new RoadIndex.DestinationHint(alternate.id(), 3, onward.id(), false, end.id(), 0),
+            new RoadIndex.DestinationHint(end.id(), 0, finish.id(), true, null, -1)));
+        for (int i = 10; i < 74; i++) {
+            var id = new UUID(0, i);
+            var position = start.position().add(-1, 0, 0);
+            var branch = new CompiledPathNetwork.Point(id, position, new NavigationNodeRef(NavigationPageId.containing(position), 0));
+            var terminal = approach(100 + i, branch, end, 20);
+            roads.add(road(i, start, id, branch.position(), 1, List.of()));
+            hints.add(new RoadIndex.DestinationHint(id, 20, terminal.id(), true, null, -1));
+            pages.put(new RoadAssetKey.Approach(id, DESTINATION), new RoadIndex.Approach(terminal));
+            pages.put(new RoadAssetKey.Outgoing(id, 0), new RoadIndex.Absent());
+        }
+        pages.put(new RoadAssetKey.Outgoing(start.id(), 0), new RoadIndex.Outgoing(roads, false));
+        hints.sort(Comparator.comparing(RoadIndex.DestinationHint::point));
+        var marker = new RoadIndex.Destination(REGION, hints);
+        var entries = List.of(new LocalConnectorSearch.Attachment(start, 0));
+
+        var cold = new PagedRoadTestAssets(Map.of());
+        try (var hinted = new ForwardRoadQuery(null, cold, DESTINATION, entries, List.of(), Set.of(), Set.of(), 8, 8, marker)) {
+            assertEquals(ForwardRoadQuery.Step.MISSING, finish(hinted, 512));
+            assertEquals(List.of(new RoadAssetKey.Outgoing(start.id(), 0), new RoadAssetKey.Approach(end.id(), DESTINATION)),
+                List.copyOf(hinted.requestedPages()));
+        }
+
+        for (var locked : List.of(false, true)) {
+            var blocked = locked ? Set.of(door) : Set.<BlockPos>of();
+            var baseline = new PagedRoadTestAssets(pages);
+            var compiled = new PagedRoadTestAssets(pages);
+            var geometric = new PagedRoadTestAssets(pages);
+            try (var unhinted = new ForwardRoadQuery(null, baseline, DESTINATION, entries, Set.of(), blocked, 8, 8);
+                    var hinted = new ForwardRoadQuery(null, compiled, DESTINATION, entries, List.of(), Set.of(), blocked, 8, 8, marker);
+                    var byGeometry = new ForwardRoadQuery(null, geometric, DESTINATION, entries, List.of(), Set.of(), blocked,
+                        8, 8, new RoadIndex.Destination(), REGION.target())) {
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(unhinted, 512));
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(hinted, 512));
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(byGeometry, 512));
+                assertEquals(locked ? 4 : 3, hinted.candidate().cost());
+                assertEquals(unhinted.candidate().cost(), hinted.candidate().cost());
+                assertEquals(unhinted.candidate().cost(), byGeometry.candidate().cost());
+                assertEquals(ids(unhinted), ids(hinted));
+                assertEquals(ids(unhinted), ids(byGeometry));
+                assertTrue(4 * compiled.reads() < baseline.reads());
+                assertTrue(4 * geometric.reads() < baseline.reads());
+            }
+        }
+    }
+
     private static List<PathPassage.Id> ids(ForwardRoadQuery query) throws IOException {
         var passages = query.candidate().itinerary();
         var ids = new ArrayList<PathPassage.Id>();
@@ -151,6 +220,12 @@ final class ForwardRoadQueryTest {
             List<BlockPos> portals) {
         return new RoadIndex.Descriptor(id, new UUID(1, id), from.id(), toId, null, null, from.position(), to, cost, 1, 1,
             portals.size(), PathPortalDigest.ofPositions(Set.copyOf(portals)));
+    }
+
+    private static RoadIndex.Descriptor approach(long id, CompiledPathNetwork.Point from, CompiledPathNetwork.Point end, double cost) {
+        int pieces = cost == 0 ? 0 : 1;
+        return new RoadIndex.Descriptor(id, null, from.id(), null, DESTINATION, REGION, from.position(), end.position(), cost,
+            pieces, pieces, 0, PathPortalDigest.EMPTY);
     }
 
     private static ForwardRoadQuery query(PathCatalogue catalogue, List<LocalConnectorSearch.Attachment> entries,

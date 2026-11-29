@@ -178,25 +178,6 @@ final class RouteSurfaceTest {
         assertFalse(a.intersectsOutsideSharedEdge(seam));
     }
 
-    @Test
-    void ringUsesAClosedUnitCircleWithPairedRadialVerticesAndIndexedTriangles() {
-        var vertices = DestinationRing.VERTICES;
-        assertEquals(2 * (DestinationRing.SIDES + 1), vertices.size());
-        assertEquals(vertices.getFirst().position(), vertices.getLast().position());
-        assertEquals(0, vertices.getFirst().distance());
-        assertEquals(1, vertices.getLast().distance());
-        for (int i = 0; i < vertices.size(); i += 2) {
-            assertEquals(1, vertices.get(i).position().length(), 1e-12);
-            assertEquals(0, vertices.get(i).across());
-            assertEquals(1, vertices.get(i + 1).across());
-            assertEquals(vertices.get(i).position(), vertices.get(i + 1).position());
-        }
-        for (int i = 0; i < DestinationRing.SIDES * 6; i++) {
-            int index = DestinationRing.index(i);
-            assertTrue(index >= 0 && index < vertices.size());
-        }
-    }
-
     private static RouteSurface.Mesh build(List<Vec3> points) {
         return RouteSurface.build(new NavigationRoute(points), 0, RouteSurface.HALF_WIDTH);
     }

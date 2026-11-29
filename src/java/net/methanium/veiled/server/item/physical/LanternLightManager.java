@@ -68,6 +68,14 @@ public final class LanternLightManager {
 
     public Map<UUID, ActiveLanternLight> snapshot() { return Map.copyOf(byPlayer); }
 
+    public ActiveLanternLight installedFor(UUID playerId, ServerLevel level) {
+        var active = byPlayer.get(playerId);
+        if (active == null) return null;
+        var managed = byPosition.get(active.lightPosition());
+        return managed != null && managed.owners().contains(playerId)
+            && level.getBlockState(active.lightPosition()).equals(managed.installedState()) ? active : null;
+    }
+
     private boolean acquire(UUID playerId, BlockPos position, ServerLevel level) {
         ManagedLight current = byPosition.get(position);
         if (current != null) {

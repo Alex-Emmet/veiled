@@ -75,6 +75,8 @@ public final class CapturedAcousticSections extends AbstractMap<Long, AcousticSe
     @Override
     public int size() { return (int) Math.min(Integer.MAX_VALUE, count); }
 
+    long sectionCount() { return count; }
+
     @Override
     public Set<Long> keySet() { return new SectionSet<>(this::keyAt); }
 

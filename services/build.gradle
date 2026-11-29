@@ -16,12 +16,19 @@ project(':h2') {
 }
 
 tasks.register('checkHostingBoundary') {
-    inputs.files(fileTree('../shared-hosting/src') { include '**/*.java' })
+    def sources = fileTree('../shared-hosting/src') { include '**/*.java' }
+    inputs.files(sources, buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    def success = layout.buildDirectory.file('verification/hosting-boundary.ok')
+    outputs.file(success)
     doLast {
-        inputs.files.each { source ->
+        def marker = success.get().asFile
+        delete marker
+        sources.each { source ->
             if (source.text =~ /(?m)^\s*import\s+(?:static\s+)?(?:net\.minecraft\.|net\.fabricmc\.)/) {
                 throw new GradleException("shared-hosting must not import Minecraft or Fabric: ${source.name}")
             }
         }
+        marker.parentFile.mkdirs()
+        marker.text = 'OK\n'
     }
 }

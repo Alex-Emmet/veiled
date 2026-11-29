@@ -46,7 +46,7 @@ final class RoadAssetDirectory {
             descriptors = new SortedRoadRecords(scratch, LEAF_BYTES, RoadAssetDirectory::compareKeys, checkpoint);
         }
 
-        void add(RoadAssetKey key, byte[] payload) throws IOException {
+        ShardedNavigationDirectory.Ref add(RoadAssetKey key, byte[] payload) throws IOException {
             checkpoint.run();
             if (payload.length == 0 || payload.length > RoadPageCodec.MAX_BYTES) throw invalid("Invalid road asset payload length");
             var ref = ShardedNavigationDirectory.appendBytes(file, payload, checkpoint);
@@ -54,6 +54,7 @@ final class RoadAssetDirectory {
             ShardedNavigationDirectory.writeRef(leaf, ref);
             descriptors.add(leaf.array());
             count = Math.incrementExact(count);
+            return ref;
         }
 
         void finish(String digest) throws IOException {
@@ -149,7 +150,11 @@ final class RoadAssetDirectory {
         }
 
         byte[] read(RoadAssetKey key) throws IOException {
-            return RoadAssetDirectory.read(root, start, key, records).payload();
+            return lookup(key).payload();
+        }
+
+        Proof lookup(RoadAssetKey key) throws IOException {
+            return RoadAssetDirectory.read(root, start, key, records);
         }
 
         @FunctionalInterface
@@ -157,9 +162,9 @@ final class RoadAssetDirectory {
             void accept(RoadAssetKey key, byte[] payload) throws IOException;
         }
 
-        void visitRoutes(Path scratch, boolean stableDestinations, PagedNavigationFile.RouteVisitor visitor) throws IOException {
+        void visitRoutes(Path scratch, int format, PagedNavigationFile.RouteVisitor visitor) throws IOException {
             visit(scratch, key -> key instanceof RoadAssetKey.Outgoing || key instanceof RoadAssetKey.Approach, (key, bytes) -> {
-                switch (RoadPageCodec.decode(key, bytes, stableDestinations, checkpoint)) {
+                switch (RoadPageCodec.decode(key, bytes, format, checkpoint)) {
                     case RoadIndex.Outgoing outgoing -> {
                         for (var route : outgoing.routes()) visitor.accept(route);
                     }

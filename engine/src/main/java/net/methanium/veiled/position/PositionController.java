@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.game.participant.player.GamePlayer;
@@ -141,14 +140,13 @@ public final class PositionController {
         return foundConnected;
     }
 
-    public boolean allConnectedPlayersInsideTargets(Collection<GamePlayer> players, Function<GamePlayer, PositionRegion> target) {
+    public boolean allConnectedPlayersInside(Collection<GamePlayer> players, PositionConstraint constraint) {
         boolean foundConnected = false;
         for (GamePlayer gamePlayer : players) {
             if (!gamePlayer.connected()) continue;
             if (!movement.online(gamePlayer.id())) continue;
             foundConnected = true;
-            PositionRegion region = target.apply(gamePlayer);
-            if (region == null || !movement.inside(gamePlayer.id(), new PositionConstraint.Region(region))) return false;
+            if (!movement.inside(gamePlayer.id(), constraint)) return false;
         }
         return foundConnected;
     }

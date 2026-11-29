@@ -1,12 +1,18 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
+import java.util.BitSet;
+import java.util.List;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile.EncodedPages;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -14,6 +20,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLe
 
 public final class NavigationTransferData {
     public static final int FRAGMENT_BYTES = 16384;
+    public static final int PRELOAD_PAGE_BYTES = 256 * 1024;
     private final NavigationSourceLease source;
     private final WorldIoExecutor worker;
     private final NavigationAccounting accounting;
@@ -29,19 +36,23 @@ public final class NavigationTransferData {
     public boolean sharded() { return PagedNavigationFile.shardedPaths(metadata().formatVersion()); }
     public String pageHeader() { return java.util.HexFormat.of().formatHex(source.pagedFile().header()); }
     public int length() { return Math.toIntExact(metadata().encodedBytes()); }
+    public boolean wholeAvailable() { return metadata().encodedBytes() <= NavigationArtifactCodec.MAX_BYTES; }
     public String hash() { return metadata().contentHash(); }
     public int fragments() { return Math.toIntExact(NavigationFragmentLayout.count(length(), FRAGMENT_BYTES)); }
 
     public static final class Fragment implements AutoCloseable {
         private final byte[] data;
+        private final List<ShardedNavigationPage.Key> included;
         private final NavigationAccounting.Charge charge;
 
-        private Fragment(byte[] data, NavigationAccounting.Charge charge) {
-            this.data = data;
+        private Fragment(EncodedPages pages, NavigationAccounting.Charge charge) {
+            data = pages.bytes();
+            included = pages.included();
             this.charge = charge;
         }
 
         public int length() { return data.length; }
+        public List<ShardedNavigationPage.Key> included() { return included; }
         public byte[] bytes() { return data.clone(); }
         public byte[] fragment(int index) {
             int start = Math.toIntExact(NavigationFragmentLayout.offset(data.length, FRAGMENT_BYTES, index));
@@ -51,9 +62,18 @@ public final class NavigationTransferData {
         @Override public void close() { charge.close(); }
     }
 
-    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(int index) {
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(int index) { return prefetch(index, 1); }
+
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(int index, int count) {
         long offset = NavigationFragmentLayout.offset(length(), FRAGMENT_BYTES, index);
-        int length = NavigationFragmentLayout.length(length(), FRAGMENT_BYTES, index);
+        int length = Math.toIntExact(Math.min(length() - offset, Math.multiplyExact(count, FRAGMENT_BYTES)));
+        return prefetch((lease, cancellation) -> lease.read(offset, length));
+    }
+
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetchPreloadPage(long page) {
+        long total = metadata().encodedBytes();
+        long offset = NavigationFragmentLayout.offset(total, PRELOAD_PAGE_BYTES, page);
+        int length = NavigationFragmentLayout.length(total, PRELOAD_PAGE_BYTES, page);
         return prefetch((lease, cancellation) -> lease.read(offset, length));
     }
 
@@ -61,8 +81,19 @@ public final class NavigationTransferData {
         return prefetch((lease, cancellation) -> lease.pagedFile().transfer(page, cancellation::check));
     }
 
-    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(ShardedNavigationPage.Key key, int batchBudget) {
-        return prefetch((lease, cancellation) -> lease.pagedFile().transferBatch(key, batchBudget, cancellation::check));
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(ShardedNavigationPage.Key key, int batchBudget, BitSet delivered) {
+        return prefetchPages((lease, cancellation) -> physical(lease).transferBatch(key, batchBudget, delivered, cancellation::check));
+    }
+
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(List<ShardedNavigationPage.Key> requested, int budget,
+            BitSet delivered) {
+        return prefetchPages((lease, cancellation) -> physical(lease).transferRequested(requested, budget, delivered, cancellation::check));
+    }
+
+    private static ShardedNavigationFile physical(NavigationSourceLease lease) throws java.io.IOException {
+        var physical = lease.pagedFile().sharded();
+        if (physical == null) throw new InvalidNavigationArtifactException("Historical navigation has no sharded physical pages");
+        return physical;
     }
 
     public boolean hasPaths() {
@@ -79,14 +110,23 @@ public final class NavigationTransferData {
     }
 
     private WorldIoExecutor.CancellableSubmission<Fragment> prefetch(ReadOperation operation) {
+        return prefetchPages((lease, cancellation) -> new EncodedPages(operation.read(lease, cancellation), List.of()));
+    }
+
+    @FunctionalInterface
+    private interface PageReadOperation {
+        EncodedPages read(NavigationSourceLease lease, IoCancellation cancellation) throws java.io.IOException;
+    }
+
+    private WorldIoExecutor.CancellableSubmission<Fragment> prefetchPages(PageReadOperation operation) {
         var cancellation = new IoCancellation();
         var lease = source.retain();
         try {
             var work = worker.submitCancellable(() -> PerformanceTimer.measure(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> {
                 cancellation.check();
-                var bytes = operation.read(lease, cancellation);
+                var pages = operation.read(lease, cancellation);
                 cancellation.check();
-                return new Fragment(bytes, accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, bytes.length));
+                return new Fragment(pages, accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, pages.bytes().length));
             }), cancellation::request, Fragment::close);
             work.cleanupFinished().whenComplete((ignored, failure) -> {
                 if (failure != null) System.getLogger(NavigationTransferData.class.getName()).log(

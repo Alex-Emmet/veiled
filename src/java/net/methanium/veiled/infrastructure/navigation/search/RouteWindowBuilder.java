@@ -5,7 +5,7 @@ import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.minecraft.world.phys.Vec3;
 
 public final class RouteWindowBuilder {
-    private static final int WINDOW_SEGMENTS = 256;
+    public static final int WINDOW_SEGMENTS = 256;
     private static final int OVERLAP_SEGMENTS = 4;
     private final ArrayList<Vec3> points = new ArrayList<>();
     private final ArrayList<TraversalType> types = new ArrayList<>();

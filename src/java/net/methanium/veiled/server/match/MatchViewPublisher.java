@@ -19,7 +19,9 @@ import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.network.history.HistoryHead;
 import net.methanium.veiled.network.history.HistoryPagePayload;
 import net.methanium.veiled.network.history.HistoryRequestPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.LocalLanternProxyPayload;
 import net.methanium.veiled.server.connection.history.MatchHistoryReader;
+import net.methanium.veiled.server.item.physical.LanternLightManager;
 import net.methanium.veiled.debug.performance.*;
 
 public final class MatchViewPublisher implements MatchViews, net.methanium.veiled.server.observer.PublicSnapshotSource {
@@ -37,6 +39,9 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     private final java.util.Map<UUID, Long> deliveredPublic = new java.util.HashMap<>();
     private final java.util.Set<UUID> deliveredLocator = new java.util.HashSet<>();
     private final java.util.Map<UUID, net.methanium.veiled.network.view.gameplay.publicview.MatchClockView> deliveredClocks = new java.util.HashMap<>();
+    private record LanternDelivery(ServerPlayer recipient, LocalLanternProxyPayload.Proxy proxy) {}
+    private final java.util.Map<UUID, LanternDelivery> deliveredLanterns = new java.util.HashMap<>();
+    private long lanternRevision;
 
     public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft,
             net.methanium.veiled.server.observer.ObserverAccessSource observerAccess) {
@@ -84,6 +89,34 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     public void publishAll() {
         rebuildPublic();
         for (GamePlayer player : session.players()) publish(player.id());
+    }
+
+    void publishLanternProxies(LanternLightManager lanterns) {
+        var level = minecraft.runtimeLevel();
+        var holders = session.items().lanternHolders();
+        for (var participant : session.players()) {
+            UUID playerId = participant.id();
+            ServerPlayer player = minecraft.player(playerId);
+            if (player == null || player.level() != level
+                    || !ServerPlayNetworking.canSend(player, LocalLanternProxyPayload.TYPE)) {
+                deliveredLanterns.remove(playerId);
+                continue;
+            }
+
+            var previous = deliveredLanterns.get(playerId);
+            var active = player.isSpectator() ? null : lanterns.installedFor(playerId, level);
+            var proxy = active != null && active.lanternItemId().equals(holders.get(playerId))
+                ? new LocalLanternProxyPayload.Proxy(active.lanternItemId(), active.lightPosition()) : null;
+            if (proxy == null && previous == null
+                    || previous != null && previous.recipient() == player && java.util.Objects.equals(previous.proxy(), proxy)) {
+                continue;
+            }
+
+            ServerPlayNetworking.send(player, new LocalLanternProxyPayload(session.matchId().value(),
+                level.dimension().identifier(), ++lanternRevision, proxy));
+            if (proxy == null) deliveredLanterns.remove(playerId);
+            else deliveredLanterns.put(playerId, new LanternDelivery(player, proxy));
+        }
     }
 
     public void publishObservers(java.util.Collection<ServerPlayer> observers) {
@@ -202,6 +235,7 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
 
     private void forgetDeliveryState(UUID playerId) {
         history.forget(playerId);
+        deliveredLanterns.remove(playerId);
         deliveredLocator.remove(playerId);
         deliveredPublic.remove(playerId);
         deliveredClocks.remove(playerId);

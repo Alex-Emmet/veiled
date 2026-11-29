@@ -20,6 +20,32 @@ Dedicated servers advertise a local join route by default. Set `enabled=false` i
 
 `./gradlew runClient` loads Sodium and Iris and enables **Veiled Low Light.zip** by default for a new development client. Change the selection under **Options → Video Settings → Shader Packs**.
 
-For a separate Fabric 26.3 client, install Sodium 0.9.2 and Iris 1.11.7 in its `mods` directory. Run `./gradlew veiledShaderpack` and put `build/distributions/Veiled Low Light.zip` in that client's `shaderpacks` directory.
+For a separate Fabric 26.3 client, install Sodium 0.9.2 and Iris 1.11.7 in its `mods` directory and select the OpenGL graphics backend. Run `./gradlew veiledShaderpack` and put `build/distributions/Veiled Low Light.zip` in that client's `shaderpacks` directory. Build with `-PveiledShaderTarget=standalone` for a client without Veiled's Iris bridge. `Veiled Low Light Standalone.zip` omits host-dependent rendering and image allocation.
 
-Veiled Low Light uses Minecraft's block and sky light levels with time, moon phase and weather to estimate scene lighting. Dark adaptation recovers over tens of seconds and fades quickly in bright light. The shader reduces colour and fine detail in dim areas while lantern-lit areas retain colour. The peripheral response is centered on the crosshair.
+Veiled Low Light uses Minecraft's block and sky light levels with time, moon phase and weather to estimate scene lighting. Dark adaptation recovers over tens of seconds and fades quickly in bright light. The shader reduces colour and fine detail in dim areas while lantern-lit areas retain colour. The peripheral response is centered on the crosshair. Bright sources bloom more near the center of the view, and visible shafts cast a softer glow into the surrounding fog.
+
+Held lights can illuminate nearby surfaces in first person. When the server has placed a light block for a held match lantern, that block supplies the lighting for the holder and other players. Rain and snow use Minecraft's precipitation geometry. Rain dims the sky and thickens fog when fog is enabled.
+
+Celestial and cloud shadows are on by default. The celestial map distributes more texels near its center and compares each sampled depth against the receiving face. Shadow filter quality controls how many paired samples smooth the edge. Celestial contact shadows and shadow-map sampling in fog are optional.
+
+**Base** uses Minecraft block light. **LPV color** keeps Minecraft's block-light brightness and uses the captured light volume for tint. **Veiled map** adds scene temporal antialiasing to LPV color. Saved intensity replacement settings from older packs no longer apply. The Veiled client supplies the volume's world and view identity. The volume captures submitted terrain around the camera, approximates partial blocks and fades to Minecraft lighting near its limits. Fog can sample the same volume with **Local lights in fog**.
+
+Scene temporal antialiasing requires the Veiled client, Iris per-buffer blending and classic transparency. It accumulates static terrain before dark adaptation and visual persistence. Moving objects, clouds and guidance reduce or reject history where they contribute. Photograph and panorama views use zero jitter. LPV and TAA default to off.
+
+**Filtered bloom** is opt-in and uses a separate highlight pyramid on Iris configurations with at least 24 color buffers. Its threshold, transition width and strength are independent of atmosphere resolution. Use the render diagnostics to inspect bright extraction, pyramid levels, reconstructed bloom and shaft glare.
+
+Run `./gradlew verifyVeiledShaderpack` to check the packaged stages and targets. With `glslangValidator` on PATH, `./gradlew verifyVeiledShaderGlsl` also compiles and links the packaged defaults, profiles and explicit feature variants offline. The resolved schedules are in `build/reports/shaderpass-profiles-veiled.json`. Run `node --test scripts/shader-*.test.mjs` for the shadow, volume and history math fixtures.
+
+Clouds follow Minecraft's drifting cloud texture. **Volumetric clouds** gives the same texture a vertical layer, using the server scale and fixed sample positions. **Round sun** and **Round moon** change the shape of the celestial discs. These options are off by default.
+
+Servers can set any of these values in `config/veiled/shader-atmosphere.properties`.
+
+```properties
+fog-density=0.35
+cloud-density=0.65
+cloud-scale=1
+```
+
+Fog and cloud density accept numbers between 0 and 1. A fog density of 0 gives clear air. At 1, fog limits visibility to a few blocks. Sun, moon, and held lights scatter through fog. Structures and clouds shape the light shafts. Enable **Shadow map in fog** to let nearby structures outside the camera view block shafts, or **Local lights in fog** to scatter light from visible emitters. A cloud density of 0 clears the sky. Cloud scale ranges from 0.25 to 4 and changes the size of the cloud pattern and the thickness of volumetric clouds. Iris clients with Veiled receive these values on join and at match activation, so the server can change conditions for the next match. Omitted values use the defaults shown above, including with the standalone pack.
+
+The shader uses the world clock to vary fog density by up to 0.045 and cloud density by up to 0.085 above or below their configured values. Conditions blend into the next day's values shortly before dawn. Exact densities of 0 and 1 stay fixed, and cloud scale stays at its configured value.

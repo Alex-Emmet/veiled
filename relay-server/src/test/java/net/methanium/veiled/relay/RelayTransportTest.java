@@ -44,13 +44,13 @@ class RelayTransportTest {
             voicePort=%d
             maxRooms=4
             maxPeers=8
-            """.formatted(port(), port(), port(), port());
+            """.formatted(8080, 25570, 25571, 25572);
         Files.writeString(configuration, settings);
         assertFalse(RelayConfiguration.load(configuration).tls());
         Files.writeString(configuration, settings + "tls=treu\n");
         assertThrows(IOException.class, () -> RelayConfiguration.load(configuration));
         Files.writeString(configuration, settings + "tls=true\n");
-        try (var server = new RelayTransportServer(RelayConfiguration.load(configuration))) {
+        try (var server = new RelayTransportServer(RelayConfiguration.load(configuration), 0, 0, 0, JdkRelayDatagramTransport::new)) {
             var listener = RelayTransportServer.class.getDeclaredField("controlListener");
             listener.setAccessible(true);
             assertInstanceOf(javax.net.ssl.SSLServerSocket.class, listener.get(server));
@@ -58,10 +58,10 @@ class RelayTransportTest {
     }
 
     @Test void remoteUnreachableAdvisoryDoesNotStopTheSharedListener() throws Exception {
-        var configuration = new RelayConfiguration("127.0.0.1", port(), root.resolve("catalogue"), 1, 4,
-            port(), port(), port(), 4, 8);
+        var configuration = new RelayConfiguration("127.0.0.1", 8080, root.resolve("catalogue"), 1, 4,
+            25570, 25571, 25572, 4, 8);
         var continuedReceiving = new CountDownLatch(1);
-        try (var server = new RelayTransportServer(configuration, address -> {
+        try (var server = new RelayTransportServer(configuration, 0, 0, 0, address -> {
             var udp = new JdkRelayDatagramTransport(address);
             return new RelayDatagramTransport() {
                 private boolean first = true;
@@ -91,9 +91,10 @@ class RelayTransportTest {
 
     @Test void mandatoryListenerAndVoiceFailureAreObservableToTheSupervisor() throws Exception {
         for (boolean udp : new boolean[]{false,true}) {
-            var configuration=new RelayConfiguration("127.0.0.1",port(),root.resolve("catalogue"),1,4,port(),port(),port(),4,8);
+            var configuration = new RelayConfiguration("127.0.0.1", 8080, root.resolve("catalogue"), 1, 4,
+                25570, 25571, 25572, 4, 8);
             var datagrams = new java.util.concurrent.atomic.AtomicReference<RelayDatagramTransport>();
-            try (var server = new RelayTransportServer(configuration, address -> {
+            try (var server = new RelayTransportServer(configuration, 0, 0, 0, address -> {
                 var transport = new JdkRelayDatagramTransport(address);
                 datagrams.set(transport);
                 return transport;
@@ -113,11 +114,16 @@ class RelayTransportTest {
     @Test void pairsIndependentTcpLegsAndGatesAuthenticatedVoiceOnOwnerEntitlement() throws Exception {
         var options = new Properties();
         options.setProperty("controlMutationOutcomes", "32");
-        var configuration = new RelayConfiguration("127.0.0.1", port(), root.resolve("catalogue"), 1, 4,
-            port(), port(), port(), 4, 8, RelayTransportPolicy.load(options));
-        try (var server=new RelayTransportServer(configuration);
-                var owner=TcpClient.connect("localhost",configuration.controlPort());
-                var guest=TcpClient.connect("localhost",configuration.controlPort())) {
+        var configuration = new RelayConfiguration("127.0.0.1", 8080, root.resolve("catalogue"), 1, 4,
+            25570, 25571, 25572, 4, 8, RelayTransportPolicy.load(options));
+        var voiceAddress = new java.util.concurrent.atomic.AtomicReference<InetSocketAddress>();
+        try (var server = new RelayTransportServer(configuration, 0, 0, 0, address -> {
+                    var transport = new JdkRelayDatagramTransport(address);
+                    voiceAddress.set(transport.localAddress());
+                    return transport;
+                });
+                var owner=TcpClient.connect(server.controlAddress().getHostString(), server.controlAddress().getPort());
+                var guest=TcpClient.connect(server.controlAddress().getHostString(), server.controlAddress().getPort())) {
             var compatibility=HostingProtocol.compatibility("26.3");
             send(owner,HOST,out -> {});
             send(owner,RESERVE,out -> { HostingProtocol.compatibility(out,compatibility); HostingProtocol.text(out,"Host",128); HostingProtocol.text(out,"Map",128); HostingProtocol.text(out,"0".repeat(64),64); });
@@ -150,18 +156,18 @@ class RelayTransportTest {
             send(guest,JOIN,out -> { HostingProtocol.text(out,code.value(),4); HostingProtocol.session(out,key); HostingProtocol.uuid(out,attempt); HostingProtocol.compatibility(out,compatibility); });
             var granted=read(guest,GRANTED).input(); assertEquals(key,HostingProtocol.session(granted)); PeerId peer=new PeerId(HostingProtocol.uuid(granted));
             SecretToken guestTicket=new SecretToken(HostingProtocol.text(granted,43)); VoiceGrant guestVoice=VoiceGrant.read(granted); HostingProtocol.end(granted);
-            try (var wrong=TcpClient.connect("localhost",configuration.dataPort())) {
+            try (var wrong=TcpClient.connect(server.dataAddress().getHostString(), server.dataAddress().getPort())) {
                 attach(wrong,TicketPurpose.HOST_GAME_ATTACH,guestTicket);
                 assertThrows(IOException.class,() -> HostingProtocol.readFrame(wrong.getInputStream()));
             }
-            try (var guestData=TcpClient.connect("localhost",configuration.dataPort())) {
+            try (var guestData=TcpClient.connect(server.dataAddress().getHostString(), server.dataAddress().getPort())) {
                 attach(guestData,TicketPurpose.GUEST_GAME_ATTACH,guestTicket);
                 var invitation=read(owner,OPEN_HOST).input(); assertEquals(key,HostingProtocol.session(invitation)); assertEquals(peer.value(),HostingProtocol.uuid(invitation));
                 SecretToken hostTicket=new SecretToken(HostingProtocol.text(invitation,43)); VoiceGrant hostVoice=VoiceGrant.read(invitation); HostingProtocol.end(invitation);
                 var guestAudio=new ArrayBlockingQueue<byte[]>(4); var hostAudio=new ArrayBlockingQueue<byte[]>(4);
-                var udp=new InetSocketAddress(InetAddress.getLoopbackAddress(),configuration.voicePort());
+                var udp=voiceAddress.get();
                 try (var first=new VoiceDatagrams(guestVoice,udp,guestAudio::offer); var second=new VoiceDatagrams(hostVoice,udp,hostAudio::offer);
-                        var hostData=TcpClient.connect("localhost",configuration.dataPort())) {
+                        var hostData=TcpClient.connect(server.dataAddress().getHostString(), server.dataAddress().getPort())) {
                     first.ready().get(10,TimeUnit.SECONDS); second.ready().get(10,TimeUnit.SECONDS);
                     first.trySend(new byte[]{4,5,6}); assertNull(hostAudio.poll(150,TimeUnit.MILLISECONDS),"Provisional peers cannot send voice");
                     attach(hostData,TicketPurpose.HOST_GAME_ATTACH,hostTicket);
@@ -223,7 +229,6 @@ class RelayTransportTest {
             }
         }
     }
-    private static int port() throws IOException { try (var socket=new ServerSocket(0)) { return socket.getLocalPort(); } }
     private static void send(Socket socket,int kind,IOWriter body) throws IOException {
         if (kind==HOST || kind==GUEST) HostingProtocol.writeFrame(socket.getOutputStream(),kind,HostingProtocol.encode(out -> HostingProtocol.text(out,HostingProtocol.RELAY,128)));
         else if (Set.of(RESERVE,CREATE,LOOKUP,JOIN,REGENERATE,LOCK,UPDATE_ROOM_MAP).contains(kind)) request(socket,UUID.randomUUID(),kind,HostingProtocol.encode(body));

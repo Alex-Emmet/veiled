@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +31,7 @@ final class ShardedNavigationDirectory {
     record Ref(long offset, int length, String digest) {}
     record Transfer(byte[] payload, ShardedNavigationPage.Key successor) {}
     record BatchPage(ShardedNavigationPage.Key key, byte[] payload) {}
+    private record BatchRecord(Ref reference, byte[] bytes) {}
 
     private record Tree(long count, ShardedNavigationPage.Key maximum, Ref ref) {}
     private sealed interface Entry {}
@@ -46,6 +47,11 @@ final class ShardedNavigationDirectory {
     @FunctionalInterface
     private interface RecordReader {
         byte[] read(Ref reference) throws IOException;
+    }
+
+    @FunctionalInterface
+    private interface EntryReader {
+        Entry read(Ref reference) throws IOException;
     }
 
     static final class Writer {
@@ -99,9 +105,16 @@ final class ShardedNavigationDirectory {
         return leaf == null ? null : leaf.key();
     }
 
+    static Transfer lookup(FileChannel file, Ref root, ShardedNavigationPage.Key key, Runnable checkpoint) throws IOException {
+        var leaf = ceilingLeaf(file, root, key, checkpoint);
+        if (leaf == null) return new Transfer(null, null);
+        return key.equals(leaf.key()) ? new Transfer(authenticated(file, leaf.payload(), checkpoint), null)
+            : new Transfer(null, leaf.key());
+    }
+
     private static Leaf ceilingLeaf(FileChannel file, Ref root, ShardedNavigationPage.Key key, Runnable checkpoint)
             throws IOException {
-        var leaf = seek(root, key, ref -> authenticated(file, ref, checkpoint));
+        var leaf = seek(root, key, ref -> read(file, ref, checkpoint));
         return leaf != null && leaf.key().compareTo(key) >= 0 ? leaf : null;
     }
 
@@ -112,7 +125,7 @@ final class ShardedNavigationDirectory {
         var leaf = seek(root, key, ref -> {
             var bytes = authenticated(file, ref, checkpoint);
             out.writeBytes(bytes);
-            return bytes;
+            return decode(ref, bytes);
         });
         if (leaf != null && key.equals(leaf.key())) out.writeBytes(authenticated(file, leaf.payload(), checkpoint));
         return out.toByteArray();
@@ -123,22 +136,27 @@ final class ShardedNavigationDirectory {
         if (transfer.length > MAX_TRANSFER_BYTES) throw invalid("Physical page transfer exceeds its bound");
         var input = new ByteArrayInputStream(transfer);
         if (input.read() != 1) throw invalid("Invalid physical page transfer version");
-        var leaf = seek(root, key, ref -> authenticated(input, ref, checkpoint));
+        var leaf = seek(root, key, ref -> decode(ref, authenticated(input, ref, checkpoint)));
         int order = leaf == null ? 1 : key.compareTo(leaf.key());
         var payload = order == 0 ? authenticated(input, leaf.payload(), checkpoint) : null;
         if (input.available() != 0) throw invalid("Trailing bytes in physical page transfer");
         return new Transfer(payload, order < 0 ? leaf.key() : null);
     }
 
-    static byte[] transferBatch(FileChannel file, Ref root, ShardedNavigationPage.Key required,
+    static ShardedNavigationFile.EncodedPages transferBatch(FileChannel file, Ref root, ShardedNavigationPage.Key required,
             Iterable<ShardedNavigationPage.Key> neighbors, int budget, Runnable checkpoint) throws IOException {
         var proof = new BatchProof(file, root, Math.min(budget, MAX_TRANSFER_BYTES), checkpoint);
         if (!proof.add(required)) return null;
         for (var key : neighbors) {
             checkpoint.run();
-            if (!proof.add(key)) return null;
+            if (!proof.add(key)) break;
         }
-        return proof.keys.size() < 2 ? null : proof.encode();
+        return proof.keys.size() < 2 ? null : new ShardedNavigationFile.EncodedPages(proof.encode(), List.copyOf(proof.keys));
+    }
+
+    static ShardedNavigationFile.EncodedPages transferRequested(FileChannel file, Ref root,
+            List<ShardedNavigationPage.Key> requested, int budget, Runnable checkpoint) throws IOException {
+        return transferBatch(file, root, requested.getFirst(), requested.subList(1, requested.size()), budget, checkpoint);
     }
 
     private static final class BatchProof {
@@ -146,7 +164,8 @@ final class ShardedNavigationDirectory {
         final Ref root;
         final int budget;
         final Runnable checkpoint;
-        final Map<Long, byte[]> records = new LinkedHashMap<>();
+        final Map<Long, BatchRecord> records = new LinkedHashMap<>();
+        final Map<Ref, Entry> entries = new HashMap<>();
         final List<ShardedNavigationPage.Key> keys = new ArrayList<>();
         int bytes = BATCH_HEADER_BYTES;
 
@@ -158,11 +177,11 @@ final class ShardedNavigationDirectory {
         }
 
         boolean add(ShardedNavigationPage.Key key) throws IOException {
-            var next = new LinkedHashMap<Long, byte[]>();
-            var leaf = seek(root, key, ref -> record(ref, next));
+            var next = new LinkedHashMap<Long, BatchRecord>();
+            var leaf = seek(root, key, ref -> cachedEntry(entries, ref, item -> record(item, next)));
             if (leaf == null || !key.equals(leaf.key())) return false;
             long size = (long) bytes + ShardedNavigationPageCodec.KEY_BYTES + RECORD_HEADER_BYTES + leaf.payload().length();
-            for (var item : next.values()) size += RECORD_HEADER_BYTES + item.length;
+            for (var item : next.values()) size += RECORD_HEADER_BYTES + item.bytes().length;
             if (size > budget) return false;
 
             record(leaf.payload(), next);
@@ -172,11 +191,13 @@ final class ShardedNavigationDirectory {
             return true;
         }
 
-        private byte[] record(Ref ref, Map<Long, byte[]> next) throws IOException {
+        private byte[] record(Ref ref, Map<Long, BatchRecord> next) throws IOException {
             var cached = records.get(ref.offset());
-            if (cached != null) return authenticated(cached, ref, checkpoint);
+            if (cached == null) cached = next.get(ref.offset());
+            if (cached != null) return cached.reference().equals(ref)
+                ? cached.bytes() : authenticated(cached.bytes(), ref, checkpoint);
             var bytes = authenticated(file, ref, checkpoint);
-            next.put(ref.offset(), bytes);
+            next.put(ref.offset(), new BatchRecord(ref, bytes));
             return bytes;
         }
 
@@ -194,8 +215,8 @@ final class ShardedNavigationDirectory {
                 }
                 for (var entry : records.entrySet()) {
                     output.writeLong(entry.getKey());
-                    output.writeInt(entry.getValue().length);
-                    output.write(entry.getValue());
+                    output.writeInt(entry.getValue().bytes().length);
+                    output.write(entry.getValue().bytes());
                 }
             }
             return bytes.toByteArray();
@@ -206,6 +227,11 @@ final class ShardedNavigationDirectory {
 
     static List<BatchPage> receiveBatch(Ref root, ShardedNavigationPage.Key required, byte[] transfer, Runnable checkpoint)
             throws IOException {
+        return receiveBatch(root, required, null, transfer, checkpoint);
+    }
+
+    static List<BatchPage> receiveBatch(Ref root, ShardedNavigationPage.Key required,
+            List<ShardedNavigationPage.Key> requested, byte[] transfer, Runnable checkpoint) throws IOException {
         if (transfer.length < BATCH_HEADER_BYTES || transfer.length > MAX_TRANSFER_BYTES || !batched(transfer))
             throw invalid("Invalid physical batch length or version");
         try (var input = new DataInputStream(new ByteArrayInputStream(transfer))) {
@@ -215,18 +241,20 @@ final class ShardedNavigationDirectory {
             if (keyCount < 2 || keyCount > 2 * ShardedNavigationPage.NODES_PER_SHARD
                     || recordCount < keyCount || keyCount * ShardedNavigationPageCodec.KEY_BYTES > input.available())
                 throw invalid("Invalid physical batch counts");
-            var keys = readBatchKeys(required, input, keyCount);
+            var keys = readBatchKeys(required, requested, input, keyCount);
             var records = readBatchRecords(input, recordCount, checkpoint);
-            var used = new HashSet<Long>();
+            var used = new HashMap<Long, Ref>();
+            var entries = new HashMap<Ref, Entry>();
             var pages = new ArrayList<BatchPage>(keyCount);
             RecordReader proof = ref -> {
                 var bytes = records.get(ref.offset());
                 if (bytes == null) throw invalid("Missing record in physical page batch");
-                used.add(ref.offset());
-                return authenticated(bytes, ref, checkpoint);
+                var verified = used.putIfAbsent(ref.offset(), ref);
+                return ref.equals(verified) ? bytes : authenticated(bytes, ref, checkpoint);
             };
             for (var key : keys) {
-                var leaf = seek(root, key, proof);
+                checkpoint.run();
+                var leaf = seek(root, key, ref -> cachedEntry(entries, ref, proof));
                 if (leaf == null || !key.equals(leaf.key())) throw invalid("Physical batch does not contain its advertised page");
                 pages.add(new BatchPage(key, proof.read(leaf.payload())));
             }
@@ -238,13 +266,16 @@ final class ShardedNavigationDirectory {
     }
 
     private static List<ShardedNavigationPage.Key> readBatchKeys(ShardedNavigationPage.Key required,
-            DataInputStream input, int count) throws IOException {
+            List<ShardedNavigationPage.Key> requested, DataInputStream input, int count) throws IOException {
         var keys = new java.util.LinkedHashSet<ShardedNavigationPage.Key>();
+        var anchor = requested == null ? required : ShardedNavigationFile.localityAnchor(requested);
         for (int i = 0; i < count; i++) {
             var key = ShardedNavigationPageCodec.readKey(ByteBuffer.wrap(input.readNBytes(ShardedNavigationPageCodec.KEY_BYTES)));
-            if (!key.coordinate().equals(required.coordinate()) || key.shard() != required.shard()
-                    || key.kind() == ShardedNavigationPage.Kind.NODES || key.firstOrdinal() != 0 || !keys.add(key)
-                    || i == 0 && !required.equals(key))
+            key.requirePhysical();
+            boolean nearby = anchor != null && key.coordinate().equals(anchor.coordinate()) && key.shard() == anchor.shard()
+                && key.kind() != ShardedNavigationPage.Kind.NODES && key.firstOrdinal() == 0;
+            boolean allowed = requested != null ? requested.contains(key) || nearby : nearby;
+            if (!allowed || !keys.add(key) || i == 0 && !required.equals(key))
                 throw invalid("Physical batch keys do not match their request");
         }
         return List.copyOf(keys);
@@ -252,7 +283,7 @@ final class ShardedNavigationDirectory {
 
     private static Map<Long, byte[]> readBatchRecords(DataInputStream input, int count, Runnable checkpoint) throws IOException {
         if (count > input.available() / RECORD_HEADER_BYTES) throw invalid("Invalid physical batch record count");
-        var records = new java.util.HashMap<Long, byte[]>();
+        var records = new HashMap<Long, byte[]>();
         for (int i = 0; i < count; i++) {
             checkpoint.run();
             long offset = input.readLong();
@@ -264,11 +295,20 @@ final class ShardedNavigationDirectory {
         return records;
     }
 
-    private static Leaf seek(Ref root, ShardedNavigationPage.Key key, RecordReader reader) throws IOException {
+    private static Entry cachedEntry(Map<Ref, Entry> entries, Ref ref, RecordReader reader) throws IOException {
+        var entry = entries.get(ref);
+        if (entry == null) {
+            entry = decode(ref, reader.read(ref));
+            entries.put(ref, entry);
+        }
+        return entry;
+    }
+
+    private static Leaf seek(Ref root, ShardedNavigationPage.Key key, EntryReader reader) throws IOException {
         var cursor = root;
         for (int depth = 0; cursor != null && depth < MAX_DEPTH; depth++) {
             checkRecordLength(cursor);
-            switch (decode(cursor, reader.read(cursor))) {
+            switch (reader.read(cursor)) {
                 case Leaf leaf -> { return leaf; }
                 case Branch(var split, var left, var right) -> cursor = key.compareTo(split) <= 0 ? left : right;
             }

@@ -76,6 +76,7 @@ public final class ItemDefinitionRegistry {
         add(kinds, ids, "lockpick", ItemKind.LOCKPICK, 10, Set.of(Interaction.TOOL), containers, true, true);
         add(kinds, ids, "fingerprint_powder", ItemKind.FINGERPRINT_POWDER, 1, Set.of(Interaction.INVESTIGATE), containers, true, true);
         add(kinds, ids, "lantern", ItemKind.LANTERN, 0, Set.of(Interaction.PLACE, Interaction.POPUP), containers, true, true);
+        add(kinds, ids, "instant_developer", ItemKind.INSTANT_DEVELOPER, 1, Set.of(), containers, true, true);
         add(kinds, ids, "door_wedge", ItemKind.DOOR_WEDGE, 0, Set.of(Interaction.PLACE), containers, true, true);
         add(kinds, ids, "public_bug", ItemKind.PUBLIC_BUG, 0, Set.of(Interaction.PLACE), containers, true, true);
         add(kinds, ids, "private_bug", ItemKind.PRIVATE_BUG, 0, Set.of(Interaction.PLACE), containers, true, true);

@@ -44,6 +44,14 @@
     "movement.BoundaryMovePacketMixin"
   ],
   "client": [
+    "client.atmosphere.IrisAtmosphereUniformMixin",
+    "client.atmosphere.MinecraftShaderHistoryMixin",
+    "client.temporal.LevelTemporalFrameMixin",
+    "client.temporal.ClientLightingRevisionMixin",
+    "client.temporal.IrisTemporalPipelineMixin",
+    "client.temporal.GuidanceRenderPassAccess",
+    "client.temporal.IrisLpvOptionMixin",
+    "client.temporal.IrisShadowCaptureMixin",
     "client.notebook.MultiLineEditBoxAccessor",
     "client.notebook.MultilineTextFieldAccessor",
     "client.voice.ManagedVoiceServerMixin",

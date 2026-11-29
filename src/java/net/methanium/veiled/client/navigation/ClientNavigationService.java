@@ -62,9 +62,12 @@ public final class ClientNavigationService {
     private static int nextWaypoint, tick, retryAt;
     private static boolean accessDirty;
     private ClientNavigationService() {}
-    public static boolean noRouteAvailable() { return paged == null ? searchCache.unavailable() : paged.noRouteAvailable(); }
-    public static boolean routePending() {
-        return paged == null ? route.waypoints().isEmpty() && searches.searching() : paged.routePending();
+    public enum Status { NONE, FINDING, LOADING, REROUTING, CONTINUING, UNREACHABLE, UNAVAILABLE, ASCEND, DESCEND }
+
+    public static Status status() {
+        if (paged != null) return paged.status();
+        if (searchCache.unavailable()) return Status.UNREACHABLE;
+        return route.waypoints().isEmpty() && searches.searching() ? Status.FINDING : Status.NONE;
     }
     static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {
@@ -75,6 +78,10 @@ public final class ClientNavigationService {
     static void installPaged(NavigationManifestPayload manifest, ClientNavigationPages pages, NavigationAccounting accounting) {
         if (stopping) return;
         paged = new ClientPagedNavigation(manifest, pages, worker, accounting);
+    }
+
+    static void assetsReady(Minecraft client, ClientNavigationPages pages) {
+        if (!stopping && paged != null) paged.assetsReady(client, pages);
     }
 
     static void suspendPagedAccess() { if (paged != null) paged.suspendAccess(); }

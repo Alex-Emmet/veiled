@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal;
 
 final class NavigationCompileSteps<T> {
@@ -25,6 +26,8 @@ final class NavigationCompileSteps<T> {
     private final ArrayDeque<AutoCloseable> owned = new ArrayDeque<>();
     private final ThreadLocal<ArrayDeque<Step>> inline = new ThreadLocal<>();
     private final CompletableFuture<T> finished = new CompletableFuture<>();
+    private final CompletableFuture<Void> settled = new CompletableFuture<>();
+    private final AtomicInteger continuations = new AtomicInteger();
     private final java.util.function.Consumer<AutoCloseable> cleanupAdmission;
     private boolean failing;
 
@@ -42,6 +45,10 @@ final class NavigationCompileSteps<T> {
 
     void io(Step step) { submit(io, step); }
     void cpu(Step step) { submit(cpu, step); }
+
+    <V> NavigationCompileSteps<V> child() {
+        return new NavigationCompileSteps<>(cpu, io, checkpoint, cleanupAdmission);
+    }
 
     <V extends AutoCloseable> V own(V resource) {
         owned.addFirst(resource);
@@ -67,9 +74,13 @@ final class NavigationCompileSteps<T> {
     void complete(T result) {
         if (!owned.isEmpty()) throw new IllegalStateException("Navigation stage still owns resources");
         finished.complete(result);
+        settleIfIdle();
     }
 
     CompletableFuture<T> result() { return finished.copy(); }
+
+    /** Waits until admitted continuations and cleanup stop touching resources. */
+    CompletableFuture<T> settledResult() { return settled.thenCompose(ignored -> finished); }
 
     T synchronousResult() throws IOException {
         try {
@@ -85,11 +96,25 @@ final class NavigationCompileSteps<T> {
     }
 
     private void submit(Executor executor, Step step) {
+        continuations.incrementAndGet();
         try {
-            executor.execute(() -> run(step));
-        } catch (RuntimeException failure) {
-            fail(failure);
+            executor.execute(() -> {
+                try { run(step); }
+                finally { finishContinuation(); }
+            });
+        } catch (RuntimeException | Error failure) {
+            try { fail(failure); }
+            finally { finishContinuation(); }
         }
+    }
+
+    private void finishContinuation() {
+        continuations.decrementAndGet();
+        settleIfIdle();
+    }
+
+    private void settleIfIdle() {
+        if (finished.isDone() && continuations.get() == 0) settled.complete(null);
     }
 
     private void run(Step step) {
@@ -115,25 +140,36 @@ final class NavigationCompileSteps<T> {
         }
     }
 
-    private synchronized void fail(Throwable failure) {
+    synchronized void fail(Throwable failure) {
         if (failing || finished.isDone()) return;
         failing = true;
         var disposal = new RetainedDisposal(owned);
         owned.clear();
+        continuations.incrementAndGet();
         try {
             io.execute(() -> {
+                Throwable closeFailure = null;
                 try {
                     disposal.close();
-                } catch (IOException cleanup) {
-                    if (cleanup != failure) failure.addSuppressed(cleanup);
-                    disposal.retainAfterFailure(failure, cleanupAdmission);
+                } catch (IOException | RuntimeException | Error cleanup) {
+                    closeFailure = cleanup;
                 }
-                finished.completeExceptionally(failure);
+                completeFailure(disposal, failure, closeFailure);
             });
-        } catch (RuntimeException rejected) {
-            if (rejected != failure) failure.addSuppressed(rejected);
-            disposal.retainAfterFailure(failure, cleanupAdmission);
+        } catch (RuntimeException | Error rejected) {
+            completeFailure(disposal, failure, rejected);
+        }
+    }
+
+    private void completeFailure(RetainedDisposal disposal, Throwable failure, Throwable cleanup) {
+        try {
+            if (cleanup != null) {
+                if (cleanup != failure) failure.addSuppressed(cleanup);
+                disposal.retainAfterFailure(failure, cleanupAdmission);
+            }
+        } finally {
             finished.completeExceptionally(failure);
+            finishContinuation();
         }
     }
 }

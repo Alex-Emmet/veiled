@@ -10,7 +10,6 @@ import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.client.*;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
@@ -59,29 +58,6 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
             context.waitFor(client -> client.gui.screen() instanceof CreativeModeInventoryScreen);
             context.runOnClient(client -> {
                 client.gui.setScreen(null);
-                var mapping = java.util.Arrays.stream(client.options.keyMappings)
-                    .filter(key -> key.getName().equals("key.veiled.nominate")).findFirst().orElseThrow();
-                var original = mapping.saveString();
-                try {
-                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.p"));
-                    var hint = Component.translatable("hud.veiled.map_editor.enable_paths_hint", VeiledKeyMappings.pointingKeyLabel());
-                    if (!hint.getString().contains(mapping.getTranslatedKeyMessage().getString()) || hint.getString().startsWith("N ·"))
-                        throw new AssertionError("Editor hint ignored the remapped path editor key");
-                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);
-                    if (!VeiledKeyMappings.pointingKeyLabel().getString().equals(mapping.getTranslatedKeyMessage().getString()))
-                        throw new AssertionError("Unbound path editor hint fell back to the default key");
-                } finally {
-                    mapping.setKey(com.mojang.blaze3d.platform.InputConstants.getKey(original));
-                    net.minecraft.client.KeyMapping.resetMapping();
-                }
-                net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
-                    new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
-                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
-            });
-            context.waitTick();
-            context.runOnClient(client -> {
-                if (!net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()) throw new AssertionError("Remapped key did not enable the path editor");
-                net.methanium.veiled.client.editor.navigation.PathEditorTool.setEnabled(false);
                 var pause = new net.minecraft.client.gui.screens.PauseScreen(true);
                 client.gui.setScreen(pause);
                 var editor = button(pause, "screen.veiled.map_editor.title");
@@ -119,14 +95,6 @@ public final class EditorPanelClientGameTest implements FabricClientGameTest {
                 click(panel, "screen.veiled.map_editor.tab.locations");
                 click(panel, "screen.veiled.map_editor.tab.rules");
                 if (!firstField(panel).getValue().equals("Unfinished local HN draft")) throw new AssertionError("Tab change lost local text");
-                panel.setFocused(firstField(panel));
-                net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(
-                    new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_N, 0, 0)));
-                net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.invoker().onEndTick(client);
-            });
-            context.waitTick();
-            context.runOnClient(client -> {
-                if (net.methanium.veiled.client.editor.navigation.PathEditorTool.enabled()) throw new AssertionError("Typing N in the editor toggled the path tool");
             });
             world.runOnServer(server -> ServerRuntime.get(server).mapAdmin().setMapRadius(
                 server.getPlayerList().getPlayers().getFirst(), 4));

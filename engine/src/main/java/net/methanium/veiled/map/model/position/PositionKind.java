@@ -4,5 +4,6 @@ public enum PositionKind {
     FREE,
     HOUSE,
     MEETING_SEAT,
-    EXECUTION_SLOT
+    EXECUTION_SLOT,
+    MEETING_AREA
 }

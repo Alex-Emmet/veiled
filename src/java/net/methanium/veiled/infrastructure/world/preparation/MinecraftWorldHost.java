@@ -202,6 +202,7 @@ public final class MinecraftWorldHost implements WorldHost {
             if (!submitted.admitted()) throw new java.util.concurrent.RejectedExecutionException("Preparation I/O unavailable");
         };
         var geometry = config.preparationLimits();
+        // Navigation can reuse the acoustic classification slots during acoustic reconciliation.
         var partitions = new VeiledWorkerScheduler.PartitionWindow(acousticWorkers, preparationIo,
             Math.min(geometry.geometryWorkers(), geometry.geometryQueueCapacity()), geometry.geometryQueueCapacity());
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode(),

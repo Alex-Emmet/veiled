@@ -172,7 +172,10 @@ final class MapEditorPathBindingScreen extends Screen {
                     var current = ClientMapEditorState.view();
                     if (current == null || !session.equals(current.sessionId())) return;
                     if (point != null) selectPoint(point);
-                    if (!pathToolWasEnabled) PathEditorTool.setEnabled(false);
+                    if (!pathToolWasEnabled) {
+                        net.methanium.veiled.client.VeiledClientActions.toggleHand(
+                            net.methanium.veiled.game.mechanics.meeting.HandState.POINTING);
+                    }
                     minecraft.gui.setScreen(this);
                 });
             });

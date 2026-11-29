@@ -175,7 +175,7 @@ public final class MeetingController {
             return;
         }
         if (tick >= positioning.positioningForceDeadline) {
-            session.positionController().forceAllIntoPosition();
+            positioning.teleportOutsideMeetingArea();
             beginDiscussion(tick);
             session.views().publishAll();
         }

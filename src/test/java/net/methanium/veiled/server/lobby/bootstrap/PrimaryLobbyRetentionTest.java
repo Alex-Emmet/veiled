@@ -8,6 +8,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -43,6 +44,7 @@ class PrimaryLobbyRetentionTest {
         assertEquals("original", Files.readString(backup.resolve("region/original.mca")));
     }
 
+    @Tag("large-fixture")
     @Test
     void interruptedQuarantineDeletionValidatesTheRemainingInventory() throws IOException {
         var fixture = PrimaryLobbyFixture.enrolled(temporary);

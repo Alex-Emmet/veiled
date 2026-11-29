@@ -25,7 +25,7 @@ import net.methanium.veiled.map.navigation.PathPoint;
 import net.minecraft.world.phys.Vec3;
 
 final class PagedNavigationWindowFixture {
-    private static final int FIRST_LEG = 544;
+    private static final int FIRST_LEG = 1088;
     private static final int PIECE_SEGMENTS = 4;
     private final List<Vec3> vertices = new ArrayList<>();
     private final List<NavigationNodeRef> refs = new ArrayList<>();

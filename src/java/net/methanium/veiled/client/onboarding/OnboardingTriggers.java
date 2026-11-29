@@ -6,6 +6,7 @@ import net.methanium.veiled.client.onboarding.OnboardingMatchContext.TargetOccur
 import net.methanium.veiled.client.session.ClientNightInput;
 import net.methanium.veiled.client.setup.ClientBookReferenceState;
 import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.minecraft.client.Minecraft;
 
@@ -20,7 +21,7 @@ final class OnboardingTriggers {
         var result = new java.util.ArrayList<String>();
         String urgent = urgentCandidate(view);
         if (urgent != null) result.add(urgent);
-        if (destination(view, net.methanium.veiled.map.model.position.PositionKind.MEETING_SEAT)
+        if (destination(view, PositionKind.MEETING_AREA)
                 && !PROGRESS.covered("meeting.arrive")) result.add("meeting.arrive");
         if (destination(view, net.methanium.veiled.map.model.position.PositionKind.HOUSE)
                 && !PROGRESS.covered("night.return_home")) result.add("night.return_home");
@@ -104,7 +105,7 @@ final class OnboardingTriggers {
                 "camera.development", "camera.view", "error.inbox", "meeting.board_rules", "voice.audience").contains(topic))
             return runtime.surfaces.current(topic) != null;
 
-        if (topic.equals("meeting.arrive")) return destination(view, net.methanium.veiled.map.model.position.PositionKind.MEETING_SEAT);
+        if (topic.equals("meeting.arrive")) return destination(view, PositionKind.MEETING_AREA);
         if (topic.equals("night.return_home")) return destination(view, net.methanium.veiled.map.model.position.PositionKind.HOUSE);
         if (topic.equals("map.read")) return runtime.exposures.mapExposed();
         if (topic.equals("chat.audience")) return runtime.exposures.chatExposed();

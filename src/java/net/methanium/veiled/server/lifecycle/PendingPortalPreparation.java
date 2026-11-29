@@ -5,6 +5,7 @@ import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalAccessService;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGeometryView.KnownRoom;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -39,22 +40,37 @@ public final class PendingPortalPreparation implements AutoCloseable {
         return true;
     }
 
-    public MatchPortalAccessService.Preparation preparation(ServerPlayer player) {
+    private MatchPortalAccessService.Preparation preparation(ServerPlayer player) {
         var participant = session.findPlayer(player.getUUID());
         if (participant == null) throw new IllegalArgumentException("Portal preparation recipient is outside the roster");
-        var occupied = runtime.acoustics().locateNightRoom(player);
-        if (occupied == null) throw new IllegalStateException("Portal preparation requires an admitted occupied room");
-        return access.preparation(player, session.runtimePositions().houseRoom(participant.seatIndex()), occupied);
+        var membership = runtime.acoustics().topology().lookupRoom(player.blockPosition());
+        if (!(membership instanceof KnownRoom occupied)) return null;
+        if (occupied.room() == null) throw new IllegalStateException("Portal preparation requires an admitted occupied room");
+        return access.preparation(player, session.runtimePositions().houseRoom(participant.seatIndex()), occupied.room());
     }
 
     public record Readiness(int required, int received) {}
     private record PortalReadinessIdentity(boolean activated, Object projection) {}
 
-    public net.methanium.veiled.server.connection.ClientReadinessTracker.Dependencies dependencies(ServerPlayer player,
+    private net.methanium.veiled.server.connection.ClientReadinessTracker.Dependencies dependencies(ServerPlayer player,
             net.methanium.veiled.spatial.BoundaryUpdate boundary, MatchPortalAccessService.Preparation portals, boolean activated) {
         return new net.methanium.veiled.server.connection.ClientReadinessTracker.Dependencies(player.connection,
             boundary.contextId().value(), boundary.contextSequence(), boundary.boundaryRevision(),
             new PortalReadinessIdentity(activated, portals.identity()));
+    }
+
+    public boolean matchesClientReadiness(ServerPlayer player,
+            net.methanium.veiled.server.spatial.SpatialBoundaryService boundaries,
+            net.methanium.veiled.server.connection.ClientReadinessTracker readiness, boolean activated) {
+        if (player.level() != runtime.world().level() || !states.readyForAdoption()) return false;
+        var boundary = boundaries.installed(player);
+        var portals = preparation(player);
+        if (portals == null) {
+            readiness.forget(player.getUUID());
+            return false;
+        }
+        return boundary.isPresent() && portals.installed()
+            && readiness.matches(player.getUUID(), dependencies(player, boundary.orElseThrow(), portals, activated));
     }
 
     public Readiness synchronizeClients(net.minecraft.server.MinecraftServer server,

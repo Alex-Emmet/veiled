@@ -17,23 +17,27 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     vec3 delta = surfaceLocal - PlayerAndProgress.xyz;
-    bool ring = Shape.x > 0.0;
-    if (ring) {
-        delta.y = 0.0;
-    } else if (routeDistance < PlayerAndProgress.w || routeDistance > Shape.w) {
+    if (routeDistance < PlayerAndProgress.w || routeDistance > RouteEnd.x) {
         discard;
     }
     if (dot(delta, delta) > Pattern.w * Pattern.w) {
         discard;
     }
 
-    vec4 surface = veiledGuidancePattern(Sampler0, texCoord0, NavigationTint, Pattern.z);
+    bool corner = dot(TextureTangent.xyz, TextureTangent.xyz) == 0.0 && dot(RouteEnd.yzw, RouteEnd.yzw) == 0.0;
+    vec4 surface = NavigationTint * vec4(1.0, 1.0, 1.0, 0.3);
+    if (!corner) {
+        vec2 uv = vec2(texCoord0.x, clamp(texCoord0.y, 0.001, 0.999));
+        surface = veiledGuidancePattern(Sampler0, uv, NavigationTint, Pattern.z);
+    }
     if (surface.a <= 0.0) {
         discard;
     }
 
     #ifdef OIT_ALPHA_ONLY
     executeAlphaOnlyPhase(gl_FragCoord.z, surface.a);
+    #elif defined(VEILED_GUIDANCE_MASK)
+    fragColor = vec4(1.0);
     #elif defined(OIT_ACCUMULATE)
     fragColor = sampleColorForAccumulation(surface);
     #else

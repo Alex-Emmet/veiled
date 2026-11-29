@@ -11,11 +11,11 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.map.authoring.EditorSaveState;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.authoring.MapEditorWorkspace;
+import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.ImmutableMapPublication;
-import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveRequest;
 import net.methanium.veiled.map.persistence.MapSaveTransaction;
@@ -74,8 +74,8 @@ final class EditorCheckpointPublication {
         final long cartographyRevision;
         CompletableFuture<MapCompilationResult> compilation;
         CompletableFuture<Void> result;
-        final UUID operation = UUID.randomUUID();
-        final PreparationTrace trace = new PreparationTrace(operation);
+        final UUID operation;
+        final PreparationTrace trace;
         net.methanium.veiled.map.publication.PublicationOutcome outcome;
         boolean cancelBeforeCompilation;
         boolean timedOut;
@@ -87,10 +87,12 @@ final class EditorCheckpointPublication {
         net.methanium.veiled.map.authoring.progress.EditorSaveProgress retainedProgress;
         ImmutableMapPublication immutablePublication;
 
-        PendingMapSave(MapSaveRequest request, RuntimeMap runtime, long cartographyRevision) {
+        PendingMapSave(MapSaveRequest request, RuntimeMap runtime, long cartographyRevision, UUID operation) {
             this.request = request;
             this.runtime = runtime;
             this.cartographyRevision = cartographyRevision;
+            this.operation = operation;
+            trace = new PreparationTrace(operation);
         }
     }
 
@@ -121,9 +123,13 @@ final class EditorCheckpointPublication {
                 var key = net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.publication(save.runtime.runtimeId(),
                     save.request.documentRevision(), save.request.worldRevision());
                 worlds.editorAcousticProgress(key).ifPresent(progress -> {
-                    progress(workspace, save, progress.stage() == net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.BUILDING_ROOMS
-                        ? net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMPILING
-                        : net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.CAPTURING);
+                    var phase = switch (progress.stage()) {
+                        case LOADING_CHUNKS -> EditorSaveProgress.Phase.PREPARING;
+                        case BUILDING_ROOMS -> EditorSaveProgress.Phase.COMPILING;
+                        default -> EditorSaveProgress.Phase.CAPTURING;
+                    };
+                    if (phase != EditorSaveProgress.Phase.COMPILING || workspace.progress().phase() != phase
+                            || server.getTickCount() % 10 == 0) progress(workspace, save, phase);
                     workspace.saveStage(switch (progress.stage()) {
                     case LOADING_CHUNKS -> EditorSaveState.PREPARING;
                     case BUILDING_ROOMS -> EditorSaveState.COMPILING;
@@ -224,43 +230,52 @@ final class EditorCheckpointPublication {
         if (repository.pathSourceHead(definition.id()).isEmpty()) {
             return beginSave(editor, definition, MapSaveTransaction.SaveKind.PUBLISHED, exitAfterSave, false);
         }
-        var previous = repository.getEditable(definition.id());
         var workspace = maps.workspaceFor(editor.getUUID());
-        long documentRevision = workspace.document().draftRevision();
-        long baseRevision = workspace.document().baseMapRevision();
-        return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE,
-            () -> previous == null || !LegacySourceReader.destinations(previous).equals(LegacySourceReader.destinations(definition)))
-            .thenComposeAsync(checkpoint -> {
-                preflight.requireAttachment(editor, workspace, documentRevision, baseRevision);
-                if (!checkpoint) return beginSave(editor, definition, MapSaveTransaction.SaveKind.PUBLISHED, exitAfterSave, false);
-                return checkpointDraft(editor, definition).thenComposeAsync(ignored -> {
-                    preflight.requireAttachment(editor, workspace, documentRevision, definition.revision());
-                    return beginSave(editor, maps.prepareSave(editor), MapSaveTransaction.SaveKind.PUBLISHED, exitAfterSave, false);
-                }, server);
-            }, server);
+        requireSaveAdmission(workspace);
+        UUID operation = UUID.randomUUID();
+        var kind = MapSaveTransaction.SaveKind.PUBLISHED;
+        return preflight.publishAfterDestinationCheck(editor, workspace, definition, operation,
+            () -> checkpointDraft(editor, definition), checkpointed -> {
+                if (!checkpointed) return beginSave(editor, definition, kind, exitAfterSave, false, operation);
+                requireSaveAdmission(workspace);
+                preflight.beginProgress(workspace, operation, kind, false);
+                return beginSave(editor, maps.prepareSave(editor), kind, exitAfterSave, false, operation);
+            });
     }
 
     private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind, boolean exitAfterSave, boolean automatic) {
+        return beginSave(editor, proposed, kind, exitAfterSave, automatic, UUID.randomUUID());
+    }
+
+    private CompletableFuture<Void> beginSave(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind,
+            boolean exitAfterSave, boolean automatic, UUID operation) {
         long publicationStarted = System.nanoTime(), publicationUnixMillis = System.currentTimeMillis();
         var workspace = maps.workspaceFor(editor.getUUID());
-        workspace.requireEditable();
-        if (recoverySaves.containsKey(workspace.mapId())) throw VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+        requireSaveAdmission(workspace);
         if (kind == MapSaveTransaction.SaveKind.PUBLISHED && workspace.document().draft().cartography() != proposed.cartography())
             throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
         var guard = EditorSaveGuard.acquire(workspace);
         try {
-            return preflight.begin(editor, proposed, kind, workspace, failure -> abortSave(workspace, guard, failure),
-                plan -> beginGuardedSave(editor, proposed, kind, exitAfterSave, automatic,
+            preflight.beginProgress(workspace, operation, kind, automatic);
+            return preflight.begin(editor, proposed, kind, workspace,
+                failure -> abortSave(workspace, guard, operation, proposed, failure),
+                plan -> beginGuardedSave(editor, proposed, kind, exitAfterSave, operation,
                     publicationStarted, publicationUnixMillis, workspace, guard, plan));
         } catch (RuntimeException | Error failure) {
-            abortSave(workspace, guard, failure);
+            abortSave(workspace, guard, operation, proposed, failure);
             throw failure;
         }
     }
 
-    private void abortSave(MapEditorWorkspace workspace, EditorSaveGuard guard, Throwable failure) {
-        try {
-            guard.close();
+    private void requireSaveAdmission(MapEditorWorkspace workspace) {
+        workspace.requireEditable();
+        if (recoverySaves.containsKey(workspace.mapId()))
+            throw VeiledOperationException.translated("error.veiled.map.publication_reconciliation_required");
+    }
+
+    private void abortSave(MapEditorWorkspace workspace, EditorSaveGuard guard, UUID operation, MapDefinition definition, Throwable failure) {
+        try (guard) {
+            preflight.failProgress(workspace, operation, definition, failure);
         } catch (RuntimeException | Error cleanup) {
             if (failure != cleanup) failure.addSuppressed(cleanup);
         }
@@ -282,7 +297,7 @@ final class EditorCheckpointPublication {
     }
 
     private CompletableFuture<Void> beginGuardedSave(ServerPlayer editor, MapDefinition proposed,
-            MapSaveTransaction.SaveKind kind, boolean exitAfterSave, boolean automatic, long publicationStarted, long publicationUnixMillis,
+            MapSaveTransaction.SaveKind kind, boolean exitAfterSave, UUID operation, long publicationStarted, long publicationUnixMillis,
             MapEditorWorkspace workspace, EditorSaveGuard guard, ImmutableMapPublication.ReusePlan reusePlan) {
         maps.publishWorkspaceChanged(workspace);
         UUID id = workspace.id();
@@ -305,19 +320,13 @@ final class EditorCheckpointPublication {
             : proposed.withArtifactRevision(metadataOnly ? previous.artifactRevision() : proposed.revision());
         var request = new MapSaveRequest(id, editor.getUUID(), status.draftRevision(), worldRevision, definition,
             kind, exitAfterSave);
-        var save = new PendingMapSave(request, runtime, status.cartographyRevision());
+        var save = new PendingMapSave(request, runtime, status.cartographyRevision(), operation);
         save.savedState = workspace.document().snapshot();
         pendingSaves.put(id, save);
         try {
             try (var span = save.trace.enter(Stage.ACCEPTED, 0)) {
                 span.complete(1, 0);
             }
-            workspace.beginProgress(save.operation,
-                kind == MapSaveTransaction.SaveKind.DRAFT ? net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Purpose.DRAFT
-                    : net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Purpose.PUBLISH,
-                automatic ? net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Origin.AUTOMATIC_CHECKPOINT
-                    : net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Origin.USER);
-            maps.publishProgress(workspace);
             var book = definition.cartography();
             var compiled = kind == MapSaveTransaction.SaveKind.PUBLISHED && book != null
                 ? worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.MAP_EDITOR_VALIDATE,
@@ -426,7 +435,7 @@ final class EditorCheckpointPublication {
                         recoverySaves.put(workspace.mapId(), save);
                     }
                     if (save.outcome == null && failure != null) {
-                        finishFailedProgress(workspace, save, definition, failure);
+                        preflight.failProgress(workspace, save.operation, definition, failure);
                     }
                     if (failure != null) workspace.saveStage(EditorSaveState.FAILED);
                 }
@@ -461,7 +470,7 @@ final class EditorCheckpointPublication {
             pendingSaves.remove(id, save);
             try {
                 save.trace.finish(net.methanium.veiled.debug.performance.StartupOutcome.FAILED);
-                finishFailedProgress(workspace, save, definition, failure);
+                preflight.failProgress(workspace, save.operation, definition, failure);
                 if (net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure)
                         instanceof net.methanium.veiled.map.validation.MapCompilationException compilation) {
                     workspace.recordCompilationIssues(request.documentRevision(), request.worldRevision(), compilation);
@@ -477,9 +486,7 @@ final class EditorCheckpointPublication {
             boolean immutable, ImmutableMapPublication.ReusePlan reusePlan) {
         var request = save.request;
         var definition = request.definition();
-        workspace.saveStage(metadataOnly ? EditorSaveState.COMMITTING : EditorSaveState.CAPTURING);
-        if (!metadataOnly && request.kind() == MapSaveTransaction.SaveKind.PUBLISHED)
-            progress(workspace, save, net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.CAPTURING);
+        if (metadataOnly) workspace.saveStage(EditorSaveState.COMMITTING);
         if (immutable) {
             var worldSnapshot = PublicationReceiptBinding.digest(save.runtime.runtimeId(), Long.toString(request.worldRevision()));
             save.compilation = preflight.admitPublication(definition, save.operation, request.initiatedBy(), worldSnapshot, reusePlan)
@@ -555,21 +562,20 @@ final class EditorCheckpointPublication {
         return worlds.compileEditorAcoustics(save.runtime, request.definition(), key, save.trace, source);
     }
 
-    private void finishFailedProgress(MapEditorWorkspace workspace, PendingMapSave save, MapDefinition definition, Throwable failure) {
-        workspace.finishProgress(save.operation, new net.methanium.veiled.map.publication.PublicationOutcome.NotCommitted(
-            definition, net.methanium.veiled.map.publication.PublicationOutcome.Finalization.COMPLETE, failure));
-        maps.publishProgress(workspace);
-    }
-
     private void finishCommit(MapEditorWorkspace workspace, PendingMapSave save, net.methanium.veiled.map.publication.PublicationOutcome outcome) {
         save.outcome = outcome;
         workspace.finishProgress(save.operation, outcome);
         maps.publishProgress(workspace);
     }
 
-    private void progress(MapEditorWorkspace workspace, PendingMapSave save,
-            net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase phase) {
-        if (pendingSaves.get(workspace.id()) == save && workspace.progressPhase(save.operation, phase)) maps.publishProgress(workspace);
+    private void progress(MapEditorWorkspace workspace, PendingMapSave save, EditorSaveProgress.Phase phase) {
+        EditorSaveProgress.Units compilation = null;
+        if (phase == EditorSaveProgress.Phase.COMPILING) {
+            var counts = save.trace.compilationProgress();
+            if (counts.total() > 0) compilation = new EditorSaveProgress.Units(counts.completed(), counts.total());
+        }
+        if (pendingSaves.get(workspace.id()) == save && workspace.progressPhase(save.operation, phase, compilation))
+            maps.publishProgress(workspace);
     }
 
     private boolean capturedPathSourceStillCurrent(PendingMapSave save) {

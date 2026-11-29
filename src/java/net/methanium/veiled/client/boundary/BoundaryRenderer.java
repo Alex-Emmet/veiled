@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.methanium.veiled.client.presentation.GuidanceAppearance;
+import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.oit.OitStage;
@@ -28,31 +29,47 @@ import org.joml.Vector4f;
 // Submission adapter: the level renderer calls it in its classic translucent pass and in every OIT stage.
 public final class BoundaryRenderer {
     private static final RenderStateDataKey<BoundaryRenderFrame> FRAME = RenderStateDataKey.create(() -> "veiled boundary frame");
+    private static final RenderStateDataKey<BoundaryRenderFrame> DESTINATION = RenderStateDataKey.create(() -> "veiled destination boundary frame");
     private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().get();
-    private static MappableRingBuffer info;
-    private static GpuBuffer vertices;
-    private static BoundaryMeshCache.Mesh uploaded;
-    private static BoundaryRenderFrame prepared;
+    private static final BoundaryRenderer MOVEMENT = new BoundaryRenderer(false);
+    private static final BoundaryRenderer GUIDANCE = new BoundaryRenderer(true);
 
-    private BoundaryRenderer() {}
+    private final boolean guidance;
+    private MappableRingBuffer info;
+    private GpuBuffer vertices;
+    private BoundaryMeshCache.Mesh uploaded;
+    private BoundaryRenderFrame prepared;
+
+    private BoundaryRenderer(boolean guidance) { this.guidance = guidance; }
 
     public static void register() {
-        BoundaryMaterial.register();
+        BoundaryMaterial.PIPELINES.register();
         LevelExtractionEvents.END_EXTRACTION.register(context -> {
             var state = (FabricRenderState) context.levelState();
             var purpose = CapturePurpose.of(context.levelState());
             state.setData(FRAME, BoundaryRenderExtractor.extract(context, purpose));
+            state.setData(DESTINATION, BoundaryRenderExtractor.extractDestination(context, purpose));
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> close());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            MOVEMENT.close();
+            GUIDANCE.close();
+            GuidanceTemporalUniform.close();
+        });
     }
 
     public static BoundaryRenderFrame frame(LevelRenderState state) {
         return ((FabricRenderState) state).getData(FRAME);
     }
 
+    public static boolean destinationPrepared() { return GUIDANCE.prepared != null; }
+
     // Runs before the frame's render passes open: uploads a changed mesh, writes the frame's uniforms and reserves indices.
     public static void prepare(LevelRenderState state) {
-        var frame = frame(state);
+        MOVEMENT.prepare(frame(state));
+        GUIDANCE.prepare(((FabricRenderState) state).getData(DESTINATION));
+    }
+
+    private void prepare(BoundaryRenderFrame frame) {
         prepared = frame != null && frame.drawBoundary() ? frame : null;
         if (prepared == null) return;
         GuidanceAppearance.prepareTexture();
@@ -66,7 +83,8 @@ public final class BoundaryRenderer {
                 var builder = new BufferBuilder(bytes, PrimitiveTopology.QUADS, format);
                 var data = mesh.vertices();
                 for (int i = 0; i < data.length; i += BoundaryMeshCache.FLOATS_PER_VERTEX) builder.addVertex(data[i], data[i + 1], data[i + 2])
-                    .setUv(data[i + 3], data[i + 4]).setColor(data[i + 6], 1f, 1f, data[i + 5] / BoundaryMaterial.FAR_DISTANCE_SCALE);
+                    .setUv(data[i + 3], data[i + 4]).setColor(prepared.fadeFromFeet() ? 1f : data[i + 6], 1f, 1f,
+                        data[i + 5] / BoundaryMaterial.FAR_DISTANCE_SCALE);
                 try (var built = builder.buildOrThrow()) {
                     vertices = RenderSystem.getDevice().createBuffer(() -> "Veiled boundary vertices", GpuBuffer.USAGE_VERTEX, built.vertexBuffer());
                 }
@@ -86,21 +104,31 @@ public final class BoundaryRenderer {
                 .putVec4(prepared.bodyMaxX(), prepared.bodyMaxY(), prepared.bodyMaxZ(), BoundaryMaterial.FAR_DISTANCE_SCALE)
                 // A third-person camera frames the body at the center, so the clear center would hide the nearby wall
                 .putVec4(prepared.firstPerson() ? (float) presentation.innerRadius() : -1, prepared.firstPerson() ? (float) presentation.outerRadius() : 0,
-                    1, (float) presentation.contrast());
+                    guidance ? 1 : 0, (float) presentation.contrast());
         }
         RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * mesh.quads());
     }
 
     public static void render(RenderPass pass) {
-        if (prepared != null) draw(pass, BoundaryMaterial.CLASSIC);
+        MOVEMENT.draw(pass, BoundaryMaterial.PIPELINES.classic(), null);
+        GUIDANCE.draw(pass, BoundaryMaterial.PIPELINES.classic(), null);
+    }
+
+    static void renderTemporal(RenderPass pass, GpuBuffer temporal, boolean mask) {
+        var pipeline = mask ? BoundaryMaterial.PIPELINES.reactiveMask() : BoundaryMaterial.PIPELINES.temporal();
+        MOVEMENT.draw(pass, pipeline, temporal);
+        GUIDANCE.draw(pass, pipeline, temporal);
     }
 
     // Every stage draws the same frame, so the mask reaches transmittance and depth bounds as well as color.
     public static void renderOit(OitStage stage, RenderPass pass) {
-        if (prepared != null) draw(pass, BoundaryMaterial.OIT.getPipeline(stage));
+        var pipeline = BoundaryMaterial.PIPELINES.oit().getPipeline(stage);
+        MOVEMENT.draw(pass, pipeline, null);
+        GUIDANCE.draw(pass, pipeline, null);
     }
 
-    private static void draw(RenderPass pass, RenderPipeline pipeline) {
+    private void draw(RenderPass pass, RenderPipeline pipeline, GpuBuffer temporal) {
+        if (prepared == null) return;
         var texture = Minecraft.getInstance().getTextureManager().getTexture(GuidanceAppearance.TEXTURE);
         var frame = prepared;
         var presentation = frame.presentation();
@@ -113,6 +141,7 @@ public final class BoundaryRenderer {
         pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
         pass.setUniform("DynamicTransforms", transforms);
         pass.setUniform("BoundaryInfo", info.currentBuffer());
+        if (temporal != null) pass.setUniform("TemporalFrameInfo", temporal);
         pass.setUniform("Sampler0", texture.getTextureView(), texture.getSampler());
         pass.setVertexBuffer(0, vertices.slice());
         pass.setIndexBuffer(indices.getBuffer(), indices.type());
@@ -120,7 +149,7 @@ public final class BoundaryRenderer {
         pass.popDebugGroup();
     }
 
-    private static void close() {
+    private void close() {
         if (vertices != null) vertices.close();
         if (info != null) info.close();
         vertices = null;

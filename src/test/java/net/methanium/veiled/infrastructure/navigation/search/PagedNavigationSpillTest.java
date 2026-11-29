@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +24,7 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -88,6 +91,72 @@ final class PagedNavigationSpillTest {
             }
             assertTrue(spillFiles(scratch).isEmpty());
         }
+    }
+
+    @Test void coldBranchingRouteLoadsPredecessorsInFewerRounds(@TempDir Path scratch) throws Exception {
+        int serialRounds = coldBranchingRoute(scratch, false);
+        int batchedRounds = coldBranchingRoute(scratch, true);
+        assertEquals(8, serialRounds);
+        assertEquals(2, batchedRounds);
+    }
+
+    @Test void coldGoalLookaheadKeepsTheRequiredPageFirst(@TempDir Path scratch) throws Exception {
+        var existing = new FourPages();
+        var graph = new NavigationGraphAccess() {
+            @Override public NavigationArtifactIdentity identity() { return existing.identity(); }
+            @Override public NavigationPageLookup acquire(NavigationPageId id) {
+                return id.x() < 10 ? existing.acquire(id) : new NavigationPageLookup.Missing(id);
+            }
+        };
+        var target = new PositionRegion(new PositionTarget(new PositionAnchor(point(12).x, 1, 2, 0, 0), 8, .2));
+        try (var planner = new PagedNavigationPlanner(graph, target, point(0), false,
+                NavigationObstacles.EMPTY, null, Set.of(), 1, scratch)) {
+            var waiting = assertInstanceOf(NavigationSearchResult.AwaitingPages.class, planner.search(1024));
+            assertEquals(4, waiting.pages().size());
+            assertEquals(Key.nodes(NavigationPageId.at(10, 0, -2), 0), waiting.pages().iterator().next());
+        }
+    }
+
+    private static int coldBranchingRoute(Path scratch, boolean batch) throws IOException {
+        int goal = 9;
+        var pages = new HashMap<NavigationPageId, NavigationPage>();
+        pages.put(ref(0).page(), page(0, List.of(arc(1, 4, List.of())), List.of()));
+        for (int i = 1; i < goal; i++)
+            pages.put(ref(i).page(), page(i, List.of(arc(goal, (goal - i) * 4, List.of())),
+                i == 1 ? List.of(ref(0)) : List.of()));
+        var incoming = java.util.stream.IntStream.range(1, goal).mapToObj(PagedNavigationSpillTest::ref).toList();
+        pages.put(ref(goal).page(), page(goal, List.of(), incoming));
+        var loaded = new HashSet<>(Set.of(ref(0).page(), ref(goal).page()));
+        var accounting = new NavigationAccounting();
+        var identity = new FourPages().identity();
+        var graph = new NavigationGraphAccess() {
+            @Override public NavigationArtifactIdentity identity() { return identity; }
+            @Override public NavigationPageLookup acquire(NavigationPageId id) {
+                var page = pages.get(id);
+                if (page == null) return new NavigationPageLookup.Absent(null);
+                if (!loaded.contains(id)) return new NavigationPageLookup.Missing(id);
+                return new NavigationPageLookup.Available(new NavigationPageLease(page, accounting));
+            }
+        };
+        var target = new PositionRegion(new PositionTarget(new PositionAnchor(point(goal).x, 1, 2, 0, 0), .2, .2));
+        try (var planner = new PagedNavigationPlanner(graph, target, point(0), false,
+                NavigationObstacles.EMPTY, null, Set.of(), 1, scratch)) {
+            for (int rounds = 0; rounds <= goal; rounds++) {
+                var result = planner.search(1024);
+                if (result instanceof NavigationSearchResult.Found found) {
+                    assertEquals(List.of(point(0), point(1), point(goal)), found.route().waypoints());
+                    assertEquals(0, accounting.usage().graphUnits());
+                    return rounds;
+                }
+                var waiting = assertInstanceOf(NavigationSearchResult.AwaitingPages.class, result);
+                assertTrue(waiting.pages().size() <= 4);
+                for (var key : waiting.pages()) {
+                    assertTrue(loaded.add(key.coordinate()));
+                    if (!batch) break;
+                }
+            }
+        }
+        return fail("Cold route did not settle");
     }
 
     @Test void aSealedWitnessPreservesEveryPointBeyondTheDisplayContainerLimit(@TempDir Path scratch) throws Exception {

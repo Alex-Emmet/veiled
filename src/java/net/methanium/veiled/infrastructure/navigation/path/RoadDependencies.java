@@ -3,7 +3,9 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.minecraft.core.BlockPos;
@@ -25,6 +27,16 @@ final class RoadDependencies {
     }
 
     RoadAssetKey awaiting() { return awaiting; }
+
+    Set<PathAssetKey> requestedPages() {
+        var requests = new LinkedHashSet<PathAssetKey>();
+        requests.add(awaiting);
+        long pages = Math.ceilDiv(descriptor.dependencies(), RoadIndex.PORTALS_PER_PAGE);
+        for (long next = dependencyPage + 1; next < Math.min(pages, dependencyPage + RoadPages.REQUEST_BATCH_SIZE); next++) {
+            RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Dependencies(descriptor.id(), next));
+        }
+        return Collections.unmodifiableSet(requests);
+    }
 
     PathPassage.Availability check(RoadIndex.Descriptor road, PathWork work) throws IOException {
         awaiting = null;

@@ -65,8 +65,8 @@ public final class PrimaryLobbyCompatibility {
     private static MapCompatibility installedCompatibility(MapCompatibility installed, LobbyRelease release) {
         int format = release.compatibility().navigationFormat();
         if (release.format() < LobbyRelease.PUBLICATION_FORMAT
-                && installed.navigationFormat() == PagedNavigationFile.STABLE_DESTINATION_FORMAT
-                && format != PagedNavigationFile.STABLE_DESTINATION_FORMAT
+                && PagedNavigationFile.stableDestinations(installed.navigationFormat())
+                && !PagedNavigationFile.stableDestinations(format)
                 && (format == NavigationArtifactCodec.FORMAT_VERSION || PagedNavigationFile.supports(format))) {
             return installed.withNavigationFormat(format);
         }

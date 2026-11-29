@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+@Tag("recovery-process")
 final class H2PublicationCrashTest {
     private static final Revision SOURCE = new Revision(id(1), 0);
     private static final Intent OLD = intent(10, SOURCE, null, Policy.CURRENT_DRAFT);

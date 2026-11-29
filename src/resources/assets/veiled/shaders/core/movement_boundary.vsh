@@ -3,6 +3,7 @@
 
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:projection.glsl>
+#include <veiled:temporal_frame.glsl>
 
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec2 UV0;
@@ -15,6 +16,9 @@ layout(location = 3) out float heightFade;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position + ModelOffset, 1.0);
+#ifdef VEILED_GUIDANCE_TEMPORAL
+    gl_Position.xy += 2.0 * TemporalJitter.xy * gl_Position.w;
+#endif
     texCoord0 = (TextureMat * vec4(UV0, 0.0, 1.0)).xy;
     surfaceLocal = Position;
     farFraction = Color.a;

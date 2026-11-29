@@ -116,7 +116,7 @@ final class H2PublicationArtifactReceiptTest {
     }
 
     @Test
-    void committerAdoptsOnlyTheH2ReleaseWithNoLegacyMetadataWrite() throws Exception {
+    void committerPreparesDefinitionWhileWorldIsPendingAndAdoptsOnlyTheH2Release() throws Exception {
         net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest.loadActualClassificationTags();
         var captured = geometry();
         var map = captured.definition();
@@ -131,21 +131,37 @@ final class H2PublicationArtifactReceiptTest {
         var matchTree = template("match", map);
         try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 2);
                 var storage = new MapStorageCoordinator();
+                var artifacts = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Publication-test-artifacts", 8);
                 var paged = PagedAcousticFile.open(encoded, map.worldTemplateId(), map.artifactRevision(), cancellation::check);
                 var navigation = new NavigationArtifactStore(directory.resolve("navigation")).prepare(captured, cancellation::check)) {
             var source = db.repository().createMap(id(1));
             var repo = db.publications();
-            var publication = ImmutableMapPublication.begin(repo, source, map, binding.publicationId(), id(2), world,
+            var definitionInstalled = new CompletableFuture<Void>();
+            var tracked = (net.methanium.veiled.map.publication.PublicationRepository) java.lang.reflect.Proxy.newProxyInstance(
+                net.methanium.veiled.map.publication.PublicationRepository.class.getClassLoader(),
+                new Class<?>[]{net.methanium.veiled.map.publication.PublicationRepository.class}, (proxy, method, arguments) -> {
+                    Object value;
+                    try { value = method.invoke(repo, arguments); }
+                    catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                    if (method.getName().equals("install") && arguments[1] == ArtifactKind.MAP_DEFINITION)
+                        definitionInstalled.complete(null);
+                    return value;
+                });
+            var publication = ImmutableMapPublication.begin(tracked, source, map, binding.publicationId(), id(2), world,
                 PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), world));
+            var worldFinished = new CompletableFuture<Void>();
             var worlds = (PublicationWorlds) java.lang.reflect.Proxy.newProxyInstance(PublicationWorlds.class.getClassLoader(),
                 new Class<?>[]{PublicationWorlds.class}, (proxy, method, arguments) -> {
-                    if (!method.getName().equals("installPublishedWorldAsync")) throw new AssertionError(method.getName());
-                    assertTrue(repo.head(source.mapId()).isEmpty());
-                    repo.install(publication.intent(), ArtifactKind.MATCH_TEMPLATE,
-                        owned -> PublishedWorldSnapshot.capture(owned, editorTree, matchTree, map.worldTemplateId(),
-                            map.artifactRevision(), cancellation),
-                        PublishedWorldSnapshot.validator(map.worldTemplateId(), map.artifactRevision(), world, cancellation));
-                    return CompletableFuture.completedFuture(null);
+                    if (method.getName().equals("submitArtifact")) {
+                        var submitted = artifacts.submit((java.util.concurrent.Callable<?>) arguments[1]);
+                        return submitted.workerFinished().thenCompose(ignored -> submitted.completion());
+                    }
+                    if (method.getName().equals("installPublishedWorldAsync")) {
+                        assertTrue(repo.head(source.mapId()).isEmpty());
+                        assertSame(PublicationProgress.NONE, arguments[5]);
+                        return worldFinished;
+                    }
+                    throw new AssertionError(method.getName());
                 });
             var adopted = new AtomicReference<MapRepository.PersistedDefinition>();
             var committer = new MapRevisionCommitter(worlds, acoustics, new MapSaveTransactionStore(directory.resolve("transactions")),
@@ -154,10 +170,26 @@ final class H2PublicationArtifactReceiptTest {
                 throw new AssertionError("Legacy metadata persistence was called");
             }, adopted::set);
             var products = new MapCompilationResult(new AcousticTopology(paged, encoded), navigation);
-            var result = committer.commitImmutableAsync(null, publication, products, owner, PublicationProgress.NONE,
-                new PreparationTrace(binding.publicationId())).get(30, TimeUnit.SECONDS);
+            var progress = new java.util.concurrent.CopyOnWriteArrayList<net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase>();
+            var completion = committer.commitImmutableAsync(null, publication, products, owner, progress::add,
+                new PreparationTrace(binding.publicationId()));
+            definitionInstalled.get(30, TimeUnit.SECONDS);
+            assertFalse(completion.isDone());
+            assertNull(adopted.get());
+            assertTrue(storage.busy());
+            assertTrue(repo.head(source.mapId()).isEmpty());
+            assertEquals(List.of(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION), progress);
+            repo.install(publication.intent(), ArtifactKind.MATCH_TEMPLATE,
+                owned -> PublishedWorldSnapshot.capture(owned, editorTree, matchTree, map.worldTemplateId(),
+                    map.artifactRevision(), cancellation),
+                PublishedWorldSnapshot.validator(map.worldTemplateId(), map.artifactRevision(), world, cancellation));
+            worldFinished.complete(null);
+            var result = completion.get(30, TimeUnit.SECONDS);
             assertInstanceOf(PublicationOutcome.Committed.class, result);
             assertEquals(map, adopted.get().definition());
+            assertEquals(List.of(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION,
+                net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMMITTING), progress);
+            assertFalse(storage.busy());
             var head = repo.head(source.mapId()).orElseThrow();
             assertEquals(publication.intent(), head.manifest().intent());
             assertEquals(java.util.EnumSet.allOf(ArtifactKind.class), head.manifest().artifacts().keySet());

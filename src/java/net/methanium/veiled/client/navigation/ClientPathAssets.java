@@ -2,11 +2,15 @@ package net.methanium.veiled.client.navigation;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
@@ -30,6 +34,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         private final List<CompiledPathPiece> pieces;
         private final RoadIndex.Page road;
         private final NavigationAccounting.Charge charge;
+        private Map<RoadAssetKey, Decoded> bundled = Map.of();
         private int owners = 1;
 
         private Decoded(PathCatalogue catalogue, List<CompiledPathPiece> pieces, RoadIndex.Page road,
@@ -46,7 +51,10 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         }
 
         @Override public synchronized void close() {
-            if (--owners == 0) charge.close();
+            if (--owners == 0) {
+                charge.close();
+                bundled.values().forEach(Decoded::close);
+            }
         }
     }
 
@@ -59,19 +67,23 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     private final boolean present;
     private final boolean pagedRoads;
     private final NavigationAccounting accounting;
+    private final ClientPagedPreload preload;
     private final ClientNavigationDownloads<PathAssetKey, Decoded> downloads;
     private final LinkedHashMap<PathAssetKey, Cached> chunks = new LinkedHashMap<>(64, .75f, true);
+    private final LinkedHashMap<PathAssetKey, Decoded> prefetched = new LinkedHashMap<>();
     private Cached catalogue;
     private int tick;
 
     ClientPathAssets(NavigationManifestPayload manifest, byte[] header, NavigationAccounting accounting,
-            WorldIoExecutor worker) throws IOException {
+            WorldIoExecutor worker, ClientPagedPreload preload, Runnable decoded) throws IOException {
         this.header = header;
         this.accounting = accounting;
+        this.preload = preload;
         present = PagedNavigationFile.hasPaths(header);
         pagedRoads = PagedNavigationFile.shardedPaths(PagedNavigationFile.version(header));
         downloads = new ClientNavigationDownloads<>(manifest, accounting, worker, MAX_OUTSTANDING,
-            NavigationTransferAddress::authored, this::decode, Decoded::close);
+            PerformanceStage.NAVIGATION_ROAD_PAGE, PerformanceCounter.NAVIGATION_ROAD_PAGE_REQUESTS,
+            NavigationTransferAddress::authored, this::decode, Decoded::close, decoded);
     }
 
     @Override public boolean hasCatalogue() { return present; }
@@ -91,17 +103,34 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
 
     private <T> Asset<T> asset(PathAssetKey key, Function<Decoded, T> value) {
         var entry = cachedEntry(key);
+        var bundled = prefetched.remove(key);
+        if (bundled != null) {
+            entry = new Cached(bundled, null, 0);
+            finish(key, entry);
+        }
+        var file = preload.file();
+        if ((entry == null || entry.failure() != null) && file != null) {
+            try {
+                Runnable checkpoint = new net.methanium.veiled.infrastructure.world.storage.IoCancellation()::check;
+                var decoded = key instanceof RoadAssetKey road ? decodeRoad(file.road(road, checkpoint))
+                    : decode(key, file.transferPath(key, checkpoint), checkpoint);
+                entry = new Cached(decoded, null, 0);
+                finish(key, entry);
+            } catch (IOException failure) {
+                return new Asset.Failed<>(failure);
+            }
+        }
         if (entry == null) return new Asset.Missing<>();
         if (entry.failure() != null) return new Asset.Failed<>(entry.failure());
         return entry.decoded().acquire(value.apply(entry.decoded()));
     }
 
     synchronized boolean ready(Set<PathAssetKey> keys) {
-        return keys.isEmpty() || keys.stream().anyMatch(this::cached);
+        return keys.isEmpty() || preload.file() != null || keys.stream().anyMatch(this::cached);
     }
 
     private boolean cached(PathAssetKey key) {
-        return cachedEntry(key) != null;
+        return cachedEntry(key) != null || prefetched.containsKey(key);
     }
 
     private Cached cachedEntry(PathAssetKey key) {
@@ -116,12 +145,35 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     }
 
     synchronized void request(Set<PathAssetKey> keys, int tick) {
-        if (present) downloads.request(keys, tick, this::cached, this::fail);
+        if (!present || preload.file() != null) return;
+        downloads.request(keys, tick, this::cached, this::fail);
+        var outgoing = new LinkedHashSet<PathAssetKey>();
+        for (var key : keys) {
+            if (key instanceof RoadAssetKey.Approach approach)
+                outgoing.add(new RoadAssetKey.Outgoing(approach.point(), 0));
+        }
+        if (!outgoing.isEmpty()) downloads.request(outgoing, tick, this::cached, this::fail);
     }
 
     synchronized void tick(int tick) {
         this.tick = tick;
-        downloads.tick(tick, (key, value) -> finish(key, new Cached(value, null, 0)), this::fail);
+        downloads.tick(tick, this::install, this::fail);
+    }
+
+    synchronized void installDecoded() { downloads.installDecoded(tick, this::install, this::fail); }
+
+    private void install(PathAssetKey key, Decoded value) {
+        for (var entry : value.bundled.entrySet()) {
+            var child = entry.getKey();
+            var cached = cachedEntry(child);
+            if (cached != null && cached.failure() == null || prefetched.putIfAbsent(child, entry.getValue()) != null)
+                entry.getValue().close();
+            if (prefetched.size() > MAX_CHUNKS) prefetched.pollFirstEntry().getValue().close();
+        }
+        value.bundled = Map.of();
+        var redundant = prefetched.remove(key);
+        if (redundant != null) redundant.close();
+        finish(key, new Cached(value, null, 0));
     }
 
     synchronized void fragment(NavigationGraphFragmentPayload payload, int tick) {
@@ -130,7 +182,10 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     }
 
     private void fail(PathAssetKey key, Throwable failure) {
-        if (!NavigationAssetException.retryable(failure)) {
+        if (NavigationAssetException.retryable(failure)) {
+            var cached = cachedEntry(key);
+            if (cached != null && cached.decoded() != null || prefetched.containsKey(key)) return;
+        } else {
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
         }
         finish(key, new Cached(null, failure, tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS));
@@ -138,17 +193,21 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
 
     private Decoded decode(PathAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
         if (key instanceof RoadAssetKey road) {
-            var data = PagedNavigationFile.receiveRoad(header, road, bytes, checkpoint);
-            long units = switch (data) {
-                case RoadIndex.Geometry(var pieces) -> geometryUnits(pieces);
-                case RoadIndex.Spatial(var points, var more) -> 1L + points.size() * 3;
-                case RoadIndex.Interior(var entries, var more) -> 1L + entries.size() * 4;
-                case RoadIndex.Outgoing(var routes, var more) -> 1L + routes.size() * 3;
-                case RoadIndex.Dependencies(var positions, var more) -> 1L + positions.size();
-                case RoadIndex.Approach _, RoadIndex.Point _ -> 3L;
-                default -> 1L;
-            };
-            return new Decoded(null, null, data, accounting.retain(NavigationAccounting.Kind.PATH_UNITS, units));
+            var transfer = PagedNavigationFile.receiveRoadTransfer(header, road, bytes, checkpoint);
+            var decoded = decodeRoad(transfer.page());
+            if (transfer.bundled().isEmpty()) return decoded;
+
+            decoded.bundled = new LinkedHashMap<>();
+            try {
+                for (var entry : transfer.bundled().entrySet()) {
+                    checkpoint.run();
+                    decoded.bundled.put(entry.getKey(), decodeRoad(entry.getValue()));
+                }
+            } catch (RuntimeException | Error failure) {
+                decoded.close();
+                throw failure;
+            }
+            return decoded;
         }
         if (key.equals(CATALOGUE)) {
             var data = PagedNavigationFile.receiveCatalogue(header, bytes, checkpoint);
@@ -156,6 +215,23 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         }
         var pieces = PagedNavigationFile.receiveChunk(header, key, bytes, checkpoint);
         return new Decoded(null, pieces, null, accounting.retain(NavigationAccounting.Kind.PATH_UNITS, geometryUnits(pieces)));
+    }
+
+    private Decoded decodeRoad(RoadIndex.Page data) {
+        return new Decoded(null, null, data, accounting.retain(NavigationAccounting.Kind.PATH_UNITS, roadUnits(data)));
+    }
+
+    private static long roadUnits(RoadIndex.Page data) {
+        return switch (data) {
+            case RoadIndex.Geometry(var pieces) -> geometryUnits(pieces);
+            case RoadIndex.Spatial(var points, var more) -> 1L + points.size() * 3;
+            case RoadIndex.Interior(var entries, var more) -> 1L + entries.size() * 4;
+            case RoadIndex.Outgoing(var routes, var more) -> 1L + routes.size() * 3;
+            case RoadIndex.Dependencies(var positions, var more) -> 1L + positions.size();
+            case RoadIndex.Destination destination -> destination.retainedUnits();
+            case RoadIndex.Approach _, RoadIndex.Point _ -> 3L;
+            default -> 1L;
+        };
     }
 
     private static long geometryUnits(List<CompiledPathPiece> pieces) {
@@ -183,5 +259,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         catalogue = null;
         chunks.values().forEach(Cached::close);
         chunks.clear();
+        prefetched.values().forEach(Decoded::close);
+        prefetched.clear();
     }
 }

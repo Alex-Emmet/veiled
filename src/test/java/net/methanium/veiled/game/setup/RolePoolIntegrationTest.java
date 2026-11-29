@@ -27,7 +27,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.debug.MatchAuditStore;
+import net.methanium.veiled.debug.InMemoryMatchAuditStore;
 import net.methanium.veiled.game.knowledge.information.domain.InformationDomains;
 import net.methanium.veiled.game.knowledge.information.value.InformationValueType;
 import net.methanium.veiled.game.participant.player.GamePlayer;
@@ -157,7 +157,7 @@ class RolePoolIntegrationTest {
             List.of(new PositionRegion(0, 0, 0, 0, 0, 1)), net.methanium.veiled.config.model.GameConfigs.standard(), 1);
         var roster = new RoleRoster(assignments, selected, counts);
         GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map.matchMap(), players,
-            roster, 0L, new HandStateService(), MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
+            roster, 0L, new HandStateService(), new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
 
         session.start();
 
@@ -198,6 +198,6 @@ class RolePoolIntegrationTest {
         for (int index = 0; index < selected.size(); index++) assignments.put(ids.get(index), selected.get(index));
         return new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map.matchMap(), players,
             new RoleRoster(assignments, selected, counts), 0L, new HandStateService(),
-            MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
+            new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
     }
 }

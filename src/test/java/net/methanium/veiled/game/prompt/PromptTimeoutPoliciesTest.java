@@ -97,7 +97,7 @@ class PromptTimeoutPoliciesTest {
             net.methanium.veiled.config.model.GameConfigs.standard(), 0);
         GameSession session = new GameSession(MatchId.create(), new FakeMatchHost(), config, configuration, map.matchMap(), players,
             new RoleRoster(Map.of(), List.of(), counts), 0L, new HandStateService(),
-            net.methanium.veiled.debug.MatchAuditStore.defaultStore(), ContentCatalog.fromRegistries());
+            new net.methanium.veiled.debug.InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
         GamePlayer actor = session.players().getFirst();
         GamePlayer target = session.players().get(1);
         if (!hasCandidate) {

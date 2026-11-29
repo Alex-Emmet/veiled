@@ -100,19 +100,22 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     public void write(Path path, Runnable checkpoint) throws IOException {
-        // Pass a read-only view so filesystem providers cannot mutate the backing bytes.
         checkpoint.run();
         try (var file = FileChannel.open(path, java.nio.file.StandardOpenOption.CREATE,
                 java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, java.nio.file.StandardOpenOption.WRITE)) {
-            var source = java.nio.ByteBuffer.wrap(bytes).asReadOnlyBuffer();
-            while (source.hasRemaining()) {
-                checkpoint.run();
-                source.limit(source.position() + Math.min(source.remaining(), 65536));
-                while (source.hasRemaining()) file.write(source);
-                source.limit(source.capacity());
-            }
-            checkpoint.run();
+            write(file, checkpoint);
         }
+    }
+
+    public void write(FileChannel file, Runnable checkpoint) throws IOException {
+        var source = java.nio.ByteBuffer.wrap(bytes).asReadOnlyBuffer();
+        while (source.hasRemaining()) {
+            checkpoint.run();
+            source.limit(source.position() + Math.min(source.remaining(), 65536));
+            while (source.hasRemaining()) file.write(source);
+            source.limit(source.capacity());
+        }
+        checkpoint.run();
     }
 
     static byte[] digest(byte[] bytes, int length) {

@@ -39,7 +39,10 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static final int ROUTED_OVERLAY_FORMAT = 7;
     public static final int SHARDED_ROUTED_FORMAT = 8;
     public static final int STABLE_DESTINATION_FORMAT = 9;
-    public static final int FORMAT_VERSION = STABLE_DESTINATION_FORMAT;
+    public static final int DESTINATION_HINTS_FORMAT = 10;
+    public static final int ROUTING_HIERARCHY_FORMAT = 11;
+    public static final int CROSSING_HIERARCHY_FORMAT = 12;
+    public static final int FORMAT_VERSION = CROSSING_HIERARCHY_FORMAT;
     static final int MAGIC = 0x564e5047;
     private static final String MOVEMENT_PROFILE_HASH = NavigationBytes.contentHash(
         NavigationGraph.STANDARD_PLAYER.getBytes(java.nio.charset.StandardCharsets.UTF_8), () -> {});
@@ -50,6 +53,14 @@ public final class PagedNavigationFile implements AutoCloseable {
     static final int SHARDED_CONTEXT_BYTES = Long.BYTES + COMPILATION_FINGERPRINT_BYTES;
     public static final int SHARDED_HEADER_BYTES = ShardedNavigationFile.HEADER_BYTES + SHARDED_CONTEXT_BYTES
         + RoadAssetDirectory.ROOT_BYTES;
+    public static final int ROUTING_HEADER_BYTES = SHARDED_HEADER_BYTES + PhysicalRoutingHierarchy.BYTES;
+
+    static int contextBytes(int format) { return PhysicalRoutingHeader.contextBytes(format); }
+
+    public static PhysicalRoutingHierarchy routingHierarchy(byte[] header) throws IOException {
+        return PhysicalRoutingHeader.hierarchy(header);
+    }
+
     public static final int MAX_ROAD_TRANSFER_BYTES = RoadAssetDirectory.MAX_TRANSFER_BYTES;
     public static final int MAX_PATH_TRANSFER_BYTES = PathAssetDirectory.MAX_TRANSFER_BYTES;
     private static final int MAX_DIRECTORY_DEPTH = 63;
@@ -211,19 +222,19 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     private static PagedNavigationFile openSharded(FileChannel file, int format, Runnable checkpoint) throws IOException {
         var header = java.util.Arrays.copyOf(readFully(file, 0, ShardedNavigationFile.HEADER_BYTES, checkpoint),
-            SHARDED_HEADER_BYTES);
-        long sectorLength = pathStart(header, format) - SHARDED_CONTEXT_BYTES;
+            routingHierarchyFormat(format) ? ROUTING_HEADER_BYTES : SHARDED_HEADER_BYTES);
+        long sectorLength = PhysicalRoutingHeader.pathStart(header, format) - contextBytes(format);
         long length = file.size();
-        if (sectorLength > length - SHARDED_CONTEXT_BYTES - RoadAssetDirectory.ROOT_BYTES)
+        if (sectorLength > length - contextBytes(format) - RoadAssetDirectory.ROOT_BYTES)
             throw new InvalidNavigationArtifactException("Invalid sharded navigation sector length");
-        int pathStart = ShardedNavigationFile.HEADER_BYTES + SHARDED_CONTEXT_BYTES;
-        var context = readFully(file, sectorLength, SHARDED_CONTEXT_BYTES, checkpoint);
+        int pathStart = ShardedNavigationFile.HEADER_BYTES + contextBytes(format);
+        var context = readFully(file, sectorLength, contextBytes(format), checkpoint);
         var extension = readFully(file, length - RoadAssetDirectory.ROOT_BYTES, RoadAssetDirectory.ROOT_BYTES, checkpoint);
         System.arraycopy(context, 0, header, ShardedNavigationFile.HEADER_BYTES, context.length);
         System.arraycopy(extension, 0, header, pathStart, extension.length);
-        var roads = RoadAssetDirectory.root(ByteBuffer.wrap(extension), sectorLength + SHARDED_CONTEXT_BYTES, length);
+        var roads = RoadAssetDirectory.root(ByteBuffer.wrap(extension), sectorLength + contextBytes(format), length);
         var sharded = ShardedNavigationFile.decodeRoot(file, header, sectorLength);
-        var root = new Root(shardedRevision(header), sectorLength + SHARDED_CONTEXT_BYTES, 0, new Totals(0, 0, 0), null);
+        var root = new Root(shardedRevision(header), sectorLength + contextBytes(format), 0, new Totals(0, 0, 0), null);
         var identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, checkpoint), format,
             NavigationGraph.STANDARD_PLAYER);
         return new PagedNavigationFile(file, root, identity, header, null, sharded, roads);
@@ -239,7 +250,15 @@ public final class PagedNavigationFile implements AutoCloseable {
         return format == ROUTED_OVERLAY_FORMAT || shardedPaths(format);
     }
 
-    public static boolean shardedPaths(int format) { return format == SHARDED_ROUTED_FORMAT || format == STABLE_DESTINATION_FORMAT; }
+    public static boolean shardedPaths(int format) { return format == SHARDED_ROUTED_FORMAT || stableDestinations(format); }
+
+    public static boolean stableDestinations(int format) {
+        return format == STABLE_DESTINATION_FORMAT || format == DESTINATION_HINTS_FORMAT || routingHierarchyFormat(format);
+    }
+
+    static boolean routingHierarchyFormat(int format) {
+        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT;
+    }
 
     public static int detectFormat(InputStream input) throws IOException {
         var header = new DataInputStream(input);
@@ -250,9 +269,7 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public static boolean hasHeader(InputStream input) throws IOException { return detectFormat(input) != 0; }
 
-    public static int version(byte[] header) throws IOException {
-        return validateVersion(ByteBuffer.wrap(header));
-    }
+    public static int version(byte[] header) throws IOException { return validateVersion(ByteBuffer.wrap(header)); }
 
     private static int validateVersion(ByteBuffer input) throws IOException {
         if (input.remaining() < 8 || input.getInt() != MAGIC)
@@ -264,14 +281,6 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     private static long physicalLength(byte[] header) {
         return ByteBuffer.wrap(header).getLong(Integer.BYTES * 2 + Long.BYTES);
-    }
-
-    private static long pathStart(byte[] header, int format) throws IOException {
-        if (!shardedPaths(format)) return physicalLength(header);
-        long physicalLength = ByteBuffer.wrap(header).getLong(Integer.BYTES * 2);
-        if (physicalLength < ShardedNavigationFile.HEADER_BYTES || physicalLength > Long.MAX_VALUE - SHARDED_CONTEXT_BYTES)
-            throw new InvalidNavigationArtifactException("Invalid sharded physical extent");
-        return physicalLength + SHARDED_CONTEXT_BYTES;
     }
 
     @FunctionalInterface
@@ -356,7 +365,7 @@ public final class PagedNavigationFile implements AutoCloseable {
             throw new InvalidNavigationArtifactException("Navigation source path definition mismatch");
         }
         return new RoadArtifactValidation(new RoadAssetDirectory.Reader(file, roads, root.length(), checkpoint), sharded,
-            scratch, identity.formatVersion() == STABLE_DESTINATION_FORMAT, checkpoint);
+            scratch, identity.formatVersion(), checkpoint);
     }
 
     public boolean hasPathCatalogue() {
@@ -375,7 +384,7 @@ public final class PagedNavigationFile implements AutoCloseable {
     public RoadIndex.Page road(RoadAssetKey key, Runnable checkpoint) throws IOException {
         if (roads == null) throw new InvalidNavigationArtifactException("No paged authored navigation section");
         var reader = new RoadAssetDirectory.Reader(file, roads, root.length(), checkpoint);
-        return RoadPageCodec.decode(key, reader.read(key), identity.formatVersion() == STABLE_DESTINATION_FORMAT, checkpoint);
+        return RoadPageCodec.decode(key, reader.lookup(key), identity.formatVersion(), checkpoint);
     }
 
     @FunctionalInterface
@@ -386,19 +395,20 @@ public final class PagedNavigationFile implements AutoCloseable {
     public void visitRoutes(Path scratch, Runnable checkpoint, RouteVisitor visitor) throws IOException {
         if (roads == null) throw new InvalidNavigationArtifactException("No paged authored navigation section");
         var reader = new RoadAssetDirectory.Reader(file, roads, root.length(), checkpoint);
-        reader.visitRoutes(scratch, identity.formatVersion() == STABLE_DESTINATION_FORMAT, visitor);
+        reader.visitRoutes(scratch, identity.formatVersion(), visitor);
     }
 
     public static RoadIndex.Page receiveRoad(byte[] header, RoadAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
-        int format = version(header);
-        var proof = RoadAssetDirectory.receive(remoteRoads(header), pathStart(header, format), key, bytes, checkpoint);
-        if (proof.payload() == null && key instanceof RoadAssetKey.Spatial && proof.successor() instanceof RoadAssetKey.Spatial successor)
-            return new RoadIndex.Absent(successor.coordinate());
-        return RoadPageCodec.decode(key, proof.payload(), format == STABLE_DESTINATION_FORMAT, checkpoint);
+        return RoadPageCodec.receive(header, key, bytes, checkpoint).page();
+    }
+
+    public static RoadIndex.Transfer receiveRoadTransfer(byte[] header, RoadAssetKey key, byte[] bytes, Runnable checkpoint)
+            throws IOException {
+        return RoadPageCodec.receive(header, key, bytes, checkpoint).transfer(checkpoint);
     }
 
     public static boolean hasPaths(byte[] header) throws IOException {
-        if (shardedPaths(version(header))) return remoteRoads(header).count() != 0;
+        if (shardedPaths(version(header))) return PhysicalRoutingHeader.roads(header).count() != 0;
         var root = remotePaths(header);
         return root != null && root.count() != 0;
     }
@@ -422,7 +432,7 @@ public final class PagedNavigationFile implements AutoCloseable {
             byte[] transfer, Runnable checkpoint) throws IOException {
         var paths = remotePaths(header);
         if (paths == null) throw new InvalidNavigationArtifactException("No authored navigation root");
-        return PathAssetDirectory.receive(paths, pathStart(header, version(header)), key, transfer, checkpoint);
+        return PathAssetDirectory.receive(paths, PhysicalRoutingHeader.pathStart(header, version(header)), key, transfer, checkpoint);
     }
 
     private static PathAssetDirectory.Root remotePaths(byte[] header) throws IOException {
@@ -432,18 +442,6 @@ public final class PagedNavigationFile implements AutoCloseable {
         if (version == HISTORICAL_FORMAT) return null;
         var extension = ByteBuffer.wrap(header, HEADER_BYTES, PathAssetDirectory.ROOT_BYTES);
         return PathAssetDirectory.decodeRoot(extension, physicalLength(header), extension.getLong(HEADER_BYTES), version);
-    }
-
-    private static RoadAssetDirectory.Root remoteRoads(byte[] header) throws IOException {
-        int format = version(header);
-        if (!shardedPaths(format) || header.length != SHARDED_HEADER_BYTES)
-            throw new InvalidNavigationArtifactException("Invalid sharded navigation root length or format");
-        long start = pathStart(header, format);
-        ShardedNavigationFile.decodeRoot(null, header, start - SHARDED_CONTEXT_BYTES);
-        shardedRevision(header);
-        int fixed = ShardedNavigationFile.HEADER_BYTES + SHARDED_CONTEXT_BYTES;
-        var extension = ByteBuffer.wrap(header, fixed, RoadAssetDirectory.ROOT_BYTES);
-        return RoadAssetDirectory.root(extension, start, extension.getLong(fixed));
     }
 
     private static Root decodeRoot(ByteBuffer input, long length) throws IOException {
@@ -478,7 +476,7 @@ public final class PagedNavigationFile implements AutoCloseable {
         return descriptor.offset();
     }
 
-    ShardedNavigationFile sharded() { return sharded; }
+    public ShardedNavigationFile sharded() { return sharded; }
 
     public NavigationPageId pageIdAtOrAfter(NavigationPageId id, Runnable checkpoint) throws IOException {
         var descriptor = seek(id, null, checkpoint);
@@ -527,16 +525,22 @@ public final class PagedNavigationFile implements AutoCloseable {
         return remotePhysical(header, key).receiveBatch(key, transfer, checkpoint);
     }
 
+    public static List<ShardedNavigationFile.ReceivedPage> receiveBatch(byte[] header,
+            List<ShardedNavigationPage.Key> requested, byte[] transfer, Runnable checkpoint) throws IOException {
+        var key = requested.getFirst();
+        return remotePhysical(header, key).receiveBatch(key, requested, transfer, checkpoint);
+    }
+
     private static ShardedNavigationFile remotePhysical(byte[] header, ShardedNavigationPage.Key key) throws IOException {
         key.requirePhysical();
-        remoteRoads(header);
+        PhysicalRoutingHeader.roads(header);
         return ShardedNavigationFile.decodeRoot(null, header,
-            pathStart(header, version(header)) - SHARDED_CONTEXT_BYTES);
+            PhysicalRoutingHeader.pathStart(header, version(header)) - contextBytes(version(header)));
     }
 
     public static long revision(byte[] header) throws IOException {
         if (shardedPaths(version(header))) {
-            remoteRoads(header);
+            PhysicalRoutingHeader.roads(header);
             return shardedRevision(header);
         }
         return remoteRoot(header).revision();

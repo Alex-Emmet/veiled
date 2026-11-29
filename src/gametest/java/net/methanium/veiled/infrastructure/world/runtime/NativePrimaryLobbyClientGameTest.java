@@ -227,7 +227,7 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
                 if (release.format() != LobbyRelease.FORMAT || !release.hasPinnedNavigation()
                         || !release.publicationId().equals(published.operationId()) || !release.equals(installed.release())
                         || runtime.prepared().world().level() != server.overworld() || !navigation.hasPaths()
-                        || navigation.metadata().formatVersion() != PagedNavigationFile.STABLE_DESTINATION_FORMAT
+                        || navigation.metadata().formatVersion() != PagedNavigationFile.FORMAT_VERSION
                         || release.artifacts().stream().noneMatch(artifact -> artifact.sha256().equals(navigation.hash())
                             && artifact.length() == navigation.metadata().encodedBytes())) {
                     throw new AssertionError("The primary Overworld did not admit players with the sealed native navigation");

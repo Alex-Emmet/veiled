@@ -20,6 +20,8 @@ public final class WalkabilityEvaluator {
     public static final double STANDARD_BODY_HEIGHT = 1.8;
     public static final double WALK_LANDING_WINDOW = .6;
     private static final double EPSILON = 0.00001;
+    private static final double SHORT_JUMP_HORIZONTAL_SPEED = 6;
+    private static final double[] UPHILL_JUMP_DELAYS = {.35, .5, .6};
     private final WorldCollisionAdapter world;
     private final double halfWidth;
     private final double height;
@@ -157,23 +159,56 @@ public final class WalkabilityEvaluator {
         if (!standing(from) || !standing(to) || to.y - from.y > 1.25 || from.y - to.y > 3.0) return java.util.Optional.empty();
         double horizontal = Math.hypot(to.x - from.x, to.z - from.z);
         if (horizontal > 4.5) return java.util.Optional.empty();
-        int steps = 4;
+        double heightDelta = to.y - from.y;
         double airtime = Math.max(.35, Math.min(1.1, horizontal / 4.3));
         double gravity = 32.0;
-        double initialY = ((to.y - from.y) / airtime + gravity * airtime / 2);
-        if (initialY < 0 || initialY > 8.5) return java.util.Optional.empty();
+        double initialY = heightDelta / airtime + gravity * airtime / 2;
+        if (initialY >= 0 && initialY <= 8.5) {
+            var direct = jumpArc(from, to, airtime, gravity, initialY, 0);
+            if (direct.isPresent()) return direct;
+            if (heightDelta > WALK_LANDING_WINDOW && horizontal <= 1.5) {
+                for (double delay : UPHILL_JUMP_DELAYS) {
+                    if (horizontal > SHORT_JUMP_HORIZONTAL_SPEED * airtime * (1 - delay)) break;
+                    var raised = jumpArc(from, to, airtime, gravity, initialY, delay);
+                    if (raised.isPresent()) return raised;
+                }
+            }
+        }
+        if (heightDelta >= -1 && heightDelta < -WALK_LANDING_WINDOW && horizontal <= 1.5)
+            return stepOff(from, to, horizontal);
+        return java.util.Optional.empty();
+    }
+
+    private java.util.Optional<List<Vec3>> jumpArc(Vec3 from, Vec3 to, double airtime, double gravity,
+            double initialY, double delay) {
+        int steps = 4;
         var points = new ArrayList<Vec3>(steps);
         Vec3 previous = from;
         for (int i = 1; i <= steps; i++) {
-            double t = airtime * i / steps;
+            double along = delay == 0 ? i / (double) steps : (i - 1.0) / (steps - 1);
+            double t = airtime * (delay + (1 - delay) * along);
             double y = from.y + initialY * t - gravity * t * t / 2;
-            Vec3 point = new Vec3(from.x + (to.x - from.x) * i / steps, y, from.z + (to.z - from.z) * i / steps);
-            if (i == steps) point = to;
+            var point = i == steps ? to : new Vec3(from.x + (to.x - from.x) * along, y, from.z + (to.z - from.z) * along);
             if (!clear(body(point)) || !swept(previous, point, from, to)) return java.util.Optional.empty();
             points.add(point);
             previous = point;
         }
         return java.util.Optional.of(List.copyOf(points));
+    }
+
+    private java.util.Optional<List<Vec3>> stepOff(Vec3 from, Vec3 to, double horizontal) {
+        var edge = new Vec3(to.x, from.y, to.z);
+        int steps = Math.max(1, (int) Math.ceil(horizontal / .125));
+        var previous = from;
+        for (int i = 1; i <= steps; i++) {
+            var departure = from.lerp(edge, i / (double) steps);
+            if (!swept(previous, departure, from, to)) break;
+            previous = departure;
+            if (standing(departure)) continue;
+            if (swept(departure, to, from, to)) return java.util.Optional.of(List.of(departure, to));
+            break;
+        }
+        return java.util.Optional.empty();
     }
 
     /** @deprecated Use the traversal-specific validators. Kept for older integrations. */

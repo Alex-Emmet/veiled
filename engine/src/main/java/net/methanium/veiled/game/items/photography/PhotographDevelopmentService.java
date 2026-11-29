@@ -62,9 +62,25 @@ final class PhotographDevelopmentService {
         }
     }
 
+    boolean developInstantly(UUID player, UUID developerId, UUID cassetteId, long tick) {
+        MatchItem developer = items.require(developerId);
+        MatchItem cassette = items.require(cassetteId);
+        PhotoRecord photo = photos.get(cassettePhotos.get(cassetteId));
+        if (developer.kind() != ItemKind.INSTANT_DEVELOPER || developer.remainingUses() != 1
+                || cassette.kind() != ItemKind.CASSETTE || photo == null || photo.developed()
+                || !items.controls(player, developerId) || !items.controls(player, cassetteId)) return false;
+
+        ItemTransaction transaction = items.beginTransaction();
+        transaction.setUses(developerId, 0);
+        transaction.move(developerId, new ItemLocation.Consumed());
+        developCassette(cassette, photo, transaction, tick);
+        undeveloped.remove(new Development(cassetteId, photo.captureTick()));
+        return true;
+    }
+
     private void tryDevelop(UUID cassetteId, PhotoRecord photo, long tick) {
         try {
-            developCassette(cassetteId, photo, tick);
+            developCassette(items.require(cassetteId), photo, items.beginTransaction(), tick);
         } catch (ItemCommitFailureException fatal) {
             throw fatal;
         } catch (RuntimeException failure) {
@@ -81,8 +97,8 @@ final class PhotographDevelopmentService {
         undeveloped.remove(new Development(cassetteId, photo.captureTick()));
     }
 
-    private void developCassette(UUID cassetteId, PhotoRecord photo, long tick) {
-        MatchItem cassette = items.require(cassetteId);
+    private void developCassette(MatchItem cassette, PhotoRecord photo, ItemTransaction transaction, long tick) {
+        UUID cassetteId = cassette.id();
         if (cassette.kind() != ItemKind.CASSETTE && cassette.kind() != ItemKind.PHOTOGRAPH) {
             throw new IllegalStateException("Undeveloped photograph has invalid item kind "
                 + cassette.kind() + " for cassette " + cassetteId + " and photo " + photo.photoId());
@@ -97,7 +113,6 @@ final class PhotographDevelopmentService {
             photo.captureTick(), photo.filmType(), photo.cameraId(), photo.lensId(), photo.focalLengthMm(),
             photo.contentHash(), true, photo.dimension(), photo.x(), photo.y(), photo.z(), photo.yaw(), photo.pitch(),
             photo.phase(), photo.targetEntityId());
-        ItemTransaction transaction = items.beginTransaction();
         if (changeKind) transaction.changeKind(cassetteId, ItemKind.PHOTOGRAPH);
         items.commit(transaction, tick, new PreparedItemCompanion() {
             @Override public void validateCurrent() {

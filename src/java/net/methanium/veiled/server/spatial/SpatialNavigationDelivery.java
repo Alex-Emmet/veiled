@@ -36,16 +36,19 @@ import net.methanium.veiled.network.receiver.setup.*;
 import net.methanium.veiled.network.receiver.spatial.*;
 import net.methanium.veiled.spatial.SpatialContextView;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class SpatialNavigationDelivery {
     private static final int MAX_PREFETCHED_FRAGMENTS = 32;
     private static final int MAX_PREFETCHED_PAGES = 8;
+    private static final int MAX_PREFETCHED_PRELOAD_PAGES = 4;
     private static final class Delivery extends SpatialTransfers.Recipient {
         NavigationAccessSnapshot desiredAccess;
         long desiredAccessRevision;
         long sentAccessRevision;
+        int bulkStart;
         net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.CancellableSubmission<NavigationTransferData.Fragment> prefetch;
         NavigationPageDelivery pages;
 
@@ -74,15 +77,11 @@ public final class SpatialNavigationDelivery {
         if (data == null) return;
         var scheduler = ServerRuntime.get(server).assetSendScheduler();
         if (data.paged()) {
-            int slots = MAX_PREFETCHED_PAGES - deliveries.active().stream().mapToInt(delivery ->
-                delivery.pages == null ? 0 : delivery.pages.active()).sum();
-            for (var delivery : deliveries.active()) {
-                if (delivery.pages == null) continue;
-                if (!deliveries.canPublish(delivery)) delivery.retired();
-                else slots -= delivery.pages.tick(slots, () -> deliveries.canPublish(delivery));
-            }
+            tickPages(false);
+            tickPages(true);
             return;
         }
+        if (!data.wholeAvailable()) return;
         int prefetched = (int) deliveries.active().stream().filter(delivery -> delivery.prefetch != null).count();
         for (var delivery : deliveries.active()) {
             if (!deliveries.canPublish(delivery)) {
@@ -93,8 +92,9 @@ public final class SpatialNavigationDelivery {
             }
             if (delivery.next < 0 || delivery.next == data.fragments()) continue;
             if (delivery.prefetch == null && prefetched < MAX_PREFETCHED_FRAGMENTS) {
-                var work = data.prefetch(delivery.next);
+                var work = data.prefetch(delivery.next, AssetSendScheduler.MAX_PEER_PER_TICK);
                 if (!work.admitted()) continue;
+                delivery.bulkStart = delivery.next;
                 delivery.prefetch = work;
                 prefetched++;
             }
@@ -111,18 +111,33 @@ public final class SpatialNavigationDelivery {
                 prefetched--;
                 continue;
             }
-            int index = delivery.next;
-            scheduler.offer(delivery, delivery.player, () -> fragment.length() + 512, sender -> {
-                if (deliveries.canPublish(delivery) && delivery.next == index && delivery.prefetch == work) {
-                    sender.send(new NavigationGraphFragmentPayload(context.id().value(),
-                        delivery.sequence, data.hash(), index, fragment.bytes()));
-                    fragment.close();
-                    delivery.next++;
-                    delivery.prefetch = null;
-                }
+            int count = Math.ceilDiv(fragment.length(), NavigationTransferData.FRAGMENT_BYTES);
+            scheduler.offer(delivery, delivery.player, () -> NavigationTransferData.FRAGMENT_BYTES + 512, sender -> {
+                if (!deliveries.canPublish(delivery) || delivery.prefetch != work) return false;
+                int index = delivery.next;
+                sender.send(new NavigationGraphFragmentPayload(context.id().value(),
+                    delivery.sequence, data.hash(), index, fragment.fragment(index - delivery.bulkStart)));
+                if (++delivery.next < delivery.bulkStart + count) return true;
+                fragment.close();
+                delivery.prefetch = null;
                 return false;
             });
         }
+    }
+
+    private void tickPages(boolean preload) {
+        int slots = pagePrefetchSlots(preload);
+        for (var delivery : deliveries.active()) {
+            if (delivery.pages == null) continue;
+            if (!deliveries.canPublish(delivery)) delivery.retired();
+            else slots -= delivery.pages.tick(slots, preload, () -> deliveries.canPublish(delivery));
+        }
+    }
+
+    private int pagePrefetchSlots(boolean preload) {
+        int limit = preload ? MAX_PREFETCHED_PRELOAD_PAGES : MAX_PREFETCHED_PAGES;
+        return limit - deliveries.active().stream().mapToInt(delivery ->
+            delivery.pages == null ? 0 : delivery.pages.active(preload)).sum();
     }
 
     private void publish(Delivery delivery, NavigationAccessSnapshot access) {
@@ -134,7 +149,8 @@ public final class SpatialNavigationDelivery {
         try {
             if (!delivery.manifestSent) {
                 var manifest = data.paged() ? new NavigationManifestPayload(context.id().value(), delivery.sequence,
-                    context.dimension(), data.metadata().artifactRevision(), data.hash(), 0, 0, data.pageHeader())
+                    context.dimension(), data.metadata().artifactRevision(), data.hash(),
+                    data.metadata().encodedBytes(), 0, data.pageHeader())
                     : new NavigationManifestPayload(context.id().value(), delivery.sequence,
                         context.dimension(), data.metadata().artifactRevision(), data.hash(), data.length(), data.fragments());
                 ServerPlayNetworking.send(delivery.player, manifest);
@@ -174,18 +190,20 @@ public final class SpatialNavigationDelivery {
 
     public void request(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress address) {
         long page = address.value();
-        if (data == null || !data.hash().equals(hash) || data.paged() != (page != -1) || page < -1 && !data.hasPaths()) return;
-        if (page >= 0 && data.sharded() != (address.physical() != null)) return;
-        if (page < -1 && data.sharded() != (address.road() != null)) return;
-        if (page == -1) {
-            deliveries.request(player, id, sequence, data.fragments());
+        if (data == null || !data.hash().equals(hash)) return;
+        if (page == -1 && address.preloadPage() < 0) {
+            if (!data.paged() && data.wholeAvailable()) deliveries.request(player, id, sequence, data.fragments());
             return;
         }
+        if (!data.paged() || page < -1 && !data.hasPaths()) return;
+        if (address.preloadPage() >= NavigationFragmentLayout.count(data.metadata().encodedBytes(), NavigationTransferData.PRELOAD_PAGE_BYTES)) return;
+        if (page >= 0 && data.sharded() != (address.physical() != null)) return;
+        if (page < -1 && data.sharded() != (address.road() != null)) return;
         var recipient = deliveries.requestRecipient(player, id, sequence);
         if (recipient == null) return;
         if (recipient.pages == null) recipient.pages = new NavigationPageDelivery(
             ServerRuntime.get(server).assetSendScheduler(), data, context, recipient);
-        recipient.pages.request(address);
+        recipient.pages.request(address, () -> pagePrefetchSlots(address.preloadPage() >= 0));
     }
     public void forget(UUID player) { deliveries.forget(player); }
     public void forget(ServerPlayer player) { deliveries.forget(player); }

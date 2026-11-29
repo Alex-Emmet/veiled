@@ -18,10 +18,12 @@ dependencies {
 }
 
 test { useJUnitPlatform() }
+apply from: new File(projectDir, '../gradle/test-execution.gradle')
 
+def toolchain = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
 def verifyArchitecture = { source ->
     def result = providers.exec {
-        executable = javaToolchains.launcherFor(java.toolchain).get().metadata.installationPath.file('bin/jdeps').asFile
+        executable = toolchain.get().file('bin/jdeps').asFile
         args '--multi-release', '25', '-R', '-verbose:class', '-filter:none',
             '--class-path', source.compileClasspath.asPath
         args source.output.classesDirs.files.findAll { it.exists() }
@@ -40,16 +42,28 @@ def verifyArchitecture = { source ->
     if (!violations.isEmpty()) throw new GradleException('Engine dependencies cross the boundary:\n' + violations.join('\n'))
 }
 
-tasks.register('verifyCompiledArchitecture') {
-    dependsOn tasks.named('classes')
-    doLast { verifyArchitecture(sourceSets.main) }
-}
-
-tasks.register('verifyCompiledTestArchitecture') {
-    dependsOn tasks.named('testClasses'), tasks.named('testFixturesClasses')
-    doLast {
-        verifyArchitecture(sourceSets.testFixtures)
-        verifyArchitecture(sourceSets.test)
+[
+    verifyCompiledArchitecture: [sourceSets.main],
+    verifyCompiledTestArchitecture: [sourceSets.testFixtures, sourceSets.test]
+].each { taskName, sources ->
+    tasks.register(taskName) {
+        dependsOn sources.collect { tasks.named(it.classesTaskName) }
+        inputs.files(toolchain.map { home -> ['bin/jdeps', 'bin/jdeps.exe', 'lib/modules', 'release'].collect { home.file(it) } })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+        sources.each { source ->
+            inputs.files(source.output.classesDirs).withPathSensitivity(PathSensitivity.RELATIVE)
+            inputs.files(source.compileClasspath).withNormalizer(ClasspathNormalizer)
+        }
+        def success = layout.buildDirectory.file("verification/${taskName}.ok")
+        outputs.file(success)
+        doLast {
+            def marker = success.get().asFile
+            delete marker
+            sources.each { verifyArchitecture(it) }
+            marker.parentFile.mkdirs()
+            marker.text = 'OK\n'
+        }
     }
 }
 

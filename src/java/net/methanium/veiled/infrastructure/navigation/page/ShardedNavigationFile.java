@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
@@ -31,6 +32,8 @@ public final class ShardedNavigationFile implements AutoCloseable {
             return new NavigationPageLookup.Absent(successor == null ? null : successor.coordinate());
         }
     }
+
+    public record EncodedPages(byte[] bytes, List<ShardedNavigationPage.Key> included) {}
 
     private final FileChannel file;
     private final long pageCount;
@@ -151,6 +154,19 @@ public final class ShardedNavigationFile implements AutoCloseable {
         return new ShardedNavigationFile(file, count, root);
     }
 
+    static PhysicalRoutingHierarchy routingHierarchy(FileChannel file, int format, Runnable checkpoint) throws IOException {
+        var bytes = PagedNavigationFile.readFully(file, 0, HEADER_BYTES, checkpoint);
+        var physical = decodeRoot(file, bytes, file.size());
+        return physical.routingHierarchy(format, checkpoint);
+    }
+
+    PhysicalRoutingHierarchy routingHierarchy(int format, Runnable checkpoint) throws IOException {
+        var builder = new PhysicalRoutingHierarchy.Builder(format == PagedNavigationFile.CROSSING_HIERARCHY_FORMAT, checkpoint);
+        ShardedNavigationDirectory.visit(file, directory, (key, payload) ->
+            builder.accept(decode(key, payload, checkpoint)), checkpoint);
+        return builder.finish();
+    }
+
     static void verifyStaged(FileChannel file, String identity, Runnable checkpoint) throws IOException {
         var bytes = PagedNavigationFile.readFully(file, 0, HEADER_BYTES, checkpoint);
         if (ByteBuffer.wrap(bytes).getLong() != MAGIC || !NavigationBytes.contentHash(bytes, checkpoint).equals(identity))
@@ -163,40 +179,81 @@ public final class ShardedNavigationFile implements AutoCloseable {
         return payload == null ? null : decode(key, payload, checkpoint);
     }
 
+    public ReceivedPage lookup(ShardedNavigationPage.Key key, Runnable checkpoint) throws IOException {
+        var result = ShardedNavigationDirectory.lookup(file, directory, key, checkpoint);
+        var page = result.payload() == null ? null : ShardedNavigationPageCodec.decode(key, result.payload(), checkpoint);
+        return new ReceivedPage(page, result.successor());
+    }
+
     byte[] transfer(ShardedNavigationPage.Key key, Runnable checkpoint) throws IOException {
         return ShardedNavigationDirectory.transfer(file, directory, key, checkpoint);
     }
 
     byte[] transferBatch(ShardedNavigationPage.Key key, int budget, Runnable checkpoint) throws IOException {
-        if (key.kind() == ShardedNavigationPage.Kind.NODES || key.firstOrdinal() != 0) return transfer(key, checkpoint);
-        if (!(read(ShardedNavigationPage.Key.nodes(key.coordinate(), key.shard()), checkpoint)
-                instanceof ShardedNavigationPage.Nodes nodes) || key.localNode() >= nodes.size())
-            return transfer(key, checkpoint);
-
-        int from = 0;
-        int to = nodes.size();
-        while (true) {
-            var neighbors = new ArrayList<ShardedNavigationPage.Key>();
-            for (int local = from; local < to; local++) addNeighbors(key, nodes, local, neighbors);
-            var batch = ShardedNavigationDirectory.transferBatch(file, directory, key, neighbors, budget, checkpoint);
-            if (batch != null) return batch;
-            if (to - from <= 1) return transfer(key, checkpoint);
-
-            int midpoint = from + (to - from) / 2;
-            if (key.localNode() < midpoint) to = midpoint;
-            else from = midpoint;
-        }
+        return transferBatch(key, budget, new BitSet(), checkpoint).bytes();
     }
 
-    private static void addNeighbors(ShardedNavigationPage.Key requested, ShardedNavigationPage.Nodes nodes, int local,
-            List<ShardedNavigationPage.Key> neighbors) {
-        var node = nodes.entries().get(local);
-        var ref = new NavigationNodeRef(requested.coordinate(), requested.shard(), local);
-        for (var kind : List.of(ShardedNavigationPage.Kind.INCOMING, ShardedNavigationPage.Kind.OUTGOING)) {
-            var neighbor = ShardedNavigationPage.Key.adjacency(ref, kind, 0);
-            if (!neighbor.equals(requested) && (kind == ShardedNavigationPage.Kind.INCOMING ? node.incoming() : node.outgoing()) > 0)
-                neighbors.add(neighbor);
+    public EncodedPages transferBatch(ShardedNavigationPage.Key key, int budget, BitSet delivered, Runnable checkpoint) throws IOException {
+        var neighbors = nearby(key, delivered, checkpoint);
+        if (neighbors.isEmpty()) return new EncodedPages(transfer(key, checkpoint), List.of(key));
+        var batch = ShardedNavigationDirectory.transferBatch(file, directory, key, neighbors, budget, checkpoint);
+        return batch == null ? new EncodedPages(transfer(key, checkpoint), List.of(key)) : batch;
+    }
+
+    private List<ShardedNavigationPage.Key> nearby(ShardedNavigationPage.Key key, BitSet delivered, Runnable checkpoint)
+            throws IOException {
+        key.requirePhysical();
+        if (key.kind() == ShardedNavigationPage.Kind.NODES || key.firstOrdinal() != 0) return List.of();
+        if (!(read(ShardedNavigationPage.Key.nodes(key.coordinate(), key.shard()), checkpoint)
+                instanceof ShardedNavigationPage.Nodes nodes) || key.localNode() >= nodes.size()) return List.of();
+
+        var neighbors = new ArrayList<ShardedNavigationPage.Key>();
+        var directions = key.kind() == ShardedNavigationPage.Kind.OUTGOING ? List.of(key.kind())
+            : List.of(key.kind(), ShardedNavigationPage.Kind.OUTGOING);
+        for (var kind : directions) {
+            for (int distance = 0; distance < nodes.size(); distance++) {
+                addNeighbor(key, nodes, kind, key.localNode() - distance, delivered, neighbors);
+                if (distance != 0) addNeighbor(key, nodes, kind, key.localNode() + distance, delivered, neighbors);
+            }
         }
+        return neighbors;
+    }
+
+    public static ShardedNavigationPage.Key localityAnchor(List<ShardedNavigationPage.Key> requested) {
+        for (var key : requested) {
+            if (key.kind() != ShardedNavigationPage.Kind.NODES && key.firstOrdinal() == 0) return key;
+        }
+        return null;
+    }
+
+    public EncodedPages transferRequested(List<ShardedNavigationPage.Key> requested, int budget, Runnable checkpoint)
+            throws IOException {
+        requested.forEach(ShardedNavigationPage.Key::requirePhysical);
+        var batch = ShardedNavigationDirectory.transferRequested(file, directory, requested, budget, checkpoint);
+        return batch == null ? new EncodedPages(transfer(requested.getFirst(), checkpoint), List.of(requested.getFirst())) : batch;
+    }
+
+    public EncodedPages transferRequested(List<ShardedNavigationPage.Key> requested, int budget, BitSet delivered,
+            Runnable checkpoint) throws IOException {
+        var anchor = localityAnchor(requested);
+        if (anchor == null) return transferRequested(requested, budget, checkpoint);
+        var candidates = new ArrayList<>(requested);
+        for (var neighbor : nearby(anchor, delivered, checkpoint)) {
+            if (!requested.contains(neighbor)) candidates.add(neighbor);
+        }
+        return transferRequested(candidates, budget, checkpoint);
+    }
+
+    private static void addNeighbor(ShardedNavigationPage.Key requested, ShardedNavigationPage.Nodes nodes,
+            ShardedNavigationPage.Kind kind, int local, BitSet delivered, List<ShardedNavigationPage.Key> neighbors) {
+        if (local < 0 || local >= nodes.size()) return;
+        if (kind == ShardedNavigationPage.Kind.OUTGOING && delivered.get(local)) return;
+        var node = nodes.entries().get(local);
+        if ((kind == ShardedNavigationPage.Kind.INCOMING ? node.incoming() : node.outgoing()) == 0) return;
+
+        var ref = new NavigationNodeRef(requested.coordinate(), requested.shard(), local);
+        var neighbor = ShardedNavigationPage.Key.adjacency(ref, kind, 0);
+        if (!neighbor.equals(requested)) neighbors.add(neighbor);
     }
 
     ReceivedPage receive(ShardedNavigationPage.Key key, byte[] transfer, Runnable checkpoint) throws IOException {
@@ -206,8 +263,13 @@ public final class ShardedNavigationFile implements AutoCloseable {
     }
 
     List<ReceivedPage> receiveBatch(ShardedNavigationPage.Key key, byte[] transfer, Runnable checkpoint) throws IOException {
+        return receiveBatch(key, null, transfer, checkpoint);
+    }
+
+    List<ReceivedPage> receiveBatch(ShardedNavigationPage.Key key, List<ShardedNavigationPage.Key> requested,
+            byte[] transfer, Runnable checkpoint) throws IOException {
         if (!ShardedNavigationDirectory.batched(transfer)) return List.of(receive(key, transfer, checkpoint));
-        var batch = ShardedNavigationDirectory.receiveBatch(directory, key, transfer, checkpoint);
+        var batch = ShardedNavigationDirectory.receiveBatch(directory, key, requested, transfer, checkpoint);
         var decoded = new ArrayList<ReceivedPage>(batch.size());
         for (var page : batch) {
             decoded.add(new ReceivedPage(ShardedNavigationPageCodec.decode(page.key(), page.payload(), checkpoint), null));

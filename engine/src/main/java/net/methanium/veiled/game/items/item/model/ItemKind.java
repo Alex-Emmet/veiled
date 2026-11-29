@@ -23,6 +23,7 @@ public enum ItemKind {
     LANTERN,
     CAMERA_CASE,
     GRIMOIRE,
+    INSTANT_DEVELOPER,
     DOOR_WEDGE,
     PUBLIC_BUG,
     PRIVATE_BUG,

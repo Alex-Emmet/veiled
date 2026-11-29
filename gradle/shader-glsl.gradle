@@ -1,0 +1,172 @@
+ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses, File report ->
+    // Iris 1.11.7 StandardMacros uses WorldRenderingPhase ordinals.
+    Map<String, Integer> stages = [SKY: 1, SUNSET: 2, SUN: 4, MOON: 5, STARS: 6, VOID: 7,
+        TERRAIN_SOLID: 8, TERRAIN_CUTOUT_MIPPED: 9, TERRAIN_CUTOUT: 10, TERRAIN_TRANSLUCENT: 17]
+    Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
+    File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
+    Map defaults = [:]
+    Map numeric = [:]
+    optionFile.readLines('UTF-8').each { line ->
+        if (line in ['', '#ifndef VEILED_GENERATED_OPTIONS_GLSL', '#define VEILED_GENERATED_OPTIONS_GLSL', '#endif']) return
+        def numericOption = line =~ /^#define (\w+) (\d+) \/\/ \[([\d ]+)\]$/
+        if (numericOption.matches()) {
+            String name = numericOption[0][1]
+            if (numeric.containsKey(name)) throw new GradleException("Repeated generated option: ${name}")
+            numeric[name] = [value: numericOption[0][2] as int, allowed: numericOption[0][3].split(' ').collect { it as int }]
+            return
+        }
+        def definition = line =~ /^(\/\/)?#define (VEILED_[A-Z0-9_]+)$/
+        if (!definition.matches() || defaults.containsKey(definition[0][2])) {
+            throw new GradleException("Invalid generated option: ${line}")
+        }
+        defaults[definition[0][2]] = definition[0][1] == null
+    }
+    if (defaults != contract.defaults || numeric != contract.numericOptions) {
+        throw new GradleException('Staged shader defaults do not match renderer contract')
+    }
+
+    Map profiles = [:]
+    String properties = new File(shaders, 'shaders.properties').getText('UTF-8')
+    properties.readLines().each { line ->
+        def profile = line =~ /^\s*profile\.([A-Z0-9_]+)\s*=\s*(.*)$/
+        if (!profile.matches()) return
+        String name = profile[0][1]
+        Map values = [:]
+        profile[0][2].trim().split(/\s+/).each { token ->
+            boolean enabled = !token.startsWith('!')
+            String option = enabled ? token : token.substring(1)
+            if (!defaults.containsKey(option) || values.containsKey(option)) {
+                throw new GradleException("Invalid option ${token} in ${name}")
+            }
+            values[option] = enabled
+        }
+        if (profiles.containsKey(name) || values.keySet() != defaults.keySet()) {
+            throw new GradleException("Duplicate or incomplete profile ${name}")
+        }
+        profiles[name] = values
+    }
+    if (profiles != contract.profiles) throw new GradleException('Staged shader profiles do not match renderer contract')
+
+    Map sourceLines = [:]
+    shaders.eachFileRecurse { source ->
+        if (!source.isFile() || !(source.name ==~ /.*\.(?:glsl|vsh|fsh|csh)/)) return
+        def lines = source.readLines('UTF-8')
+        if (source != optionFile && lines.any { line ->
+                def definition = line =~ /^\s*(?:\/\/)?\s*#\s*define\s+(\w+).*$/
+                definition.matches() && (defaults.containsKey(definition[0][1]) || numeric.containsKey(definition[0][1]))
+            }) {
+            throw new GradleException("Controlled option outside generated header: ${source}")
+        }
+        sourceLines[source.canonicalFile] = lines
+    }
+
+    Map defaultMacros = [:]
+    ['lib/options.glsl', 'lib/perception_options.glsl'].each { path ->
+        sourceLines[new File(shaders, path).canonicalFile].each { line ->
+            def define = line =~ /^#define (\w+)(?:\s+(-?\d+))?(?:\s*\/\/.*)?$/
+            if (define.matches()) defaultMacros[define[0][1]] = define[0][2] == null ? 1 : define[0][2] as int
+        }
+    }
+    def noImages = [version: 330, targets: 32, features: []]
+    def lowTargets = [version: 330, targets: 18, features: ['PER_BUFFER_BLENDING']]
+    def noBlending = [version: 430, targets: 32, features: ['CUSTOM_IMAGES', 'COMPUTE_SHADERS']]
+    def full = [version: 460, targets: 32,
+        features: ['CUSTOM_IMAGES', 'COMPUTE_SHADERS', 'PER_BUFFER_BLENDING', 'BLOCK_EMISSION_ATTRIBUTE']]
+    def cases = [ [name: 'defaults/gl330/no-images', selected: defaults, environment: noImages] ]
+    profiles.each { name, selected ->
+        cases.add([name: "${name}/gl460/full", selected: selected, environment: full])
+        cases.add([name: "${name}/gl330/no-images", selected: selected, environment: noImages])
+    }
+    def withOverrides = { String name, Map selected, Map overrides, Map environment, Map macros ->
+        if (!defaults.keySet().containsAll(overrides.keySet())) throw new GradleException("Unknown override in ${name}")
+        cases.add([name: name, selected: selected + overrides, environment: environment, macros: macros])
+    }
+    withOverrides('VEILED_MAP/gl330/no-images-with-blending', profiles.VEILED_MAP, [:], lowTargets, [:])
+    withOverrides('VEILED_MAP/gl430/no-blending', profiles.VEILED_MAP, [:], noBlending, [:])
+    withOverrides('VEILED_MAP/direct/gl460/volume64', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true], full,
+        [VEILED_LOCAL_FOG: 1, VEILED_FOG_SHADOWS: 1, VEILED_CONTACT_SHADOWS: 1, LPV_SIZE: 64, SHADOW_FILTER_QUALITY: 2])
+    withOverrides('VEILED_MAP/direct/gl460/volume48', profiles.VEILED_MAP, [VEILED_DIRECT_BLOCK_LIGHTS: true],
+        full, [LPV_SIZE: 48])
+    withOverrides('VEILED_MAP/bloom/gl460', profiles.VEILED_MAP, [VEILED_FILTERED_BLOOM: true], full,
+        [VEILED_RENDER_DEBUG: 20])
+    withOverrides('BASE/bloom/gl330/18-targets', profiles.BASE, [VEILED_FILTERED_BLOOM: true], lowTargets,
+        [VEILED_CONTACT_SHADOWS: 1, VEILED_RENDER_DEBUG: 12, SHADOW_FILTER_QUALITY: 0])
+    withOverrides('VEILED_MAP/layered/gl460/offline-only', profiles.VEILED_MAP,
+        [VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_AUDITED_FORWARD_ROUTES: 1])
+
+    def programs = shaders.listFiles().findAll { it.name ==~ /.+\.(?:vsh|fsh|csh)/ }
+        .groupBy { it.name.substring(0, it.name.lastIndexOf('.')) }
+    def schedule = passes.collectEntries { [(it.name.toString()): it.enabled] }
+    File temporary = java.nio.file.Files.createTempDirectory('veiled-glsl-').toFile()
+    Map verified = [:]
+    try {
+        cases.eachWithIndex { testCase, index ->
+            Map environment = testCase.environment
+            Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
+            stages.each { key, value -> abi["MC_RENDER_STAGE_${key}".toString()] = value }
+            environment.features.each { abi["IRIS_FEATURE_${it}".toString()] = 1 }
+            if (testCase.macros?.containsKey('VEILED_AUDITED_FORWARD_ROUTES')) abi.VEILED_AUDITED_FORWARD_ROUTES = 1
+            Map selectedNumeric = numeric.collectEntries { name, entry ->
+                int value = (testCase.macros ?: [:]).getOrDefault(name, entry.value)
+                if (!entry.allowed.contains(value)) throw new GradleException("Unsupported ${name}: ${value}")
+                [(name): entry + [value: value]]
+            }
+            Map activeMacros = defaultMacros + abi + (testCase.macros ?: [:])
+            if (contract.flavor == 'veiled') activeMacros.VEILED_HOST_BUILD = 1
+            testCase.selected.each { name, enabled -> if (enabled) activeMacros[name] = 1 }
+
+            verified[testCase.name] = [options: testCase.selected, numeric: selectedNumeric.collectEntries { name, spec ->
+                [(name): spec.value]
+            }, environment: environment, passes: resolvePasses(activeMacros, properties)]
+            Map expanded = [:]
+            def includes
+            includes = { File file ->
+                File source = file.canonicalFile
+                if (expanded.containsKey(source)) return expanded[source]
+                def lines = source == optionFile.canonicalFile ? veiledOptionHeader(testCase.selected, selectedNumeric).readLines()
+                    : sourceLines[source]
+                String shader = lines.collect { line ->
+                    def include = line =~ /^\s*#include "([^"]+)"\s*$/
+                    if (include.matches()) {
+                        String path = include[0][1]
+                        return includes(path.startsWith('/') ? new File(shaders, path.substring(1))
+                            : new File(source.parentFile, path))
+                    }
+                    def define = line =~ /^(?:\/\/)?#define (\w+)(?:\s+\S+)?(\s*\/\/.*)?$/
+                    if (define.matches() && testCase.macros?.containsKey(define[0][1])) {
+                        String option = define[0][1]
+                        return "#define ${option} ${testCase.macros[option]}${define[0][2] ?: ''}"
+                    }
+                    line
+                }.join('\n')
+                expanded[source] = shader
+                shader
+            }
+
+            File directory = new File(temporary, index.toString())
+            directory.mkdirs()
+            programs.each { program, entries ->
+                if (schedule[program] != null && !schedule[program].test(activeMacros)) return
+                def paths = entries.collect { entry ->
+                    String source = includes(entry).replaceFirst('\n', '\n' + abi.collect { key, value ->
+                        "#define ${key} ${value}"
+                    }.join('\n') + '\n')
+                    File output = new File(directory, "${program}.${suffixes[entry.name.split('\\.').last()]}")
+                    output.setText(source, 'UTF-8')
+                    output.absolutePath
+                }
+                def process = new ProcessBuilder([validator, '-l'] + paths).redirectErrorStream(true).start()
+                String output = process.inputStream.getText('UTF-8')
+                if (process.waitFor() != 0) {
+                    throw new GradleException("GLSL failed for ${testCase.name}/${program}\n${output}")
+                }
+            }
+            logger.lifecycle("Verified GLSL ${testCase.name}")
+        }
+        report.parentFile.mkdirs()
+        report.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(verified)) + '\n', 'UTF-8')
+    } finally {
+        delete(temporary)
+    }
+}

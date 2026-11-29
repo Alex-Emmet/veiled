@@ -20,6 +20,8 @@ import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
 final class LocalizationParityTest {
+    private static final Map<String, Map<String, String>> LOCALES = new HashMap<>();
+
     @Test
     void everyShopProductAndResultHasEnglishAndGermanTranslations() throws IOException {
         var english = load("en_us");
@@ -73,6 +75,22 @@ final class LocalizationParityTest {
         assertEquals(english.keySet(), german.keySet(), () -> "Locale key sets differ.\nMissing from German:\n"
             + String.join("\n", difference(english.keySet(), german.keySet())) + "\nMissing from English:\n"
             + String.join("\n", difference(german.keySet(), english.keySet())));
+    }
+
+    @Test
+    void editorSaveStagesAndOutcomesHaveBothTranslations() throws IOException {
+        for (String locale : java.util.List.of("en_us", "de_de")) {
+            var translations = load(locale);
+            for (var phase : net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.values()) {
+                String key = "screen.veiled.map_editor.phase." + phase.name().toLowerCase(Locale.ROOT);
+                assertTrue(translations.containsKey(key), () -> locale + " missing " + key);
+            }
+            for (String suffix : java.util.List.of("draft", "publish", "automatic", "draft_saved", "publish_saved",
+                    "automatic_saved", "failed", "committed_with_problem", "reconciliation_required", "revision")) {
+                String key = "screen.veiled.map_editor.progress." + suffix;
+                assertTrue(translations.containsKey(key), () -> locale + " missing " + key);
+            }
+        }
     }
 
     @Test
@@ -239,13 +257,18 @@ final class LocalizationParityTest {
         }
     }
 
-    static Map<String, String> load(String locale) throws IOException {
+    static synchronized Map<String, String> load(String locale) throws IOException {
+        var cached = LOCALES.get(locale);
+        if (cached != null) return cached;
+
         Map<String, String> result = new HashMap<>();
         try (var stream = LocalizationParityTest.class.getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {
             assertNotNull(stream);
             Language.loadFromJson(stream, result::put);
         }
-        return Map.copyOf(result);
+        var translations = Map.copyOf(result);
+        LOCALES.put(locale, translations);
+        return translations;
     }
 
     @Test

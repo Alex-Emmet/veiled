@@ -62,10 +62,11 @@ public final class RelayTransportServer implements ManagedService {
     }
 
     public RelayTransportServer(RelayConfiguration config) throws Exception {
-        this(config, JdkRelayDatagramTransport::new);
+        this(config, config.controlPort(), config.dataPort(), config.voicePort(), JdkRelayDatagramTransport::new);
     }
 
-    RelayTransportServer(RelayConfiguration config, DatagramFactory datagrams) throws Exception {
+    RelayTransportServer(RelayConfiguration config, int controlPort, int dataPort, int voicePort,
+            DatagramFactory datagrams) throws Exception {
         policy=config.transportPolicy();
         maximumPeers=config.maxPeers(); admission=new ConnectionAdmission(config.maxRooms(),maximumPeers,64,8,Duration.ofSeconds(policy.attachSeconds()).toNanos());
         tickets=new TicketBook(random,System::nanoTime,Duration.ofSeconds(policy.attachSeconds()),maximumPeers*2);
@@ -73,9 +74,9 @@ public final class RelayTransportServer implements ManagedService {
         ServerSocket controls=null, data=null; RelayVoiceRouter udp=null;
         try {
             var factory=config.tls()?javax.net.ssl.SSLServerSocketFactory.getDefault():javax.net.ServerSocketFactory.getDefault();
-            controls=factory.createServerSocket(config.controlPort(),64,InetAddress.getByName(config.bindAddress()));
-            data=factory.createServerSocket(config.dataPort(),64,InetAddress.getByName(config.bindAddress()));
-            udp = new RelayVoiceRouter(config, datagrams.open(new InetSocketAddress(config.bindAddress(), config.voicePort())));
+            controls=factory.createServerSocket(controlPort,64,InetAddress.getByName(config.bindAddress()));
+            data=factory.createServerSocket(dataPort,64,InetAddress.getByName(config.bindAddress()));
+            udp = new RelayVoiceRouter(config, datagrams.open(new InetSocketAddress(config.bindAddress(), voicePort)));
         } catch (Exception failure) {
             if (controls != null) controls.close(); if (data != null) data.close(); if (udp != null) udp.close();
             workers.shutdownNow(); timer.shutdownNow(); throw failure;
@@ -85,6 +86,9 @@ public final class RelayTransportServer implements ManagedService {
         workers.execute(() -> accept(controlListener,false)); workers.execute(() -> accept(dataListener,true));
         expiry=timer.scheduleAtFixedRate(() -> { try { expire(); } catch (RuntimeException failure) { fail(failure); } },1,1,TimeUnit.SECONDS);
     }
+
+    InetSocketAddress controlAddress() { return (InetSocketAddress) controlListener.getLocalSocketAddress(); }
+    InetSocketAddress dataAddress() { return (InetSocketAddress) dataListener.getLocalSocketAddress(); }
 
     private long telemetryWindowStart = System.nanoTime();
 

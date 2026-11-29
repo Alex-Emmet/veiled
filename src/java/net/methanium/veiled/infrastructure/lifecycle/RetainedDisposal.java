@@ -34,16 +34,21 @@ public final class RetainedDisposal extends IOException implements AutoCloseable
 
     public synchronized boolean complete() { return pending.isEmpty(); }
 
+    /** A successful admission transfers the remaining resources without closing them on the caller. */
+    public synchronized boolean transferTo(Consumer<AutoCloseable> admission) {
+        if (complete() || transferred) return true;
+        if (admission == null) return false;
+        admission.accept(this);
+        transferred = true;
+        return true;
+    }
+
     public synchronized void retainAfterFailure(Throwable failure, Consumer<AutoCloseable> admission) {
         if (complete() || transferred) return;
-        if (admission != null) {
-            try {
-                admission.accept(this);
-                transferred = true;
-                return;
-            } catch (RuntimeException rejected) {
-                if (rejected != failure) failure.addSuppressed(rejected);
-            }
+        try {
+            if (transferTo(admission)) return;
+        } catch (RuntimeException rejected) {
+            if (rejected != failure) failure.addSuppressed(rejected);
         }
         failure.addSuppressed(this);
     }

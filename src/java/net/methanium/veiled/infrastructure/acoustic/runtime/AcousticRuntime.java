@@ -484,7 +484,7 @@ public final class AcousticRuntime {
             publishPendingPortalSampling(participants);
             return false;
         }
-        if (pages.preparePlayers(receivers)) return true;
+        if (preparePlayerGeometry(receivers)) return true;
 
         var dependencies = projectionDependencies();
         adoptProjection(dependencies);
@@ -536,6 +536,11 @@ public final class AcousticRuntime {
             retainingClassifiedProjection = false;
         }
         return true;
+    }
+
+    public boolean preparePlayerGeometry(Collection<ServerPlayer> players) {
+        requireChunkThread(level);
+        return pages.preparePlayers(players);
     }
 
     public AcousticRoomId locateNightRoom(ServerPlayer player) {

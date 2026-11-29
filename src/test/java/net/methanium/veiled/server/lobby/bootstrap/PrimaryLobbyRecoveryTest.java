@@ -13,6 +13,7 @@ import java.util.stream.Stream;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.lobby.LobbyReleaseIdentity;
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PrimaryLobbyRecoveryTest {
     @TempDir Path temporary;
 
+    @Tag("recovery-process")
     @TestFactory
     Stream<DynamicTest> retainedRepairReopensAtEachDurableBoundary() {
         return Stream.of("bundle-copy-intent", "bundle-copy-file", "bundle-copy-page", "bundle-verified", "bundle-replace-intent",
@@ -296,6 +298,7 @@ class PrimaryLobbyRecoveryTest {
         }
     }
 
+    @Tag("recovery-process")
     @Test
     void separateProcessMetadataInterruptionKeepsTheIndexedPrior() throws Exception {
         var installed = withFirstInstall();

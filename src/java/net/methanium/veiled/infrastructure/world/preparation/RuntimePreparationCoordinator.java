@@ -370,7 +370,9 @@ final class RuntimePreparationCoordinator {
         var handle = preparation.prepareMatch(runtime.level(), definition);
         var ready = registerPreparation(runtime, WorldPurpose.PREVIEW, handle);
         var owned = state(runtime);
-        var borders = geometryTasks.submit(topology::roomBorderPositions).completion();
+        var planning = geometryTasks.submit(topology::roomBorderPositions);
+        // Emergency result cancellation must not release publication products still read by this worker.
+        var borders = planning.workerFinished().thenCompose(ignored -> planning.completion());
         return ready.thenCombine(borders, (ignored, positions) -> positions).thenComposeAsync(positions -> {
             requirePreparation(runtime, WorldPurpose.PREVIEW, owned, handle);
             var cleanup = new RoomBorderCleanupJob(runtime.level(), positions);

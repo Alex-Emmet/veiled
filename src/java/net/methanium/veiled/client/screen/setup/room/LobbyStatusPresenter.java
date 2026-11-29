@@ -28,13 +28,15 @@ public final class LobbyStatusPresenter {
         var presence = presence(room, player);
         if (presence == LobbyPresence.TRANSITIONING && status.destination() != LobbyStatusView.Destination.UNAVAILABLE)
             return Component.translatable("lobby.veiled.placement.transitioning");
+        if (status.destination() == LobbyStatusView.Destination.FALLBACK) return null;
         return typed("lobby.veiled.destination.", status.destination());
     }
 
     public static List<Component> details(RoomView room, UUID player, boolean pending, LobbyActionResultPayload.Status feedback) {
         var status = room.lobbyStatus().orElseThrow();
         var lines = new ArrayList<Component>();
-        lines.add(typed("lobby.veiled.destination.", status.destination()));
+        if (status.destination() != LobbyStatusView.Destination.FALLBACK)
+            lines.add(typed("lobby.veiled.destination.", status.destination()));
         lines.add(typed("lobby.veiled.placement.", presence(room, player)));
         if (status.destination() == LobbyStatusView.Destination.RECOVERY || status.destination() == LobbyStatusView.Destination.UNAVAILABLE) {
             if (status.lifecycle() != LobbyStatusView.Lifecycle.DISABLED) lines.add(typed("lobby.veiled.status.", status.lifecycle()));

@@ -12,8 +12,10 @@ import net.methanium.veiled.game.session.random.TickMath;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.position.ContainmentMode;
 import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.position.PositionAssignments;
+import net.methanium.veiled.position.PositionConstraint;
 import net.methanium.veiled.position.PositionTiming;
 
 final class MeetingPositioningCoordinator {
@@ -31,15 +33,12 @@ final class MeetingPositioningCoordinator {
     }
 
     void assignInitialPositions(long tick) {
-        PositionTiming timing = new PositionTiming(
-            session.config().meetingPositioningTicks()
-        );
+        var timing = new PositionTiming(session.config().meetingPositioningTicks());
+        var region = session.map().meetingArea();
+        var assignment = new PositionAssignment(PositionKind.MEETING_AREA, region,
+            new PositionConstraint.Horizontal(region.horizontalRegion()), ContainmentMode.AFTER_ARRIVAL);
         for (GamePlayer player : session.players()) {
-            session.positionController().assignAndTransition(
-                player.id(),
-                PositionAssignments.containAfterArrival(PositionKind.MEETING_SEAT,
-                    session.slot(player).meetingSeat()),
-                tick, timing);
+            session.positionController().assignAndTransition(player.id(), assignment, tick, timing);
         }
         positioningDeadline = TickMath.deadline(tick, session.config().meetingPositioningTicks());
         positioningForceDeadline = positioningDeadline;
@@ -47,8 +46,7 @@ final class MeetingPositioningCoordinator {
 
     void teleportOutsideMeetingArea() {
         for (GamePlayer player : session.players()) {
-            if (!session.positionController().inside(player.id(),
-                    new net.methanium.veiled.position.PositionConstraint.Horizontal(session.map().meetingArea().horizontalRegion())))
+            if (!session.positionController().atAssignment(player.id()))
                 session.positionController().teleportToAssignment(player.id());
         }
     }

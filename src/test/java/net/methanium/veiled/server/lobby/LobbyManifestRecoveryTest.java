@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.infrastructure.persistence.DurableWriteResult;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -40,6 +41,7 @@ class LobbyManifestRecoveryTest {
         }
     }
 
+    @Tag("recovery-process")
     @Test
     void reopenReconcilesRawBytesAfterQuarantineRename() throws Exception {
         byte[] original = "not json".getBytes(java.nio.charset.StandardCharsets.UTF_8);

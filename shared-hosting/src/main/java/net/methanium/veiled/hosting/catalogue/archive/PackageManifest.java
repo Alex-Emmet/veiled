@@ -49,8 +49,9 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         Objects.requireNonNull(compatibility);
         boolean streamed = FORMAT_V3.equals(format);
         int navigation = compatibility.navigationFormat();
-        boolean supportedReadiness = READINESS.equals(readinessProfile) && navigation != 9
-            || streamed && PINNED_READINESS.equals(readinessProfile) && (navigation == 8 || navigation == 9);
+        boolean requiresPinnedNavigation = navigation >= 9 && navigation <= 12;
+        boolean supportedReadiness = READINESS.equals(readinessProfile) && !requiresPinnedNavigation
+            || streamed && PINNED_READINESS.equals(readinessProfile) && (navigation == 8 || requiresPinnedNavigation);
         if ((!streamed && !FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
                 || streamed != (inventory != null)
                 || !supportedReadiness

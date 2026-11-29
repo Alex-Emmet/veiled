@@ -3,12 +3,15 @@ package net.methanium.veiled.infrastructure.navigation.search;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
@@ -19,6 +22,7 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationGoalCursor;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPagePending;
@@ -33,11 +37,14 @@ import static net.methanium.veiled.infrastructure.navigation.search.PagedNavigat
 
 public final class PagedNavigationPlanner implements AutoCloseable {
     private static final int RESIDENT_COST_PAGES = 32;
+    private static final int PAGE_BATCH_SIZE = 4;
+    private static final int PAGE_LOOKAHEAD = 12;
 
     private static final class Extraction {
         final ArrayList<Vec3> waypoints = new ArrayList<>();
         final ArrayList<TraversalType> segments = new ArrayList<>();
         NavigationNodeRef current;
+        ShardedNavigationPage.Node node;
         NavigationPage.Arc best;
         double value = INFINITY;
         long ordinal;
@@ -50,13 +57,12 @@ public final class PagedNavigationPlanner implements AutoCloseable {
 
     private final NavigationGraphAccess graph;
     private final PositionRegion target;
-    private final Vec3 origin;
-    private final boolean climbing;
+    private Vec3 origin;
+    private boolean climbing;
     private final NavigationObstacles obstacles;
-    private final NavigationSeedGeometry seedGeometry;
+    private NavigationSeedGeometry seedGeometry;
     private final CompiledMovementPlan boundary;
     private final NavigationGoalCursor goalCursor;
-    private final List<Key> startPages;
     private final Set<Key> pendingStartPages = new LinkedHashSet<>();
     private final PagedNavigationCosts costs;
 
@@ -67,6 +73,8 @@ public final class PagedNavigationPlanner implements AutoCloseable {
 
     private NavigationNodeRef start;
     private Vec3 startPosition;
+    private Vec3 priorityStart;
+    private double keyModifier;
     private NavigationSeedValidator seedValidator;
     private NavigationSeedValidator.Seed startSeed;
     private boolean startInvalidated;
@@ -81,6 +89,8 @@ public final class PagedNavigationPlanner implements AutoCloseable {
     private double startDistance = NavigationSeedValidator.RADIUS * NavigationSeedValidator.RADIUS;
     private Extraction extraction;
     private PhysicalRouteWitness witness;
+    private PagedForwardSearch forward;
+    private boolean preferForward;
     private final Path spillDirectory;
     private long witnessGeneration;
     private boolean windowed, witnessSealed;
@@ -113,7 +123,10 @@ public final class PagedNavigationPlanner implements AutoCloseable {
         frontier = new PagedNavigationFrontier(spillDirectory, residentCostPages);
         this.spillDirectory = spillDirectory;
         work = new NavigationWorkLeases(() -> {
-            try (var ownedFrontier = frontier; var ownedCosts = costs) { closeWitness(); }
+            try (var ownedFrontier = frontier; var ownedCosts = costs) {
+                forward = null;
+                closeWitness();
+            }
         });
         this.graph = graph;
         this.target = target;
@@ -121,18 +134,45 @@ public final class PagedNavigationPlanner implements AutoCloseable {
         this.climbing = climbing;
         this.obstacles = obstacles;
         this.seedGeometry = seedGeometry;
+        preferForward = seedGeometry != null;
         this.boundary = boundary;
         this.blockedPortals = Set.copyOf(blockedPortals);
         if (seedGeometry != null) seedValidator = new NavigationSeedValidator(origin, climbing, seedGeometry, boundary, blockedPortals);
         goalCursor = graph.goalsIn(target);
-        startPages = NavigationSeedValidator.candidatePages(origin).stream().map(page -> Key.nodes(page, 0)).toList();
-        pendingStartPages.addAll(startPages);
+        resetStart();
+    }
+
+    public void moveStart(Vec3 position, boolean nextClimbing, NavigationSeedGeometry geometry) throws IOException {
+        origin = position;
+        climbing = nextClimbing;
+        seedGeometry = geometry;
+        seedValidator = new NavigationSeedValidator(origin, climbing, geometry, boundary, blockedPortals);
+        resetStart();
+        forward = null;
+        preferForward = false;
+        extraction = null;
+        closeWitness();
+    }
+
+    private void resetStart() {
+        start = null;
+        startPosition = null;
+        startSeed = null;
+        startDistance = NavigationSeedValidator.RADIUS * NavigationSeedValidator.RADIUS;
+        startSeeded = false;
+        startInvalidated = false;
+        pendingStartPages.clear();
+        var originPage = NavigationPageId.containing(origin);
+        NavigationSeedValidator.candidatePages(origin).stream()
+            .sorted(Comparator.comparing(page -> !originPage.equals(page)))
+            .map(page -> Key.nodes(page, 0)).forEach(pendingStartPages::add);
     }
 
     public long retainedUnits() {
         long retained = 1L + costs.retainedUnits() + frontier.retainedUnits() + repairPortals.size();
         if (extraction != null) retained += extraction.waypoints.size() + extraction.segments.size();
         if (witness != null) retained += witness.retainedUnits();
+        if (forward != null) retained += forward.retainedUnits();
         return retained;
     }
 
@@ -144,19 +184,13 @@ public final class PagedNavigationPlanner implements AutoCloseable {
         }
 
         blockedPortals = Set.copyOf(nextBlocked);
+        forward = null;
         if (seedGeometry != null) {
             seedValidator = new NavigationSeedValidator(origin, climbing, seedGeometry, boundary, blockedPortals);
             if (startSeeded) {
                 startSeed = seedValidator.to(startPosition);
                 startInvalidated = startSeed == null;
-            } else {
-                start = null;
-                startPosition = null;
-                startSeed = null;
-                startDistance = NavigationSeedValidator.RADIUS * NavigationSeedValidator.RADIUS;
-                pendingStartPages.clear();
-                pendingStartPages.addAll(startPages);
-            }
+            } else resetStart();
         }
         if (!repairPortals.isEmpty() && changed.contains(repairPortals.getFirst())) repairCursor = null;
         repairPortals.addAll(changed);
@@ -169,6 +203,14 @@ public final class PagedNavigationPlanner implements AutoCloseable {
     public PagedRouteResult searchWindows(int budget, RouteWindow previous) throws IOException {
         windowed = true;
         try {
+            if (preferForward) {
+                var result = searchForward(budget, previous);
+                if (result != null) return result;
+                forward = null;
+                preferForward = false;
+                PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FORWARD_LIMITS, 1);
+                return new PagedRouteResult.Searching(new NavigationSearchResult.Incomplete());
+            }
             if (witnessSealed) {
                 var window = witness.advance(previous, budget);
                 return window == null ? new PagedRouteResult.Searching(new NavigationSearchResult.Incomplete())
@@ -179,9 +221,25 @@ public final class PagedNavigationPlanner implements AutoCloseable {
             return result instanceof NavigationSearchResult.Found ? new PagedRouteResult.Ready(readyWindow)
                 : new PagedRouteResult.Searching(result);
         } catch (IOException | RuntimeException failure) {
+            forward = null;
             try { closeWitness(); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
+    }
+
+    private PagedRouteResult searchForward(int budget, RouteWindow previous) throws IOException {
+        if (startInvalidated) return new PagedRouteResult.Searching(new NavigationSearchResult.NoStartingNode());
+        if (!startSeeded) {
+            var result = seedStart();
+            if (result != null) return new PagedRouteResult.Searching(result);
+        }
+        if (forward == null) {
+            if (previous != null) throw new IllegalArgumentException("No accepted physical witness");
+            forward = new PagedForwardSearch(graph, target.target(), origin, start, startPosition, startSeed,
+                obstacles, boundary, blockedPortals);
+            PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FORWARD_SEARCHES, 1);
+        }
+        return forward.advance(budget, previous);
     }
 
     private void closeWitness() throws IOException {
@@ -193,13 +251,22 @@ public final class PagedNavigationPlanner implements AutoCloseable {
 
     public NavigationSearchResult search(int budget) throws IOException {
         try {
-            return searchAvailable(budget);
+            return searchAvailable(budget, true);
         } catch (NavigationPagePending pending) {
-            return awaiting(pending.key());
+            return awaitingExpansion(pending.key());
         }
     }
 
-    private NavigationSearchResult searchAvailable(int budget) throws IOException {
+    public boolean prepareReverse(int budget) throws IOException {
+        if (!preferForward) return true;
+        try {
+            return searchAvailable(budget, false) == null;
+        } catch (NavigationPagePending pending) {
+            return false;
+        }
+    }
+
+    private NavigationSearchResult searchAvailable(int budget, boolean buildRoute) throws IOException {
         if (startInvalidated) return new NavigationSearchResult.NoStartingNode();
         if (!startSeeded) {
             var result = seedStart();
@@ -235,6 +302,7 @@ public final class PagedNavigationPlanner implements AutoCloseable {
             var originState = costs.get(start);
             boolean consistent = Double.compare(originState.g(), originState.rhs()) == 0;
             if (consistent && (entry == null || entry.key().compareTo(key(startPosition, originState.g(), originState.rhs())) >= 0)) {
+                if (!buildRoute) return null;
                 if (!Double.isFinite(originState.g())) return new NavigationSearchResult.Unreachable();
                 return extract(budget - work);
             }
@@ -282,6 +350,11 @@ public final class PagedNavigationPlanner implements AutoCloseable {
                             start = new NavigationNodeRef(page.coordinate(), page.shard(), geometry.id());
                             startPosition = point;
                             startDistance = distance;
+                            if (distance == 0) {
+                                pendingStartPages.clear();
+                                seeded();
+                                return null;
+                            }
                         }
                         if (lease.mayHaveMoreNodes()) nextShards.add(Key.nodes(page.coordinate(), page.shard() + 1));
                     }
@@ -293,15 +366,21 @@ public final class PagedNavigationPlanner implements AutoCloseable {
         if (!pendingStartPages.isEmpty()) return new NavigationSearchResult.AwaitingPages(pendingStartPages);
         if (start == null) return new NavigationSearchResult.NoStartingNode();
 
-        startSeeded = true;
+        seeded();
         return null;
+    }
+
+    private void seeded() {
+        if (priorityStart != null) keyModifier += priorityStart.distanceTo(startPosition);
+        priorityStart = startPosition;
+        startSeeded = true;
     }
 
     private NavigationSearchResult seedGoal() throws IOException {
         var id = goalCursor.page();
         var key = Key.nodes(id, goalShard);
         return switch (graph.acquire(key)) {
-            case NavigationPageLookup.Missing ignored -> awaiting(key);
+            case NavigationPageLookup.Missing ignored -> awaitingGoal(key);
             case NavigationPageLookup.Failed(var page, var failure) -> throw pageFailure(page, failure);
             case NavigationPageLookup.Absent(var successor) -> {
                 goalOffset = 0;
@@ -418,10 +497,12 @@ public final class PagedNavigationPlanner implements AutoCloseable {
         for (int consumed = 0; consumed < budget && !costs.get(extraction.current).goal(); consumed++) {
             checkpoint();
             var current = extraction.current;
-            var node = graph.requireNode(current);
+            var node = extraction.node;
+            if (node == null) node = graph.requireNode(current);
+            var geometry = node.geometry();
             if (extraction.ordinal < node.outgoing()) {
                 extraction.ordinal = visitOutgoing(current, node.outgoing(), extraction.ordinal, edge -> {
-                    double cost = cost(node.geometry().position(), edge);
+                    double cost = cost(geometry.position(), edge);
                     if (cost < extraction.value) {
                         extraction.best = edge;
                         extraction.value = cost;
@@ -433,9 +514,8 @@ public final class PagedNavigationPlanner implements AutoCloseable {
             var best = extraction.best;
             if (best == null || costs.get(best.target()).witnessGeneration() == witnessGeneration)
                 throw new IllegalStateException("Paged route reconstruction failed");
-            best.validateEndpoints(node.geometry(), graph.requireNode(best.target()).geometry());
-            if (!Double.isFinite(cost(node.geometry().position(), best)))
-                throw new IllegalStateException("Physical witness passage is no longer authorized");
+            var next = graph.requireNode(best.target());
+            best.validateEndpoints(geometry, next.geometry());
             if (windowed) witness.append(current, best);
             else for (var point : best.passage()) {
                 if (extraction.waypoints.size() >= NavigationRoute.MAX_WAYPOINTS)
@@ -445,6 +525,7 @@ public final class PagedNavigationPlanner implements AutoCloseable {
             }
             markWitnessNode(best.target());
             extraction.current = best.target();
+            extraction.node = next;
             extraction.best = null;
             extraction.ordinal = 0;
             extraction.value = INFINITY;
@@ -490,7 +571,7 @@ public final class PagedNavigationPlanner implements AutoCloseable {
 
     private NavigationPriority key(Vec3 position, double g, double rhs) {
         double best = Math.min(g, rhs);
-        return new NavigationPriority(best + startPosition.distanceTo(position), best);
+        return new NavigationPriority(best + startPosition.distanceTo(position) + keyModifier, best);
     }
 
     public Runnable retainWork() { return work.retain(); }
@@ -505,8 +586,65 @@ public final class PagedNavigationPlanner implements AutoCloseable {
             throw new IOException("Route references an incomplete navigation continuation");
     }
 
-    private static NavigationSearchResult awaiting(Key page) {
-        return new NavigationSearchResult.AwaitingPages(Set.of(page));
+    private NavigationSearchResult awaitingGoal(Key required) {
+        var missing = new LinkedHashSet<Key>();
+        missing.add(required);
+        var lookahead = graph.goalsIn(target);
+        lookahead.skipTo(required.coordinate());
+        if (lookahead.page() != null) lookahead.advance();
+        for (int inspected = 0; inspected < PAGE_LOOKAHEAD && missing.size() < PAGE_BATCH_SIZE
+                && lookahead.page() != null; inspected++) {
+            var page = lookahead.page();
+            var key = Key.nodes(page, 0);
+            switch (graph.acquire(key)) {
+                case NavigationPageLookup.Absent(var successor) -> {
+                    if (successor == null || successor.compareTo(page) > 0) {
+                        lookahead.skipTo(successor);
+                        continue;
+                    }
+                }
+                case NavigationPageLookup.Available(var lease) -> lease.close();
+                case NavigationPageLookup.Missing ignored -> missing.add(key);
+                case NavigationPageLookup.Failed ignored -> {}
+            }
+            lookahead.advance();
+        }
+        return new NavigationSearchResult.AwaitingPages(missing);
+    }
+
+    private NavigationSearchResult awaitingExpansion(Key required) {
+        var missing = new LinkedHashSet<Key>();
+        missing.add(required);
+        // The server can bundle first adjacency pages from the same shard in one transfer.
+        var adjacencyShards = new HashSet<Key>();
+        if (required.kind() != ShardedNavigationPage.Kind.NODES && required.firstOrdinal() == 0)
+            adjacencyShards.add(Key.nodes(required.coordinate(), required.shard()));
+
+        for (var ref : frontier.leadingDirty(PAGE_LOOKAHEAD)) {
+            if (missing.size() == PAGE_BATCH_SIZE) break;
+            var key = Key.nodes(ref.page(), ref.shard());
+            if (missing.contains(key) || adjacencyShards.contains(key)) continue;
+
+            switch (graph.acquire(key)) {
+                case NavigationPageLookup.Missing ignored -> missing.add(key);
+                case NavigationPageLookup.Available(var lease) -> {
+                    try (lease) {
+                        if (ref.localId() < lease.nodeCount() && lease.node(ref.localId()).outgoing() > 0
+                                && addMissing(missing, Key.adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, 0))) {
+                            adjacencyShards.add(key);
+                        }
+                    }
+                }
+                default -> {}
+            }
+        }
+        return new NavigationSearchResult.AwaitingPages(missing);
+    }
+
+    private boolean addMissing(Set<Key> missing, Key key) {
+        var lookup = graph.acquire(key);
+        NavigationPageCache.close(lookup);
+        return lookup instanceof NavigationPageLookup.Missing && missing.add(key);
     }
 
     private static IOException pageFailure(NavigationPageId page, Throwable failure) {

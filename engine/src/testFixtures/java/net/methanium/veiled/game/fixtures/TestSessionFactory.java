@@ -134,7 +134,7 @@ public final class TestSessionFactory {
         var roster = new RoleRoster(assignments, roles, counts);
         var map = testMap(roleIds.length);
         GameSession session = create(MatchId.create(), config, configuration, ids, map, roster,
-            net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), seed);
+            net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), seed, content);
         for (int index = 0; index < ids.size(); index++) {
             session.player(ids.get(index)).setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(roles.get(index)));
         }
@@ -225,6 +225,13 @@ public final class TestSessionFactory {
     private static GameSession create(MatchId matchId, GameConfig config,
             net.methanium.veiled.game.content.role.roster.model.RosterConfiguration configuration, List<UUID> ids,
             MatchMap map, RoleRoster roster, net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan, long seed) {
+        return create(matchId, config, configuration, ids, map, roster, setupPlan, seed, ContentCatalog.fromRegistries());
+    }
+
+    private static GameSession create(MatchId matchId, GameConfig config,
+            net.methanium.veiled.game.content.role.roster.model.RosterConfiguration configuration, List<UUID> ids,
+            MatchMap map, RoleRoster roster, net.methanium.veiled.game.content.setup.MatchSetupPlan setupPlan,
+            long seed, ContentCatalog content) {
         var players = new java.util.LinkedHashMap<UUID, GamePlayer>();
         for (UUID id : ids) {
             GamePlayer player = new GamePlayer(id, config.deadYesVoteLimit());
@@ -232,8 +239,7 @@ public final class TestSessionFactory {
             players.put(id, player);
         }
         return new GameSession(matchId, new EngineTestHost(), config, configuration, map, players, roster,
-            seed, new HandStateService(), new TestAuditOutput(),
-            ContentCatalog.fromRegistries(), setupPlan);
+            seed, new HandStateService(), new TestAuditOutput(), content, setupPlan);
     }
     public static net.methanium.veiled.game.participant.player.GamePlayer playerByRole(GameSession session, String roleId) {
         return session.players().stream().filter(player -> player.role().definition().id().equals(roleId))

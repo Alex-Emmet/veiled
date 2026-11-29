@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.presets.PresetRegistry;
@@ -122,6 +123,7 @@ class RosterAllocatorTest {
         );
     }
 
+    @Tag("exhaustive")
     @Test
     void everyPresetSizeAllocatesAcrossSeeds() {
         var content = ContentCatalog.fromRegistries();

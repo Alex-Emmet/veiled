@@ -107,22 +107,15 @@ public final class MapRevisionCommitter {
                     return null;
                 });
             } else {
-                var worldTopology = products.topology().requiringMatchTemplate();
-                if (products.hasNavigationOutput()) worldTopology = worldTopology.requiringNavigation();
-                var topology = worldTopology;
-                installation = trace.await(Stage.WORLD_PUBLICATION, Stage.MEDIA_VALIDATION,
-                    () -> worlds.installPublishedWorldAsync(runtime, definition, topology, publication.repository(),
-                        publication.intent(), progress)).thenCompose(ignored -> storage.submit(reservation, () -> {
-                            publication.installCompiled(acoustics, products, trace);
-                            return null;
-                        }));
+                installation = prepareImmutableArtifacts(runtime, publication, products, reservation, progress, trace);
             }
             var workflow = installation.thenComposeAsync(ignored -> {
                     mapCommit.validateOnServer().run();
                     progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMMITTING);
                     long queued = trace.now();
                     return storage.submit(reservation, () -> {
-                        try (var span = trace.enter(Stage.METADATA_COMMIT, queued, Stage.RECEIPT_VERIFICATION)) {
+                        try (var span = trace.enter(Stage.METADATA_COMMIT, queued, Stage.WORLD_PUBLICATION,
+                                Stage.ACOUSTIC_PUBLICATION, Stage.NAVIGATION_PUBLICATION, Stage.RECEIPT_VERIFICATION)) {
                             commitAdmitted.set(true);
                             var result = publication.commit();
                             span.complete(1, 0);
@@ -146,6 +139,43 @@ public final class MapRevisionCommitter {
             if (products != null) products.discard();
             throw failure;
         }
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> prepareImmutableArtifacts(RuntimeMap runtime,
+            ImmutableMapPublication publication, MapCompilationResult products, MapStorageCoordinator.Reservation reservation,
+            PublicationProgress progress, PreparationTrace trace) {
+        var definition = publication.definition();
+        var worldTopology = products.topology().requiringMatchTemplate();
+        if (products.hasNavigationOutput()) worldTopology = worldTopology.requiringNavigation();
+        var topology = worldTopology;
+        progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
+        // World preparation retains its server-owned stages. Artifact workers only read captured products.
+        return PublicationPreparationBatch.start(java.util.List.of(
+            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
+                () -> trace.await(Stage.WORLD_PUBLICATION, Stage.MEDIA_VALIDATION,
+                    () -> worlds.installPublishedWorldAsync(runtime, definition, topology, publication.repository(),
+                        publication.intent(), PublicationProgress.NONE))),
+            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.ACOUSTIC, () -> {
+                long queued = trace.now();
+                return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
+                    publication.installAcoustics(acoustics, products, trace, queued);
+                    return null;
+                });
+            }),
+            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.NAVIGATION, () -> {
+                long queued = trace.now();
+                return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
+                    publication.installNavigation(products, trace, queued);
+                    return null;
+                });
+            }),
+            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION, () -> {
+                long queued = trace.now();
+                return storage.submit(reservation, () -> {
+                    publication.installDefinition(trace, queued);
+                    return null;
+                });
+            })));
     }
 
     public java.util.concurrent.CompletableFuture<PublicationOutcome> abortImmutableAsync(ImmutableMapPublication publication,

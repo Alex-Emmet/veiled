@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.page;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,10 +11,12 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.BitSet;
 import java.util.Iterator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
@@ -111,6 +114,14 @@ final class ShardedNavigationFileTest {
                 .stream().map(page -> page.page().key()).toList());
             assertThrows(InvalidNavigationArtifactException.class,
                 () -> PagedNavigationFile.receiveBatch(sealed.header(), sibling, batch, CHECKPOINT));
+            var requested = List.of(ShardedNavigationPage.Key.nodes(COORDINATE, 0), first, key);
+            var explicit = sealed.sharded().transferRequested(requested, PagedNavigationFile.MAX_SHARDED_TRANSFER_BYTES, CHECKPOINT);
+            assertEquals(requested, PagedNavigationFile.receiveBatch(sealed.header(), requested, explicit.bytes(), CHECKPOINT)
+                .stream().map(page -> page.page().key()).toList());
+            assertThrows(InvalidNavigationArtifactException.class,
+                () -> PagedNavigationFile.receiveBatch(sealed.header(), List.of(requested.getFirst(), sibling), explicit.bytes(), CHECKPOINT));
+            var retry = sealed.sharded().transferRequested(List.of(key), PagedNavigationFile.MAX_SHARDED_TRANSFER_BYTES, CHECKPOINT);
+            assertEquals(key, PagedNavigationFile.receiveBatch(sealed.header(), List.of(key), retry.bytes(), CHECKPOINT).getFirst().page().key());
             batch[batch.length - 1] ^= 1;
             assertThrows(InvalidNavigationArtifactException.class,
                 () -> PagedNavigationFile.receiveBatch(sealed.header(), first, batch, CHECKPOINT));
@@ -148,6 +159,79 @@ final class ShardedNavigationFileTest {
             () -> PathAssetCodec.encodeChunk(List.of(piece), List.of(arc), CHECKPOINT));
         assertThrows(InvalidNavigationArtifactException.class,
             () -> PathAssetCodec.encodeChunk(List.of(piece), List.of(new PhysicalArcRef(target(0), 0)), CHECKPOINT));
+    }
+
+    @Test
+    void packsNearbyOutgoingPagesInOnePassWithinTheFragmentBudget(@TempDir Path root) throws IOException {
+        var stage = root.resolve("branching-physical.bin");
+        var refs = IntStream.range(0, 64).mapToObj(index -> new NavigationNodeRef(COORDINATE, 0, index)).toList();
+        var nodes = new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(COORDINATE, 0),
+            refs.stream().map(ref -> node(ref, 3, 3)).toList());
+        var pages = Stream.concat(Stream.of(nodes), refs.stream().flatMap(ref -> {
+            int id = ref.localId();
+            var successors = Stream.of(1, 4, 16).map(distance -> refs.get((id + distance) % refs.size())).sorted().toList();
+            var predecessors = Stream.of(1, 4, 16).map(distance -> refs.get(Math.floorMod(id - distance, refs.size()))).sorted().toList();
+            return Stream.of(outgoing(ref, 0, successors.stream().map(next -> arc(ref, next)).toList()),
+                incoming(ref, 0, predecessors));
+        })).toList();
+        var hash = ShardedNavigationFile.write(stage, pages, CHECKPOINT);
+        var required = ShardedNavigationPage.Key.adjacency(refs.get(32), ShardedNavigationPage.Kind.OUTGOING, 0);
+
+        try (var source = ShardedNavigationFile.open(stage, hash, CHECKPOINT)) {
+            int budget = 16 * 1024;
+            var reads = new AtomicInteger();
+            var batch = source.transferBatch(required, budget, reads::incrementAndGet);
+            var decoded = source.receiveBatch(required, batch, CHECKPOINT);
+            assertEquals(required, decoded.getFirst().page().key());
+            assertTrue(batch.length <= budget);
+            assertTrue(batch.length > budget * 9 / 10);
+            assertTrue(decoded.size() > 20);
+            assertTrue(decoded.stream().allMatch(page -> page.page() instanceof ShardedNavigationPage.Outgoing));
+
+            var separate = new AtomicInteger();
+            for (var page : decoded) source.transfer(page.page().key(), separate::incrementAndGet);
+            assertTrue(reads.get() * 3 < separate.get() * 2,
+                () -> "Packed proof checkpoints " + reads.get() + " compared with " + separate.get() + " separate checkpoints");
+
+            var requested = List.of(required, ShardedNavigationPage.Key.nodes(COORDINATE, 0),
+                ShardedNavigationPage.Key.adjacency(refs.get(0), ShardedNavigationPage.Kind.INCOMING, 0));
+            var prefix = source.transferRequested(requested.subList(0, 2), budget, CHECKPOINT);
+            var bounded = source.transferRequested(requested, prefix.bytes().length, CHECKPOINT);
+            assertEquals(requested.subList(0, 2), bounded.included());
+            assertEquals(bounded.included(), source.receiveBatch(required, requested, bounded.bytes(), CHECKPOINT)
+                .stream().map(page -> page.page().key()).toList());
+            var nearby = decoded.stream().limit(8).map(page -> page.page().key()).toList();
+            var nearbyBatch = source.transferRequested(nearby, budget, CHECKPOINT);
+            int individualBytes = 0;
+            for (var key : nearby) individualBytes += source.transfer(key, CHECKPOINT).length;
+            assertEquals(nearby, nearbyBatch.included());
+            assertTrue(nearbyBatch.bytes().length < individualBytes);
+            var missing = ShardedNavigationPage.Key.nodes(NavigationPageId.at(100, 0, 0), 0);
+            var absent = source.transferRequested(List.of(missing, required), budget, CHECKPOINT);
+            var missingPage = source.receiveBatch(missing, List.of(missing, required), absent.bytes(), CHECKPOINT).getFirst();
+            assertNull(missingPage.page());
+
+            var requiredWithNodes = List.of(required, nodes.key());
+            var locality = source.transferRequested(requiredWithNodes, budget, new BitSet(), CHECKPOINT);
+            assertEquals(requiredWithNodes, locality.included().subList(0, requiredWithNodes.size()));
+            assertTrue(locality.included().size() > requiredWithNodes.size());
+            assertEquals(locality.included(), source.receiveBatch(required, requiredWithNodes, locality.bytes(), CHECKPOINT)
+                .stream().map(page -> page.page().key()).toList());
+            assertThrows(InvalidNavigationArtifactException.class,
+                () -> source.receiveBatch(required, List.of(required), locality.bytes(), CHECKPOINT));
+            var allOutgoingSent = new BitSet();
+            allOutgoingSent.set(0, refs.size());
+            var requiredRetry = source.transferRequested(requiredWithNodes, budget, allOutgoingSent, CHECKPOINT);
+            assertEquals(requiredWithNodes, requiredRetry.included());
+
+            var sent = new BitSet();
+            for (var page : decoded) sent.set(page.page().key().localNode());
+            var retry = source.transferBatch(required, budget, sent, CHECKPOINT);
+            var retried = source.receiveBatch(required, retry.bytes(), CHECKPOINT);
+            assertEquals(required, retried.getFirst().page().key());
+            assertEquals(retry.included(), retried.stream().map(page -> page.page().key()).toList());
+            assertTrue(retried.stream().skip(1).noneMatch(page -> sent.get(page.page().key().localNode())));
+        }
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import net.methanium.veiled.client.boundary.BoundaryRenderer;
+import net.methanium.veiled.client.boundary.IrisGuidancePass;
 import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.WorldBorderRenderer;
@@ -35,8 +36,7 @@ abstract class BoundaryRenderPassMixin {
     private void veiled$renderBoundary(WorldBorderRenderer border, WorldBorderRenderState state, RenderPass pass, Vec3 camera,
             double renderDistance, Operation<Void> original) {
         original.call(border, state, pass, camera, renderDistance);
-        BoundaryRenderer.render(pass);
-        NavigationSurfaceRenderer.render(pass);
+        IrisGuidancePass.render(pass);
     }
 
     @WrapOperation(method = "executeOit", at = @At(value = "INVOKE",

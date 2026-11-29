@@ -11,12 +11,15 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -62,6 +65,53 @@ class ParallelMapCompilationTest {
         Files.write(installed, bytes);
         assertThrows(net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException.class,
             () -> navigation.verifyPublishedBytes(map.worldTemplateId(), receipt, () -> {}));
+    }
+
+    @Test void indexedNavigationRetainsItsSourcePinAndCaptureUntilAllAdmittedWindowsSettle() throws Exception {
+        var fixture = new Fixture("indexed-cancelled");
+        var cpu = new ArrayDeque<Runnable>();
+        var io = new ArrayDeque<Runnable>();
+        var pinClosed = new java.util.concurrent.atomic.AtomicBoolean();
+        var source = new LegacySourceReader(map, new UUID(7, 1));
+        var pin = (View) java.lang.reflect.Proxy.newProxyInstance(View.class.getClassLoader(), new Class<?>[] {View.class},
+            (proxy, method, arguments) -> {
+                if (method.getName().equals("close")) pinClosed.set(true);
+                try { return method.invoke(source, arguments); }
+                catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+            });
+        var input = new NavigationCompileSource(source.revision(), () -> pin, true);
+        var partitions = new PartitionWindow(cpu::addLast, io::addLast, 2, 2);
+        var compilation = fixture.startIndexed(cpu::addLast, io::addLast, partitions, input);
+        while (arcSpools(fixture) < 2) {
+            assertFalse(io.isEmpty() && cpu.isEmpty(), "Indexed navigation lost its continuation");
+            (io.isEmpty() ? cpu : io).removeFirst().run();
+        }
+        // Keep one admitted navigation child unreturned while every other continuation observes cancellation.
+        var held = cpu.removeLast();
+        compilation.cancel();
+        while (!io.isEmpty() || !cpu.isEmpty()) (io.isEmpty() ? cpu : io).removeFirst().run();
+        assertFalse(compilation.finished().isDone());
+        assertFalse(pinClosed.get());
+        assertTrue(fixture.sections().containsKey(SectionPos.asLong(0, 0, 0)));
+        assertEquals(2, arcSpools(fixture));
+
+        held.run();
+        while (!compilation.finished().isDone()) {
+            assertFalse(io.isEmpty() && cpu.isEmpty(), "Cancelled navigation lost its cleanup continuation");
+            (io.isEmpty() ? cpu : io).removeFirst().run();
+        }
+        compilation.finished().join();
+        assertTrue(compilation.result().isCompletedExceptionally());
+        assertTrue(pinClosed.get());
+        assertThrows(IllegalStateException.class, () -> fixture.sections().containsKey(0L));
+        assertNoStaging(fixture);
+    }
+
+    private long arcSpools(Fixture fixture) throws java.io.IOException {
+        if (!Files.exists(fixture.root)) return 0;
+        try (var files = Files.walk(fixture.root)) {
+            return files.filter(path -> path.getFileName().toString().startsWith("navigation-arcs-")).count();
+        }
     }
 
     @Test void discardingBothProductsPreservesBothCleanupFailures() throws Exception {
@@ -187,6 +237,13 @@ class ParallelMapCompilationTest {
             return new ParallelMapCompilation(worker, worker, store, store.navigationArtifacts(), map,
                 new AcousticBounds(9, 21, 0, 3, -1, 11), sections, spool, NavigationPublicationMode.REQUIRED,
                 new PreparationTrace(UUID.randomUUID()), 0, 0, 0, partitions, null);
+        }
+
+        ParallelMapCompilation startIndexed(java.util.concurrent.Executor worker, java.util.concurrent.Executor io,
+                PartitionWindow partitions, NavigationCompileSource source) {
+            return new ParallelMapCompilation(worker, io, store, store.navigationArtifacts(), map,
+                new AcousticBounds(9, 21, 0, 3, -1, 11), sections, spool, NavigationPublicationMode.REQUIRED,
+                new PreparationTrace(UUID.randomUUID()), 0, 0, 0, partitions, source);
         }
 
         CapturedAcousticSections sections() { return sections; }

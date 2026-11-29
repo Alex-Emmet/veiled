@@ -1,19 +1,92 @@
 package net.methanium.veiled.client.navigation;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClientNavigationCacheTest {
+    @Test void pagedArtifactSurvivesReconnectAndRejectsCorruptedCache(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("map.bin");
+        var key = ShardedNavigationPage.Key.nodes(NavigationPageId.containing(Vec3.ZERO), 0);
+        var page = new ShardedNavigationPage.Nodes(key, List.of(
+            new ShardedNavigationPage.Node(new NavigationNode(0, Vec3.ZERO), 0, 0)));
+        Runnable checkpoint = () -> {};
+        var physical = ShardedNavigationFile.write(source, sink -> {
+            sink.append(page);
+            var random = new Random(43);
+            for (int x = 1; x <= 16; x++) {
+                var nodes = new ArrayList<ShardedNavigationPage.Node>();
+                for (int i = 0; i < ShardedNavigationPage.NODES_PER_SHARD; i++) {
+                    var position = new Vec3(x * 4 + random.nextDouble(), random.nextDouble(), random.nextDouble());
+                    nodes.add(new ShardedNavigationPage.Node(new NavigationNode(i, position), 0, 0));
+                }
+                sink.append(new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(NavigationPageId.at(x, 0, 0), 0), nodes));
+            }
+        }, checkpoint);
+        var input = new NavigationValidationInput(List.of(new PositionRegion(0, 0, 0, 0, 0, .25)), PathNetworkDefinition.EMPTY);
+        PagedNavigationFile.sealShardedPaths(source, physical, 13, input, ignored -> List.of(), checkpoint);
+
+        var data = Files.readAllBytes(source);
+        var hash = NavigationArtifactCodec.hash(data);
+        var accounting = new NavigationAccounting();
+        var storage = directory.resolve("cache");
+        var cancellation = new IoCancellation();
+        try (var artifact = PagedNavigationFile.open(source, checkpoint)) {
+            byte[] header = artifact.header();
+            int pageSize = NavigationTransferData.PRELOAD_PAGE_BYTES;
+            assertTrue(data.length > pageSize);
+            try (var cache = new ClientNavigationCache(storage, accounting);
+                    var download = new ClientPagedDownload(cache, hash, header, data.length)) {
+                for (int offset = 0; offset < data.length; offset += pageSize) {
+                    int end = Math.min(offset + pageSize, data.length);
+                    try (var bytes = NavigationBytes.copyOf(Arrays.copyOfRange(data, offset, end), accounting);
+                            var preloaded = download.append(offset / pageSize, bytes, cancellation)) {
+                        if (end < data.length) {
+                            assertNull(preloaded);
+                            assertNull(cache.loadPaged(hash, header, data.length, cancellation));
+                        } else {
+                            assertEquals(page, preloaded.sharded().lookup(key, checkpoint).page());
+                        }
+                    }
+                }
+            }
+            try (var cache = new ClientNavigationCache(storage, accounting);
+                    var warm = cache.loadPaged(hash, header, data.length, cancellation)) {
+                assertEquals(page, warm.sharded().lookup(key, checkpoint).page());
+                var absence = ShardedNavigationPage.Key.nodes(NavigationPageId.at(-1, 0, 0), 0);
+                assertEquals(key, warm.sharded().lookup(absence, checkpoint).successor());
+            }
+            var cached = storage.resolve(hash + ".bin");
+            data[data.length / 2] ^= 1;
+            Files.write(cached, data);
+            try (var cache = new ClientNavigationCache(storage, accounting)) {
+                assertNull(cache.loadPaged(hash, header, data.length, cancellation));
+                assertFalse(Files.exists(cached));
+            }
+        }
+        assertEquals(new NavigationAccounting.Usage(0, 0, 0), accounting.usage());
+    }
+
     @Test void warmLoadsReuseThePreparedGraphAndItsIndex(@TempDir Path directory) throws Exception {
         var sample = Sample.create();
         var admission = new NavigationAccounting();

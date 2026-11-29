@@ -1,6 +1,7 @@
 package net.methanium.veiled.network;
 
 import net.methanium.veiled.network.asset.AssetReceipt;
+import net.methanium.veiled.network.atmosphere.ShaderAtmospherePayload;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.network.codec.cartography.*;
@@ -39,6 +40,7 @@ public final class VeiledNetworking {
 
     public static void registerPayloadTypes() {
         AssetReceipt.registerTypes();
+        ShaderAtmospherePayload.register();
         net.methanium.veiled.network.compatibility.ReleaseCompatibility.registerTypes();
         net.methanium.veiled.network.receiver.observer.ObserverNetworking.registerTypes();
         net.methanium.veiled.network.recap.RecapNetworking.registerTypes();

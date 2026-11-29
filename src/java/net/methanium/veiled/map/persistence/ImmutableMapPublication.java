@@ -69,11 +69,15 @@ public final class ImmutableMapPublication {
             boolean navigationRequired = candidate.kind() == MapKind.LOBBY || navigation.hasAuthoredIntent();
             var binding = MapSaveTransaction.acousticBinding(candidate, previous.intent().id(), source.ordinal(),
                 new PublicationRequirements(true, navigationRequired, true));
+            var previousNavigation = previous.artifacts().get(ArtifactKind.NAVIGATION);
+            int navigationFormat = previousNavigation != null
+                    && PagedNavigationFile.stableDestinations(previousNavigation.compatibility().formatVersion())
+                ? previousNavigation.compatibility().formatVersion() : PagedNavigationFile.FORMAT_VERSION;
             var artifacts = MapPublicationArtifacts.forMap(candidate,
                 net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot.compatibility(
                     candidate.worldTemplateId(), candidate.artifactRevision(), world),
                 AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding), navigationRequired,
-                NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.STABLE_DESTINATION_FORMAT,
+                NavigationValidationReceipt.publicationCompatibility(navigationFormat,
                     NavigationGraph.STANDARD_PLAYER, navigation));
             var preserved = java.util.EnumSet.noneOf(ArtifactKind.class);
             for (var kind : ArtifactKind.values()) {
@@ -133,7 +137,7 @@ public final class ImmutableMapPublication {
             UUID operation, UUID actor, Digest worldSnapshot, Compatibility worldContract, PinnedNavigationIdentity navigation)
             throws IOException, SQLException {
         return begin(repository, source, definition, operation, actor, worldSnapshot, worldContract, navigation.hasAuthoredIntent(),
-            NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.STABLE_DESTINATION_FORMAT,
+            NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.FORMAT_VERSION,
                 NavigationGraph.STANDARD_PLAYER, navigation));
     }
 
@@ -159,24 +163,30 @@ public final class ImmutableMapPublication {
     public Intent intent() { return intent; }
     public boolean hasAuthoredPaths() { return authoredPaths; }
 
-    void installCompiled(AcousticArtifactStore store, MapCompilationResult products, PreparationTrace trace)
+    void installAcoustics(AcousticArtifactStore store, MapCompilationResult products, PreparationTrace trace, long queued)
             throws IOException, SQLException {
         if (products == null) throw new IOException("Publication requires captured compiler outputs");
         var topology = products.hasNavigationOutput() ? products.topology().requiringNavigation() : products.topology();
-        try (var span = trace.enter(Stage.ACOUSTIC_PUBLICATION, trace.now(), Stage.WORLD_PUBLICATION)) {
+        try (var span = trace.enter(Stage.ACOUSTIC_PUBLICATION, queued, Stage.COMPILE_ADOPTION)) {
             store.installPublication(repository, intent, topology, acoustics, new IoCancellation());
             span.complete(1, 0);
         }
+    }
+
+    void installNavigation(MapCompilationResult products, PreparationTrace trace, long queued) throws IOException, SQLException {
         var staged = products.stagedNavigation().orElse(null);
         if (staged != null) {
-            try (var span = trace.enter(Stage.NAVIGATION_PUBLICATION, trace.now(), Stage.ACOUSTIC_PUBLICATION)) {
+            try (var span = trace.enter(Stage.NAVIGATION_PUBLICATION, queued, Stage.COMPILE_ADOPTION)) {
                 staged.installPublication(repository, intent, definition.artifactRevision());
                 span.complete(1, staged.encodedBytes());
             }
         } else if (products.hasNavigationOutput() || intent.required().containsKey(ArtifactKind.NAVIGATION)) {
             throw new IOException("Publication requires semantically validated staged navigation");
         }
-        try (var span = trace.enter(Stage.RECEIPT_VERIFICATION, trace.now(), Stage.ACOUSTIC_PUBLICATION, Stage.NAVIGATION_PUBLICATION)) {
+    }
+
+    void installDefinition(PreparationTrace trace, long queued) throws IOException, SQLException {
+        try (var span = trace.enter(Stage.RECEIPT_VERIFICATION, queued, Stage.MEDIA_VALIDATION)) {
             MapDefinitionPublication.install(repository, intent, definition);
             span.complete(1, 0);
         }

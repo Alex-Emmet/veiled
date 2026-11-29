@@ -48,7 +48,7 @@ public final class PackageNavigation {
             PackageScratch scratch, PackageLimits limits, IoCancellation cancellation) throws IOException {
         var receipt = publication.artifacts().get(ArtifactKind.NAVIGATION);
         int format = receipt.compatibility().formatVersion();
-        if (format != PagedNavigationFile.STABLE_DESTINATION_FORMAT) {
+        if (!PagedNavigationFile.stableDestinations(format)) {
             var legacy = NavigationValidationReceipt.publicationCompatibility(format, NavigationGraph.STANDARD_PLAYER,
                 NavigationValidationInput.from(map));
             if (receipt.compatibility().equals(legacy)) return false;

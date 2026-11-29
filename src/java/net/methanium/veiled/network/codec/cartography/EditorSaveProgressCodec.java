@@ -16,6 +16,11 @@ public final class EditorSaveProgressCodec {
         buffer.writeEnum(value.finalization());
         buffer.writeBoolean(value.committedRevision() != null);
         if (value.committedRevision() != null) buffer.writeVarLong(value.committedRevision());
+        if (value.phase() == EditorSaveProgress.Phase.COMPILING && value.outcome() == EditorSaveProgress.Outcome.RUNNING) {
+            var compilation = value.compilation();
+            buffer.writeVarLong(compilation == null ? 0 : compilation.total());
+            if (compilation != null) buffer.writeVarLong(compilation.completed());
+        }
     }
 
     public static EditorSaveProgress read(RegistryFriendlyByteBuf buffer) {
@@ -27,6 +32,11 @@ public final class EditorSaveProgressCodec {
         var outcome = buffer.readEnum(EditorSaveProgress.Outcome.class);
         var finalization = buffer.readEnum(EditorSaveProgress.Finalization.class);
         Long revision = buffer.readBoolean() ? buffer.readVarLong() : null;
-        return new EditorSaveProgress(operation, sequence, purpose, origin, phase, outcome, finalization, revision);
+        EditorSaveProgress.Units compilation = null;
+        if (phase == EditorSaveProgress.Phase.COMPILING && outcome == EditorSaveProgress.Outcome.RUNNING) {
+            long total = buffer.readVarLong();
+            if (total != 0) compilation = new EditorSaveProgress.Units(buffer.readVarLong(), total);
+        }
+        return new EditorSaveProgress(operation, sequence, purpose, origin, phase, outcome, finalization, revision, compilation);
     }
 }

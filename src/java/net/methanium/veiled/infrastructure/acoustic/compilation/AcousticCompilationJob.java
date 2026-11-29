@@ -232,6 +232,7 @@ public final class AcousticCompilationJob {
         var staging = navigationStaging;
         var source = navigationSource;
         var acoustics = acousticStaging;
+        var cleanupAdmission = this.cleanupAdmission;
         boolean validatePublication = validateForPublication;
         boolean authoredPaths = source == null ? definition.paths().hasAuthoredIntent() : source.hasAuthoredIntent();
         long captureWall = System.nanoTime() - captureStarted;
@@ -299,6 +300,7 @@ public final class AcousticCompilationJob {
                             () -> NavigationGraphCompiler.compileWithStats(new CapturedMapGeometry(definition, sections)))
                         : MapCompilationResult.compilePaged(topology, mode, staging,
                             new CapturedMapGeometry(definition, sections), source, AcousticCompilationJob::checkCancelled);
+                    result.cleanupAdmission(cleanupAdmission);
                     if (result.optionalNavigationFailure().isEmpty()) span.complete(result.hasNavigationOutput() ? 1 : 0, 0);
                 } catch (net.methanium.veiled.map.validation.MapCompilationException failure) {
                     throw failure.withCoverage(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION, completed);
@@ -325,7 +327,7 @@ public final class AcousticCompilationJob {
             catch (Throwable failure) { completion.completeExceptionally(failure); }
             finally {
                 if (result != null) result.discard(cleanupAdmission);
-                else discard(stagedAcoustics);
+                else discard(stagedAcoustics, cleanupAdmission);
             }
             return null;
         });
@@ -394,7 +396,7 @@ public final class AcousticCompilationJob {
         }
     }
 
-    private void discard(AcousticTopology topology) {
+    private static void discard(AcousticTopology topology, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
         if (topology == null) return;
         try { topology.close(); }
         catch (java.io.IOException failure) {

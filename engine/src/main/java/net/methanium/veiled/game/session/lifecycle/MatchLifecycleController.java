@@ -306,7 +306,7 @@ public final class MatchLifecycleController {
             startMeetingPositioning(tick, phases.remaining(tick), true);
             return;
         }
-        if (movement.allPlayersAtMeetingSeats() || phases.expired(tick)) {
+        if (movement.allPlayersAtMeeting() || phases.expired(tick)) {
             startMeetingPositioning(tick, phases.remaining(tick));
         }
     }

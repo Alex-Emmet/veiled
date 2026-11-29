@@ -19,9 +19,14 @@ public final class EditorSavePresentation {
         if (progress == null) return null;
         String kind = progress.origin() == EditorSaveProgress.Origin.AUTOMATIC_CHECKPOINT ? "automatic"
             : progress.purpose() == EditorSaveProgress.Purpose.DRAFT ? "draft" : "publish";
-        if (progress.outcome() == EditorSaveProgress.Outcome.RUNNING)
+        if (progress.outcome() == EditorSaveProgress.Outcome.RUNNING) {
+            var compilation = progress.compilation();
+            var phase = compilation == null
+                ? Component.translatable("screen.veiled.map_editor.phase." + progress.phase().name().toLowerCase(Locale.ROOT))
+                : Component.translatable("screen.veiled.map_editor.phase.compiling_progress", compilation.completed(), compilation.total());
             return Component.translatable("screen.veiled.map_editor.progress." + kind)
-                .append(": ").append(Component.translatable("screen.veiled.map_editor.phase." + progress.phase().name().toLowerCase(Locale.ROOT)));
+                .append(": ").append(phase);
+        }
         String key = progress.outcome() == EditorSaveProgress.Outcome.SUCCEEDED ? kind + "_saved"
             : progress.outcome() == EditorSaveProgress.Outcome.FAILED
                 && progress.finalization() == EditorSaveProgress.Finalization.RECOVERY_REQUIRED ? "reconciliation_required"

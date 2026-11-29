@@ -1,0 +1,15 @@
+import org.gradle.api.tasks.testing.Test
+
+def requestedForks = providers.gradleProperty('testForks')
+    .map { it.toInteger() }.orElse(1)
+def requestedHeap = providers.gradleProperty('testHeap')
+
+tasks.withType(Test).configureEach {
+    int forks = requestedForks.get()
+    if (forks < 1) throw new GradleException('testForks must be positive')
+
+    maxParallelForks = Math.min(forks, gradle.startParameter.maxWorkerCount)
+    forkEvery = 0
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    if (requestedHeap.isPresent()) maxHeapSize = requestedHeap.get()
+}

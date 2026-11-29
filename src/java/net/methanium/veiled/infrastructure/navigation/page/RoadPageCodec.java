@@ -8,7 +8,11 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
@@ -19,10 +23,43 @@ import net.minecraft.core.BlockPos;
 
 final class RoadPageCodec {
     static final int MAX_BYTES = 64 << 10;
+    static final int BUNDLE_BYTES = 8 << 10;
+    static final int BUNDLE_PAGES = 4;
     private static final int AUTHORED_TARGET_VERSION = 1;
     private record Extent(int size, boolean more) {}
+    record BundledPage(RoadIndex.Page page, Map<RoadAssetKey, byte[]> assets) {
+        RoadIndex.Transfer transfer(Runnable checkpoint) throws IOException {
+            if (assets.isEmpty()) return new RoadIndex.Transfer(page, Map.of());
+
+            var bundled = new LinkedHashMap<RoadAssetKey, RoadIndex.Page>();
+            for (var entry : assets.entrySet()) {
+                checkpoint.run();
+                bundled.put(entry.getKey(), decode(entry.getKey(), entry.getValue(), checkpoint));
+            }
+            return new RoadIndex.Transfer(page, Collections.unmodifiableMap(bundled));
+        }
+    }
 
     private RoadPageCodec() {}
+
+    static BundledPage receive(byte[] header, RoadAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
+        int format = PagedNavigationFile.version(header);
+        var proof = RoadAssetDirectory.receive(PhysicalRoutingHeader.roads(header), PhysicalRoutingHeader.pathStart(header, format),
+            key, bytes, checkpoint);
+        return decodeBundle(key, proof, format, checkpoint);
+    }
+
+    static RoadIndex.Page decode(RoadAssetKey key, RoadAssetDirectory.Proof proof, int format, Runnable checkpoint)
+            throws IOException {
+        return decodeBundle(key, proof, format, checkpoint).page();
+    }
+
+    static BundledPage decodeBundle(RoadAssetKey key, RoadAssetDirectory.Proof proof, int format, Runnable checkpoint)
+            throws IOException {
+        if (proof.payload() == null && key instanceof RoadAssetKey.Spatial && proof.successor() instanceof RoadAssetKey.Spatial successor)
+            return new BundledPage(new RoadIndex.Absent(successor.coordinate()), Map.of());
+        return decodeBundle(key, proof.payload(), format, checkpoint);
+    }
 
     static byte[] encode(RoadIndex.Page page) throws IOException {
         var bytes = new ByteArrayOutputStream();
@@ -45,9 +82,20 @@ final class RoadPageCodec {
                     out.writeInt(entries.size());
                     for (var entry : entries) writeEntry(out, entry);
                 }
-                case RoadIndex.Destination(var target) -> {
+                case RoadIndex.Destination(var target, var hints) -> {
                     if (target == null) out.writeByte(0);
                     else writeAuthoredTarget(out, target);
+                    if (!hints.isEmpty()) {
+                        out.writeInt(hints.size());
+                        for (var hint : hints) {
+                            writeId(out, hint.point());
+                            out.writeDouble(hint.cost());
+                            out.writeLong(hint.nextPassage());
+                            out.writeBoolean(hint.hasApproach());
+                            out.writeLong(hint.nextRoadPage());
+                            if (hint.nextPoint() != null) writeId(out, hint.nextPoint());
+                        }
+                    }
                 }
                 case RoadIndex.Approach(var route) -> writeDescriptor(out, route);
                 case RoadIndex.Dependencies(var positions, var more) -> {
@@ -61,16 +109,45 @@ final class RoadPageCodec {
         return bytes.toByteArray();
     }
 
+    static byte[] encode(RoadIndex.Page page, Map<RoadAssetKey, byte[]> bundled) throws IOException {
+        byte[] primary = encode(page);
+        if (bundled.isEmpty()) return primary;
+        var bytes = new ByteArrayOutputStream(primary.length + BUNDLE_BYTES);
+        bytes.writeBytes(primary);
+        try (var out = new DataOutputStream(bytes)) {
+            out.writeByte(bundled.size());
+            for (var entry : bundled.entrySet()) {
+                switch (entry.getKey()) {
+                    case RoadAssetKey.Geometry(var passage, var ignored) -> { out.writeBoolean(true); out.writeLong(passage); }
+                    case RoadAssetKey.Dependencies(var passage, var ignored) -> { out.writeBoolean(false); out.writeLong(passage); }
+                    default -> throw invalid("Unexpected bundled road asset");
+                }
+                out.writeShort(entry.getValue().length);
+                out.write(entry.getValue());
+            }
+        }
+        return bytes.toByteArray();
+    }
+
     static RoadIndex.Page decode(RoadAssetKey key, byte[] bytes, Runnable checkpoint) throws IOException {
         return decode(key, bytes, false, checkpoint);
     }
 
     static RoadIndex.Page decode(RoadAssetKey key, byte[] bytes, boolean stableDestinations, Runnable checkpoint)
             throws IOException {
-        if (bytes == null) return new RoadIndex.Absent();
+        return decode(key, bytes, stableDestinations ? PagedNavigationFile.STABLE_DESTINATION_FORMAT
+            : PagedNavigationFile.SHARDED_ROUTED_FORMAT, checkpoint);
+    }
+
+    static RoadIndex.Page decode(RoadAssetKey key, byte[] bytes, int format, Runnable checkpoint) throws IOException {
+        return decodeBundle(key, bytes, format, checkpoint).page();
+    }
+
+    static BundledPage decodeBundle(RoadAssetKey key, byte[] bytes, int format, Runnable checkpoint) throws IOException {
+        if (bytes == null) return new BundledPage(new RoadIndex.Absent(), Map.of());
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw invalid("Invalid road index payload length");
         if (key instanceof RoadAssetKey.Geometry)
-            return new RoadIndex.Geometry(PathAssetCodec.decodeChunk(bytes, true, true, checkpoint).pieces());
+            return new BundledPage(new RoadIndex.Geometry(PathAssetCodec.decodeChunk(bytes, true, true, checkpoint).pieces()), Map.of());
 
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             var page = switch (key) {
@@ -83,17 +160,18 @@ final class RoadPageCodec {
                 case RoadAssetKey.Outgoing outgoing -> readOutgoing(in, outgoing, checkpoint);
                 case RoadAssetKey.Interior interior -> readInterior(in, interior, checkpoint);
                 case RoadAssetKey.Destination(var destination) -> {
-                    if (stableDestinations) {
+                    if (PagedNavigationFile.stableDestinations(format)) {
                         var target = readAuthoredTarget(in);
                         if (!destination.equals(DestinationKey.authored(target)))
                             throw invalid("Destination marker belongs to another road index key");
-                        yield new RoadIndex.Destination(target);
+                        yield new RoadIndex.Destination(target, format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
+                            ? readDestinationHints(in, checkpoint) : List.of());
                     }
                     if (in.readUnsignedByte() != 0) throw invalid("Invalid destination marker");
                     yield new RoadIndex.Destination();
                 }
                 case RoadAssetKey.Approach(var point, var destination) -> {
-                    var route = readDescriptor(in, stableDestinations);
+                    var route = readDescriptor(in, PagedNavigationFile.stableDestinations(format));
                     if (!point.equals(route.fromId()) || !destination.equals(route.destination()))
                         throw invalid("Approach belongs to another road index key");
                     yield new RoadIndex.Approach(route);
@@ -101,11 +179,57 @@ final class RoadPageCodec {
                 case RoadAssetKey.Dependencies ignored -> readDependencies(in, checkpoint);
                 case RoadAssetKey.Geometry ignored -> throw new IllegalStateException();
             };
+            var bundle = format >= PagedNavigationFile.CROSSING_HIERARCHY_FORMAT && in.available() != 0
+                ? readBundledAssets(page, in) : Map.<RoadAssetKey, byte[]>of();
             if (in.read() != -1) throw invalid("Trailing road payload data");
-            return page;
+            return new BundledPage(page, bundle);
         } catch (IllegalArgumentException malformed) {
             throw new InvalidNavigationArtifactException("Invalid road page", malformed);
         }
+    }
+
+    private static Map<RoadAssetKey, byte[]> readBundledAssets(RoadIndex.Page page, DataInputStream in) throws IOException {
+        List<RoadIndex.Descriptor> routes = switch (page) {
+            case RoadIndex.Outgoing outgoing -> outgoing.routes();
+            case RoadIndex.Approach approach -> List.of(approach.route());
+            default -> throw invalid("Unexpected road asset bundle");
+        };
+        if (in.available() > BUNDLE_BYTES) throw invalid("Oversized road asset bundle");
+        int count = in.readUnsignedByte();
+        if (count == 0 || count > BUNDLE_PAGES) throw invalid("Invalid road asset bundle count");
+        var bundled = new LinkedHashMap<RoadAssetKey, byte[]>();
+        for (int i = 0; i < count; i++) {
+            int kind = in.readUnsignedByte();
+            long passage = in.readLong();
+            if (kind > 1 || routes.stream().noneMatch(route ->
+                    passage == route.id() && (kind == 1 ? route.chunks() > 0 : route.dependencies() > 0)))
+                throw invalid("Bundled asset belongs to another road passage");
+            RoadAssetKey key = kind == 1 ? new RoadAssetKey.Geometry(passage, 0) : new RoadAssetKey.Dependencies(passage, 0);
+            int length = in.readUnsignedShort();
+            if (length == 0 || length > in.available() || bundled.putIfAbsent(key, in.readNBytes(length)) != null)
+                throw invalid("Invalid bundled road asset extent");
+        }
+        return bundled;
+    }
+
+    private static List<RoadIndex.DestinationHint> readDestinationHints(DataInputStream in, Runnable checkpoint)
+            throws IOException {
+        if (in.available() == 0) return List.of();
+
+        int size = count(in, RoadIndex.MAX_DESTINATION_HINTS);
+        if (size == 0) throw invalid("Empty road destination hints");
+        var hints = new ArrayList<RoadIndex.DestinationHint>(size);
+        for (int i = 0; i < size; i++) {
+            checkpoint.run();
+            var point = readId(in);
+            double cost = in.readDouble();
+            long passage = in.readLong();
+            boolean approach = in.readBoolean();
+            long roadPage = in.readLong();
+            hints.add(new RoadIndex.DestinationHint(point, cost, passage, approach,
+                roadPage >= 0 ? readId(in) : null, roadPage));
+        }
+        return hints;
     }
 
     private static RoadIndex.Interior readInterior(DataInputStream in, RoadAssetKey.Interior key, Runnable checkpoint)

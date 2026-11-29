@@ -3,6 +3,7 @@ package net.methanium.veiled.server.lobby.bootstrap;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.DynamicTest;
@@ -230,6 +231,7 @@ class PrimaryLobbyInstallerTest {
         }
     }
 
+    @Tag("recovery-process")
     @Test
     void separateProcessRestartReconcilesReceiptBeforeAndAfterCommit() throws Exception {
         var fixture = PrimaryLobbyFixture.enrolled(temporary);

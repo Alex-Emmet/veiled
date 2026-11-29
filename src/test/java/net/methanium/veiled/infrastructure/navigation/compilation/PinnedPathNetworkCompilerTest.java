@@ -136,7 +136,7 @@ final class PinnedPathNetworkCompilerTest {
                 var endpoint = java.util.Objects.requireNonNull(lastTerminal).vertices().getLast();
                 assertTrue(target.target().contains(endpoint.x, endpoint.y, endpoint.z));
                 assertEquals(first.receipt(), second.receipt());
-                assertEquals(PagedNavigationFile.STABLE_DESTINATION_FORMAT, first.metadata().formatVersion());
+                assertEquals(PagedNavigationFile.FORMAT_VERSION, first.metadata().formatVersion());
                 store.save("paths", captured.definition().artifactRevision(), first);
                 try (var file = PagedNavigationFile.open(store.path("paths", captured.definition().artifactRevision()), checkpoint);
                         var lease = repository.pin(pinned)) {
@@ -256,11 +256,24 @@ final class PinnedPathNetworkCompilerTest {
                 store.save("paths", artifactRevision, staged);
                 try (var loaded = store.loadPublishedSource("paths", artifactRevision, expected, checkpoint, null)) {
                     assertEquals(staged.receipt(), loaded.validationReceipt());
-                    assertEquals(PagedNavigationFile.STABLE_DESTINATION_FORMAT, loaded.metadata().formatVersion());
-                    assertEquals(5, loaded.validationReceipt().validatorVersion());
+                    assertEquals(PagedNavigationFile.FORMAT_VERSION, loaded.metadata().formatVersion());
+                    assertEquals(6, loaded.validationReceipt().validatorVersion());
                     var file = loaded.pagedFile();
                     assertApproach(file, first, firstKey, start.id(), end.id(), checkpoint);
                     assertApproach(file, second, secondKey, end.id(), start.id(), checkpoint);
+                    var destination = new RoadAssetKey.Destination(secondKey);
+                    var marker = assertInstanceOf(RoadIndex.Destination.class, file.road(destination, checkpoint));
+                    var received = PagedNavigationFile.receiveRoad(file.header(), destination,
+                        file.transferPath(destination, checkpoint), checkpoint);
+                    assertEquals(marker, received);
+                    var road = assertInstanceOf(RoadIndex.Outgoing.class,
+                        file.road(new RoadAssetKey.Outgoing(start.id(), 0), checkpoint)).routes().getFirst();
+                    var approach = assertInstanceOf(RoadIndex.Approach.class,
+                        file.road(new RoadAssetKey.Approach(end.id(), secondKey), checkpoint)).route();
+                    assertEquals(new RoadIndex.DestinationHint(start.id(), road.cost() + approach.cost(), road.id(), false, end.id(), 0),
+                        marker.hint(start.id()));
+                    assertEquals(new RoadIndex.DestinationHint(end.id(), approach.cost(), approach.id(), true, null, -1),
+                        marker.hint(end.id()));
                     assertInstanceOf(RoadIndex.Absent.class,
                         file.road(new RoadAssetKey.Destination(DestinationKey.of(target)), checkpoint));
                 }

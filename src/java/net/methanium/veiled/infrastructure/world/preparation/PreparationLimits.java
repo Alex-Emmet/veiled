@@ -5,7 +5,8 @@ public record PreparationLimits(int outstandingChunks, int participantsPerTick, 
         int chunkPageSize, int chunkCandidateBudget, int chunkAdmittedPages, int chunkSubmissionsPerTick,
         int chunkCompletionsPerTick, long chunkNanosPerTick, int chunkReleasesPerTick) {
     public PreparationLimits(int chunks, int participants, long participantNanos, int borders, long borderNanos) {
-        this(chunks, participants, participantNanos, borders, borderNanos, 2, 16);
+        this(chunks, participants, participantNanos, borders, borderNanos,
+            Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 8), 16);
     }
     public PreparationLimits(int chunks, int participants, long participantNanos, int borders, long borderNanos,
             int workers, int queueCapacity) {

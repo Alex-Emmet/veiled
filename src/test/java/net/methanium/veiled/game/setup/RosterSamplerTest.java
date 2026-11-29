@@ -12,6 +12,7 @@ import java.util.Random;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
@@ -37,6 +38,7 @@ class RosterSamplerTest {
     }
 
     @Test
+    @Tag("exhaustive")
     void samplesUniformlyAcrossSmallSetOfLegalRosters() {
         var content = ContentCatalog.fromRegistries();
         var sampler = new RosterSampler(content, new net.methanium.veiled.game.content.role.roster.search.RosterPlanner(content));
@@ -102,6 +104,7 @@ class RosterSamplerTest {
         }
     }
 
+    @Tag("exhaustive")
     @Test
     void spilledFallbackSelectsTheSameRosterAndDrawsAsResidentFallback() {
         var content = ContentCatalog.fromRegistries();
@@ -127,6 +130,7 @@ class RosterSamplerTest {
         return new RosterSamplingRules(ignored -> calls.getAndIncrement() >= 10_000, "");
     }
 
+    @Tag("exhaustive")
     @Test
     void exhaustiveFallbackCanRejectAConstraintAfterTheFormerWorkLimit() {
         var content = ContentCatalog.fromRegistries();

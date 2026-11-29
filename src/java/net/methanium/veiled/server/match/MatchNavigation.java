@@ -53,27 +53,28 @@ public final class MatchNavigation {
                 continue;
             }
 
-            var seat = assignment.target().target();
+            var destination = assignment.target().target();
             if (assignment.kind() != PositionKind.MEETING_SEAT) {
                 insideMeeting.remove(id);
-                contexts.guidance(player, session.phase().name() + "." + assignment.kind().name(), seat,
-                    false, assignmentId(assignment, id));
+                String targetId = assignment.kind() == PositionKind.MEETING_AREA
+                    ? "MEETING.area" : session.phase().name() + "." + assignment.kind().name();
+                contexts.guidance(player, targetId, destination, false, assignmentId(assignment, id));
                 continue;
             }
 
             var meeting = host.runtimeDefinition().meetingArea();
-            var anchor = seat.anchor();
+            var anchor = destination.anchor();
             if (meeting == null || !meeting.target().contains(anchor.x(), anchor.y(), anchor.z())) {
                 clearGuidance(contexts, player);
                 continue;
             }
 
             var position = player.position();
-            if (meeting.target().contains(position.x, position.y, position.z)) insideMeeting.put(id, seat);
-            boolean localOnly = seat.equals(insideMeeting.get(id));
+            if (meeting.target().contains(position.x, position.y, position.z)) insideMeeting.put(id, destination);
+            boolean localOnly = destination.equals(insideMeeting.get(id));
             if (!localOnly) insideMeeting.remove(id);
             contexts.guidance(player, localOnly ? "MEETING.MEETING_SEAT" : "MEETING.area",
-                localOnly ? seat : meeting.target(), localOnly, localOnly ? null : destinationId("meeting-area", meeting));
+                localOnly ? destination : meeting.target(), localOnly, localOnly ? null : destinationId("meeting-area", meeting));
         }
     }
 
@@ -86,6 +87,9 @@ public final class MatchNavigation {
         var region = assignment.target();
         if (region.objectId() != null) return region.objectId();
 
+        if (assignment.kind() == PositionKind.MEETING_AREA) {
+            return destinationId("meeting-area", region);
+        }
         if (assignment.kind() == PositionKind.HOUSE) {
             return destinationId("home/" + session.player(player).seatIndex(), region);
         }

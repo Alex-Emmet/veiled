@@ -5,7 +5,6 @@ import net.methanium.veiled.client.screen.*;
 import net.methanium.veiled.client.editor.*;
 import net.methanium.veiled.client.screen.book.reference.RoleBookTextRenderer;
 
-import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.client.editor.navigation.PathEditorTool;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
@@ -174,13 +173,6 @@ final class MapEditorGeometryPanel {
             if (minecraft.player != null) port.send(new MapEditorAction.Rotate(selected.target(),
                 minecraft.player.getYRot(), minecraft.player.getXRot()));
         }).bounds(x + 155, y, 145, 20).build());
-        y += 26;
-        port.add(Button.builder(Component.translatable(PathEditorTool.enabled()
-            ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"), button -> {
-            ClientMapEditorState.togglePathTool();
-            button.setMessage(Component.translatable(PathEditorTool.enabled()
-                ? "screen.veiled.map_editor.disable_paths" : "screen.veiled.map_editor.enable_paths"));
-        }).bounds(x, y, 145, 20).build());
         y += 26;
         port.add(Button.builder(Component.translatable("screen.veiled.map_editor.move_path_point"), button -> {
             port.close();

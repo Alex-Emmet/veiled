@@ -66,6 +66,7 @@ replay_*.log
 /world/
 /world_nether/
 /world_the_end/
+*options.txt
 
 # Veiled runtime data
 /config/veiled/logs/

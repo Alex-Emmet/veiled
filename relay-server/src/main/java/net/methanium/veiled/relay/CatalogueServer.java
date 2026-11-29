@@ -17,10 +17,12 @@ import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
 import io.netty.util.concurrent.GlobalEventExecutor;
 import io.netty.util.AttributeKey;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import net.methanium.veiled.hosting.catalogue.*;
 
 public final class CatalogueServer implements ManagedService {
@@ -34,6 +36,7 @@ public final class CatalogueServer implements ManagedService {
     private final CatalogueObservations observations;
     private final Semaphore connections;
     private final Channel listener;
+    private final Channel managementListener;
     private final EventLoopGroup managementIo = new NioEventLoopGroup(1);
     private final Semaphore managementConnections = new Semaphore(16);
     private final ScheduledExecutorService reloadWorker = Executors.newSingleThreadScheduledExecutor(
@@ -52,6 +55,11 @@ public final class CatalogueServer implements ManagedService {
     public CatalogueServer(RelayConfiguration config) throws Exception { this(config, CatalogueObservations.NONE); }
 
     CatalogueServer(RelayConfiguration config, CatalogueObservations observations) throws Exception {
+        this(config, observations, config.port(), config.managementPort(), null);
+    }
+
+    CatalogueServer(RelayConfiguration config, CatalogueObservations observations, int port, int managementPort,
+            Consumer<Runnable> reloadScheduler) throws Exception {
         this.observations = observations;
         content = new ThreadPoolExecutor(config.contentWorkers(), config.contentWorkers(), 0, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(config.contentQueue()), Thread.ofPlatform().name("relay-content-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
@@ -60,7 +68,7 @@ public final class CatalogueServer implements ManagedService {
         try {
             reload();
             if (config.managementAddress() != null) {
-                var management = new ServerBootstrap().group(managementIo).channel(NioServerSocketChannel.class)
+                managementListener = new ServerBootstrap().group(managementIo).channel(NioServerSocketChannel.class)
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override protected void initChannel(SocketChannel channel) {
                             if (!managementConnections.tryAcquire()) { channel.close(); return; }
@@ -69,11 +77,13 @@ public final class CatalogueServer implements ManagedService {
                             channel.pipeline().addLast(new ReadTimeoutHandler(5), new WriteTimeoutHandler(5),
                                 new HttpServerCodec(1024, 4096, 1024), new HttpObjectAggregator(0), new Handler(true));
                         }
-                    }).bind(config.managementAddress(), config.managementPort()).sync().channel();
-                channels.add(management);
-                management.closeFuture().addListener(ignored -> {
+                    }).bind(config.managementAddress(), managementPort).sync().channel();
+                channels.add(managementListener);
+                managementListener.closeFuture().addListener(ignored -> {
                     if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue management listener stopped"));
                 });
+            } else {
+                managementListener = null;
             }
             listener = new ServerBootstrap().group(accept, io).channel(NioServerSocketChannel.class)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, new WriteBufferWaterMark(32 * 1024, 128 * 1024))
@@ -85,10 +95,11 @@ public final class CatalogueServer implements ManagedService {
                         channel.pipeline().addLast(new ReadTimeoutHandler(30), new WriteTimeoutHandler(30),
                             new HttpServerCodec(4096, 8192, 8192), new HttpObjectAggregator(1024), new Handler(false));
                     }
-                }).bind(config.bindAddress(), config.port()).sync().channel();
+                }).bind(config.bindAddress(), port).sync().channel();
             channels.add(listener);
             listener.closeFuture().addListener(ignored -> { if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue listener stopped")); });
-            reloadWorker.scheduleWithFixedDelay(this::reload, 1, 1, TimeUnit.SECONDS);
+            if (reloadScheduler == null) reloadWorker.scheduleWithFixedDelay(this::reload, 1, 1, TimeUnit.SECONDS);
+            else reloadScheduler.accept(this::reload);
         } catch (Exception failure) {
             close();
             throw failure;
@@ -96,6 +107,9 @@ public final class CatalogueServer implements ManagedService {
     }
 
     public void await() throws InterruptedException { listener.closeFuture().sync(); }
+
+    InetSocketAddress localAddress() { return (InetSocketAddress) listener.localAddress(); }
+    InetSocketAddress managementLocalAddress() { return (InetSocketAddress) managementListener.localAddress(); }
 
     private final class Handler extends SimpleChannelInboundHandler<FullHttpRequest> {
         private final boolean managementOnly;

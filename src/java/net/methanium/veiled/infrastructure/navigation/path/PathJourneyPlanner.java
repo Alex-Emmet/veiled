@@ -9,10 +9,13 @@ import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationGoalCursor;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
@@ -20,7 +23,9 @@ import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindowBuilder;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
@@ -47,32 +52,31 @@ public final class PathJourneyPlanner {
     private static final int RETAINED_MARKER_LIMIT = 40_000;
     private static final int ROAD_QUEUE_LIMIT = 80_000;
     private static final int SLICE_LIMIT = 2_048;
-    private static final int MAX_JOURNEY_SEARCH_WORK = 1_000_000;
+    static final int MAX_JOURNEY_SEARCH_WORK = 1_000_000;
 
     private final PathGraphAccess assets;
     private final NavigationGraphAccess graph;
     private final DestinationKey destination;
+    private final PositionTarget target;
     private final PathSearchContext context;
     private final PathAttachmentPolicy policy = PathAttachmentPolicy.DEFAULT;
     private final PathPassage.Gate gate;
+    private final RoadDetour detour;
     private Set<PathPassage.Id> rejected = new HashSet<>();
     private PathGraphAccess.Asset.Available<PathCatalogue> catalogueLease;
     private PathCatalogue catalogue;
-    private boolean destinationChecked, pagedAnchorChecked, anchorSeedChecked;
+    private RoadIndex.Destination destinationIndex;
+    private boolean pagedAnchorChecked, anchorSeedChecked;
     private List<LocalConnectorSearch.Attachment> pagedAnchors;
     private Set<BlockPos> anchorPortals;
     private List<ForwardRoadQuery.InteriorEntry> interiorEntries = new ArrayList<>();
-    private ForwardRoadQuery.InteriorEntry checkingInterior;
-    private boolean foundInterior;
-    private boolean interiorsChecked;
-    private long interiorPage;
-    private int interiorOffset;
-    private NavigationGoalCursor spatial;
-    private int spatialOffset;
-    private long spatialOrdinal;
+    private RoadInteriorSearch interiors;
+    private boolean interiorsChecked, interiorsOffered;
+    private Set<CompiledPathNetwork.Point> interiorTargets = Set.of();
+    private SpatialRoadPages spatial;
     private Iterator<CompiledPathNetwork.Point> nearby;
     private PriorityQueue<CompiledPathNetwork.Point> nearest;
-    private boolean discovered, retentionLimitReached;
+    private boolean discovered, retentionLimitReached, batchComplete, batchExhausted, roadQueryExhausted;
     private List<CompiledPathNetwork.Point> batch;
     private LocalConnectorSearch local;
     private List<LocalConnectorSearch.Attachment> entries;
@@ -82,32 +86,46 @@ public final class PathJourneyPlanner {
     private JourneyPassages passages;
     private GuidanceJourney journey;
     private GuidanceJourney.WindowBuilder window;
-    private long validationOffset;
+    private long validationOffset, validatedSegments;
     private int examinedMarkers, batchNumber;
     private int totalWork, connectorWork;
+    private RoadAttachmentRanking ranking;
+    private boolean comparedEntries;
+    private double incumbent = Double.POSITIVE_INFINITY;
     private boolean reachedLocalEntry;
     private Stage stage = Stage.ARTIFACT;
     private Double journeyCost;
     private Long terminalPassage;
 
-    private final NavigationWorkLeases worker = new NavigationWorkLeases(() -> {
-        try (var catalogue = catalogueLease; var search = query; var connector = local; var output = passages) {
+    private final NavigationWorkLeases worker = new NavigationWorkLeases(this::release);
+
+    private void release() throws IOException {
+        try (var catalogue = catalogueLease; var search = query; var connector = local; var output = passages; var bypass = detour) {
             // The worker has finished using the catalogue and passage file.
         }
-    });
+    }
 
     public PathJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess graph, PositionRegion target, Vec3 origin,
             boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary, Set<BlockPos> blocked) {
-        this(assets, graph, DestinationKey.of(target), origin, climbing, seed, boundary, blocked);
+        this(assets, graph, DestinationKey.of(target), target.target(), origin, climbing, seed, boundary, blocked);
     }
 
     public PathJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess graph, DestinationKey destination, Vec3 origin,
             boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary, Set<BlockPos> blocked) {
+        this(assets, graph, destination, null, origin, climbing, seed, boundary, blocked);
+    }
+
+    public PathJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess graph, DestinationKey destination,
+            PositionTarget target, Vec3 origin, boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary,
+            Set<BlockPos> blocked) {
         this.assets = assets;
         this.graph = graph;
         context = new PathSearchContext(origin, climbing, blocked, seed, boundary);
         this.destination = java.util.Objects.requireNonNull(destination);
+        this.target = target;
         gate = new PathPassage.Gate(assets, context);
+        detour = new RoadDetour(graph, context);
+        spatial = new SpatialRoadPages(assets, origin, policy);
         nearest = new PriorityQueue<>(Comparator
             .comparingDouble((CompiledPathNetwork.Point point) -> point.position().distanceToSqr(origin))
             .thenComparing(CompiledPathNetwork.Point::id));
@@ -120,25 +138,36 @@ public final class PathJourneyPlanner {
         if (slice <= 0) return new Result.ResourceUnavailable();
 
         var work = new PathWork(slice);
+        int previousMarkers = examinedMarkers;
         try {
             var planning = advanceSearch(work);
             if (planning != null) return planning;
             return advanceWindow(previous, work);
         } finally {
             totalWork += slice - work.remaining();
+            if (examinedMarkers != previousMarkers)
+                PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_ROAD_MARKERS_EXAMINED, examinedMarkers - previousMarkers);
         }
     }
 
     private Result advanceSearch(PathWork work) throws IOException {
+        if (detour.active()) {
+            var pending = detour.advance(work);
+            if (pending != null) return pending;
+            if (detour.replacement() != null && query != null) {
+                query.close();
+                query = null;
+            }
+        }
         if (!assets.hasCatalogue()) return fallback(FallbackReason.EMPTY_NETWORK);
         if (assets.pagedRoads()) {
-            if (!destinationChecked) {
+            if (destinationIndex == null) {
                 var key = new RoadAssetKey.Destination(destination);
                 try (var lease = RoadPages.acquire(assets, key)) {
                     if (lease == null) return await(key);
                     if (lease.value() instanceof RoadIndex.Absent) return fallback(FallbackReason.UNMATCHED_DESTINATION);
-                    if (!(lease.value() instanceof RoadIndex.Destination)) throw new IOException("Invalid destination page");
-                    destinationChecked = true;
+                    if (!(lease.value() instanceof RoadIndex.Destination index)) throw new IOException("Invalid destination page");
+                    destinationIndex = index;
                 }
             }
         } else if (catalogue == null) {
@@ -158,22 +187,43 @@ public final class PathJourneyPlanner {
 
         if (entries == null) {
             stage = Stage.ATTACHMENT;
-            var group = prepareEntries(work);
-            if (group != null) return group;
-            if (anchor != null) nearest = null;
+            try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_ATTACHMENT)) {
+                var group = prepareEntries(work);
+                if (group != null) return group;
+            }
         }
+        if (roadQueryExhausted) return refineEntries(work);
         if (candidate == null) {
             stage = Stage.ROAD_QUERY;
             journeyCost = null;
             terminalPassage = null;
-            if (query == null) query = new ForwardRoadQuery(catalogue, assets, destination, entries, interiorEntries,
-                rejected, context.blocked(), ROAD_LABEL_LIMIT, ROAD_QUEUE_LIMIT);
-            switch (query.advance(work)) {
+            if (query == null) {
+                if (interiors != null && anchor == null) {
+                    try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_ATTACHMENT)) {
+                        var pending = interiors.resolve(entries, false, incumbent, work);
+                        if (pending != null) return pending;
+                    }
+                    interiorEntries = interiors.entries();
+                }
+                var markers = entries.stream().filter(entry -> !interiorTargets.contains(entry.point())).toList();
+                query = new ForwardRoadQuery(catalogue, assets, destination, markers, interiorEntries,
+                    rejected, context.blocked(), ROAD_LABEL_LIMIT, ROAD_QUEUE_LIMIT, destinationIndex, target, detour);
+            }
+            ForwardRoadQuery.Step step;
+            try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_QUERY)) {
+                step = query.advance(work);
+            }
+            switch (step) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
-                case MISSING -> { return await(query.awaiting()); }
+                case MISSING -> { return new Result.AwaitingPaths(query.requestedPages()); }
                 case UNREACHABLE -> {
+                    if (detour.begin()) return new Result.Incomplete();
                     if (anchor != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
-                    return widen();
+                    if (batchComplete && batchExhausted) return widen();
+                    query.close();
+                    query = null;
+                    roadQueryExhausted = true;
+                    return refineEntries(work);
                 }
                 case FOUND -> {
                     candidate = query.takeCandidate();
@@ -185,23 +235,31 @@ public final class PathJourneyPlanner {
             }
         }
         stage = Stage.PASSAGE;
-        var validation = validateCandidate(work);
-        if (validation != null) return validation;
-
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_PASSAGE)) {
+            long requiredSegments = assets.pagedRoads() ? RouteWindowBuilder.WINDOW_SEGMENTS : Long.MAX_VALUE;
+            var validation = validatePassages(work, requiredSegments);
+            if (validation != null) return validation;
+        }
+        var improvement = improveAttachment(work);
+        if (improvement != null) return improvement;
         var attachment = anchor == null ? local.extract(candidate.entry().point().binding(), work) : anchor;
         return switch (attachment) {
             case LocalConnectorSearch.Step.Found(var route, var ignored) -> {
-                journey = new GuidanceJourney(route, passages);
+                journey = new GuidanceJourney(route, passages, detour.replacement());
                 if (local != null) local.close();
                 local = null;
                 nearest = null;
+                spatial = null;
                 batch = null;
                 entries = null;
                 interiorEntries = null;
+                interiors = null;
+                interiorTargets = Set.of();
                 anchor = null;
                 candidate = null;
                 rejected = null;
                 catalogue = null;
+                destinationIndex = null;
                 if (catalogueLease != null) catalogueLease.close();
                 catalogueLease = null;
                 yield null;
@@ -234,34 +292,114 @@ public final class PathJourneyPlanner {
             local = new LocalConnectorSearch(graph, context, policy);
         }
         if (batch == null) {
-            if (nearest.isEmpty()) return fallback(
-                reachedLocalEntry ? FallbackReason.NO_ALLOWED_TAIL : FallbackReason.NO_LOCAL_CONNECTOR);
             batch = new ArrayList<>(policy.batchSize());
+            if (!interiorsOffered && interiors != null && !interiorTargets.isEmpty()) {
+                batch.addAll(interiors.targets());
+                interiorsOffered = true;
+                while (batch.size() < policy.batchSize() && !nearest.isEmpty()) batch.add(nearest.remove());
+                batch.sort(Comparator.comparingDouble(point -> point.position().distanceToSqr(context.origin())));
+            }
             batchNumber++;
+        }
+        var pending = collectBatch(work, true);
+        if (pending != null) return pending;
+        if (batch.isEmpty()) return fallback(
+            reachedLocalEntry ? FallbackReason.NO_ALLOWED_TAIL : FallbackReason.NO_LOCAL_CONNECTOR);
+
+        return advanceAttachments(work, true);
+    }
+
+    private Result collectBatch(PathWork work, boolean first) throws IOException {
+        int size = batch.size();
+        var pending = spatial.collect(batch, nearest, first, work,
+            point -> addNearby(point) ? null : new Result.ResourceUnavailable());
+        if (pending == null && first && destinationIndex != null && !destinationIndex.hints().isEmpty()) {
             while (batch.size() < policy.batchSize() && !nearest.isEmpty()) batch.add(nearest.remove());
         }
-        if (!work.available()) return new Result.Incomplete();
+        if (batch.size() != size) batchExhausted = false;
+        batchComplete = batch.size() == policy.batchSize() || spatial.page() == null && nearest.isEmpty();
+        return pending;
+    }
 
-        int remaining = policy.cumulativeWork() - connectorWork;
-        if (remaining <= 0) return new Result.ResourceUnavailable();
-        var localWork = new PathWork(Math.min(remaining, work.remaining()));
-        int initial = localWork.remaining();
-        var step = local.advance(batch, localWork);
-        int used = initial - localWork.remaining();
-        connectorWork += used;
-        work.spend(used);
-        return switch (step) {
-            case LocalConnectorSearch.Step.Complete(var attachments) -> {
-                if (attachments.isEmpty()) yield widen();
-                reachedLocalEntry = true;
-                entries = attachments;
-                yield null;
+    private Result improveAttachment(PathWork work) throws IOException {
+        if (comparedEntries || anchor != null || destinationIndex == null || destinationIndex.hints().isEmpty()) return null;
+        if (ranking == null) {
+            ranking = RoadAttachmentRanking.start(context.origin(), batch, entries, interiorTargets, destinationIndex, candidate.cost());
+            if (ranking == null) {
+                comparedEntries = true;
+                return null;
             }
-            case LocalConnectorSearch.Step.AwaitingPage(var page) -> new Result.AwaitingPhysical(Set.of(page));
+        }
+        LocalConnectorSearch.Step result;
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_ATTACHMENT)) {
+            result = ranking.advance(local, work);
+        }
+        if (result instanceof LocalConnectorSearch.Step.Incomplete) return new Result.Incomplete();
+
+        comparedEntries = true;
+        ranking = null;
+        if (!(result instanceof LocalConnectorSearch.Step.Complete(var additional, var exhausted)) || additional.isEmpty()) return null;
+        var expanded = new ArrayList<>(entries);
+        expanded.addAll(additional);
+        entries = List.copyOf(expanded);
+        incumbent = candidate.cost();
+        if (interiors != null) interiors.resetResolution();
+        discardCandidate();
+        return new Result.Incomplete();
+    }
+
+    private Result refineEntries(PathWork work) throws IOException {
+        stage = Stage.ATTACHMENT;
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_ATTACHMENT)) {
+            if (!batchComplete) {
+                var pending = collectBatch(work, false);
+                if (pending != null) return pending;
+            }
+            if (batchExhausted) return widen();
+            return advanceAttachments(work, false);
+        }
+    }
+
+    private Result advanceAttachments(PathWork work, boolean first) throws IOException {
+        return switch (advanceLocal(work, first)) {
+            case LocalConnectorSearch.Step.Complete(var attachments, var exhausted) -> {
+                batchExhausted = exhausted;
+                if (first) {
+                    if (attachments.isEmpty() && batchComplete) yield widen();
+                    roadQueryExhausted = attachments.isEmpty();
+                    reachedLocalEntry |= !roadQueryExhausted;
+                    entries = attachments;
+                    if (interiors != null) interiors.resetResolution();
+                    yield null;
+                }
+                if (attachments.size() == entries.size()) yield widen();
+                entries = attachments;
+                if (interiors != null) interiors.resetResolution();
+                reachedLocalEntry = true;
+                roadQueryExhausted = false;
+                yield new Result.Incomplete();
+            }
+            case LocalConnectorSearch.Step.AwaitingPage(var pages) -> new Result.AwaitingPhysical(pages);
             case LocalConnectorSearch.Step.Incomplete ignored -> new Result.Incomplete();
             case LocalConnectorSearch.Step.LimitReached ignored -> new Result.ResourceUnavailable();
             case LocalConnectorSearch.Step.Found ignored -> throw new IllegalStateException("Unexpected local attachment state");
         };
+    }
+
+    private LocalConnectorSearch.Step advanceLocal(PathWork work, boolean first) throws IOException {
+        if (!work.available()) return new LocalConnectorSearch.Step.Incomplete();
+        int remaining = policy.cumulativeWork() - connectorWork;
+        if (remaining <= 0) return new LocalConnectorSearch.Step.LimitReached();
+        int budget = Math.min(remaining, work.remaining());
+        var localWork = new PathWork(budget);
+        try {
+            return local.advance(batch, localWork, first, Double.POSITIVE_INFINITY);
+        } finally {
+            int used = budget - localWork.remaining();
+            connectorWork += used;
+            work.spend(used);
+            if (used != 0) PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_ROAD_CONNECTOR_WORK, used);
+        }
     }
 
     private Result widen() throws IOException {
@@ -269,16 +407,26 @@ public final class PathJourneyPlanner {
         batch = null;
         entries = null;
         query = null;
+        batchComplete = false;
+        batchExhausted = false;
+        roadQueryExhausted = false;
+        incumbent = Double.POSITIVE_INFINITY;
+        if (interiors != null) interiors.resetResolution();
         return new Result.Incomplete();
     }
 
     private boolean addNearby(CompiledPathNetwork.Point point) {
         examinedMarkers++;
+        if (!hasDestinationTail(point.id())) return true;
         var origin = context.origin();
         var position = point.position();
         if (Math.abs(position.x - origin.x) > policy.horizontal() || Math.abs(position.z - origin.z) > policy.horizontal()
                 || Math.abs(position.y - origin.y) > policy.vertical()) return true;
         return nearest.size() < RETAINED_MARKER_LIMIT && nearest.offer(point);
+    }
+
+    private boolean hasDestinationTail(java.util.UUID point) {
+        return destinationIndex == null || destinationIndex.hints().isEmpty() || destinationIndex.hint(point) != null;
     }
 
     private Result collectPagedEntries(PathWork work) throws IOException {
@@ -294,7 +442,7 @@ public final class PathJourneyPlanner {
                     anchorPortals = Set.copyOf(seed.portals());
                 }
             }
-            var result = scanSpatial(center, pagedAnchors != null, null, work);
+            var result = spatial.scan(center, work, this::readCenterMarker);
             if (result != null) return result;
             if (pagedAnchors != null && !pagedAnchors.isEmpty()) {
                 entries = pagedAnchors;
@@ -307,164 +455,40 @@ public final class PathJourneyPlanner {
             pagedAnchorChecked = true;
         }
         if (!interiorsChecked) {
-            if (anchorPortals != null) {
-                var result = scanInteriors(center, work);
-                if (result != null) return result;
-                if (foundInterior) {
+            if (interiors == null) interiors = new RoadInteriorSearch(assets, graph, context, destinationIndex, anchorPortals != null);
+            var pending = interiors.scan(work, anchorPortals != null);
+            if (pending != null) return pending;
+            if (interiors.hasExact()) {
+                pending = interiors.resolve(List.of(), true, Double.POSITIVE_INFINITY, work);
+                if (pending != null) return pending;
+                var exact = interiors.entries();
+                if (interiors.eligibleExact()) {
                     entries = List.of();
+                    interiorEntries = exact;
                     anchor = new LocalConnectorSearch.Step.Found(new NavigationRoute(List.of(origin), List.of()), anchorPortals);
                     return null;
                 }
+                interiors.resetResolution();
             }
             interiorsChecked = true;
+            interiorTargets = interiors.targetSet();
             anchorPortals = null;
             if (retentionLimitReached) return new Result.ResourceUnavailable();
-            spatial = new NavigationGoalCursor(
-                NavigationPageId.containing(origin.add(-policy.horizontal(), -policy.vertical(), -policy.horizontal())),
-                NavigationPageId.containing(origin.add(policy.horizontal(), policy.vertical(), policy.horizontal())));
+            spatial.begin(center);
         }
-        while (spatial.page() != null) {
-            var coordinate = spatial.page();
-            if (coordinate.equals(center)) {
-                spatial.advance();
-            } else {
-                var result = scanSpatial(coordinate, false, spatial, work);
-                if (result != null) return result;
-            }
-        }
-        spatial = null;
         return null;
     }
 
-    private Result scanInteriors(NavigationPageId coordinate, PathWork work) throws IOException {
-        while (work.available()) {
-            var key = new RoadAssetKey.Interior(coordinate, interiorPage);
-            try (var lease = RoadPages.acquire(assets, key)) {
-                if (lease == null) return await(key);
-                if (lease.value() instanceof RoadIndex.Absent && interiorPage == 0) {
-                    work.take();
-                    return null;
-                }
-                if (!(lease.value() instanceof RoadIndex.Interior(var values, var more)) || values.isEmpty()
-                        || values.size() > RoadIndex.RECORDS_PER_PAGE
-                        || more && values.size() != RoadIndex.RECORDS_PER_PAGE)
-                    throw new IOException("Invalid interior road page: " + key);
-
-                while (interiorOffset < values.size() && work.available()) {
-                    var value = values.get(interiorOffset);
-                    if (value.position().equals(context.origin())) {
-                        var pending = checkInterior(value, work);
-                        if (pending != null) return pending;
-                    } else {
-                        work.take();
-                    }
-                    interiorOffset++;
-                }
-                if (interiorOffset < values.size()) return new Result.Incomplete();
-                if (!more) return null;
-                interiorOffset = 0;
-                interiorPage++;
-            }
+    private Result readCenterMarker(CompiledPathNetwork.Point point) throws IOException {
+        if (pagedAnchors != null && point.position().equals(context.origin()) && hasDestinationTail(point.id())) {
+            if (pagedAnchors.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
+            var pending = loadAnchor(point, pagedAnchors);
+            if (pending != null) return pending;
         }
-        return new Result.Incomplete();
-    }
-
-    private Result checkInterior(RoadIndex.Entry entry, PathWork work) throws IOException {
-        if (checkingInterior == null) {
-            var ref = entry.witness();
-            var physical = Key.nodes(ref.page(), ref.shard());
-            switch (graph.acquire(physical)) {
-                case NavigationPageLookup.Missing ignored -> { return new Result.AwaitingPhysical(Set.of(physical)); }
-                case NavigationPageLookup.Absent ignored -> throw new IOException("Missing interior road witness");
-                case NavigationPageLookup.Failed(var id, var failure) -> throw new IOException("Interior road witness failed: " + id, failure);
-                case NavigationPageLookup.Available(var lease) -> {
-                    try (lease) {
-                        if (ref.localId() >= lease.nodeCount()) throw new IOException("Missing interior road witness node");
-                        var node = lease.node(ref.localId()).geometry();
-                        if (!node.position().equals(entry.position())) throw new IOException("Interior road witness position mismatch");
-                        var kind = context.climbing() ? NavigationNodeKind.LADDER : NavigationNodeKind.GROUND;
-                        if (node.kind() != kind) {
-                            work.take();
-                            return null;
-                        }
-                    }
-                }
-            }
-
-            foundInterior = true;
-            var key = new RoadAssetKey.Outgoing(entry.fromId(), entry.outgoingPage());
-            try (var lease = RoadPages.acquire(assets, key)) {
-                if (lease == null) return await(key);
-                if (!(lease.value() instanceof RoadIndex.Outgoing(var routes, var more)) || entry.outgoingOffset() >= routes.size())
-                    throw new IOException("Missing interior road direction: " + key);
-                var road = routes.get(entry.outgoingOffset());
-                if (!entry.fromId().equals(road.fromId()) || road.destination() != null || entry.firstPiece() >= road.pieces())
-                    throw new IOException("Invalid interior road direction: " + key);
-                checkingInterior = new ForwardRoadQuery.InteriorEntry(road.toId(), PathPassage.suffix(road, entry));
-            }
-        }
-
-        var suffix = checkingInterior.suffix();
-        int before = work.remaining();
-        var status = gate.check(suffix, work);
-        if (work.remaining() == before) work.take();
-        switch (status) {
-            case MISSING -> { return await(gate.awaiting()); }
-            case INCOMPLETE -> { return new Result.Incomplete(); }
-            case BLOCKED -> {}
-            case ALLOWED -> {
-                if (interiorEntries.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
-                interiorEntries.add(new ForwardRoadQuery.InteriorEntry(checkingInterior.exit(), suffix.withCost(gate.cost())));
-            }
-        }
-        checkingInterior = null;
+        if (addNearby(point)) return null;
+        if (pagedAnchors == null) return new Result.ResourceUnavailable();
+        retentionLimitReached = true;
         return null;
-    }
-
-    private Result scanSpatial(NavigationPageId coordinate, boolean exact, NavigationGoalCursor cursor, PathWork work)
-            throws IOException {
-        while (work.available()) {
-            var key = new RoadAssetKey.Spatial(coordinate, spatialOrdinal);
-            try (var lease = RoadPages.acquire(assets, key)) {
-                if (lease == null) return await(key);
-                if (lease.value() instanceof RoadIndex.Absent(var successor) && spatialOrdinal == 0) {
-                    work.take();
-                    if (cursor != null) {
-                        if (successor != null && successor.compareTo(coordinate) <= 0)
-                            throw new IOException("Invalid road spatial successor: " + key);
-                        cursor.skipTo(successor);
-                    }
-                    return null;
-                }
-                if (!(lease.value() instanceof RoadIndex.Spatial(var points, var more)) || points.isEmpty()
-                        || points.size() > RoadIndex.RECORDS_PER_PAGE
-                        || more && points.size() != RoadIndex.RECORDS_PER_PAGE)
-                    throw new IOException("Invalid road spatial page: " + key);
-                while (spatialOffset < points.size() && work.available()) {
-                    var point = points.get(spatialOffset);
-                    if (exact && point.position().equals(context.origin())) {
-                        if (pagedAnchors.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
-                        var result = loadAnchor(point, pagedAnchors);
-                        if (result != null) return result;
-                    }
-                    work.take();
-                    if (!addNearby(point)) {
-                        if (!exact) return new Result.ResourceUnavailable();
-                        retentionLimitReached = true;
-                    }
-                    spatialOffset++;
-                }
-                if (spatialOffset < points.size()) return new Result.Incomplete();
-                spatialOffset = 0;
-                if (!more) {
-                    spatialOrdinal = 0;
-                    if (cursor != null) cursor.advance();
-                    return null;
-                }
-                spatialOrdinal++;
-            }
-        }
-        return new Result.Incomplete();
     }
 
     private Result exactAnchor() throws IOException {
@@ -506,60 +530,95 @@ public final class PathJourneyPlanner {
         return null;
     }
 
-    private Result validateCandidate(PathWork work) throws IOException {
-        while (validationOffset < passages.size() && work.available()) {
+    private Result validatePassages(PathWork work, long requiredSegments) throws IOException {
+        while (validatedSegments < requiredSegments && validationOffset < passages.size() && work.available()) {
             var passage = passages.get(validationOffset);
+            var replacement = detour.replacement();
+            if (replacement != null && replacement.replaces(passage)) {
+                work.take();
+                validatedSegments = Math.addExact(validatedSegments, replacement.route().segments().size());
+                validationOffset++;
+                continue;
+            }
             if (passage.firstPiece() != 0) {
                 work.take();
                 validationOffset++;
                 continue;
             }
             int before = work.remaining();
-            var availability = gate.check(passage, work);
+            long remaining = requiredSegments - validatedSegments;
+            var availability = gate.check(passage, work, remaining);
+            if (availability == PathPassage.Availability.INCOMPLETE && gate.segments() >= remaining) return null;
             if (work.remaining() == before) work.take();
             switch (availability) {
-                case MISSING -> { return await(gate.awaiting()); }
+                case MISSING -> { return new Result.AwaitingPaths(passages.requestedGeometry(assets, validationOffset, gate.chunk())); }
                 case INCOMPLETE -> { return new Result.Incomplete(); }
-                case ALLOWED -> validationOffset++;
+                case ALLOWED -> {
+                    validatedSegments = Math.addExact(validatedSegments, gate.segments());
+                    validationOffset++;
+                }
                 case BLOCKED -> {
+                    if (journey != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
                     rejected.add(passage.id());
-                    passages.close();
-                    passages = null;
-                    candidate = null;
-                    validationOffset = 0;
+                    detour.begin(passage);
+                    discardCandidate();
                     return new Result.Incomplete();
                 }
             }
         }
-        return validationOffset == passages.size() ? null : new Result.Incomplete();
+        return validatedSegments >= requiredSegments || validationOffset == passages.size() ? null : new Result.Incomplete();
+    }
+
+    private void discardCandidate() throws IOException {
+        passages.close();
+        passages = null;
+        candidate = null;
+        validationOffset = 0;
+        validatedSegments = 0;
     }
 
     private Result advanceWindow(RouteWindow previous, PathWork work) throws IOException {
+        if (previous != null) {
+            stage = Stage.PASSAGE;
+            try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_PASSAGE)) {
+                long requiredSegments = Math.addExact(previous.startSegment(),
+                    previous.route().segments().size() + RouteWindowBuilder.WINDOW_SEGMENTS);
+                var validation = validatePassages(work, requiredSegments);
+                if (validation != null) return validation;
+            }
+        }
         stage = Stage.WINDOW;
-        if (window == null) window = journey.new WindowBuilder(previous);
-        var ready = window.advance(assets, work);
-        if (ready == null) return window.awaiting() != null ? await(window.awaiting()) : new Result.Incomplete();
-        window = null;
-        return new Result.Ready(ready);
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_WINDOW)) {
+            if (window == null) window = journey.new WindowBuilder(previous);
+            var ready = window.advance(assets, work);
+            if (ready == null) return window.awaiting() != null ? new Result.AwaitingPaths(window.awaiting()) : new Result.Incomplete();
+            window = null;
+            return new Result.Ready(ready);
+        }
     }
 
     private static Result await(PathAssetKey asset) { return new Result.AwaitingPaths(Set.of(asset)); }
     private static Result fallback(FallbackReason reason) { return new Result.NotApplicable(reason); }
 
     public Progress progress() {
-        return new Progress(stage, spatial == null ? null : spatial.page(), spatialOrdinal, spatialOffset, examinedMarkers,
+        return new Progress(stage, spatial == null ? null : spatial.page(), spatial == null ? 0 : spatial.ordinal(),
+            spatial == null ? 0 : spatial.offset(), examinedMarkers,
             batchNumber, nearest == null ? 0 : nearest.size(), (entries == null ? 0 : entries.size()) + (interiorEntries == null ? 0 : interiorEntries.size()), totalWork,
             journeyCost, terminalPassage);
     }
 
     public long retainedUnits() {
-        long units = 1;
+        long units = 1 + detour.retainedUnits();
         if (rejected != null) units += rejected.size();
         if (interiorEntries != null) units += interiorEntries.size();
+        if (interiors != null) units += interiors.retainedUnits();
+        if (ranking != null) units += ranking.retainedUnits();
         if (nearest != null) units += nearest.size();
+        if (spatial != null) units += spatial.retainedUnits();
         if (batch != null) units += batch.size();
         if (entries != null) units += entries.size();
         if (pagedAnchors != null) units += pagedAnchors.size();
+        if (destinationIndex != null) units += destinationIndex.retainedUnits();
         if (query != null) units += query.retainedUnits();
         if (passages != null) units++;
         if (local != null) units += local.retainedUnits();

@@ -29,12 +29,12 @@ public record PinnedNavigationIdentity(String pathDigest, String destinationDige
     }
 
     public static PinnedNavigationIdentity capture(View source, MapDefinition definition, Runnable checkpoint) throws IOException {
-        return capture(source, definition, PagedNavigationFile.STABLE_DESTINATION_FORMAT, checkpoint);
+        return capture(source, definition, PagedNavigationFile.FORMAT_VERSION, checkpoint);
     }
 
     public static PinnedNavigationIdentity capture(View source, MapDefinition definition, int format, Runnable checkpoint)
             throws IOException {
-        boolean stableDestinations = format == PagedNavigationFile.STABLE_DESTINATION_FORMAT;
+        boolean stableDestinations = PagedNavigationFile.stableDestinations(format);
         var geometry = new NavigationValidationInput(java.util.List.of(), PathNetworkDefinition.EMPTY, definition.boundaryContract(),
             java.util.Map.of());
         boolean[] authored = {false};
